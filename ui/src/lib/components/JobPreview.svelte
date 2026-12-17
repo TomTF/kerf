@@ -8,8 +8,17 @@
     wco = null,
     head = false,
     highlight = null,
+    ghost = null,
     label = 'Vorschau des Jobs',
-  }: { program: Program; t?: number; wco?: Vec3 | null; head?: boolean; highlight?: number | null; label?: string } = $props();
+  }: {
+    program: Program;
+    t?: number;
+    wco?: Vec3 | null;
+    head?: boolean;
+    highlight?: number | null;
+    ghost?: Program | null;
+    label?: string;
+  } = $props();
 
   let canvas: HTMLCanvasElement | undefined = $state();
   let size = $state(0);
@@ -23,7 +32,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost });
   });
 </script>
 

@@ -3,10 +3,13 @@ import type { JobEnd, SessionJobEvent } from '../backend/types';
 import { errorText, alarmText } from '../machine-format';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
-import { checkProgram } from './checks';
+import { checkProgram, type Finding } from './checks';
 import { parseLine, readProgram, type Program, type Vec3 } from './program';
+import { restFrom, rotateProgram } from './transform';
 
-export type RunState = 'idle' | 'running' | 'done' | 'failed';
+/** `detached`: an SD job whose connection dropped; the controller keeps cutting. */
+export type RunState = 'idle' | 'running' | 'detached' | 'done' | 'failed';
+export type Via = 'sd' | 'stream';
 
 /** Safe height for framing (mm above work zero). */
 const FRAME_Z = 15;
@@ -23,8 +26,23 @@ export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
 class JobStore {
   name = $state<string | null>(null);
   text = $state('');
+  /**
+   * Sheet rotation in degrees (from the edge measurement), applied to every loaded job.
+   * Cleared by "Nullpunkt X/Y hier" (a new sheet corner, see MachineView).
+   */
+  rotation = $state(0);
+  /** The whole job while a rest job (resume from a contour) is loaded. */
+  full = $state<{ name: string; text: string } | null>(null);
+  /** Contour the rest job starts with (1-based), for display. */
+  resumedAt = $state(0);
+  /** Line mapping of the loaded rest job back to the opened file. */
+  #rest = $state<{ head: number; fromLine: number } | null>(null);
+  /** Last SD progress seen from the controller (percent of the file read). */
+  sdPercent = $state(0);
 
   run = $state<RunState>('idle');
+  /** How the current or last job reached the controller. */
+  via = $state<Via | null>(null);
   acked = $state(0);
   total = $state(0);
   result = $state<string | null>(null);
@@ -40,17 +58,43 @@ class JobStore {
   // Through a string, so a new status with the same offset does not re-read the program.
   #wcoKey = $derived(machine.status?.wco ? `${machine.status.wco.x},${machine.status.wco.y},${machine.status.wco.z}` : '');
   wco = $derived<Vec3 | null>(this.#wcoKey ? (this.#wcoKey.split(',').map(Number) as Vec3) : null);
+  #rotated = $derived(rotateProgram(this.text, this.rotation));
+  /** The text that is shown, checked and sent: the loaded file, rotated to the sheet. */
+  effectiveText = $derived(this.#rotated.text);
   /** Read again when the work offset changes: G53 moves depend on it. */
-  program = $derived<Program | null>(this.name === null ? null : readProgram(this.text, { wco: this.wco ?? undefined }));
+  program = $derived<Program | null>(this.name === null ? null : readProgram(this.effectiveText, { wco: this.wco ?? undefined }));
   checks = $derived(this.program ? checkProgram(this.program, this.wco) : null);
-  errors = $derived(this.checks?.findings.filter((f) => f.level === 'error') ?? []);
-  hints = $derived(this.checks?.findings.filter((f) => f.level === 'hint') ?? []);
+  /** The whole job while a rest job is loaded (for drawing what is already cut). */
+  fullProgram = $derived<Program | null>(
+    this.full ? readProgram(rotateProgram(this.full.text, this.rotation).text, { wco: this.wco ?? undefined }) : null,
+  );
+  #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line })));
+  /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
+  findings = $derived(
+    [...this.#rotationFindings, ...(this.checks?.findings ?? [])].map((f) => (f.line ? { ...f, line: this.fileLine(f.line) || undefined } : f)),
+  );
+  errors = $derived(this.findings.filter((f) => f.level === 'error'));
+  hints = $derived(this.findings.filter((f) => f.level === 'hint'));
   /** Last program line the controller accepted. It runs ahead of the torch by the planner buffer. */
   currentLine = $derived(this.acked > 0 ? (this.#sourceLine[this.acked - 1] ?? 0) : 0);
+  /** `currentLine` in the opened file (differs for a rest job). */
+  currentFileLine = $derived(this.fileLine(this.currentLine));
+
+  /** Line of the loaded text → line in the file the operator opened (0: added by Kerf). */
+  fileLine(line: number): number {
+    const r = this.#rest;
+    if (!r || line <= 0) return line;
+    return line <= r.head ? 0 : line - r.head + r.fromLine - 1;
+  }
+
+  /** True while the controller may be cutting this job (also after the link dropped). */
+  get busy() {
+    return this.run === 'running' || this.run === 'detached';
+  }
   /** Program time up to the last accepted line, for drawing progress. */
   sentT = $derived.by(() => {
     if (this.run === 'done') return Infinity;
-    if (this.run !== 'running' || !this.program) return 0;
+    if (!this.busy || !this.program) return 0;
     const line = this.currentLine;
     let t = 0;
     for (const mv of this.program.moves) {
@@ -61,7 +105,14 @@ class JobStore {
   });
 
   load(name: string, text: string) {
-    if (this.run === 'running') return;
+    if (this.busy) return;
+    this.full = null;
+    this.resumedAt = 0;
+    this.#rest = null;
+    this.#load(name, text);
+  }
+
+  #load(name: string, text: string) {
     this.name = name;
     this.text = text;
     this.run = 'idle';
@@ -76,14 +127,73 @@ class JobStore {
   }
 
   /** The connection is gone; a running job cannot report its end any more. */
-  connectionLost() {
+  connectionLost(dropped: boolean) {
     if (this.run !== 'running') return;
+    // Disconnecting on purpose resets the controller (see src-tauri machine.rs `close`).
+    if (this.via === 'sd' && dropped) {
+      this.run = 'detached';
+      this.result = 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.';
+      return;
+    }
     this.run = 'failed';
     this.result = 'Abgebrochen: Verbindung getrennt';
   }
 
+  /** After reconnecting, the controller no longer runs the SD job it ran when the link dropped. */
+  detachedEnded(alarm: boolean) {
+    if (this.run !== 'detached') return;
+    // Idle without the SD field also follows a controller restart (e.g. plasma noise): only a
+    // file read to its end counts as done.
+    const complete = !alarm && this.sdPercent >= 99.5;
+    this.run = complete ? 'done' : 'failed';
+    this.result = alarm
+      ? 'Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.'
+      : complete
+        ? 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.'
+        : `Job während der Unterbrechung beendet oder abgebrochen (zuletzt ${Math.round(this.sdPercent)} % gelesen). Werkstück prüfen.`;
+  }
+
+  /**
+   * Replaces the loaded job by the part from contour `index` (0-based) on, e.g. after an arc
+   * loss. Works on the file as loaded, so the rotation is applied on top as usual.
+   */
+  resumeFrom(index: number): string | null {
+    if (this.busy) return 'Job läuft noch';
+    if (!this.name) return 'Kein Job geladen';
+    const base = this.full ?? { name: this.name, text: this.text };
+    // `index` counts in the loaded program; a rest job starts at contour resumedAt of the whole.
+    const at = this.full ? index + this.resumedAt - 1 : index;
+    if (at === 0) {
+      this.restoreFull();
+      return null;
+    }
+    const prog = readProgram(base.text, { wco: this.wco ?? undefined });
+    const rest = restFrom(base.text, prog, at, this.wco);
+    if (typeof rest === 'string') return rest;
+    this.full = base;
+    this.resumedAt = at + 1;
+    this.#rest = { head: rest.head, fromLine: rest.fromLine };
+    this.#load(base.name, rest.text);
+    return null;
+  }
+
+  /** Back to the whole job after a resume. */
+  restoreFull() {
+    if (this.busy || !this.full) return;
+    const { name, text } = this.full;
+    this.load(name, text);
+  }
+
+  setRotation(deg: number) {
+    if (this.busy) return;
+    this.rotation = deg;
+  }
+
   clear() {
-    if (this.run === 'running') return;
+    if (this.busy) return;
+    this.full = null;
+    this.resumedAt = 0;
+    this.#rest = null;
     this.name = null;
     this.text = '';
     this.run = 'idle';
@@ -92,23 +202,23 @@ class JobStore {
 
   /** Starts the loaded job on the machine. */
   async start() {
-    if (!this.program || this.errors.length || this.run === 'running' || machine.offsetPending || !this.wco) return;
+    if (!this.program || this.errors.length || this.run === 'running' || this.run === 'detached' || machine.offsetPending || !this.wco) return;
     const lines: string[] = [JOB_PREAMBLE];
     const sourceLine = [0];
-    this.text.split(/\r?\n/).forEach((raw, i) => {
+    this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
       const words = parseLine(raw);
       if (!words?.length) return;
       lines.push(raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim());
       sourceLine.push(i + 1);
     });
-    await this.#send(lines, sourceLine);
+    await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream');
   }
 
   /** Moves around the job's outline at safe height, torch off: does the sheet fit? */
   async frame() {
     const b = this.program?.bounds;
     const wco = this.wco;
-    if (!b || !wco || this.run === 'running' || machine.offsetPending) return;
+    if (!b || !wco || this.busy || machine.offsetPending) return;
     if (!this.checks?.summary[0]?.ok) return; // out of travel: framing would end in ALARM:2
     // Z15 above work zero may be above the top of travel when the zero sits high.
     const z = Math.min(FRAME_Z, TRAVEL.z[1] - FRAME_TOP_MARGIN - wco[2]);
@@ -121,19 +231,21 @@ class JobStore {
       `G0 X${n(b.minX)}`,
       `G0 Y${n(b.minY)}`,
     ];
-    await this.#send(lines, lines.map(() => 0));
+    await this.#send(lines, lines.map(() => 0), 'stream');
   }
 
   /** Short command sequences that must not interleave with the console (probe test). */
   async sequence(lines: string[]) {
-    if (this.run === 'running') return;
-    await this.#send(lines, lines.map(() => 0));
+    if (this.busy) return;
+    await this.#send(lines, lines.map(() => 0), 'stream');
   }
 
-  async #send(lines: string[], sourceLine: number[]) {
+  async #send(lines: string[], sourceLine: number[], via: Via) {
     // Claimed before the first await, so a double tap cannot start a second run.
-    if (this.run === 'running') return;
+    if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
+    this.via = via;
+    this.sdPercent = 0;
     this.#sourceLine = sourceLine;
     this.#runSession = machine.session;
     this.acked = 0;
@@ -142,7 +254,7 @@ class JobStore {
     try {
       this.#listening ??= backend.onJobEvent((ev) => this.#onEvent(ev));
       await this.#listening;
-      await backend.jobStart(lines);
+      await backend.jobStart(lines, via === 'sd');
     } catch (e) {
       this.run = 'failed';
       this.result = String(e);
@@ -156,7 +268,7 @@ class JobStore {
       return;
     }
     const end = event.value;
-    this.run = end.kind === 'done' ? 'done' : 'failed';
+    this.run = end.kind === 'done' ? 'done' : end.kind === 'detached' ? 'detached' : 'failed';
     this.result = this.#endText(end);
   }
 
@@ -174,6 +286,8 @@ class JobStore {
         return 'Gestoppt';
       case 'lost':
         return `Abgebrochen: ${end.reason}`;
+      case 'detached':
+        return `Verbindung unterbrochen (${end.reason}). Der Job läuft auf der Steuerung weiter.`;
     }
   }
 }

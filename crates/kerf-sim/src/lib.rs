@@ -4,17 +4,24 @@
 //! - WebSocket on `/`, subprotocol `webui-v3`: text frame `currentID:N` on connect,
 //!   binary frames for Grbl output; input bytes as commands plus realtime bytes.
 //! - HTTP `GET /command?plain=<cmd>` returns the response lines as text.
+//! - HTTP `POST /upload` (multipart, as FluidNC's WebUI) stores a file on the simulated SD card.
+//!
+//! Also the plasma THC on `/thc` (WebSocket, see [`thc`]), coupled to the torch and THC-enable
+//! outputs and Z of the simulated machine. The real THC listens on its own host, port 81.
 
 pub mod gcode;
 pub mod machine;
+pub mod thc;
 
 use axum::Router;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::{Multipart, Query, State};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
-use axum::routing::get;
+use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use machine::Machine;
+use thc::Thc;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -27,6 +34,7 @@ const TICK: Duration = Duration::from_millis(10);
 #[derive(Clone)]
 struct Shared {
     machine: Arc<Mutex<Machine>>,
+    thc: Arc<Mutex<Thc>>,
     broadcast: broadcast::Sender<String>,
     sessions: Arc<AtomicU32>,
     shutdown: tokio::sync::watch::Receiver<bool>,
@@ -37,6 +45,10 @@ impl Shared {
         // A panic while holding the lock would only come from a bug in the simulator itself;
         // keep serving with the state as it is rather than poisoning every later request.
         self.machine.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn thc(&self) -> std::sync::MutexGuard<'_, Thc> {
+        self.thc.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -54,6 +66,7 @@ impl Simulator {
         let (shutdown, shutdown_rx) = tokio::sync::watch::channel(false);
         let shared = Shared {
             machine: Arc::new(Mutex::new(Machine::default())),
+            thc: Arc::new(Mutex::new(Thc::default())),
             broadcast: broadcast::channel(64).0,
             sessions: Arc::new(AtomicU32::new(0)),
             shutdown: shutdown_rx,
@@ -63,6 +76,8 @@ impl Simulator {
         let app = Router::new()
             .route("/", get(ws_handler))
             .route("/command", get(http_command))
+            .route("/upload", post(http_upload))
+            .route("/thc", get(thc_handler))
             .with_state(shared.clone());
         let server = tokio::spawn(async move {
             if let Err(e) = axum::serve(listener, app).await {
@@ -81,6 +96,11 @@ impl Simulator {
     pub fn ws_url(&self) -> String {
         format!("ws://{}/", self.addr)
     }
+
+    /// The simulated THC (the real one: `ws://thc-plasma.local:81/`).
+    pub fn thc_url(&self) -> String {
+        format!("ws://{}/thc", self.addr)
+    }
 }
 
 impl Drop for Simulator {
@@ -96,7 +116,12 @@ async fn tick_loop(shared: Shared) {
     let mut interval = tokio::time::interval(TICK);
     loop {
         interval.tick().await;
-        let lines = shared.machine().tick(TICK.as_secs_f64());
+        let (lines, torch, enable, z) = {
+            let mut m = shared.machine();
+            let lines = m.tick(TICK.as_secs_f64());
+            (lines, m.torch, m.thc_enable, m.mpos[2])
+        };
+        shared.thc().tick(TICK.as_secs_f64(), torch, enable, z);
         for line in lines {
             let _ = shared.broadcast.send(line);
         }
@@ -111,6 +136,30 @@ async fn http_command(
         return "error: missing plain=".to_owned();
     };
     shared.machine().execute(cmd).join("\n") + "\n"
+}
+
+async fn http_upload(State(shared): State<Shared>, mut form: Multipart) -> (StatusCode, String) {
+    let mut stored = Vec::new();
+    loop {
+        match form.next_field().await {
+            Ok(Some(field)) => {
+                let Some(name) = field.file_name().map(|n| n.trim_start_matches('/').to_owned()) else {
+                    continue; // path and size fields
+                };
+                match field.text().await {
+                    Ok(text) => {
+                        shared.machine().sd_files.insert(name.clone(), text);
+                        stored.push(name);
+                    }
+                    Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()),
+                }
+            }
+            Ok(None) => break,
+            Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()),
+        }
+    }
+    let files: Vec<_> = stored.iter().map(|n| serde_json::json!({ "name": n })).collect();
+    (StatusCode::OK, serde_json::json!({ "status": "ok", "files": files }).to_string())
 }
 
 async fn ws_handler(State(shared): State<Shared>, ws: WebSocketUpgrade) -> impl IntoResponse {
@@ -152,6 +201,34 @@ async fn session(socket: WebSocket, shared: Shared) {
         let mut bytes = out.join("\r\n").into_bytes();
         bytes.extend_from_slice(b"\r\n");
         if tx.send(Message::Binary(bytes.into())).await.is_err() {
+            break;
+        }
+    }
+}
+
+async fn thc_handler(State(shared): State<Shared>, ws: WebSocketUpgrade) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| thc_session(socket, shared))
+}
+
+/// Status ten times a second, like the firmware; answers to `get`/`set` in between.
+async fn thc_session(socket: WebSocket, shared: Shared) {
+    let (mut tx, mut rx) = socket.split();
+    let mut shutdown = shared.shutdown.clone();
+    let mut every = tokio::time::interval(Duration::from_millis(100));
+    loop {
+        let out = tokio::select! {
+            _ = every.tick() => shared.thc().status(),
+            frame = rx.next() => match frame {
+                Some(Ok(Message::Text(t))) => match shared.thc().request(&t) {
+                    Some(answer) => answer,
+                    None => continue,
+                },
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                Some(Ok(_)) => continue,
+            },
+            _ = shutdown.changed() => break,
+        };
+        if tx.send(Message::Text(out.into())).await.is_err() {
             break;
         }
     }

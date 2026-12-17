@@ -1,41 +1,109 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
+  import { backend } from '../backend';
+  import type { Device } from '../backend/types';
   import { machine } from '../machine.svelte';
 
   const DEFAULT_URL = 'ws://192.168.0.190/';
 
-  let mode = $state<'simulator' | 'controller'>('simulator');
-  let url = $state(DEFAULT_URL);
+  let mode = $state<'simulator' | 'controller'>(machine.savedUrl ? 'controller' : 'simulator');
+  let url = $state(machine.savedUrl || DEFAULT_URL);
   const connected = $derived(machine.link === 'connected');
+  const busy = $derived(machine.link === 'connecting' || machine.reconnect !== null);
+
+  let scanning = $state(false);
+  let found = $state<Device[] | null>(null);
+  let scanError = $state<string | null>(null);
 
   function connect() {
     machine.connect(mode === 'simulator' ? { kind: 'simulator' } : { kind: 'controller', url: url.trim() });
+  }
+
+  async function scan() {
+    scanning = true;
+    scanError = null;
+    found = null;
+    try {
+      found = await backend.scan();
+    } catch (e) {
+      scanError = String(e);
+    } finally {
+      scanning = false;
+    }
+  }
+
+  function pick(d: Device) {
+    url = d.url;
+    found = null;
   }
 </script>
 
 <div class="conn">
   <div class="seg" role="radiogroup" aria-label="Ziel">
-    <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} disabled={connected} onclick={() => (mode = 'simulator')}>Simulator</button>
-    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected} onclick={() => (mode = 'controller')}>Corgi</button>
+    <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'simulator')}>Simulator</button>
+    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>Corgi</button>
   </div>
   {#if mode === 'controller'}
     <label class="field">
       <span>Adresse</span>
-      <input class="mono" bind:value={url} disabled={connected} spellcheck="false" autocomplete="off" />
+      <input class="mono" bind:value={url} disabled={connected || busy} spellcheck="false" autocomplete="off" />
     </label>
+    {#if !connected && !busy}
+      <div class="row">
+        <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
+        {#if found && !found.length}<span class="hint">Keine Steuerung gefunden.</span>{/if}
+      </div>
+      {#if found?.length}
+        <ul class="found" aria-label="Gefundene Steuerungen">
+          {#each found as d (d.url)}
+            <li>
+              <button type="button" class:sel={d.url === url} onclick={() => pick(d)}>
+                <strong>{d.hostName || 'FluidNC'}</strong>
+                <span class="mono">{d.url.replace(/^ws:\/\/|\/$/g, '')}</span>
+                <span>FluidNC {d.version}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if scanError}<p class="error">{scanError}</p>{/if}
+    {/if}
   {/if}
   <div class="row">
     {#if connected}
       <Button onclick={() => machine.disconnect()}>Trennen</Button>
       <span class="hint mono">{machine.url}</span>
+    {:else if machine.reconnect}
+      <!-- Shown below the message. -->
     {:else}
       <Button variant="primary" disabled={machine.link === 'connecting'} onclick={connect}>
         <Icon name="link" size={18} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
       </Button>
     {/if}
   </div>
-  {#if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
+  {#if machine.reconnect}
+    <div class="retry" role="status">
+      <p>
+        <strong>Verbindung verloren.</strong>
+        {machine.reconnect.inSeconds ? `Neuer Versuch in ${machine.reconnect.inSeconds} s` : 'Verbinde neu …'} (Versuch {machine.reconnect.attempt})
+      </p>
+      {#if mode === 'controller'}
+        <p>Läuft ein Job, fährt die Maschine weiter. Anhalten nur mit Not-Aus oder Feed-Hold-Taster an der Maschine.</p>
+      {/if}
+      <div class="row">
+        <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
+        <Button onclick={() => machine.disconnect()}>Nicht mehr versuchen</Button>
+      </div>
+    </div>
+  {:else if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
+  {#if connected && machine.sd !== 'unknown'}
+    <p class="hint">
+      {machine.sd === 'ready'
+        ? 'Jobs laufen von der SD-Karte: ein WLAN-Aussetzer unterbricht den Schnitt nicht.'
+        : 'SD-Karte nicht lesbar: Jobs gehen Zeile für Zeile über WLAN. Ein Aussetzer stoppt den Job.'}
+    </p>
+  {/if}
   <p class="hint">Der Simulator verhält sich wie der Corgi und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.</p>
 </div>
 
@@ -92,6 +160,57 @@
     align-items: center;
     gap: var(--space-2);
     flex-wrap: wrap;
+  }
+  .retry {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-m);
+  }
+  .retry p {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  .retry strong {
+    color: var(--warn);
+  }
+  .found {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .found button {
+    width: 100%;
+    min-height: var(--touch);
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    column-gap: var(--space-3);
+    padding: 6px var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface-2);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+  .found button.sel {
+    border-color: var(--accent);
+  }
+  .found span {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .found span.mono {
+    grid-row: 1 / 3;
+    grid-column: 2;
+    color: var(--text-2);
   }
   .error {
     margin: 0;

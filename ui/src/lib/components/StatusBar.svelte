@@ -5,7 +5,9 @@
 
   const st = $derived(machine.status);
   const state = $derived(
-    machine.stale
+    machine.reconnect
+      ? { label: 'Verbindung verloren', tone: 'warn' as const }
+      : machine.stale
       ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const }
       : st?.state.kind === 'alarm' && !machine.alarm
         ? { label: 'Gesperrt', tone: 'warn' as const } // start lock: normal, not a fault

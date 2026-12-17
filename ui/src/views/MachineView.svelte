@@ -3,6 +3,7 @@
   import Card from '../lib/components/Card.svelte';
   import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
+  import EdgeAlign from '../lib/components/EdgeAlign.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
   import { isTauri } from '../lib/backend';
@@ -31,11 +32,22 @@
     wasConnected = now;
   });
 
+  /** The sheet-edge flow is open: other zero buttons stay locked. */
+  let aligning = $state(false);
+
+  /** A new sheet corner: the zero moves, and the rotation of the old sheet no longer applies. */
+  function zeroXY() {
+    job.setRotation(0);
+    machine.setOffset(zeroHere(['x', 'y']));
+  }
+
   const st = $derived(machine.status);
   const connected = $derived(machine.link === 'connected');
   const locked = $derived(st?.state.kind === 'alarm');
   const busy = $derived(job.run === 'running');
   const ready = $derived(connected && !machine.stale && !busy && (st?.state.kind === 'idle' || st?.state.kind === 'jog'));
+  /** A loaded rest job relies on the zero and rotation of the cut it continues. */
+  const zeroOk = $derived(ready && !job.resumedAt);
   const jogReason = $derived(
     !connected
       ? 'Nicht verbunden'
@@ -58,6 +70,7 @@
     { label: 'Endschalter Y', on: st?.pins.limitY },
     { label: 'Endschalter Z', on: st?.pins.limitZ },
     { label: 'Höhenfühler (Schwimmer)', on: st?.pins.probe },
+    { label: 'Feed-Hold-Taster', on: st?.pins.hold },
   ]);
 </script>
 
@@ -85,10 +98,13 @@
           <span class="name">{ax.name}</span>
           <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
           <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-          <Button disabled={!ready} label="{ax.name} hier auf null setzen" onclick={() => machine.setOffset(zeroHere([ax.id]))}>Null</Button>
+          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => machine.setOffset(zeroHere([ax.id]))}>Null</Button>
         {/each}
       </div>
-      <Button disabled={!ready} onclick={() => machine.setOffset(zeroHere(['x', 'y']))}>Nullpunkt X/Y hier</Button>
+      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={zeroXY} />
+      {#if ready && job.resumedAt}
+        <p class="lock">Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.</p>
+      {/if}
     </Card>
     <Card title="Eingänge">
       <ul class="inputs">
@@ -142,6 +158,7 @@
     gap: var(--space-5);
     min-height: 0;
     overflow-y: auto; /* a banner may push the cards below the bottom bar */
+    scrollbar-gutter: stable;
   }
   .dro {
     display: grid;
@@ -263,6 +280,12 @@
     color: var(--text-2);
     min-width: 84px;
     text-align: right;
+  }
+  .lock {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-2);
   }
   .inputs {
     list-style: none;

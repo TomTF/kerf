@@ -48,7 +48,7 @@
   --space-6: 24px;
 
   /* Touch: nothing smaller than 44 px, machine controls larger. */
-  --touch: 44px;
+  --touch: 48px;
   --touch-l: 56px;
 }
 

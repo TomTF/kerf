@@ -10,9 +10,9 @@ describe('machine-format', () => {
   });
 
   it('formats millimetres with a real minus sign', () => {
-    expect(formatMm(-12)).toBe('−12.00');
-    expect(formatMm(3.456)).toBe('3.46');
-    expect(formatMm(undefined)).toBe('–.––');
+    expect(formatMm(-12)).toBe('−12,00');
+    expect(formatMm(3.456)).toBe('3,46');
+    expect(formatMm(undefined)).toBe('–,––');
   });
 
   it('explains alarms and falls back to the code', () => {

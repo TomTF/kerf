@@ -82,6 +82,6 @@ export function messageText(m: Message): string {
 
 /** Fixed 2 decimals with a real minus sign, so columns of numbers line up. */
 export function formatMm(v: number | undefined): string {
-  if (v === undefined || Number.isNaN(v)) return '–.––';
-  return v.toFixed(2).replace('-', '−');
+  if (v === undefined || Number.isNaN(v)) return '–,––';
+  return v.toFixed(2).replace('-', '−').replace('.', ',');
 }

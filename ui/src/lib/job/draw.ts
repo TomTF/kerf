@@ -14,6 +14,8 @@ export interface DrawOptions {
   highlight?: number | null;
   /** Show the torch head at `t`. */
   head?: boolean;
+  /** The whole job behind a rest job: its cuts are drawn faintly, as already cut. */
+  ghost?: Program | null;
 }
 
 interface Palette {
@@ -71,6 +73,12 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   // Frame the job; with a known work offset, show the table around it.
   const view: Box = { ...p.bounds };
+  if (o.ghost?.bounds) {
+    view.minX = Math.min(view.minX, o.ghost.bounds.minX);
+    view.minY = Math.min(view.minY, o.ghost.bounds.minY);
+    view.maxX = Math.max(view.maxX, o.ghost.bounds.maxX);
+    view.maxY = Math.max(view.maxY, o.ghost.bounds.maxY);
+  }
   const table = o.wco
     ? { minX: TRAVEL.x[0] - o.wco[0], minY: TRAVEL.y[0] - o.wco[1], maxX: TRAVEL.x[1] - o.wco[0], maxY: TRAVEL.y[1] - o.wco[1] }
     : null;
@@ -117,6 +125,14 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  if (o.ghost) {
+    // A wide faint band: clearly not a line that is still to be cut.
+    ctx.strokeStyle = c.rapid;
+    ctx.lineWidth = 4;
+    ctx.globalAlpha = 0.3;
+    for (const mv of o.ghost.moves) if (mv.kind === 'cut') path(mv);
+    ctx.globalAlpha = 1;
+  }
   for (const mv of p.moves) {
     const zOnly = !mv.arc && Math.hypot(mv.to[0] - mv.from[0], mv.to[1] - mv.from[1]) < 1e-9;
     if (mv.kind === 'probe' || zOnly) continue;

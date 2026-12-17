@@ -21,6 +21,7 @@ async fn main() -> std::io::Result<()> {
         sim.ws_url(),
         sim.addr
     );
+    tracing::info!("THC simulator on {}", sim.thc_url());
     tokio::signal::ctrl_c().await?;
     Ok(())
 }

@@ -20,6 +20,8 @@ pub fn run() {
             machine::machine_send,
             machine::job_start,
             machine::machine_realtime,
+            machine::machine_sd_ready,
+            machine::machine_scan,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

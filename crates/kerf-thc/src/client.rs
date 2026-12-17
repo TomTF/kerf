@@ -1,0 +1,142 @@
+//! WebSocket connection to the THC.
+
+use crate::protocol::{self, Incoming, Settings, ThcStatus};
+use futures_util::{SinkExt, StreamExt};
+use std::collections::HashMap;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
+use tokio_tungstenite::tungstenite::Message;
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
+/// The THC sends ten reports a second; this much silence means it is gone.
+const SILENCE: Duration = Duration::from_secs(3);
+
+#[derive(Debug, thiserror::Error)]
+pub enum ThcError {
+    #[error("THC nicht erreichbar: {0}")]
+    Connect(String),
+    #[error("THC antwortet nicht")]
+    Timeout,
+    #[error("Verbindung zum THC getrennt")]
+    Closed,
+    /// Refused by Kerf's own range check or by the THC, with the reason.
+    #[error("{0}")]
+    Refused(String),
+}
+
+type Reply = oneshot::Sender<Result<Settings, String>>;
+
+/// One connection. Dropping it closes the socket.
+pub struct ThcClient {
+    requests: mpsc::Sender<(Option<Settings>, Reply)>,
+    status: watch::Receiver<Option<ThcStatus>>,
+    closed: watch::Receiver<Option<String>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl ThcClient {
+    pub async fn connect(url: &str) -> Result<Self, ThcError> {
+        let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
+            .await
+            .map_err(|_| ThcError::Timeout)?
+            .map_err(|e| ThcError::Connect(e.to_string()))?;
+        let (requests, requests_rx) = mpsc::channel(4);
+        let (status_tx, status) = watch::channel(None);
+        let (closed_tx, closed) = watch::channel(None);
+        let task = tokio::spawn(async move {
+            let reason = pump(ws, requests_rx, status_tx).await;
+            tracing::info!(%reason, "thc connection ended");
+            let _ = closed_tx.send(Some(reason));
+        });
+        Ok(Self { requests, status, closed, task })
+    }
+
+    /// Latest status; `None` until the first report.
+    pub fn status(&self) -> watch::Receiver<Option<ThcStatus>> {
+        self.status.clone()
+    }
+
+    /// `None` while open; the reason once the connection has ended.
+    pub fn closed(&self) -> watch::Receiver<Option<String>> {
+        self.closed.clone()
+    }
+
+    pub async fn settings(&self) -> Result<Settings, ThcError> {
+        self.ask(None).await
+    }
+
+    /// Changes settings. The THC accepts them only while it is off, and all or none.
+    pub async fn set(&self, values: Settings) -> Result<Settings, ThcError> {
+        protocol::check(&values).map_err(ThcError::Refused)?;
+        self.ask(Some(values)).await
+    }
+
+    async fn ask(&self, values: Option<Settings>) -> Result<Settings, ThcError> {
+        let (tx, rx) = oneshot::channel();
+        self.requests.send((values, tx)).await.map_err(|_| ThcError::Closed)?;
+        match tokio::time::timeout(ANSWER_TIMEOUT, rx).await {
+            Err(_) => Err(ThcError::Timeout),
+            Ok(Err(_)) => Err(ThcError::Closed),
+            Ok(Ok(r)) => r.map_err(ThcError::Refused),
+        }
+    }
+}
+
+impl Drop for ThcClient {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn pump(
+    ws: Ws,
+    mut requests: mpsc::Receiver<(Option<Settings>, Reply)>,
+    status: watch::Sender<Option<ThcStatus>>,
+) -> String {
+    let (mut sink, mut stream) = ws.split();
+    let mut waiting: HashMap<i64, Reply> = HashMap::new();
+    let mut next_id = 1i64;
+    let mut last_frame = Instant::now();
+    let mut check = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        tokio::select! {
+            frame = stream.next() => {
+                last_frame = Instant::now();
+                match frame {
+                    Some(Ok(Message::Text(t))) => match protocol::parse(&t) {
+                        Some(Incoming::Status(s)) => { let _ = status.send(Some(s)); }
+                        Some(Incoming::Settings { id, result }) => {
+                            if let Some(reply) = waiting.remove(&id) {
+                                let _ = reply.send(result);
+                            }
+                        }
+                        None => tracing::debug!(text = %t, "unknown thc message"),
+                    },
+                    Some(Ok(Message::Close(_))) | None => return "vom THC geschlossen".into(),
+                    Some(Ok(_)) => {}
+                    Some(Err(e)) => return e.to_string(),
+                }
+            }
+            req = requests.recv() => {
+                let Some((values, reply)) = req else { return "beendet".into() };
+                let id = next_id;
+                next_id += 1;
+                if let Err(e) = sink.send(Message::Text(protocol::request(id, values.as_ref()).into())).await {
+                    return e.to_string();
+                }
+                // Answers to requests the caller gave up on are dropped above.
+                waiting.retain(|_, r| !r.is_closed());
+                waiting.insert(id, reply);
+            }
+            _ = check.tick() => {
+                if last_frame.elapsed() > SILENCE {
+                    return "THC sendet nichts mehr".into();
+                }
+            }
+        }
+    }
+}

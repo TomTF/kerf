@@ -3,6 +3,7 @@
 //! The session lock is only held to swap or clone the connection, never across an `.await`,
 //! so a stop (`machine_realtime`) is never blocked by a slow connect or a full command queue.
 
+use kerf_fluidnc::http::{self, Device};
 use kerf_fluidnc::job::{self, JobEnd, Progress};
 use kerf_fluidnc::{Connection, Event, Message, Realtime};
 use kerf_sim::Simulator;
@@ -93,6 +94,8 @@ pub async fn shutdown(state: &MachineState) {
 
 struct Session {
     id: u64,
+    /// WebSocket URL; the HTTP side (SD card) is on the same host.
+    url: String,
     conn: Arc<Connection>,
     forward: tauri::async_runtime::JoinHandle<()>,
     job: Option<Job>,
@@ -217,6 +220,7 @@ pub async fn machine_connect(
     });
     let old = state.replace(Some(Session {
         id: session,
+        url: url.clone(),
         conn: Arc::new(conn),
         forward,
         job: None,
@@ -275,10 +279,29 @@ pub fn machine_realtime(state: State<'_, MachineState>, command: Realtime) -> Cm
     })
 }
 
-/// Starts streaming `lines` (comments already removed). Progress and the end arrive as
-/// `machine://job` events.
+/// Whether the controller's SD card answers (then jobs run from the card).
 #[tauri::command]
-pub fn job_start(app: AppHandle, state: State<'_, MachineState>, lines: Vec<String>) -> CmdResult {
+pub async fn machine_sd_ready(state: State<'_, MachineState>) -> CmdResult<bool> {
+    let url = state.with_session(|s| Ok(s.url.clone()))?;
+    let host = http::http_host(&url).map_err(|e| e.to_string())?;
+    http::sd_ready(&host).await.map_err(|e| e.to_string())
+}
+
+/// FluidNC controllers in the local network.
+#[tauri::command]
+pub async fn machine_scan() -> CmdResult<Vec<Device>> {
+    Ok(http::scan().await)
+}
+
+/// Starts a job (comments already removed): uploaded to the SD card and run there when `via_sd`,
+/// else streamed line by line. Progress and the end arrive as `machine://job` events.
+#[tauri::command]
+pub fn job_start(
+    app: AppHandle,
+    state: State<'_, MachineState>,
+    lines: Vec<String>,
+    via_sd: bool,
+) -> CmdResult {
     if lines.is_empty() {
         return Err("Der Job ist leer".into());
     }
@@ -291,6 +314,11 @@ pub fn job_start(app: AppHandle, state: State<'_, MachineState>, lines: Vec<Stri
         }
         let conn = s.conn.clone();
         let session = s.id;
+        let host = if via_sd {
+            Some(http::http_host(&s.url).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
         let (cancel, cancel_rx) = watch::channel(false);
         let task = tauri::async_runtime::spawn(async move {
             let emit = |event: JobEvent| {
@@ -298,7 +326,11 @@ pub fn job_start(app: AppHandle, state: State<'_, MachineState>, lines: Vec<Stri
                     tracing::warn!(%e, "could not forward job event");
                 }
             };
-            let end = job::stream(&conn, &lines, cancel_rx, |p| emit(JobEvent::Progress(p))).await;
+            let progress = |p| emit(JobEvent::Progress(p));
+            let end = match host {
+                Some(host) => job::run_sd(&conn, &host, &lines, cancel_rx, progress).await,
+                None => job::stream(&conn, &lines, cancel_rx, progress).await,
+            };
             tracing::info!(?end, "job ended");
             emit(JobEvent::End(end));
         });

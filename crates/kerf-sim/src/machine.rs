@@ -5,7 +5,7 @@
 //! during motion raises `ALARM:3`. G-code is locked out in alarm (`error:9`).
 
 use crate::gcode::{self, Word};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Machine coordinate range per axis (see `Corgi/config.yaml`): X/Y home at their minimum
 /// (`mpos_mm: 0`), Z homes at the top, so Z runs from -100 to 0.
@@ -15,6 +15,18 @@ pub const MAX: [f64; 3] = [1000.0, 1500.0, 0.0];
 pub const SHEET_Z: f64 = -80.0;
 const RAPID_MM_MIN: f64 = 8000.0;
 const HOMING_MM_MIN: f64 = 1500.0;
+/// An SD job reads ahead until this many motions are queued, like the planner buffer.
+const SD_LOOKAHEAD: usize = 4;
+
+/// A job running from the simulated SD card.
+#[derive(Debug)]
+struct SdJob {
+    name: String,
+    lines: Vec<String>,
+    next: usize,
+    bytes_read: usize,
+    bytes_total: usize,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -33,6 +45,14 @@ enum Kind {
     Home,
     Probe,
     Dwell,
+    /// Switches an output when the queue reaches it (M3/M5, M62/M63 are synchronised).
+    Output(Output),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Torch(bool),
+    ThcEnable(bool),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -57,6 +77,13 @@ pub struct Machine {
     queue: VecDeque<Motion>,
     pub feed_override: u16,
     reports: u32,
+    /// Files on the simulated SD card (name without leading slash).
+    pub sd_files: BTreeMap<String, String>,
+    sd_job: Option<SdJob>,
+    /// Spindle output = plasma torch on (M3/M4 … M5).
+    pub torch: bool,
+    /// Digital output 0 = THC enable (M62/M64 P0 … M63/M65 P0).
+    pub thc_enable: bool,
 }
 
 /// Lines the machine wants to tell every client without being asked (alarms, messages).
@@ -75,6 +102,10 @@ impl Default for Machine {
             queue: VecDeque::new(),
             feed_override: 100,
             reports: 0,
+            sd_files: BTreeMap::new(),
+            sd_job: None,
+            torch: false,
+            thc_enable: false,
         }
     }
 }
@@ -133,9 +164,80 @@ impl Machine {
                 "ok".into(),
             ],
             ("G", None) => vec![self.gc_state(), "ok".into()],
-            ("SD/List", None) => vec!["[FILE: /sd/test.gcode|SIZE:1024]".into(), "ok".into()],
+            ("SD/List", None) => {
+                let mut out: Vec<String> = self
+                    .sd_files
+                    .iter()
+                    .map(|(n, t)| format!("[FILE: /sd/{n}|SIZE:{}]", t.len()))
+                    .collect();
+                out.push("ok".into());
+                out
+            }
+            ("SD/Run", Some(path)) => self.sd_run(path),
+            ("SD/Delete", Some(path)) => {
+                let name = path.trim().trim_start_matches("/sd").trim_start_matches('/');
+                if self.sd_files.remove(name).is_some() {
+                    vec!["ok".into()]
+                } else {
+                    vec![format!("[MSG:ERR: File not found: {path}]"), "error:60".into()]
+                }
+            }
             _ => vec!["ok".into()],
         }
+    }
+
+    fn sd_run(&mut self, path: &str) -> Vec<String> {
+        if self.state == State::Alarm {
+            return vec!["error:9".into()];
+        }
+        if self.busy() || self.sd_job.is_some() {
+            return vec!["error:8".into()];
+        }
+        let name = path.trim().trim_start_matches("/sd").trim_start_matches('/');
+        let Some(text) = self.sd_files.get(name) else {
+            return vec![
+                format!("[MSG:ERR: File not found: {path}]"),
+                "error:60".into(),
+            ];
+        };
+        self.sd_job = Some(SdJob {
+            name: name.to_owned(),
+            lines: text.lines().map(str::to_owned).collect(),
+            next: 0,
+            bytes_read: 0,
+            bytes_total: text.len().max(1),
+        });
+        vec!["ok".into()]
+    }
+
+    /// Feeds SD lines into the queue while it is short. Returns lines to broadcast.
+    fn sd_feed(&mut self) -> Broadcast {
+        let mut out = Vec::new();
+        while self.queue.len() < SD_LOOKAHEAD {
+            let Some(job) = &mut self.sd_job else { break };
+            let Some(line) = job.lines.get(job.next).cloned() else {
+                let name = job.name.clone();
+                if !self.busy() {
+                    out.push(format!("[MSG:INFO: /sd/{name} file job succeeded]"));
+                    self.sd_job = None;
+                }
+                break;
+            };
+            job.next += 1;
+            job.bytes_read += line.len() + 1;
+            let clean = strip_comment(&line);
+            if clean.is_empty() || clean == "%" {
+                continue;
+            }
+            let answer = self.execute(&clean);
+            if let Some(err) = answer.iter().find(|l| l.starts_with("error:")) {
+                out.push(err.clone());
+                out.push("[MSG:ERR: SD job aborted]".into());
+                self.sd_job = None;
+                break;
+            }
+        }
+        out
     }
 
     fn esp_command(&self, line: &str) -> Vec<String> {
@@ -189,6 +291,31 @@ impl Machine {
         for code in 0..=3u8 {
             if gcode::has(words, 'G', f64::from(code)) {
                 self.motion = code;
+            }
+        }
+        // Outputs. M3/M5 and M62/M63 wait for the moves before them; M64/M65 act at once.
+        let p0 = gcode::get(words, 'P').unwrap_or(0.0) == 0.0;
+        let outputs = [
+            (gcode::has(words, 'M', 3.0) || gcode::has(words, 'M', 4.0), Output::Torch(true), true),
+            (gcode::has(words, 'M', 5.0), Output::Torch(false), true),
+            (p0 && gcode::has(words, 'M', 62.0), Output::ThcEnable(true), true),
+            (p0 && gcode::has(words, 'M', 63.0), Output::ThcEnable(false), true),
+            (p0 && gcode::has(words, 'M', 64.0), Output::ThcEnable(true), false),
+            (p0 && gcode::has(words, 'M', 65.0), Output::ThcEnable(false), false),
+        ];
+        for (set, out, synced) in outputs {
+            if !set {
+                continue;
+            }
+            if synced && self.busy() {
+                self.enqueue(Motion {
+                    target: self.queued_end(),
+                    mm_per_min: 0.0,
+                    kind: Kind::Output(out),
+                    wait: 0.0,
+                });
+            } else {
+                self.apply(out);
             }
         }
         if gcode::has(words, 'G', 10.0) && gcode::get(words, 'L') == Some(20.0) {
@@ -301,6 +428,13 @@ impl Machine {
         }
     }
 
+    fn apply(&mut self, out: Output) {
+        match out {
+            Output::Torch(on) => self.torch = on,
+            Output::ThcEnable(on) => self.thc_enable = on,
+        }
+    }
+
     fn busy(&self) -> bool {
         self.current.is_some() || !self.queue.is_empty()
     }
@@ -331,9 +465,13 @@ impl Machine {
                 self.state = State::Idle;
             }
             0x18 => {
-                let was_moving = self.busy() && self.state != State::Jog;
+                let was_moving = (self.busy() || self.sd_job.is_some()) && self.state != State::Jog;
                 self.current = None;
                 self.queue.clear();
+                self.sd_job = None;
+                // A reset switches the spindle and the digital outputs off.
+                self.torch = false;
+                self.thc_enable = false;
                 if was_moving {
                     self.state = State::Alarm;
                     return vec!["ALARM:3".into()];
@@ -350,9 +488,15 @@ impl Machine {
     /// Advances motion by `dt` seconds.
     pub fn tick(&mut self, dt: f64) -> Broadcast {
         let mut out = Vec::new();
+        if self.state == State::Alarm {
+            self.sd_job = None;
+            self.torch = false;
+            self.thc_enable = false;
+        }
         if self.state == State::Hold || self.state == State::Alarm {
             return out;
         }
+        out.extend(self.sd_feed());
         if self.current.is_none() {
             self.current = self.queue.pop_front();
         }
@@ -362,6 +506,11 @@ impl Machine {
             }
             return out;
         };
+        if let Kind::Output(o) = m.kind {
+            self.apply(o);
+            self.current = None;
+            return out;
+        }
         if m.kind == Kind::Dwell {
             m.wait -= dt;
             self.current = (m.wait > 0.0).then_some(m);
@@ -416,6 +565,10 @@ impl Machine {
             let [a, b, c] = self.wco;
             s.push_str(&format!("|WCO:{a:.3},{b:.3},{c:.3}"));
         }
+        if let Some(job) = &self.sd_job {
+            let pct = 100.0 * job.bytes_read as f64 / job.bytes_total as f64;
+            s.push_str(&format!("|SD:{pct:.2},/sd/{}", job.name));
+        }
         if self.reports % 10 == 5 {
             s.push_str(&format!("|Ov:{},100,100", self.feed_override));
         }
@@ -431,6 +584,21 @@ impl Machine {
             self.feed
         )
     }
+}
+
+fn strip_comment(line: &str) -> String {
+    let line = line.split(';').next().unwrap_or_default();
+    let mut out = String::with_capacity(line.len());
+    let mut depth = 0;
+    for c in line.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_owned()
 }
 
 /// Length of a G2/G3 given with I/J; `None` for R arcs (they move as a chord).
@@ -458,6 +626,59 @@ mod tests {
         for _ in 0..(secs / 0.01) as usize {
             m.tick(0.01);
         }
+    }
+
+    #[test]
+    fn runs_a_job_from_the_sd_card() {
+        let mut m = Machine::default();
+        m.sd_files.insert(
+            "kerf-job.nc".into(),
+            "%\n(Test)\nG90 G21\nG1 X10 F6000 (Kante)\nG1 Y10\nM30\n%\n".into(),
+        );
+        assert!(m.execute("$SD/List")[0].contains("kerf-job.nc"));
+        assert_eq!(m.execute("$SD/Run=/kerf-job.nc"), vec!["error:9"]);
+        m.execute("$X");
+        assert_eq!(m.execute("$SD/Run=/kerf-job.nc"), vec!["ok"]);
+        m.tick(0.01);
+        assert!(m.status().contains("|SD:"));
+        let mut said = Vec::new();
+        for _ in 0..300 {
+            said.extend(m.tick(0.01));
+        }
+        assert_eq!(m.mpos, [10.0, 10.0, 0.0]);
+        assert!(said.iter().any(|l| l.contains("job succeeded")), "{said:?}");
+        assert!(!m.status().contains("|SD:"));
+        assert_eq!(m.state, State::Idle);
+        assert!(m.execute("$SD/Run=/missing.nc").contains(&"error:60".to_owned()));
+    }
+
+    #[test]
+    fn outputs_switch_in_order_with_the_moves() {
+        let mut m = Machine::default();
+        m.execute("$X");
+        m.execute("G1 X10 F600");
+        m.execute("M3");
+        m.execute("M62 P0");
+        assert!(!m.torch && !m.thc_enable, "waits for the move");
+        for _ in 0..200 {
+            m.tick(0.01);
+        }
+        assert!(m.torch && m.thc_enable);
+        m.execute("M65 P0");
+        assert!(!m.thc_enable, "M65 acts at once");
+        m.realtime(0x18);
+        assert!(!m.torch);
+    }
+
+    #[test]
+    fn reset_stops_an_sd_job() {
+        let mut m = Machine::default();
+        m.sd_files.insert("a.nc".into(), "G1 X500 F1000\n".into());
+        m.execute("$X");
+        m.execute("$SD/Run=/a.nc");
+        run(&mut m, 0.5);
+        assert_eq!(m.realtime(0x18), vec!["ALARM:3"]);
+        assert!(!m.status().contains("|SD:"));
     }
 
     #[test]

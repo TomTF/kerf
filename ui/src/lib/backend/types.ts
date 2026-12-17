@@ -30,6 +30,8 @@ export interface MachineStatus {
   spindle: number;
   pins: Pins;
   overrides: { feed: number; rapid: number; spindle: number } | null;
+  /** Job running from the SD card: percent of the file read. */
+  sd: { percent: number; file: string } | null;
 }
 
 export type Message =
@@ -68,6 +70,12 @@ export type Realtime =
   | 'feedPlus10'
   | 'feedMinus10';
 
+export interface Device {
+  url: string;
+  hostName: string;
+  version: string;
+}
+
 export type Target = { kind: 'simulator' } | { kind: 'controller'; url: string };
 
 export type JobEnd =
@@ -75,7 +83,9 @@ export type JobEnd =
   | { kind: 'rejected'; index: number; code: number }
   | { kind: 'alarm'; code: number }
   | { kind: 'cancelled' }
-  | { kind: 'lost'; reason: string };
+  | { kind: 'lost'; reason: string }
+  /** SD job: the connection is gone, the controller keeps cutting. */
+  | { kind: 'detached'; reason: string };
 
 export type JobEvent =
   | { type: 'progress'; value: { acked: number; total: number } }
@@ -93,7 +103,11 @@ export interface MachineBackend {
   send(line: string): Promise<void>;
   realtime(command: Realtime): Promise<void>;
   onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;
-  /** Streams lines (comments removed); each waits for its `ok`. */
-  jobStart(lines: string[]): Promise<void>;
+  /** Runs a job (comments removed): from the SD card when `viaSd`, else streamed line by line. */
+  jobStart(lines: string[], viaSd: boolean): Promise<void>;
+  /** Whether the controller's SD card is usable. */
+  sdReady(): Promise<boolean>;
+  /** FluidNC controllers found in the local network. */
+  scan(): Promise<Device[]>;
   onJobEvent(handler: (ev: SessionJobEvent) => void): Promise<() => void>;
 }

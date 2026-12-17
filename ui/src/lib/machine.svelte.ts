@@ -13,16 +13,34 @@ const LOG_LIMIT = 200;
 /** Status is polled every 200 ms; older than this and the shown values are not trustworthy. */
 const STALE_AFTER_MS = 1500;
 
-/** Machine connection and latest status, shared by all views. */
 /** Longest wait for a new work offset to show in the status (ms). */
 const OFFSET_WAIT_MS = 6000;
+/** Waits between reconnect attempts after the link dropped (s); the last one repeats. */
+const RECONNECT_DELAYS = [1, 2, 4, 8, 15];
+const URL_KEY = 'kerf.controllerUrl';
+
+export type SdCard = 'unknown' | 'ready' | 'none';
+
+export interface Reconnect {
+  /** Attempt number, from 1. */
+  attempt: number;
+  /** Seconds until the next attempt; 0 while it runs. */
+  inSeconds: number;
+}
 
 function wcoKey(w: { x: number; y: number; z: number }): string {
   return `${w.x},${w.y},${w.z}`;
 }
 
+/** Machine connection and latest status, shared by all views. */
 class MachineStore {
   link = $state<Link>('disconnected');
+  /** Set while Kerf tries to get a dropped link back. */
+  reconnect = $state<Reconnect | null>(null);
+  /** Jobs run from the SD card when it is ready, else they are streamed. */
+  sd = $state<SdCard>('unknown');
+  /** Controller address last connected to (kept across starts). */
+  savedUrl = $state(readSavedUrl());
   url = $state('');
   status = $state<MachineStatus | null>(null);
   /** Feed override in percent. The controller reports it only now and then, so the last value is kept. */
@@ -53,9 +71,20 @@ class MachineStore {
   #listening: Promise<unknown> | null = null;
   #lastStatus = 0;
   #watchdog: ReturnType<typeof setInterval> | undefined;
+  #target: Target | null = null;
+  #retryTimer: ReturnType<typeof setInterval> | undefined;
+  /** Bumped per reconnect loop, so a loop that was replaced cannot clear the newer one. */
+  #retryLoop = 0;
+  #retryNow: (() => void) | null = null;
 
+  /** Connects on the operator's request; stops any reconnect in progress. */
   async connect(target: Target) {
-    if (this.link === 'connecting') return;
+    this.#stopReconnect();
+    await this.#connect(target);
+  }
+
+  async #connect(target: Target): Promise<boolean> {
+    if (this.link === 'connecting') return false;
     const attempt = ++this.#attempt;
     this.link = 'connecting';
     this.error = null;
@@ -68,22 +97,84 @@ class MachineStore {
       if (attempt !== this.#attempt) {
         // Disconnect was pressed while connecting: honour it.
         await backend.disconnect();
-        return;
+        return false;
       }
       this.#session = c.session;
       this.url = c.url;
       this.link = 'connected';
+      this.#target = target;
+      if (target.kind === 'controller') {
+        this.savedUrl = target.url;
+        saveUrl(target.url);
+      }
       this.#lastStatus = Date.now();
       this.#startWatchdog();
       const early = this.#early.filter((ev) => ev.session === c.session);
       this.#early = [];
       early.forEach((ev) => this.#onEvent(ev));
+      void this.#checkSd(c.session);
+      return true;
     } catch (e) {
       if (attempt === this.#attempt) this.#reset(String(e));
+      return false;
     }
   }
 
+  async #checkSd(session: number) {
+    try {
+      const ready = await backend.sdReady();
+      if (session === this.#session) this.sd = ready ? 'ready' : 'none';
+    } catch {
+      if (session === this.#session) this.sd = 'none';
+    }
+  }
+
+  /** The link dropped without the operator asking: try again with growing pauses. */
+  #startReconnect() {
+    const target = this.#target;
+    if (!target) return;
+    this.#stopReconnect();
+    const loop = ++this.#retryLoop;
+    let attempt = 0;
+    const tryNow = async () => {
+      clearInterval(this.#retryTimer);
+      this.#retryNow = null;
+      this.reconnect = { attempt, inSeconds: 0 };
+      const ok = await this.#connect(target);
+      if (loop !== this.#retryLoop) return; // cancelled, or a newer drop started its own loop
+      if (ok) this.reconnect = null;
+      else next();
+    };
+    const next = () => {
+      attempt += 1;
+      let wait = RECONNECT_DELAYS[Math.min(attempt - 1, RECONNECT_DELAYS.length - 1)]!;
+      this.reconnect = { attempt, inSeconds: wait };
+      this.#retryNow = () => void tryNow();
+      this.#retryTimer = setInterval(() => {
+        if (loop !== this.#retryLoop) return clearInterval(this.#retryTimer);
+        wait -= 1;
+        if (wait > 0) this.reconnect = { attempt, inSeconds: wait };
+        else void tryNow();
+      }, 1000);
+    };
+    next();
+  }
+
+  /** Skips the wait of a reconnect in progress. */
+  retryNow() {
+    this.#retryNow?.();
+  }
+
+  #stopReconnect() {
+    this.#retryLoop++;
+    clearInterval(this.#retryTimer);
+    this.#retryNow = null;
+    this.reconnect = null;
+  }
+
   async disconnect() {
+    this.#stopReconnect();
+    this.#target = null;
     this.#attempt++;
     try {
       await backend.disconnect();
@@ -160,6 +251,7 @@ class MachineStore {
         return;
       case 'disconnected':
         this.#reset(`Verbindung getrennt: ${event.value}`);
+        this.#startReconnect();
     }
   }
 
@@ -177,6 +269,7 @@ class MachineStore {
     this.link = 'disconnected';
     this.status = null;
     this.feedOverride = 100;
+    this.sd = 'unknown';
     this.#offsetSettled();
     this.stale = false;
     if (error) this.error = error;
@@ -188,3 +281,19 @@ class MachineStore {
 }
 
 export const machine = new MachineStore();
+
+function readSavedUrl(): string {
+  try {
+    return localStorage.getItem(URL_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveUrl(url: string) {
+  try {
+    localStorage.setItem(URL_KEY, url);
+  } catch {
+    // Private mode or no storage: the address is simply not remembered.
+  }
+}

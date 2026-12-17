@@ -76,7 +76,7 @@ async fn reports_disconnect() {
 
 mod job {
     use super::*;
-    use kerf_fluidnc::job::{JobEnd, stream};
+    use kerf_fluidnc::job::{JobEnd, run_sd, stream};
     use tokio::sync::watch;
 
     async fn unlocked() -> (kerf_sim::Simulator, Connection) {
@@ -138,4 +138,77 @@ mod job {
         };
         assert_eq!(handle.await, JobEnd::Cancelled);
     }
+
+    #[tokio::test]
+    async fn sd_job_runs_to_the_end_and_reports_lines() {
+        let (sim, conn) = unlocked().await;
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let lines: Vec<String> = ["G90 G21", "G1 X30 F6000", "G1 Y30", "G1 X0"].map(String::from).into();
+        let (_tx, cancel) = watch::channel(false);
+        let mut last = 0;
+        let end = run_sd(&conn, &host, &lines, cancel, |p| last = p.acked).await;
+        assert_eq!(end, JobEnd::Done);
+        assert_eq!(last, 4);
+    }
+
+    #[tokio::test]
+    async fn sd_job_error_resets_the_moves_already_queued() {
+        let (sim, conn) = unlocked().await;
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let lines: Vec<String> = ["G1 X400 F3000", "G1 Y10 F0"].map(String::from).into();
+        let (_tx, cancel) = watch::channel(false);
+        let mut rx = conn.subscribe();
+        let end = run_sd(&conn, &host, &lines, cancel, |_| {}).await;
+        assert!(matches!(end, JobEnd::Rejected { code: 22, .. }), "{end:?}");
+        // The first move was still running: the reset stops it (alarm 3, like FluidNC).
+        wait_for(&mut rx, |e| state_is(e, MachineState::Alarm)).await;
+    }
+
+    #[tokio::test]
+    async fn sd_job_cancel_resets() {
+        let (sim, conn) = unlocked().await;
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let lines: Vec<String> = ["G1 X900 F3000"].map(String::from).into();
+        let (tx, cancel) = watch::channel(false);
+        let mut rx = conn.subscribe();
+        let job = run_sd(&conn, &host, &lines, cancel, |_| {});
+        let stop = async {
+            wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Status(st)) if st.sd.is_some())).await;
+            tx.send(true).unwrap();
+        };
+        let (end, ()) = tokio::join!(job, stop);
+        assert_eq!(end, JobEnd::Cancelled);
+        wait_for(&mut rx, |e| state_is(e, MachineState::Alarm)).await;
+    }
+}
+
+#[tokio::test]
+async fn upload_to_sd_and_run_from_there() {
+    use kerf_fluidnc::http;
+    let sim = kerf_sim::Simulator::start(([127, 0, 0, 1], 0).into())
+        .await
+        .unwrap();
+    let host = http::http_host(&sim.ws_url()).unwrap();
+
+    let dev = http::identify(&host, Duration::from_secs(2)).await.expect("simulator answers [ESP800]");
+    assert_eq!(dev.url, sim.ws_url());
+    assert!(http::sd_ready(&host).await.unwrap());
+
+    let job = "G90 G21\nG1 X20 F6000 (Kante)\nM30\n";
+    http::upload_sd(&host, "kerf-job.nc", job.as_bytes()).await.unwrap();
+    assert!(http::command(&host, "$SD/List").await.unwrap().contains("kerf-job.nc"));
+
+    let conn = Connection::connect(&sim.ws_url(), Duration::from_millis(20))
+        .await
+        .unwrap();
+    let mut rx = conn.subscribe();
+    conn.send_line("$X").await.unwrap();
+    wait_for(&mut rx, |e| state_is(e, MachineState::Idle)).await;
+    conn.send_line("$SD/Run=/kerf-job.nc").await.unwrap();
+    wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Status(st)) if st.sd.is_some())).await;
+    wait_for(&mut rx, |e| {
+        matches!(e, Event::Message(Message::Status(st))
+            if st.sd.is_none() && st.state == MachineState::Idle && st.mpos.is_some_and(|p| (p.x - 20.0).abs() < 1e-6))
+    })
+    .await;
 }

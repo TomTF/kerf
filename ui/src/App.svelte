@@ -19,15 +19,36 @@
   // `?job` loads a test job, `?sim` also opens the simulation (screenshots).
   if (!isTauri && (params.has('job') || params.has('sim'))) job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
   if (!isTauri && params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
+  // `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2 (screenshots).
+  if (!isTauri && params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
+  if (!isTauri && params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
 
   /** The simulation opens from the machine view and returns there. */
   let simulating = $state(!isTauri && params.has('sim'));
 
   $effect(() => {
-    if (machine.link === 'disconnected') job.connectionLost();
+    // A dropped link starts a reconnect; one closed on purpose does not.
+    if (machine.link === 'disconnected') job.connectionLost(machine.reconnect !== null);
+  });
+  $effect(() => {
+    // Remember how far the controller has read an SD job, for the end after a dropped link.
+    const pct = machine.status?.sd?.percent;
+    if (job.busy && pct !== undefined) job.sdPercent = pct;
+  });
+  $effect(() => {
+    // Back after a drop during an SD job: has the controller finished meanwhile?
+    const st = machine.status;
+    if (job.run !== 'detached' || machine.link !== 'connected' || !st || st.sd) return;
+    if (st.state.kind === 'idle' || st.state.kind === 'alarm') job.detachedEnded(st.state.kind === 'alarm');
   });
   const linkText = $derived(
-    machine.link === 'connected' ? 'verbunden' : machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'nicht verbunden',
+    machine.link === 'connected'
+      ? 'verbunden'
+      : machine.reconnect
+        ? `Verbindung verloren · Versuch ${machine.reconnect.attempt}`
+        : machine.link === 'connecting'
+          ? 'Verbindung wird aufgebaut …'
+          : 'nicht verbunden',
   );
 </script>
 
@@ -42,7 +63,7 @@
   <div class="main">
     <header>
       <h1>{view === 'machine' && simulating ? 'Simulation' : TITLES[view]}</h1>
-      <span class="chip"><span class="dot" class:on={machine.link === 'connected'}></span>Maschine {linkText}</span>
+      <span class="chip" class:lost={machine.reconnect}><span class="dot" class:on={machine.link === 'connected'}></span>{machine.reconnect ? linkText : `Maschine ${linkText}`}</span>
     </header>
     <main>
     {#if view === 'machine' && simulating}
@@ -107,5 +128,11 @@
   }
   .dot.on {
     background: var(--ok);
+  }
+  .chip.lost {
+    color: var(--warn);
+  }
+  .chip.lost .dot {
+    background: var(--warn);
   }
 </style>

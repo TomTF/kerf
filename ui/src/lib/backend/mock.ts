@@ -5,13 +5,14 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
  * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
  */
 /** `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm. */
-export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): MachineBackend {
+export function createMockBackend(opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean } = {}): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
   const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
   let session = 0;
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
   let timer: ReturnType<typeof setInterval> | undefined;
+  let dropped = false;
   const status = (): MachineStatus => ({
     state: { kind: opts.alarm ? 'alarm' : 'idle' },
     mpos: { x: 452, y: 233.5, z: -12 },
@@ -21,12 +22,21 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): Mach
     spindle: 0,
     pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: { feed: 100, rapid: 100, spindle: 100 },
+    sd: null,
   });
 
   return {
     async connect() {
       clearInterval(timer);
+      if (dropped) throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
       session += 1;
+      if (opts.drop) {
+        setTimeout(() => {
+          dropped = true;
+          clearInterval(timer);
+          emit({ type: 'disconnected', value: 'keine Daten seit 2 s' });
+        }, 800);
+      }
       timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200);
       if (opts.alarm === 'code') setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
       return { session, url: 'mock://vorschau' };
@@ -54,6 +64,13 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): Mach
           emitJob({ type: 'end', value: { kind: 'done' } });
         }
       }, 50);
+    },
+    async sdReady() {
+      return opts.sd ?? false;
+    },
+    async scan() {
+      await new Promise((r) => setTimeout(r, 600));
+      return [{ url: 'ws://192.168.0.190/', hostName: 'fluidnc', version: 'v4.0.3' }];
     },
     async onJobEvent(handler) {
       jobHandlers.add(handler);

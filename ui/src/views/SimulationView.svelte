@@ -21,6 +21,7 @@
     if (!p) return '';
     if (t >= p.duration) return 'Fertig';
     if (!move) return 'Durchstechen (Verweilzeit)';
+    if (job.resumedAt && job.fileLine(move.line) === 0) return 'Anfahrt für die Fortsetzung';
     switch (move.kind) {
       case 'rapid':
         return 'Eilgang, Brenner aus';
@@ -32,6 +33,18 @@
         return move.arc || move.from[0] !== move.to[0] || move.from[1] !== move.to[1] ? 'Schneiden' : 'Auf Schnitthöhe';
     }
   });
+
+  /** Z over time for the strip above the timeline (viewBox 1000 × 40). */
+  const zPath = $derived.by(() => {
+    if (!p || !p.zRange || p.duration <= 0) return '';
+    const [lo, hi] = p.zRange;
+    const span = Math.max(hi - lo, 1e-6);
+    const x = (tt: number) => ((1000 * tt) / p.duration).toFixed(1);
+    const y = (z: number) => (4 + (32 * (hi - z)) / span).toFixed(1);
+    return p.moves.map((mv, i) => `${i ? 'L' : 'M'}${x(mv.t0)} ${y(mv.from[2])} L${x(mv.t1)} ${y(mv.to[2])}`).join(' ');
+  });
+
+  const fmtZ = (z: number | undefined) => (z === undefined ? '' : (Math.round(z * 10) / 10).toLocaleString('de-AT'));
 
   function clock(s: number): string {
     const m = Math.floor(s / 60);
@@ -61,6 +74,16 @@
     playing = !playing;
   }
 
+  let resumeError = $state<string | null>(null);
+  /** Contour shown in "Jetzt"; a rest job can start there (not with the first one of the job). */
+  const canResume = $derived(!!contour && job.run !== 'running' && (contour.index > 0 || job.resumedAt > 1));
+
+  function resume() {
+    if (!contour) return;
+    resumeError = job.resumeFrom(contour.index);
+    if (!resumeError) onback();
+  }
+
   function jumpTo(c: number | undefined) {
     if (!p || c === undefined) return;
     highlight = c;
@@ -80,7 +103,16 @@
       <Button onclick={onback}>‹ Zurück</Button>
       <div class="title">
         <strong title={job.name}>{job.name}</strong>
-        <span>{p.contours.length} Konturen · simuliert wird der fertige G-Code</span>
+        <span>
+          {[
+            job.resumedAt ? `Fortsetzung ab Kontur ${job.resumedAt}` : '',
+            p.contours.length === 1 ? '1 Kontur' : `${p.contours.length} Konturen`,
+            job.rotation ? `gedreht ${job.rotation.toLocaleString('de-AT', { maximumFractionDigits: 2 })}°` : '',
+            'simuliert wird der fertige G-Code',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
       </div>
       <span class="chip" class:bad={job.errors.length}>{job.errors.length} Fehler</span>
       <span class="chip" class:warn={job.hints.length}>{job.hints.length} Hinweis{job.hints.length === 1 ? '' : 'e'}</span>
@@ -88,8 +120,9 @@
 
     <div class="body">
       <div class="stage">
-        <JobPreview program={p} {t} wco={job.wco} head {highlight} label="Simulation des Jobs" />
+        <JobPreview program={p} {t} wco={job.wco} head {highlight} ghost={job.fullProgram} label="Simulation des Jobs" />
         <ul class="legend" aria-label="Legende">
+          {#if job.fullProgram}<li><span class="sw before"></span>schon geschnitten</li>{/if}
           <li><span class="sw done"></span>geschnitten</li>
           <li><span class="sw arc"></span>Brenner an</li>
           <li><span class="sw open"></span>offen</li>
@@ -111,6 +144,11 @@
               <div><dt>THC</dt><dd>{move?.thc ? 'an' : 'aus'}</dd></div>
             </dl>
           {/if}
+          {#if canResume && contour}
+            <Button onclick={resume}>Ab Kontur {contour.index + (job.resumedAt || 1)} fortsetzen</Button>
+            <p class="small">Lädt den Job ab dieser Kontur, mit Antasten und Zünden wie im Original. Für den Neustart nach einem Abbruch.</p>
+          {/if}
+          {#if resumeError}<p class="small err">{resumeError}</p>{/if}
         </section>
         <section class="checks" aria-label="Prüfungen">
           <span class="label">Prüfungen</span>
@@ -121,7 +159,7 @@
               </li>
             {/each}
           </ul>
-          {#each job.checks?.findings ?? [] as f, i (i)}
+          {#each job.findings as f, i (i)}
             <button type="button" class="finding {f.level}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
               {f.text}{#if f.line}<span class="line"> (Zeile {f.line})</span>{/if}
             </button>
@@ -135,6 +173,13 @@
         {playing ? '❚❚ Anhalten' : t >= p.duration ? '▶ Nochmal' : '▶ Abspielen'}
       </Button>
       <div class="track">
+        {#if zPath}
+          <svg class="zprof" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label="Z-Verlauf über die Zeit">
+            <path d={zPath} />
+            <line x1={(1000 * t) / Math.max(p.duration, 1e-9)} x2={(1000 * t) / Math.max(p.duration, 1e-9)} y1="0" y2="40" />
+          </svg>
+          <span class="zlabel" aria-hidden="true"><span>Höhe Z (mm)</span><span class="mono">{fmtZ(p.zRange?.[1])}</span><span class="mono">{fmtZ(p.zRange?.[0])}</span></span>
+        {/if}
         <input
           type="range"
           min="0"
@@ -162,6 +207,14 @@
 {/if}
 
 <style>
+  .small {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .small.err {
+    color: var(--danger);
+  }
   .none {
     flex: 1;
     display: grid;
@@ -251,6 +304,10 @@
   }
   .sw.done {
     background: var(--accent);
+  }
+  .sw.before {
+    height: 4px;
+    background: color-mix(in srgb, var(--text-muted) 30%, transparent);
   }
   .sw.arc {
     background: var(--arc);
@@ -362,7 +419,7 @@
   }
   .timeline {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     gap: var(--space-4);
   }
   .track {
@@ -375,11 +432,53 @@
     accent-color: var(--accent);
   }
   /* Pierce markers sit on the slider rail (centre of the 44 px input). */
+  .zprof {
+    display: block;
+    width: calc(100% - 16px);
+    height: 40px;
+    margin: 0 8px;
+    overflow: visible;
+    border-bottom: 1px solid var(--border);
+  }
+  .zprof path {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+  }
+  .zprof line {
+    stroke: var(--accent);
+    stroke-width: 2;
+    vector-effect: non-scaling-stroke;
+  }
+  /* Left of the strip, in the gap next to the play button. */
+  .zlabel {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 4px);
+    height: 40px;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    justify-items: end;
+    font-size: 12px;
+    line-height: 1.1;
+    color: var(--text-muted);
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .zlabel span:first-child {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    right: 0;
+  }
+  .zlabel span:nth-child(3) {
+    align-self: end;
+  }
   .pierces {
     position: absolute;
     left: 8px;
     right: 8px;
-    top: calc(50% - 4px);
+    bottom: calc(var(--touch) / 2 - 4px);
     height: 8px;
     pointer-events: none;
   }

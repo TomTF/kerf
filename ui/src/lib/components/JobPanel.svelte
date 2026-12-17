@@ -13,6 +13,10 @@
   const p = $derived(job.program);
   const idle = $derived(machine.link === 'connected' && machine.status?.state.kind === 'idle' && !machine.stale);
   const running = $derived(job.run === 'running');
+  const rotationText = (deg: number) =>
+    `${Math.abs(deg).toLocaleString('de-AT', { maximumFractionDigits: 2 })}° ${deg > 0 ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`;
+  /** SD job after a reconnect: progress straight from the controller's report. */
+  const detachedPct = $derived(job.run === 'detached' ? (machine.status?.sd?.percent ?? null) : null);
   const travelOk = $derived(job.checks?.summary[0]?.ok ?? false);
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   const startHint = $derived(
@@ -61,12 +65,31 @@
       <span class="name" title={job.name}>{job.name}</span>
       <Button disabled={running} onclick={() => fileInput?.click()}>Anderer Job</Button>
     </div>
-    <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} /></div>
+    {#if job.resumedAt}
+      <div class="resumed">
+        <div>
+          <strong>Fortsetzung ab Kontur {job.resumedAt}</strong>
+          <span>Nullpunkt und Drehung nicht ändern, sonst landet der Rest an der falschen Stelle.</span>
+        </div>
+        <Button disabled={job.busy} onclick={() => job.restoreFull()}>Ganzen Job laden</Button>
+      </div>
+    {/if}
+    <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} /></div>
     <dl class="facts">
-      <div><dt>Konturen</dt><dd class="mono">{p.contours.length}</dd></div>
+      <div>
+        <dt>Konturen</dt>
+        <dd class="mono">{job.fullProgram ? `${p.contours.length} von ${job.fullProgram.contours.length}` : p.contours.length}</dd>
+      </div>
       <div><dt>Dauer ca.</dt><dd class="mono">{minutes(p.duration)}</dd></div>
       {#if p.bounds}
-        <div><dt>Größe</dt><dd class="mono">{Math.round(p.bounds.maxX - p.bounds.minX)} × {Math.round(p.bounds.maxY - p.bounds.minY)}</dd></div>
+        {@const b = job.fullProgram?.bounds ?? p.bounds}
+        <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
+      {/if}
+      {#if machine.link === 'connected' && machine.sd !== 'unknown'}
+        <div><dt>Übertragung</dt><dd>{machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
+      {/if}
+      {#if job.rotation}
+        <div><dt>Gedreht</dt><dd>{rotationText(job.rotation)}</dd></div>
       {/if}
       <div>
         <dt>Prüfung</dt>
@@ -78,11 +101,20 @@
 
     {#if running || job.result}
       <div class="run" role="status">
-        <div class="bar"><span style:width="{job.total ? (100 * job.acked) / job.total : 0}%"></span></div>
-        <span>{running ? `Läuft · gesendet bis Zeile ${job.currentLine || '–'} (${job.acked} / ${job.total})` : job.result}</span>
+        <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
+        <span>
+          {#if running}
+            Läuft {job.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile {job.currentFileLine || '–'}
+          {:else}
+            {job.result}{#if detachedPct !== null} · {Math.round(detachedPct)} % der Datei gelesen{/if}
+          {/if}
+        </span>
       </div>
+      {#if job.run === 'failed' && p.contours.length > 1}
+        <p class="muted">Weiter nach einem Abbruch: In der Simulation zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
+      {/if}
     {/if}
-    {#if running}
+    {#if running || (job.run === 'detached' && machine.link === 'connected')}
       <div class="override" role="group" aria-label="Vorschub">
         <span>Vorschub</span>
         <Button label="Vorschub minus 10 Prozent" disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
@@ -106,7 +138,9 @@
         </div>
       </div>
     {:else}
-      <Button variant="ok" size="l" disabled={!canStart} onclick={() => (confirming = true)}>Start</Button>
+      <Button variant="ok" size="l" disabled={!canStart} onclick={() => (confirming = true)}>
+        {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
+      </Button>
       {#if startHint}<p class="muted">{startHint}</p>{/if}
       {#if p && !job.wco && machine.link === 'connected'}<p class="muted">Werkstück-Nullpunkt der Maschine noch unbekannt.</p>{/if}
     {/if}
@@ -132,6 +166,29 @@
     font-size: 14px;
     color: var(--text-muted);
     line-height: 1.45;
+  }
+  .resumed {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 8px 8px 8px 12px;
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-s);
+    font-size: 14px;
+  }
+  .resumed > :global(button) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .resumed div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .resumed span {
+    font-size: 13px;
+    color: var(--text-2);
   }
   .job {
     flex: 1;

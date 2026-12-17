@@ -143,6 +143,16 @@ pub struct MachineStatus {
     pub spindle: f64,
     pub pins: Pins,
     pub overrides: Option<Overrides>,
+    /// Progress of a job running from the SD card (`SD:` field); absent otherwise.
+    pub sd: Option<SdProgress>,
+}
+
+/// `SD:12.34,/sd/kerf-job.nc`: percent of the file read and its path.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SdProgress {
+    pub percent: f64,
+    pub file: String,
 }
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -174,6 +184,7 @@ impl MachineStatus {
             spindle: 0.0,
             pins: Pins::default(),
             overrides: None,
+            sd: None,
         };
         for field in fields {
             let Some((key, val)) = field.split_once(':') else {
@@ -198,6 +209,13 @@ impl MachineStatus {
                         feed: next()?,
                         rapid: next()?,
                         spindle: next()?,
+                    });
+                }
+                "SD" => {
+                    let (pct, file) = val.split_once(',').unwrap_or((val, ""));
+                    st.sd = Some(SdProgress {
+                        percent: parse_num(Some(pct), field)?,
+                        file: file.to_owned(),
                     });
                 }
                 _ => {} // Bf, Ln, A, … not needed yet
@@ -234,6 +252,18 @@ mod tests {
 
     /// Captured from the real Corgi (FluidNC v4.0.3) on 2026-12-17.
     const REAL: &str = "<Alarm|MPos:0.000,0.000,0.000|FS:0,0|Pn:XY|WCO:107.853,85.802,0.000>";
+
+    #[test]
+    fn parses_sd_progress() {
+        let st = MachineStatus::parse("<Run|MPos:1,2,3|FS:2500,0|SD:42.50,/sd/kerf-job.nc>").unwrap();
+        assert_eq!(
+            st.sd,
+            Some(SdProgress {
+                percent: 42.5,
+                file: "/sd/kerf-job.nc".into()
+            })
+        );
+    }
 
     #[test]
     fn parses_real_report() {
