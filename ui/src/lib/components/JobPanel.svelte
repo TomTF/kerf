@@ -603,6 +603,13 @@
     flex: 1 1 140px;
     min-height: 110px;
   }
+  /* Low screens (1280 × 720): the picture gives way, so the first "Vor dem Start" lines stay in view. */
+  @media (max-height: 760px) {
+    .preview {
+      flex-basis: 64px;
+      min-height: 56px;
+    }
+  }
   .facts {
     margin: 0;
     display: grid;
