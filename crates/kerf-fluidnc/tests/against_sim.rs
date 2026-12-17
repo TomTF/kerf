@@ -112,6 +112,64 @@ mod job {
         .expect("job within 10 s");
         assert_eq!(end, JobEnd::Done);
         assert_eq!(acked, (1..=job.len()).collect::<Vec<_>>());
+        let m = _sim.machine();
+        assert!((m.mpos[0] - 40.0).abs() < 1e-6, "{:?}", m.mpos);
+        assert!(!m.torch, "M5 ran");
+    }
+
+    #[tokio::test]
+    async fn alarm_in_the_middle_ends_the_job() {
+        let (sim, conn) = unlocked().await;
+        let (_tx, cancel) = watch::channel(false);
+        // The second line leaves the travel: FluidNC alarms before moving and never answers it.
+        let job = lines("G0 X10\nG0 X-5\nG0 X20");
+        let end = timeout(Duration::from_secs(5), stream(&conn, &job, cancel, |_| {}))
+            .await
+            .expect("no hang");
+        assert_eq!(end, JobEnd::Alarm { code: 2 });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(sim.machine().mpos[0] <= 10.0, "line 3 never ran");
+    }
+
+    #[tokio::test]
+    async fn link_lost_in_the_middle() {
+        let (sim, conn) = unlocked().await;
+        let (_tx, cancel) = watch::channel(false);
+        let job = lines("G1 X900 F600\nG1 X0");
+        let (seen, mut first) = tokio::sync::mpsc::unbounded_channel();
+        let run = stream(&conn, &job, cancel, move |p| {
+            let _ = seen.send(p.acked);
+        });
+        let cut = async move {
+            first.recv().await;
+            drop(sim);
+        };
+        let (end, ()) = timeout(Duration::from_secs(5), async { tokio::join!(run, cut) })
+            .await
+            .expect("job ends within 5 s");
+        assert!(matches!(end, JobEnd::Lost { .. }), "{end:?}");
+    }
+
+    /// A feed hold after the last `ok` must not count as idle, so not as done.
+    #[tokio::test]
+    async fn feed_hold_before_the_end_is_not_done() {
+        let (sim, conn) = unlocked().await;
+        let (_tx, cancel) = watch::channel(false);
+        let job = lines("G1 X200 F3000");
+        let run = stream(&conn, &job, cancel, |_| {
+            conn.realtime(Realtime::FeedHold).unwrap();
+        });
+        tokio::pin!(run);
+        assert!(
+            timeout(Duration::from_millis(800), &mut run).await.is_err(),
+            "still holding, not done"
+        );
+        let held = sim.machine().mpos[0];
+        assert!(held < 200.0);
+        conn.realtime(Realtime::CycleStart).unwrap();
+        let end = timeout(Duration::from_secs(10), run).await.unwrap();
+        assert_eq!(end, JobEnd::Done);
+        assert!((sim.machine().mpos[0] - 200.0).abs() < 1e-6);
     }
 
     #[tokio::test]
@@ -125,18 +183,43 @@ mod job {
         wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Alarm(3)))).await;
     }
 
+    /// Cancel while the cut runs: the reset reaches the controller (alarm 3), the torch goes
+    /// off and the line after the cut never runs.
     #[tokio::test]
     async fn cancel_stops_sending() {
-        let (_sim, conn) = unlocked().await;
+        let (sim, conn) = unlocked().await;
+        let mut rx = conn.subscribe();
         let (tx, cancel) = watch::channel(false);
-        let job = lines("G0 X500\nG0 X10");
-        let handle = async {
-            stream(&conn, &job, cancel, |_| {
+        let job = lines("M3\nG1 X500 F3000\nG0 X10");
+        let end = stream(&conn, &job, cancel, |p| {
+            assert!(sim.machine().torch || p.acked < 1);
+            if p.acked == 2 {
                 let _ = tx.send(true);
-            })
-            .await
-        };
-        assert_eq!(handle.await, JobEnd::Cancelled);
+            }
+        })
+        .await;
+        assert_eq!(end, JobEnd::Cancelled);
+        let mut xs = Vec::new();
+        timeout(Duration::from_secs(2), async {
+            loop {
+                match rx.recv().await.unwrap() {
+                    Event::Message(Message::Alarm(3)) => break,
+                    Event::Message(Message::Status(s)) => xs.push(s.mpos.unwrap().x),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .expect("ALARM:3 from the reset");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let m = sim.machine();
+        assert!(!m.torch && !m.thc_enable);
+        assert!(m.mpos[0] < 500.0);
+        xs.push(m.mpos[0]);
+        assert!(
+            xs.windows(2).all(|w| w[1] >= w[0]),
+            "never back to X10: {xs:?}"
+        );
     }
 
     #[tokio::test]
@@ -161,9 +244,75 @@ mod job {
         let (_tx, cancel) = watch::channel(false);
         let mut rx = conn.subscribe();
         let end = run_sd(&conn, &host, &lines, cancel, |_| {}).await;
-        assert!(matches!(end, JobEnd::Rejected { code: 22, .. }), "{end:?}");
+        assert_eq!(end, JobEnd::Rejected { index: 1, code: 22 });
         // The first move was still running: the reset stops it (alarm 3, like FluidNC).
         wait_for(&mut rx, |e| state_is(e, MachineState::Alarm)).await;
+    }
+
+    /// The controller names the line it stopped at; it is not the last line known done.
+    #[tokio::test]
+    async fn sd_job_error_names_the_rejected_line() {
+        let (sim, conn) = unlocked().await;
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let lines: Vec<String> = ["G90 G21", "G1 X30 F6000", "G1 Y10 F0", "G0 X0"]
+            .map(String::from)
+            .into();
+        let (_tx, cancel) = watch::channel(false);
+        let end = run_sd(&conn, &host, &lines, cancel, |_| {}).await;
+        assert_eq!(end, JobEnd::Rejected { index: 2, code: 22 });
+    }
+
+    #[tokio::test]
+    async fn sd_upload_failure_sends_nothing() {
+        let (sim, conn) = unlocked().await;
+        let mut rx = conn.subscribe();
+        let (_tx, cancel) = watch::channel(false);
+        let end = run_sd(&conn, "127.0.0.1:1", &lines("G1 X10 F100"), cancel, |_| {}).await;
+        let JobEnd::Lost { reason } = end else {
+            panic!("{end:?}")
+        };
+        assert!(reason.starts_with("Hochladen auf die SD-Karte"), "{reason}");
+        // No reset and no start: the controller stays idle and unlocked.
+        let ev = wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Status(_)))).await;
+        assert!(state_is(&ev, MachineState::Idle));
+        assert_eq!(sim.machine().state, kerf_sim::machine::State::Idle);
+    }
+
+    #[tokio::test]
+    async fn sd_start_refused_in_alarm() {
+        let sim = kerf_sim::Simulator::start(([127, 0, 0, 1], 0).into())
+            .await
+            .unwrap();
+        let conn = Connection::connect(&sim.ws_url(), Duration::from_millis(20))
+            .await
+            .unwrap();
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let (_tx, cancel) = watch::channel(false);
+        let end = run_sd(&conn, &host, &lines("G1 X10 F100"), cancel, |_| {}).await;
+        assert_eq!(end, JobEnd::Rejected { index: 0, code: 9 });
+    }
+
+    /// The SD job runs on when the link drops: the job ends as detached, not lost.
+    #[tokio::test]
+    async fn sd_job_detaches_when_the_link_drops() {
+        let (sim, conn) = unlocked().await;
+        let host = kerf_fluidnc::http::http_host(&sim.ws_url()).unwrap();
+        let mut rx = conn.subscribe();
+        let (_tx, cancel) = watch::channel(false);
+        let job = lines("G1 X900 F600");
+        let job = run_sd(&conn, &host, &job, cancel, |_| {});
+        let cut = async move {
+            wait_for(
+                &mut rx,
+                |e| matches!(e, Event::Message(Message::Status(st)) if st.sd.is_some()),
+            )
+            .await;
+            drop(sim);
+        };
+        let (end, ()) = timeout(Duration::from_secs(5), async { tokio::join!(job, cut) })
+            .await
+            .expect("job ends within 5 s");
+        assert!(matches!(end, JobEnd::Detached { .. }), "{end:?}");
     }
 
     #[tokio::test]

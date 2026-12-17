@@ -29,11 +29,14 @@ impl Message {
         if line == "ok" {
             return Ok(Self::Ok);
         }
-        if let Some(code) = line.strip_prefix("error:").and_then(|c| c.parse().ok()) {
-            return Ok(Self::Error(code));
+        // `error:20`, but also `error: 20`, `error:20 (Unsupported command)` or, with
+        // `verbose_errors`, only a text: an answer that is not understood must still end the
+        // wait for this line's `ok`. 0 = code unknown.
+        if let Some(rest) = strip_prefix_ignore_case(line, "error:") {
+            return Ok(Self::Error(leading_code(rest)));
         }
-        if let Some(code) = line.strip_prefix("ALARM:").and_then(|c| c.parse().ok()) {
-            return Ok(Self::Alarm(code));
+        if let Some(rest) = strip_prefix_ignore_case(line, "ALARM:") {
+            return Ok(Self::Alarm(leading_code(rest)));
         }
         if let Some(inner) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             if let Some(text) = inner.strip_prefix("MSG:") {
@@ -45,6 +48,21 @@ impl Message {
         }
         Ok(Self::Other(line.to_owned()))
     }
+}
+
+fn strip_prefix_ignore_case<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = line.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| &line[prefix.len()..])
+}
+
+/// The number at the start of `rest` (after blanks); 0 if there is none.
+fn leading_code(rest: &str) -> u16 {
+    let rest = rest.trim_start();
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    rest[..end].parse().unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -68,6 +86,20 @@ mod tests {
             Message::parse("<Idle|MPos:0,0,0>").unwrap(),
             Message::Status(_)
         ));
+        assert_eq!(Message::parse("error: 20").unwrap(), Message::Error(20));
+        assert_eq!(
+            Message::parse("error:33 (Invalid gcode target)").unwrap(),
+            Message::Error(33)
+        );
+        assert_eq!(
+            Message::parse("error: Undefined feed rate").unwrap(),
+            Message::Error(0)
+        );
+        assert_eq!(Message::parse("Error:9").unwrap(), Message::Error(9));
+        assert_eq!(
+            Message::parse("ALARM:2 (Soft Limit)").unwrap(),
+            Message::Alarm(2)
+        );
         assert_eq!(
             Message::parse("Grbl 3.0").unwrap(),
             Message::Other("Grbl 3.0".into())

@@ -11,6 +11,7 @@
 
 pub mod gcode;
 pub mod machine;
+pub mod scripted;
 pub mod thc;
 
 use axum::Router;
@@ -21,12 +22,12 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use machine::Machine;
-use thc::Thc;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use thc::Thc;
 use tokio::sync::broadcast;
 
 const TICK: Duration = Duration::from_millis(10);
@@ -55,6 +56,7 @@ impl Shared {
 /// A running simulator. Dropping it stops the server.
 pub struct Simulator {
     pub addr: SocketAddr,
+    machine: Arc<Mutex<Machine>>,
     shutdown: tokio::sync::watch::Sender<bool>,
     server: tokio::task::JoinHandle<()>,
     ticker: tokio::task::JoinHandle<()>,
@@ -84,9 +86,11 @@ impl Simulator {
                 tracing::error!(%e, "simulator server stopped");
             }
         });
+        let machine = Arc::clone(&shared.machine);
         let ticker = tokio::spawn(tick_loop(shared));
         Ok(Self {
             addr,
+            machine,
             shutdown,
             server,
             ticker,
@@ -95,6 +99,11 @@ impl Simulator {
 
     pub fn ws_url(&self) -> String {
         format!("ws://{}/", self.addr)
+    }
+
+    /// The simulated machine, to look at (or set up) in tests. Do not hold it across an await.
+    pub fn machine(&self) -> std::sync::MutexGuard<'_, Machine> {
+        self.machine.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// The simulated THC (the real one: `ws://thc-plasma.local:81/`).
@@ -116,15 +125,15 @@ async fn tick_loop(shared: Shared) {
     let mut interval = tokio::time::interval(TICK);
     loop {
         interval.tick().await;
-        let (lines, torch, enable, z) = {
+        let (torch, enable, z) = {
             let mut m = shared.machine();
-            let lines = m.tick(TICK.as_secs_f64());
-            (lines, m.torch, m.thc_enable, m.mpos[2])
+            // Sent under the lock: no report can show the new state before its alarm line.
+            for line in m.tick(TICK.as_secs_f64()) {
+                let _ = shared.broadcast.send(line);
+            }
+            (m.torch, m.thc_enable, m.mpos[2])
         };
         shared.thc().tick(TICK.as_secs_f64(), torch, enable, z);
-        for line in lines {
-            let _ = shared.broadcast.send(line);
-        }
     }
 }
 
@@ -143,7 +152,10 @@ async fn http_upload(State(shared): State<Shared>, mut form: Multipart) -> (Stat
     loop {
         match form.next_field().await {
             Ok(Some(field)) => {
-                let Some(name) = field.file_name().map(|n| n.trim_start_matches('/').to_owned()) else {
+                let Some(name) = field
+                    .file_name()
+                    .map(|n| n.trim_start_matches('/').to_owned())
+                else {
                     continue; // path and size fields
                 };
                 match field.text().await {
@@ -158,8 +170,14 @@ async fn http_upload(State(shared): State<Shared>, mut form: Multipart) -> (Stat
             Err(e) => return (StatusCode::BAD_REQUEST, e.to_string()),
         }
     }
-    let files: Vec<_> = stored.iter().map(|n| serde_json::json!({ "name": n })).collect();
-    (StatusCode::OK, serde_json::json!({ "status": "ok", "files": files }).to_string())
+    let files: Vec<_> = stored
+        .iter()
+        .map(|n| serde_json::json!({ "name": n }))
+        .collect();
+    (
+        StatusCode::OK,
+        serde_json::json!({ "status": "ok", "files": files }).to_string(),
+    )
 }
 
 async fn ws_handler(State(shared): State<Shared>, ws: WebSocketUpgrade) -> impl IntoResponse {
@@ -181,20 +199,27 @@ async fn session(socket: WebSocket, shared: Shared) {
     }
     let mut pending = Vec::new();
     loop {
-        let out: Vec<String> = tokio::select! {
+        let (answer, broadcast): (Vec<String>, Vec<String>) = tokio::select! {
             frame = rx.next() => match frame {
-                Some(Ok(Message::Binary(b))) => handle_input(&shared, &mut pending, &b),
-                Some(Ok(Message::Text(t))) => handle_input(&shared, &mut pending, t.as_bytes()),
+                Some(Ok(Message::Binary(b))) => (handle_input(&shared, &mut pending, &b), Vec::new()),
+                Some(Ok(Message::Text(t))) => (handle_input(&shared, &mut pending, t.as_bytes()), Vec::new()),
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => continue,
             },
             _ = shutdown.changed() => break,
             line = alarms.recv() => match line {
-                Ok(l) => vec![l],
+                Ok(l) => (Vec::new(), vec![l]),
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => break,
             },
         };
+        // Alarms raised meanwhile go out before the answer, as FluidNC prints them before any
+        // later report.
+        let mut out = broadcast;
+        while let Ok(l) = alarms.try_recv() {
+            out.push(l);
+        }
+        out.extend(answer);
         if out.is_empty() {
             continue;
         }
@@ -248,7 +273,11 @@ fn handle_input(shared: &Shared, pending: &mut Vec<u8>, data: &[u8]) -> Vec<Stri
             b'\n' => {
                 let line = String::from_utf8_lossy(pending).into_owned();
                 pending.clear();
-                out.extend(shared.machine().execute(&line));
+                let mut m = shared.machine();
+                out.extend(m.execute(&line));
+                for alarm in m.take_broadcast() {
+                    let _ = shared.broadcast.send(alarm);
+                }
             }
             b'\r' => {}
             _ => pending.push(b),

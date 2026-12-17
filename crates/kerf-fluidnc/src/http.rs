@@ -41,7 +41,9 @@ pub enum HttpError {
 /// `host:port` of the HTTP server behind a WebSocket URL (`ws://192.168.0.190/` → `192.168.0.190:80`).
 pub fn http_host(ws_url: &str) -> Result<String, HttpError> {
     let rest = ws_url
-        .strip_prefix("ws://")
+        .get(..5)
+        .filter(|s| s.eq_ignore_ascii_case("ws://"))
+        .map(|_| &ws_url[5..])
         .ok_or_else(|| HttpError::Address(ws_url.to_owned()))?;
     let host = rest.split('/').next().unwrap_or_default();
     if host.is_empty() {
@@ -90,10 +92,15 @@ fn listed_size(line: &str, name: &str) -> Option<usize> {
 
 /// Uploads `data` to the SD card root as `name` (e.g. `kerf-job.nc`) and checks the stored size,
 /// so a failed upload can never leave the previous job there to be run instead. The old file is
-/// deleted first for the same reason.
+/// deleted first, and must be gone: an old job of the same size would pass the size check.
 pub async fn upload_sd(host: &str, name: &str, data: &[u8]) -> Result<(), HttpError> {
-    // Missing file is fine; any other trouble shows in the size check below.
+    // A missing file answers with an error; whether it worked shows in the listing.
     let _ = command(host, &format!("$SD/Delete=/{name}")).await;
+    if sd_file_size(host, name).await?.is_some() {
+        return Err(HttpError::Upload(
+            "die alte Datei ließ sich nicht löschen".into(),
+        ));
+    }
     post_file(host, name, data).await?;
     match sd_file_size(host, name).await? {
         Some(n) if n == data.len() => Ok(()),
@@ -325,6 +332,19 @@ mod tests {
         );
         assert_eq!(http_host("ws://127.0.0.1:8081/").unwrap(), "127.0.0.1:8081");
         assert!(http_host("http://x/").is_err());
+        assert_eq!(http_host("WS://HOST/").unwrap(), "HOST:80");
+        assert_eq!(http_host("ws://host:81/path").unwrap(), "host:81");
+        assert!(http_host("ws:///").is_err());
+    }
+
+    #[test]
+    fn rejects_broken_chunks() {
+        assert!(matches!(dechunk(b"5\r\nab"), Err(HttpError::Malformed)));
+        assert!(matches!(dechunk(b"zz\r\nab"), Err(HttpError::Malformed)));
+        assert!(matches!(
+            parse_response(b"HTTP/1.1 200 OK\r\nno end of head"),
+            Err(HttpError::Malformed)
+        ));
     }
 
     #[test]

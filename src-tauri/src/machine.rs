@@ -1,7 +1,8 @@
-//! Machine connection commands.
+//! Machine connection: the session logic in [`MachineState`] and the Tauri commands around it.
 //!
 //! The session lock is only held to swap or clone the connection, never across an `.await`,
 //! so a stop (`machine_realtime`) is never blocked by a slow connect or a full command queue.
+//! Events leave through [`Events`]: the window in the app, a recorder in the tests.
 
 use kerf_fluidnc::http::{self, Device};
 use kerf_fluidnc::job::{self, JobEnd, Progress};
@@ -14,6 +15,7 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 pub const EVENT: &str = "machine://event";
 pub const JOB_EVENT: &str = "machine://job";
@@ -22,6 +24,9 @@ const STATUS_POLL: Duration = Duration::from_millis(200);
 const CONSOLE_ANSWER: Duration = Duration::from_secs(2);
 /// Longest wait for the controller's name; it runs beside the WebSocket connect.
 const NAME_TIMEOUT: Duration = Duration::from_secs(2);
+/// After the stop byte on a disconnect, time for it to reach the controller before the socket
+/// closes.
+const STOP_GRACE: Duration = Duration::from_millis(200);
 
 /// Where to connect.
 #[derive(Debug, Deserialize)]
@@ -31,6 +36,26 @@ pub enum Target {
     Simulator,
     /// A FluidNC controller, e.g. `ws://192.168.0.190/`.
     Controller { url: String },
+}
+
+/// Where a session's events go.
+pub(crate) trait Events: Send + Sync + 'static {
+    fn machine(&self, session: u64, event: Forwarded<'_>);
+    fn job(&self, session: u64, event: JobEvent);
+}
+
+impl Events for AppHandle {
+    fn machine(&self, session: u64, event: Forwarded<'_>) {
+        if let Err(e) = self.emit(EVENT, Payload { session, event }) {
+            tracing::warn!(%e, "could not forward machine event");
+        }
+    }
+
+    fn job(&self, session: u64, event: JobEvent) {
+        if let Err(e) = self.emit(JOB_EVENT, JobPayload { session, event }) {
+            tracing::warn!(%e, "could not forward job event");
+        }
+    }
 }
 
 #[derive(Default)]
@@ -51,6 +76,23 @@ struct ConsoleSend<'a>(&'a AtomicUsize);
 impl Drop for ConsoleSend<'_> {
     fn drop(&mut self) {
         self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// What the latest status report said about the controller.
+#[derive(Debug, Default, Clone, Copy)]
+struct Seen {
+    state: Option<kerf_fluidnc::MachineState>,
+    /// The report had an `SD:` field: a file job runs on the controller, maybe one started
+    /// before a reconnect, which this session knows nothing else about.
+    sd: bool,
+}
+
+impl Seen {
+    /// Moving under a program (not a jog): only a reset stops it.
+    fn running(self) -> bool {
+        use kerf_fluidnc::MachineState as S;
+        self.sd || matches!(self.state, Some(S::Run | S::Hold(_) | S::Home))
     }
 }
 
@@ -79,28 +121,227 @@ impl MachineState {
             Err(poisoned) => std::mem::replace(&mut *poisoned.into_inner(), session),
         }
     }
+
+    pub(crate) async fn connect(
+        &self,
+        events: Arc<dyn Events>,
+        target: Target,
+    ) -> CmdResult<Connected> {
+        let _one_at_a_time = self.connecting.lock().await;
+        close(self.replace(None)).await; // close a previous session first
+
+        let (url, sim) = match target {
+            Target::Simulator => {
+                let sim = Simulator::start(([127, 0, 0, 1], 0).into())
+                    .await
+                    .map_err(|e| format!("Simulator konnte nicht starten: {e}"))?;
+                (sim.ws_url(), Some(sim))
+            }
+            Target::Controller { url } => (url, None),
+        };
+        // Connecting only reads: the connection polls `?` and nothing else is sent.
+        // The name is asked beside the WebSocket connect, and only once per controller: reconnects
+        // after a drop reuse it.
+        let cached = self
+            .known_name
+            .lock()
+            .ok()
+            .and_then(|k| k.clone())
+            .filter(|(u, _)| *u == url)
+            .map(|(_, n)| n);
+        let lookup =
+            (sim.is_none() && cached.is_none()).then(|| tokio::spawn(controller_name(url.clone())));
+        let conn = match Connection::connect(&url, STATUS_POLL).await {
+            Ok(conn) => conn,
+            Err(e) => {
+                // Nothing to name: do not wait for the lookup.
+                if let Some(task) = lookup {
+                    task.abort();
+                }
+                return Err(format!("Keine Verbindung zu {url}: {e}"));
+            }
+        };
+        let name = match lookup {
+            Some(task) => task.await.ok().flatten(),
+            None => cached,
+        };
+        if let (Some(n), Ok(mut known)) = (&name, self.known_name.lock()) {
+            *known = Some((url.clone(), n.clone()));
+        }
+
+        let session = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let forward = tokio::spawn(forward(
+            session,
+            conn.subscribe(),
+            conn.closed(),
+            Arc::clone(&seen),
+            events,
+        ));
+        let old = self.replace(Some(Session {
+            id: session,
+            url: url.clone(),
+            conn: Arc::new(conn),
+            forward,
+            job: None,
+            seen,
+            _sim: sim,
+        }));
+        close(old).await;
+        Ok(Connected { session, url, name })
+    }
+
+    pub(crate) async fn disconnect(&self) {
+        close(self.replace(None)).await;
+    }
+
+    /// Sends one console line and holds jobs back until it is answered.
+    pub(crate) async fn send(&self, line: &str) -> CmdResult {
+        // While a job streams, every `ok` belongs to the job; a console line would confuse it.
+        // Checked and counted under the session lock, so `job_start` cannot slip in between.
+        let (conn, _sending) = self.with_session(|s| {
+            if s.job_running() {
+                return Err("Während ein Job läuft, ist die Konsole gesperrt".into());
+            }
+            if s.seen().sd {
+                return Err(
+                    "Die Steuerung arbeitet noch einen Job von der SD-Karte ab, die Konsole ist gesperrt"
+                        .into(),
+                );
+            }
+            self.console_sends.fetch_add(1, Ordering::SeqCst);
+            Ok((s.conn.clone(), ConsoleSend(&self.console_sends)))
+        })?;
+        // The guard stays until the controller answered, so a job started right after this line
+        // cannot take its `ok` for one of its own.
+        let mut rx = conn.subscribe();
+        conn.send_line(line).await.map_err(|e| e.to_string())?;
+        let answered = async {
+            loop {
+                match rx.recv().await {
+                    Ok(Event::Message(Message::Ok | Message::Error(_) | Message::Alarm(_)))
+                    | Err(RecvError::Closed) => break,
+                    Ok(_) | Err(RecvError::Lagged(_)) => {}
+                }
+            }
+        };
+        // No answer in time (e.g. a line FluidNC answers only with text): release anyway.
+        let _ = tokio::time::timeout(CONSOLE_ANSWER, answered).await;
+        Ok(())
+    }
+
+    /// Realtime bytes go out immediately. A reset also cancels a running job, which then resets
+    /// once more after its last queued line.
+    pub(crate) fn realtime(&self, command: Realtime) -> CmdResult {
+        self.with_session(|s| {
+            if command == Realtime::Reset
+                && let Some(job) = &s.job
+            {
+                let _ = job.cancel.send(true);
+            }
+            s.conn.realtime(command).map_err(|e| e.to_string())
+        })
+    }
+
+    pub(crate) async fn sd_ready(&self) -> CmdResult<bool> {
+        let url = self.with_session(|s| Ok(s.url.clone()))?;
+        let host = http::http_host(&url).map_err(|e| e.to_string())?;
+        http::sd_ready(&host).await.map_err(|e| e.to_string())
+    }
+
+    /// Starts a job: uploaded to the SD card and run there when `via_sd`, else streamed line by
+    /// line. Progress and the end go to `events`.
+    pub(crate) fn job_start(
+        &self,
+        events: Arc<dyn Events>,
+        lines: Vec<String>,
+        via_sd: bool,
+    ) -> CmdResult {
+        if lines.is_empty() {
+            return Err("Der Job ist leer".into());
+        }
+        self.with_session(|s| {
+            if s.job_running() || s.seen().sd {
+                return Err("Es läuft schon ein Job".into());
+            }
+            if self.console_sends.load(Ordering::SeqCst) > 0 {
+                return Err("Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal".into());
+            }
+            let conn = s.conn.clone();
+            let session = s.id;
+            let host = if via_sd {
+                Some(http::http_host(&s.url).map_err(|e| e.to_string())?)
+            } else {
+                None
+            };
+            let (cancel, cancel_rx) = watch::channel(false);
+            let task = tokio::spawn(async move {
+                let progress = |p| events.job(session, JobEvent::Progress(p));
+                let end = match host {
+                    Some(host) => job::run_sd(&conn, &host, &lines, cancel_rx, progress).await,
+                    None => job::stream(&conn, &lines, cancel_rx, progress).await,
+                };
+                tracing::info!(?end, "job ended");
+                events.job(session, JobEvent::End(end));
+            });
+            s.job = Some(Job { cancel, task });
+            Ok(())
+        })
+    }
 }
 
-/// Closes a session outside the lock. A running job is reset first, otherwise a jog is
-/// cancelled (harmless when none runs), and the byte is given a moment to reach the controller:
-/// closing the socket alone would leave the planner cutting with the torch on, or a held jog
-/// running to the soft limit.
+/// Forwards the connection's events, notes what the reports say and tells when it ended.
+async fn forward(
+    session: u64,
+    mut rx: tokio::sync::broadcast::Receiver<Event>,
+    mut closed: watch::Receiver<Option<String>>,
+    seen: Arc<Mutex<Seen>>,
+    events: Arc<dyn Events>,
+) {
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Ok(ev) => {
+                    if let Event::Message(Message::Status(s)) = &ev
+                        && let Ok(mut seen) = seen.lock()
+                    {
+                        *seen = Seen { state: Some(s.state), sd: s.sd.is_some() };
+                    }
+                    events.machine(session, Forwarded::Event(&ev));
+                }
+                // The UI only needs the newest status; skipped reports are harmless.
+                Err(RecvError::Lagged(n)) => tracing::debug!(n, "events skipped"),
+                Err(RecvError::Closed) => break,
+            },
+            res = closed.wait_for(Option::is_some) => {
+                let reason = res.ok().and_then(|r| r.clone()).unwrap_or_default();
+                events.machine(session, Forwarded::Ended(Ended::Disconnected(&reason)));
+                break;
+            }
+        }
+    }
+}
+
+/// Closes a session outside the lock. A job running (this session's, or a file job the
+/// controller reports) or a program moving is reset; otherwise a jog is cancelled (harmless
+/// when none runs). The byte is given a moment to reach the controller: closing the socket
+/// alone would leave the planner cutting with the torch on, or a held jog running to the limit.
 async fn close(old: Option<Session>) {
     let Some(old) = old else { return };
-    let stop = if old.job_running() {
+    let stop = if old.job_running() || old.seen().running() {
         Realtime::Reset
     } else {
         Realtime::JogCancel
     };
     if old.conn.realtime(stop).is_ok() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(STOP_GRACE).await;
     }
     drop(old); // closes the socket and stops the simulator
 }
 
 /// Called when the app quits.
 pub async fn shutdown(state: &MachineState) {
-    close(state.replace(None)).await;
+    state.disconnect().await;
 }
 
 struct Session {
@@ -108,22 +349,25 @@ struct Session {
     /// WebSocket URL; the HTTP side (SD card) is on the same host.
     url: String,
     conn: Arc<Connection>,
-    forward: tauri::async_runtime::JoinHandle<()>,
+    forward: JoinHandle<()>,
     job: Option<Job>,
+    seen: Arc<Mutex<Seen>>,
     // Kept alive while connected to the simulator; dropped with the session.
     _sim: Option<Simulator>,
 }
 
 struct Job {
     cancel: watch::Sender<bool>,
-    task: tauri::async_runtime::JoinHandle<()>,
+    task: JoinHandle<()>,
 }
 
 impl Session {
     fn job_running(&self) -> bool {
-        self.job
-            .as_ref()
-            .is_some_and(|j| !j.task.inner().is_finished())
+        self.job.as_ref().is_some_and(|j| !j.task.is_finished())
+    }
+
+    fn seen(&self) -> Seen {
+        self.seen.lock().map(|s| *s).unwrap_or_default()
     }
 }
 
@@ -146,9 +390,9 @@ struct JobPayload {
     event: JobEvent,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
-enum JobEvent {
+pub(crate) enum JobEvent {
     Progress(Progress),
     End(JobEnd),
 }
@@ -160,20 +404,20 @@ struct Payload<'a> {
     event: Forwarded<'a>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
-enum Forwarded<'a> {
+pub(crate) enum Forwarded<'a> {
     Event(&'a Event),
     Ended(Ended<'a>),
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
-enum Ended<'a> {
+pub(crate) enum Ended<'a> {
     Disconnected(&'a str),
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Connected {
     session: u64,
     url: String,
@@ -198,140 +442,29 @@ pub async fn machine_connect(
     state: State<'_, MachineState>,
     target: Target,
 ) -> CmdResult<Connected> {
-    let _one_at_a_time = state.connecting.lock().await;
-    close(state.replace(None)).await; // close a previous session first
-
-    let (url, sim) = match target {
-        Target::Simulator => {
-            let sim = Simulator::start(([127, 0, 0, 1], 0).into())
-                .await
-                .map_err(|e| format!("Simulator konnte nicht starten: {e}"))?;
-            (sim.ws_url(), Some(sim))
-        }
-        Target::Controller { url } => (url, None),
-    };
-    // Connecting only reads: the connection polls `?` and nothing else is sent.
-    // The name is asked beside the WebSocket connect, and only once per controller: reconnects
-    // after a drop reuse it.
-    let cached = state
-        .known_name
-        .lock()
-        .ok()
-        .and_then(|k| k.clone())
-        .filter(|(u, _)| *u == url)
-        .map(|(_, n)| n);
-    let lookup = (sim.is_none() && cached.is_none())
-        .then(|| tauri::async_runtime::spawn(controller_name(url.clone())));
-    let conn = match Connection::connect(&url, STATUS_POLL).await {
-        Ok(conn) => conn,
-        Err(e) => {
-            // Nothing to name: do not wait for the lookup.
-            if let Some(task) = lookup {
-                task.abort();
-            }
-            return Err(format!("Keine Verbindung zu {url}: {e}"));
-        }
-    };
-    let name = match lookup {
-        Some(task) => task.await.ok().flatten(),
-        None => cached,
-    };
-    if let (Some(n), Ok(mut known)) = (&name, state.known_name.lock()) {
-        *known = Some((url.clone(), n.clone()));
-    }
-
-    let session = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
-    let mut rx = conn.subscribe();
-    let mut closed = conn.closed();
-    let forward = tauri::async_runtime::spawn(async move {
-        let emit = |event: Forwarded| {
-            if let Err(e) = app.emit(EVENT, Payload { session, event }) {
-                tracing::warn!(%e, "could not forward machine event");
-            }
-        };
-        loop {
-            tokio::select! {
-                ev = rx.recv() => match ev {
-                    Ok(ev) => emit(Forwarded::Event(&ev)),
-                    // The UI only needs the newest status; skipped reports are harmless.
-                    Err(RecvError::Lagged(n)) => tracing::debug!(n, "events skipped"),
-                    Err(RecvError::Closed) => break,
-                },
-                res = closed.wait_for(Option::is_some) => {
-                    let reason = res.ok().and_then(|r| r.clone()).unwrap_or_default();
-                    emit(Forwarded::Ended(Ended::Disconnected(&reason)));
-                    break;
-                }
-            }
-        }
-    });
-    let old = state.replace(Some(Session {
-        id: session,
-        url: url.clone(),
-        conn: Arc::new(conn),
-        forward,
-        job: None,
-        _sim: sim,
-    }));
-    close(old).await;
-    Ok(Connected { session, url, name })
+    state.connect(Arc::new(app), target).await
 }
 
 #[tauri::command]
 pub async fn machine_disconnect(state: State<'_, MachineState>) -> CmdResult {
-    close(state.replace(None)).await;
+    state.disconnect().await;
     Ok(())
 }
 
 #[tauri::command]
 pub async fn machine_send(state: State<'_, MachineState>, line: String) -> CmdResult {
-    // While a job streams, every `ok` belongs to the job; a console line would confuse it.
-    // Checked and counted under the session lock, so `job_start` cannot slip in between.
-    let (conn, _sending) = state.with_session(|s| {
-        if s.job_running() {
-            return Err("Während ein Job läuft, ist die Konsole gesperrt".into());
-        }
-        state.console_sends.fetch_add(1, Ordering::SeqCst);
-        Ok((s.conn.clone(), ConsoleSend(&state.console_sends)))
-    })?;
-    // The guard stays until the controller answered, so a job started right after this line
-    // cannot take its `ok` for one of its own.
-    let mut rx = conn.subscribe();
-    conn.send_line(&line).await.map_err(|e| e.to_string())?;
-    let answered = async {
-        loop {
-            match rx.recv().await {
-                Ok(Event::Message(Message::Ok | Message::Error(_) | Message::Alarm(_)))
-                | Err(RecvError::Closed) => break,
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
-            }
-        }
-    };
-    // No answer in time (e.g. a line FluidNC answers only with text): release anyway.
-    let _ = tokio::time::timeout(CONSOLE_ANSWER, answered).await;
-    Ok(())
+    state.send(&line).await
 }
 
-/// Realtime bytes go out immediately. A reset also cancels a running job, which then resets once
-/// more after its last queued line.
 #[tauri::command]
 pub fn machine_realtime(state: State<'_, MachineState>, command: Realtime) -> CmdResult {
-    state.with_session(|s| {
-        if command == Realtime::Reset
-            && let Some(job) = &s.job
-        {
-            let _ = job.cancel.send(true);
-        }
-        s.conn.realtime(command).map_err(|e| e.to_string())
-    })
+    state.realtime(command)
 }
 
 /// Whether the controller's SD card answers (then jobs run from the card).
 #[tauri::command]
 pub async fn machine_sd_ready(state: State<'_, MachineState>) -> CmdResult<bool> {
-    let url = state.with_session(|s| Ok(s.url.clone()))?;
-    let host = http::http_host(&url).map_err(|e| e.to_string())?;
-    http::sd_ready(&host).await.map_err(|e| e.to_string())
+    state.sd_ready().await
 }
 
 /// FluidNC controllers in the local network.
@@ -340,48 +473,16 @@ pub async fn machine_scan() -> CmdResult<Vec<Device>> {
     Ok(http::scan().await)
 }
 
-/// Starts a job (comments already removed): uploaded to the SD card and run there when `via_sd`,
-/// else streamed line by line. Progress and the end arrive as `machine://job` events.
+/// Starts a job (comments already removed). Async so it runs on the runtime that spawns the job.
 #[tauri::command]
-pub fn job_start(
+pub async fn job_start(
     app: AppHandle,
     state: State<'_, MachineState>,
     lines: Vec<String>,
     via_sd: bool,
 ) -> CmdResult {
-    if lines.is_empty() {
-        return Err("Der Job ist leer".into());
-    }
-    state.with_session(|s| {
-        if s.job_running() {
-            return Err("Es läuft schon ein Job".into());
-        }
-        if state.console_sends.load(Ordering::SeqCst) > 0 {
-            return Err("Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal".into());
-        }
-        let conn = s.conn.clone();
-        let session = s.id;
-        let host = if via_sd {
-            Some(http::http_host(&s.url).map_err(|e| e.to_string())?)
-        } else {
-            None
-        };
-        let (cancel, cancel_rx) = watch::channel(false);
-        let task = tauri::async_runtime::spawn(async move {
-            let emit = |event: JobEvent| {
-                if let Err(e) = app.emit(JOB_EVENT, JobPayload { session, event }) {
-                    tracing::warn!(%e, "could not forward job event");
-                }
-            };
-            let progress = |p| emit(JobEvent::Progress(p));
-            let end = match host {
-                Some(host) => job::run_sd(&conn, &host, &lines, cancel_rx, progress).await,
-                None => job::stream(&conn, &lines, cancel_rx, progress).await,
-            };
-            tracing::info!(?end, "job ended");
-            emit(JobEvent::End(end));
-        });
-        s.job = Some(Job { cancel, task });
-        Ok(())
-    })
+    state.job_start(Arc::new(app), lines, via_sd)
 }
+
+#[cfg(test)]
+mod tests;

@@ -8,7 +8,8 @@
 //! off and nothing keeps moving on half a program. A feed hold would leave the torch burning.
 //!
 //! The controller may report the alarm state without an `ALARM:` line; such a status ends the
-//! job as well, so it never waits for an `ok` that will not come.
+//! job as well, so it never waits for an `ok` that will not come. Nor does a line whose answer
+//! got lost or was not understood: the controller idles while the job waits (`ACK_IDLE`).
 
 use crate::client::{Connection, Event};
 use crate::message::Message;
@@ -18,6 +19,7 @@ use serde::Serialize;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
+use tokio::time::Instant;
 
 /// Idle reports in a row after the last `ok` before the job counts as done. The first one may
 /// still be from before the planner started the last moves.
@@ -26,6 +28,12 @@ const IDLE_REPORTS: u32 = 2;
 /// After a cancel, a line may still sit in the outgoing queue behind the first reset; a second
 /// reset after this delay catches it.
 const SECOND_RESET: Duration = Duration::from_millis(150);
+
+/// Longest time the controller may stand idle while a streamed line waits for its answer. While
+/// the planner is full the machine runs; idle and waiting only happens for M3 (the Corgi waits up
+/// to 3 s for arc OK, `arc_wait_ms`) and for a dwell, whose time is added. Longer means the
+/// answer was lost or not understood.
+const ACK_IDLE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,6 +49,8 @@ pub enum JobEnd {
     /// All lines accepted and the machine is idle again.
     Done,
     /// The controller rejected line `index` (0-based in the sent lines); a reset was sent.
+    /// SD job: exact when the controller names the line; otherwise the first line not known to
+    /// be done, so the rejected one is this or a later one.
     #[serde(rename_all = "camelCase")]
     Rejected { index: usize, code: u16 },
     /// `code` 0: the status reported the alarm state without an alarm number.
@@ -183,6 +193,12 @@ async fn follow(
                 Ok(Event::Message(Message::Alarm(code))) => return JobEnd::Alarm { code },
                 // The file stops at a line the controller rejects.
                 Ok(Event::Message(Message::Error(code))) => return JobEnd::Rejected { index: acked.min(total.saturating_sub(1)), code },
+                Ok(Event::Message(Message::Info(text))) => {
+                    if let Some((code, line)) = file_error(&text) {
+                        let index = line.saturating_sub(1).min(total.saturating_sub(1));
+                        return JobEnd::Rejected { index, code };
+                    }
+                }
                 Ok(_) => {}
                 // The controller runs the file on its own; a missed report changes nothing.
                 Err(RecvError::Lagged(_)) => {}
@@ -195,6 +211,28 @@ async fn follow(
             _ = cancel.wait_for(|c| *c) => return JobEnd::Cancelled,
         }
     }
+}
+
+/// FluidNC's message when a file job stops at a line (`InputFile::ack`):
+/// `[MSG:ERR: 22 (Undefined feed rate) in /sd/kerf-job.nc at line 3]` → (22, 3). The wording is
+/// from FluidNC's source as known, not yet seen on the Corgi, so this reads it loosely: the job
+/// file's name, a number first (maybe after `Error:`), `at line` and a number last.
+fn file_error(text: &str) -> Option<(u16, usize)> {
+    let rest = text.strip_prefix("ERR:")?.trim_start();
+    if !rest.contains(SD_FILE) {
+        return None;
+    }
+    let (head, line) = rest.rsplit_once("at line")?;
+    let line = line.trim_start_matches(':').trim().parse().ok()?;
+    let head = match head.get(..6) {
+        Some(p) if p.eq_ignore_ascii_case("error:") => &head[6..],
+        _ => head,
+    }
+    .trim_start();
+    let digits = head
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(head.len());
+    Some((head[..digits].parse().unwrap_or(0), line))
 }
 
 /// Step of the `SD:` percentage FluidNC reports (two decimals); it may be rounded up by that much.
@@ -251,6 +289,8 @@ async fn run(
         if *cancel.borrow() {
             return JobEnd::Cancelled;
         }
+        let patience = ACK_IDLE + Duration::from_secs_f64(dwell_secs(line));
+        let mut idle_since: Option<Instant> = None;
         loop {
             tokio::select! {
                 ev = rx.recv() => match ev {
@@ -260,9 +300,18 @@ async fn run(
                         return JobEnd::Rejected { index, code };
                     }
                     Ok(Event::Message(Message::Alarm(code))) => return JobEnd::Alarm { code },
-                    Ok(Event::Message(Message::Status(s))) if s.state == MachineState::Alarm => {
-                        return JobEnd::Alarm { code: 0 };
-                    }
+                    Ok(Event::Message(Message::Status(s))) => match s.state {
+                        MachineState::Alarm => return JobEnd::Alarm { code: 0 },
+                        MachineState::Idle => {
+                            if idle_since.get_or_insert_with(Instant::now).elapsed() > patience {
+                                let _ = conn.realtime(Realtime::Reset);
+                                return JobEnd::Lost {
+                                    reason: format!("Steuerung hat Zeile {} nicht bestätigt, Maschine zurückgesetzt", index + 1),
+                                };
+                            }
+                        }
+                        _ => idle_since = None,
+                    },
                     Ok(_) => {}
                     Err(RecvError::Lagged(n)) => return lost(conn, n),
                     Err(RecvError::Closed) => return JobEnd::Lost { reason: "Verbindung getrennt".into() },
@@ -307,6 +356,33 @@ async fn run(
             _ = cancel.wait_for(|c| *c) => return JobEnd::Cancelled,
         }
     }
+}
+
+/// Seconds of a `G4 P…` dwell in `line`, else 0.
+fn dwell_secs(line: &str) -> f64 {
+    let words = words(line);
+    let has_g4 = words
+        .iter()
+        .any(|(l, v)| *l == 'G' && v.parse::<f64>() == Ok(4.0));
+    words
+        .iter()
+        .find(|(l, _)| has_g4 && *l == 'P')
+        .and_then(|(_, v)| v.parse::<f64>().ok())
+        .filter(|s| s.is_finite())
+        .map_or(0.0, |s| s.max(0.0))
+}
+
+/// Letter and number text of each G-code word (comments are already gone).
+fn words(line: &str) -> Vec<(char, String)> {
+    let mut out: Vec<(char, String)> = Vec::new();
+    for c in line.chars().filter(|c| !c.is_whitespace()) {
+        if c.is_ascii_alphabetic() {
+            out.push((c.to_ascii_uppercase(), String::new()));
+        } else if let Some((_, num)) = out.last_mut() {
+            num.push(c);
+        }
+    }
+    out
 }
 
 /// An `ok` may have been among the missed messages; stop rather than guess. A reset, not a
@@ -367,6 +443,59 @@ mod tests {
         // The next line read in full: the M5 ran, the hole is cut.
         let after = reported(ends[M5 + 1], size) + SD_PERCENT_STEP;
         assert_eq!(sd_lines_done(&ends, size, after), M5 + 1);
+    }
+
+    /// The same table as `sdLinesDone like kerf-fluidnc` in `ui/src/lib/job/run.test.ts`: both
+    /// sides turn the SD percentage into lines and must agree.
+    #[test]
+    fn gives_the_same_counts_as_the_ui() {
+        let (ends, size) = ends(&HOLE);
+        assert_eq!(size, 132);
+        let table = [
+            (0.0, 0),
+            (10.0, 0),
+            (23.49, 0),
+            (23.5, 1),
+            (30.31, 1),
+            (30.32, 2),
+            (50.0, 4),
+            (63.64, 4),
+            (63.65, 5),
+            (65.91, 5),
+            (65.92, 6),
+            (75.0, 7),
+            (97.73, 9),
+            (97.74, 10),
+            (100.0, 10),
+            (150.0, 10),
+            (-5.0, 0),
+        ];
+        for (pct, lines) in table {
+            assert_eq!(sd_lines_done(&ends, size, pct), lines, "{pct} %");
+        }
+    }
+
+    #[test]
+    fn reads_file_job_errors() {
+        assert_eq!(
+            file_error("ERR: 22 (Undefined feed rate) in /sd/kerf-job.nc at line 3"),
+            Some((22, 3))
+        );
+        assert_eq!(
+            file_error("ERR: Error:33 in /sd/kerf-job.nc at line: 12"),
+            Some((33, 12))
+        );
+        assert_eq!(file_error("ERR: 22 in /sd/other.nc at line 3"), None);
+        assert_eq!(file_error("INFO: /sd/kerf-job.nc file job succeeded"), None);
+    }
+
+    #[test]
+    fn dwell_time_of_a_line() {
+        assert_eq!(dwell_secs("G4 P0.5"), 0.5);
+        assert_eq!(dwell_secs("g4p2"), 2.0);
+        assert_eq!(dwell_secs("G1 X5 P3"), 0.0);
+        assert_eq!(dwell_secs("G40 P3"), 0.0);
+        assert_eq!(dwell_secs("M3 S1000"), 0.0);
     }
 
     #[test]

@@ -3,9 +3,22 @@
 //! Behaviour follows FluidNC v4 as far as Kerf relies on it: boots in `Alarm`, `$X` unlocks,
 //! `$H` homes, jog and G0/G1 moves run at their feed rate, `!`/`~` hold and resume, Ctrl-X
 //! during motion raises `ALARM:3`. G-code is locked out in alarm (`error:9`).
+//!
+//! It rejects what the controller rejects, so a bad program fails here and not on the plate:
+//! - codes FluidNC does not know (`error:20`), two codes of one modal group (`error:21`), a
+//!   repeated word (`error:25`), G53 with an arc (`error:30`), axis words after G80 (`error:31`);
+//! - arcs as Grbl's parser checks them (see [`arc_geometry`]);
+//! - with soft limits on: a target outside the travel raises `ALARM:2` before anything moves,
+//!   arcs checked over their whole sweep, probe targets too; a jog is cut short at the limit
+//!   instead (FluidNC v4 `constrain_jog`; Grbl 1.1 answered `error:15`);
+//! - a probe that reaches its target without contact raises `ALARM:5`, one that starts on the
+//!   sheet `ALARM:4`.
+//!
+//! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
 use crate::gcode::{self, Word};
 use std::collections::{BTreeMap, VecDeque};
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// Machine coordinate range per axis (see `Corgi/config.yaml`): X/Y home at their minimum
 /// (`mpos_mm: 0`), Z homes at the top, so Z runs from -100 to 0.
@@ -17,6 +30,39 @@ const RAPID_MM_MIN: f64 = 8000.0;
 const HOMING_MM_MIN: f64 = 1500.0;
 /// An SD job reads ahead until this many motions are queued, like the planner buffer.
 const SD_LOOKAHEAD: usize = 4;
+const AXES: [char; 3] = ['X', 'Y', 'Z'];
+
+/// G codes FluidNC v4 accepts, by modal group: anything else is `error:20`, two of one group in
+/// a block `error:21`.
+const G_GROUPS: &[&[f64]] = &[
+    // Non-modal.
+    &[4.0, 10.0, 28.0, 28.1, 30.0, 30.1, 53.0, 92.0, 92.1],
+    // Motion.
+    &[0.0, 1.0, 2.0, 3.0, 38.2, 38.3, 38.4, 38.5, 80.0],
+    &[17.0, 18.0, 19.0],
+    &[90.0, 91.0],
+    &[91.1],
+    &[93.0, 94.0],
+    &[20.0, 21.0],
+    // Cutter compensation: only "off".
+    &[40.0],
+    &[43.1, 49.0],
+    &[54.0, 55.0, 56.0, 57.0, 58.0, 59.0],
+    // Path control: only exact path.
+    &[61.0],
+];
+const M_GROUPS: &[&[f64]] = &[
+    &[0.0, 1.0, 2.0, 30.0],
+    &[3.0, 4.0, 5.0],
+    &[6.0],
+    &[7.0, 9.0],
+    &[8.0, 9.0],
+    &[56.0],
+    &[62.0, 63.0, 64.0, 65.0],
+    &[67.0, 68.0],
+];
+/// Word letters FluidNC takes on a 3-axis machine.
+const LETTERS: &str = "GMXYZIJKFPSLNRT";
 
 /// A job running from the simulated SD card.
 #[derive(Debug)]
@@ -43,10 +89,21 @@ enum Kind {
     Feed,
     Jog,
     Home,
-    Probe,
+    Probe(Probe),
     Dwell,
     /// Switches an output when the queue reaches it (M3/M5, M62/M63 are synchronised).
     Output(Output),
+}
+
+/// How a probe move ends; known when it is queued, since the sheet does not move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Probe {
+    /// Touches the sheet at the motion's target.
+    Contact,
+    /// Reaches the programmed target without touching: `ALARM:5`.
+    NoContact,
+    /// Already on the sheet when it starts: `ALARM:4`.
+    AlreadyOn,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,13 +121,25 @@ struct Motion {
     wait: f64,
 }
 
+/// Centre and radius of an arc in the XY plane, machine coordinates.
+#[derive(Debug, Clone, Copy)]
+struct Arc {
+    center: [f64; 2],
+    radius: f64,
+}
+
 #[derive(Debug)]
 pub struct Machine {
     pub state: State,
     pub mpos: [f64; 3],
     pub wco: [f64; 3],
+    /// Soft limits on all axes (FluidNC `soft_limits: true`). `Corgi/config.yaml` has them off
+    /// today; the simulator checks them because Kerf's travel checks assume them.
+    pub soft_limits: bool,
     relative: bool,
-    /// Modal motion: 0, 1, 2 or 3 (G0/G1/G2/G3).
+    /// G20: words are in inches.
+    inches: bool,
+    /// Modal motion: 0, 1, 2, 3 (G0…G3) or 80 (G80, no motion).
     motion: u8,
     feed: f64,
     current: Option<Motion>,
@@ -84,6 +153,8 @@ pub struct Machine {
     pub torch: bool,
     /// Digital output 0 = THC enable (M62/M64 P0 … M63/M65 P0).
     pub thc_enable: bool,
+    /// Alarm lines raised while executing a line; sent to every client with the next tick.
+    outbox: Broadcast,
 }
 
 /// Lines the machine wants to tell every client without being asked (alarms, messages).
@@ -95,7 +166,9 @@ impl Default for Machine {
             state: State::Alarm,
             mpos: [0.0; 3],
             wco: [0.0; 3],
+            soft_limits: true,
             relative: false,
+            inches: false,
             motion: 0,
             feed: 0.0, // like Grbl: G1 without any F is error:22
             current: None,
@@ -106,12 +179,14 @@ impl Default for Machine {
             sd_job: None,
             torch: false,
             thc_enable: false,
+            outbox: Vec::new(),
         }
     }
 }
 
 impl Machine {
-    /// Executes one command line and returns the response lines for the sender.
+    /// Executes one command line and returns the response lines for the sender. A line that
+    /// raises an alarm gets no answer; the alarm goes to every client.
     pub fn execute(&mut self, line: &str) -> Vec<String> {
         let line = line.trim();
         if line.is_empty() {
@@ -127,7 +202,10 @@ impl Machine {
             return vec!["error:9".into()];
         }
         match gcode::words(line) {
-            Some(words) => self.gcode(&words),
+            Some(words) => match self.gcode(&words) {
+                Ok(answer) => answer,
+                Err(code) => vec![format!("error:{code}")],
+            },
             None => vec!["error:1".into()],
         }
     }
@@ -175,11 +253,17 @@ impl Machine {
             }
             ("SD/Run", Some(path)) => self.sd_run(path),
             ("SD/Delete", Some(path)) => {
-                let name = path.trim().trim_start_matches("/sd").trim_start_matches('/');
+                let name = path
+                    .trim()
+                    .trim_start_matches("/sd")
+                    .trim_start_matches('/');
                 if self.sd_files.remove(name).is_some() {
                     vec!["ok".into()]
                 } else {
-                    vec![format!("[MSG:ERR: File not found: {path}]"), "error:60".into()]
+                    vec![
+                        format!("[MSG:ERR: File not found: {path}]"),
+                        "error:60".into(),
+                    ]
                 }
             }
             _ => vec!["ok".into()],
@@ -193,7 +277,10 @@ impl Machine {
         if self.busy() || self.sd_job.is_some() {
             return vec!["error:8".into()];
         }
-        let name = path.trim().trim_start_matches("/sd").trim_start_matches('/');
+        let name = path
+            .trim()
+            .trim_start_matches("/sd")
+            .trim_start_matches('/');
         let Some(text) = self.sd_files.get(name) else {
             return vec![
                 format!("[MSG:ERR: File not found: {path}]"),
@@ -225,16 +312,29 @@ impl Machine {
             };
             job.next += 1;
             job.bytes_read += line.len() + 1;
+            let number = job.next;
+            let name = job.name.clone();
             let clean = strip_comment(&line);
             if clean.is_empty() || clean == "%" {
                 continue;
             }
             let answer = self.execute(&clean);
-            if let Some(err) = answer.iter().find(|l| l.starts_with("error:")) {
-                out.push(err.clone());
-                out.push("[MSG:ERR: SD job aborted]".into());
+            let code = answer
+                .iter()
+                .find_map(|l| l.strip_prefix("error:")?.parse::<u16>().ok());
+            if let Some(code) = code {
+                // Like FluidNC's file job (`InputFile::ack`): no `error:N` line, a message with
+                // the line number instead; an unsupported command is skipped, anything else
+                // ends the job.
+                out.push(format!("[MSG:ERR: {code} in /sd/{name} at line {number}]"));
+                if code == 20 {
+                    continue;
+                }
                 self.sd_job = None;
                 break;
+            }
+            if self.state == State::Alarm {
+                break; // the alarm already ended the job
             }
         }
         out
@@ -263,22 +363,42 @@ impl Machine {
         let Some(words) = gcode::words(rest) else {
             return vec!["error:1".into()];
         };
+        let inches =
+            gcode::has(&words, 'G', 20.0) || (self.inches && !gcode::has(&words, 'G', 21.0));
+        let words = in_mm(&words, inches);
         let Some(feed) = gcode::get(&words, 'F') else {
             return vec!["error:22".into()];
         };
         let relative =
             gcode::has(&words, 'G', 91.0) || (self.relative && !gcode::has(&words, 'G', 90.0));
-        let target = self.target(&words, relative);
-        self.enqueue(Motion {
-            target,
-            mm_per_min: feed,
-            kind: Kind::Jog,
-            wait: 0.0,
-        });
+        let start = self.queued_end();
+        let mut target = self.target(&words, relative);
+        if self.soft_limits {
+            // Like FluidNC v4: the jog stops at the limit; outside the travel it may only go back in.
+            for i in 0..3 {
+                target[i] = target[i].clamp(MIN[i].min(start[i]), MAX[i].max(start[i]));
+            }
+        }
+        if target != start {
+            self.enqueue(Motion {
+                target,
+                mm_per_min: feed,
+                kind: Kind::Jog,
+                wait: 0.0,
+            });
+        }
         vec!["ok".into()]
     }
 
-    fn gcode(&mut self, words: &[Word]) -> Vec<String> {
+    fn gcode(&mut self, words: &[Word]) -> Result<Vec<String>, u16> {
+        check_block(words)?;
+        if gcode::has(words, 'G', 20.0) {
+            self.inches = true;
+        }
+        if gcode::has(words, 'G', 21.0) {
+            self.inches = false;
+        }
+        let words = &in_mm(words, self.inches)[..];
         if gcode::has(words, 'G', 90.0) {
             self.relative = false;
         }
@@ -288,20 +408,45 @@ impl Machine {
         if let Some(f) = gcode::get(words, 'F') {
             self.feed = f;
         }
-        for code in 0..=3u8 {
+        for code in [0u8, 1, 2, 3, 80] {
             if gcode::has(words, 'G', f64::from(code)) {
                 self.motion = code;
             }
         }
         // Outputs. M3/M5 and M62/M63 wait for the moves before them; M64/M65 act at once.
         let p0 = gcode::get(words, 'P').unwrap_or(0.0) == 0.0;
+        let end = gcode::has(words, 'M', 2.0) || gcode::has(words, 'M', 30.0);
         let outputs = [
-            (gcode::has(words, 'M', 3.0) || gcode::has(words, 'M', 4.0), Output::Torch(true), true),
-            (gcode::has(words, 'M', 5.0), Output::Torch(false), true),
-            (p0 && gcode::has(words, 'M', 62.0), Output::ThcEnable(true), true),
-            (p0 && gcode::has(words, 'M', 63.0), Output::ThcEnable(false), true),
-            (p0 && gcode::has(words, 'M', 64.0), Output::ThcEnable(true), false),
-            (p0 && gcode::has(words, 'M', 65.0), Output::ThcEnable(false), false),
+            (
+                gcode::has(words, 'M', 3.0) || gcode::has(words, 'M', 4.0),
+                Output::Torch(true),
+                true,
+            ),
+            (
+                gcode::has(words, 'M', 5.0) || end,
+                Output::Torch(false),
+                true,
+            ),
+            (
+                p0 && gcode::has(words, 'M', 62.0),
+                Output::ThcEnable(true),
+                true,
+            ),
+            (
+                p0 && gcode::has(words, 'M', 63.0),
+                Output::ThcEnable(false),
+                true,
+            ),
+            (
+                p0 && gcode::has(words, 'M', 64.0),
+                Output::ThcEnable(true),
+                false,
+            ),
+            (
+                p0 && gcode::has(words, 'M', 65.0),
+                Output::ThcEnable(false),
+                false,
+            ),
         ];
         for (set, out, synced) in outputs {
             if !set {
@@ -318,29 +463,36 @@ impl Machine {
                 self.apply(out);
             }
         }
-        if gcode::has(words, 'G', 10.0) && gcode::get(words, 'L') == Some(20.0) {
-            // Set work offset so the current position reads as the given value.
-            for (i, axis) in ['X', 'Y', 'Z'].into_iter().enumerate() {
+        if end {
+            self.relative = false; // M2/M30 restore G90 like Grbl
+        }
+        if gcode::has(words, 'G', 10.0) {
+            // G10 L20: the given values are where the current position is; G10 L2: the offset
+            // itself. Neither moves.
+            let l = gcode::get(words, 'L');
+            for (i, axis) in AXES.into_iter().enumerate() {
                 if let Some(v) = gcode::get(words, axis) {
-                    self.wco[i] = self.queued_end()[i] - v;
+                    match l {
+                        Some(20.0) => self.wco[i] = self.queued_end()[i] - v,
+                        Some(2.0) => self.wco[i] = v,
+                        _ => {}
+                    }
                 }
             }
             self.reports = 0; // like Grbl: the next report carries the new WCO
-            return vec!["ok".into()];
+            return Ok(vec!["ok".into()]);
         }
-        let has_axis = ['X', 'Y', 'Z']
+        if [28.0, 28.1, 30.0, 30.1, 92.0, 92.1]
             .iter()
-            .any(|&a| gcode::get(words, a).is_some());
+            .any(|&c| gcode::has(words, 'G', c))
+        {
+            return Ok(vec!["ok".into()]); // not modelled; at least nothing moves wrongly
+        }
+        let has_axis = AXES.iter().any(|&a| gcode::get(words, a).is_some());
         if gcode::has(words, 'G', 38.2) {
-            let target = self.target(words, self.relative);
-            let stop_z = target[2].max(SHEET_Z);
-            self.enqueue(Motion {
-                target: [target[0], target[1], stop_z],
-                mm_per_min: self.feed,
-                kind: Kind::Probe,
-                wait: 0.0,
-            });
-        } else if gcode::has(words, 'G', 4.0) {
+            return Ok(self.probe(words));
+        }
+        if gcode::has(words, 'G', 4.0) {
             let secs = gcode::get(words, 'P').unwrap_or(0.0).max(0.0);
             self.enqueue(Motion {
                 target: self.queued_end(),
@@ -348,57 +500,132 @@ impl Machine {
                 kind: Kind::Dwell,
                 wait: secs,
             });
-        } else if has_axis {
-            let machine_coords = gcode::has(words, 'G', 53.0);
-            let rapid = machine_coords || self.motion == 0;
-            if !rapid && self.feed <= 0.0 {
-                return vec!["error:22".into()];
-            }
-            let start = self.queued_end();
-            let target = if machine_coords {
-                let mut t = start;
-                for (i, axis) in ['X', 'Y', 'Z'].into_iter().enumerate() {
-                    if let Some(v) = gcode::get(words, axis) {
-                        t[i] = v;
-                    }
-                }
-                t
-            } else {
-                self.target(words, self.relative)
-            };
-            let mut speed = if rapid { RAPID_MM_MIN } else { self.feed };
-            if !rapid && matches!(self.motion, 2 | 3) {
-                // Arcs move straight to the end point here, at a speed that keeps the arc's duration.
-                if let Some(len) = arc_length(words, start, target, self.motion == 3) {
-                    let chord = (target[0] - start[0]).hypot(target[1] - start[1]);
-                    if chord < 1e-9 {
-                        // Full circle: the position does not change, so wait for the arc's time.
-                        self.enqueue(Motion {
-                            target,
-                            mm_per_min: 0.0,
-                            kind: Kind::Dwell,
-                            wait: len / self.feed * 60.0,
-                        });
-                        return vec!["ok".into()];
-                    }
-                    speed *= chord / len;
+            return Ok(vec!["ok".into()]);
+        }
+        let explicit_arc = gcode::has(words, 'G', 2.0) || gcode::has(words, 'G', 3.0);
+        if !has_axis && !explicit_arc {
+            return Ok(vec!["ok".into()]);
+        }
+        if self.motion == 80 {
+            return Err(31);
+        }
+        let machine_coords = gcode::has(words, 'G', 53.0);
+        if machine_coords && !matches!(self.motion, 0 | 1) {
+            return Err(30);
+        }
+        let rapid = self.motion == 0;
+        if !rapid && self.feed <= 0.0 {
+            return Err(22);
+        }
+        let start = self.queued_end();
+        let target = if machine_coords {
+            let mut t = start;
+            for (i, axis) in AXES.into_iter().enumerate() {
+                if let Some(v) = gcode::get(words, axis) {
+                    t[i] = v;
                 }
             }
+            t
+        } else {
+            self.target(words, self.relative)
+        };
+        if matches!(self.motion, 2 | 3) {
+            let ccw = self.motion == 3;
+            let arc = arc_geometry(words, start, target, ccw)?;
+            if self.out_of_travel(&arc_box(arc, start, target, ccw)) {
+                return Ok(self.soft_limit_alarm());
+            }
+            let len = arc.radius * sweep(arc, start, target, ccw);
+            let chord = (target[0] - start[0]).hypot(target[1] - start[1]);
+            if chord < 1e-9 {
+                // Full circle: the position does not change, so wait for the arc's time.
+                self.enqueue(Motion {
+                    target,
+                    mm_per_min: 0.0,
+                    kind: Kind::Dwell,
+                    wait: len / self.feed * 60.0,
+                });
+                return Ok(vec!["ok".into()]);
+            }
+            // The arc moves straight to its end here, at a speed that keeps the arc's duration.
             self.enqueue(Motion {
                 target,
-                mm_per_min: speed,
+                mm_per_min: self.feed * chord / len.max(chord),
                 kind: Kind::Feed,
                 wait: 0.0,
             });
+            return Ok(vec!["ok".into()]);
         }
+        if self.out_of_travel(&[start, target]) {
+            return Ok(self.soft_limit_alarm());
+        }
+        self.enqueue(Motion {
+            target,
+            mm_per_min: if rapid { RAPID_MM_MIN } else { self.feed },
+            kind: Kind::Feed,
+            wait: 0.0,
+        });
+        Ok(vec!["ok".into()])
+    }
+
+    /// `G38.2`: towards the target until the head touches the sheet.
+    fn probe(&mut self, words: &[Word]) -> Vec<String> {
+        let start = self.queued_end();
+        let target = self.target(words, self.relative);
+        // FluidNC checks the probe target like any move (`mc_linear`), before probing.
+        if self.out_of_travel(&[target]) {
+            return self.soft_limit_alarm();
+        }
+        let (target, end) = if start[2] <= SHEET_Z + 1e-6 {
+            (start, Probe::AlreadyOn)
+        } else if target[2] <= SHEET_Z {
+            let t = (start[2] - SHEET_Z) / (start[2] - target[2]);
+            let at = |i: usize| start[i] + (target[i] - start[i]) * t;
+            ([at(0), at(1), SHEET_Z], Probe::Contact)
+        } else {
+            (target, Probe::NoContact)
+        };
+        self.enqueue(Motion {
+            target,
+            mm_per_min: self.feed,
+            kind: Kind::Probe(end),
+            wait: 0.0,
+        });
         vec!["ok".into()]
+    }
+
+    /// True if soft limits are on and any point lies outside the travel.
+    fn out_of_travel(&self, points: &[[f64; 3]]) -> bool {
+        self.soft_limits
+            && points
+                .iter()
+                .any(|p| (0..3).any(|i| p[i] < MIN[i] - 1e-6 || p[i] > MAX[i] + 1e-6))
+    }
+
+    /// FluidNC stops (a feed hold, then a reset) and locks before the move starts. The line gets
+    /// no `ok`.
+    fn soft_limit_alarm(&mut self) -> Vec<String> {
+        self.alarm(2, Some("[MSG:ERR: Soft limit, target outside the travel]"));
+        Vec::new()
+    }
+
+    /// Stops everything, switches the outputs off and locks the machine.
+    fn alarm(&mut self, code: u16, message: Option<&str>) {
+        self.current = None;
+        self.queue.clear();
+        self.sd_job = None;
+        self.torch = false;
+        self.thc_enable = false;
+        self.state = State::Alarm;
+        self.outbox.push(format!("ALARM:{code}"));
+        self.outbox.extend(message.map(str::to_owned));
     }
 
     /// Absolute machine target for the axis words, from the end of the queued motion.
     fn target(&self, words: &[Word], relative: bool) -> [f64; 3] {
         let start = self.queued_end();
         let mut t = start;
-        for (i, axis) in ['X', 'Y', 'Z'].into_iter().enumerate() {
+        for (i, axis) in AXES.into_iter().enumerate() {
             if let Some(v) = gcode::get(words, axis) {
                 t[i] = if relative {
                     start[i] + v
@@ -465,7 +692,8 @@ impl Machine {
                 self.state = State::Idle;
             }
             0x18 => {
-                let was_moving = (self.busy() || self.sd_job.is_some()) && self.state != State::Jog;
+                // Like FluidNC's mc_reset: any motion, a jog included, may have lost steps.
+                let was_moving = self.busy() || self.sd_job.is_some();
                 self.current = None;
                 self.queue.clear();
                 self.sd_job = None;
@@ -485,9 +713,15 @@ impl Machine {
         Vec::new()
     }
 
+    /// Alarm lines raised by [`Machine::execute`], for every client; [`Machine::tick`] sends
+    /// any left over.
+    pub fn take_broadcast(&mut self) -> Broadcast {
+        std::mem::take(&mut self.outbox)
+    }
+
     /// Advances motion by `dt` seconds.
     pub fn tick(&mut self, dt: f64) -> Broadcast {
-        let mut out = Vec::new();
+        let mut out = std::mem::take(&mut self.outbox);
         if self.state == State::Alarm {
             self.sd_job = None;
             self.torch = false;
@@ -497,8 +731,17 @@ impl Machine {
             return out;
         }
         out.extend(self.sd_feed());
+        out.append(&mut self.outbox);
         if self.current.is_none() {
             self.current = self.queue.pop_front();
+            if self
+                .current
+                .is_some_and(|m| m.kind == Kind::Probe(Probe::AlreadyOn))
+            {
+                self.alarm(4, Some("[MSG:ERR: Probe already triggered]"));
+                out.append(&mut self.outbox);
+                return out;
+            }
         }
         let Some(mut m) = self.current else {
             if matches!(self.state, State::Run | State::Jog | State::Home) {
@@ -528,22 +771,14 @@ impl Machine {
         if dist <= step {
             self.mpos = m.target;
             self.current = None;
+            if m.kind == Kind::Probe(Probe::NoContact) {
+                self.alarm(5, Some("[MSG:ERR: Probe did not touch]"));
+                out.append(&mut self.outbox);
+            }
         } else {
             for (i, d) in delta.iter().enumerate() {
                 self.mpos[i] += d / dist * step;
             }
-        }
-        if let Some(axis) =
-            (0..3).find(|&i| self.mpos[i] < MIN[i] - 1e-6 || self.mpos[i] > MAX[i] + 1e-6)
-        {
-            self.current = None;
-            self.queue.clear();
-            self.state = State::Alarm;
-            out.push("ALARM:2".into());
-            out.push(format!(
-                "[MSG:ERR: Soft limit on {} axis]",
-                ['X', 'Y', 'Z'][axis]
-            ));
         }
         out
     }
@@ -579,11 +814,147 @@ impl Machine {
 
     fn gc_state(&self) -> String {
         let dist = if self.relative { "G91" } else { "G90" };
+        let units = if self.inches { "G20" } else { "G21" };
         format!(
-            "[GC:G0 G54 G17 G21 {dist} G94 M5 M9 T0 F{:.0} S0]",
+            "[GC:G0 G54 G17 {units} {dist} G94 M5 M9 T0 F{:.0} S0]",
             self.feed
         )
     }
+}
+
+/// Codes FluidNC does not know, two codes of one modal group, a repeated word.
+fn check_block(words: &[Word]) -> Result<(), u16> {
+    let mut seen = String::new();
+    for w in words {
+        if !LETTERS.contains(w.letter) {
+            return Err(20);
+        }
+        if !matches!(w.letter, 'G' | 'M') {
+            if seen.contains(w.letter) {
+                return Err(25);
+            }
+            seen.push(w.letter);
+        }
+    }
+    let is = |w: &Word, letter: char, c: f64| w.letter == letter && (c - w.value).abs() < 1e-6;
+    for (letter, groups) in [('G', G_GROUPS), ('M', M_GROUPS)] {
+        for w in words.iter().filter(|w| w.letter == letter) {
+            if !groups.iter().any(|g| g.iter().any(|&c| is(w, letter, c))) {
+                return Err(20);
+            }
+        }
+        for g in groups {
+            let n = words
+                .iter()
+                .filter(|w| g.iter().any(|&c| is(w, letter, c)))
+                .count();
+            if n > 1 {
+                return Err(21);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The words with lengths and feed in millimetres.
+fn in_mm(words: &[Word], inches: bool) -> Vec<Word> {
+    words
+        .iter()
+        .map(|&w| Word {
+            value: if inches && "XYZIJKRF".contains(w.letter) {
+                w.value * 25.4
+            } else {
+                w.value
+            },
+            ..w
+        })
+        .collect()
+}
+
+/// Grbl's arc checks as FluidNC v4 runs them (`GCode.cpp`, 32-bit floats, XY plane):
+/// - no X or Y: `error:32`;
+/// - R form: end = start `error:33`, R shorter than half the chord `error:34`, R with I/J
+///   `error:36`;
+/// - I/J form: neither given `error:35`; with `dr` = |end radius − start radius|,
+///   `error:33` when `dr > max(0.005, 0.001·r)` or `dr > 0.5` (mm).
+///
+/// Assumption: FluidNC v4.0.3 kept this code from Grbl 1.1 (it did through v3.x; Kerf's G-code
+/// audit uses the same rule). Not yet seen on the Corgi.
+fn arc_geometry(words: &[Word], start: [f64; 3], end: [f64; 3], ccw: bool) -> Result<Arc, u16> {
+    let given = |c| gcode::get(words, c).is_some();
+    if !given('X') && !given('Y') {
+        return Err(32);
+    }
+    let x = end[0] as f32 - start[0] as f32;
+    let y = end[1] as f32 - start[1] as f32;
+    let (i, j, r) = if let Some(r) = gcode::get(words, 'R') {
+        if given('I') || given('J') {
+            return Err(36);
+        }
+        if x == 0.0 && y == 0.0 {
+            return Err(33);
+        }
+        let mut r = r as f32;
+        let h = 4.0 * r * r - x * x - y * y;
+        if h < 0.0 {
+            return Err(34);
+        }
+        let mut h = -h.sqrt() / (x * x + y * y).sqrt();
+        if ccw {
+            h = -h;
+        }
+        if r < 0.0 {
+            // Negative R: the long way round.
+            h = -h;
+            r = -r;
+        }
+        (0.5 * (x - y * h), 0.5 * (y + x * h), r)
+    } else {
+        if !given('I') && !given('J') {
+            return Err(35);
+        }
+        let i = gcode::get(words, 'I').unwrap_or(0.0) as f32;
+        let j = gcode::get(words, 'J').unwrap_or(0.0) as f32;
+        let r = (i * i + j * j).sqrt();
+        let target_r = ((x - i) * (x - i) + (y - j) * (y - j)).sqrt();
+        let dr = (target_r - r).abs();
+        if dr > 0.005 && (dr > 0.5 || dr > 0.001 * r) {
+            return Err(33);
+        }
+        (i, j, r)
+    };
+    Ok(Arc {
+        center: [start[0] + f64::from(i), start[1] + f64::from(j)],
+        radius: f64::from(r),
+    })
+}
+
+/// Swept angle (radians, positive) from start to end, like Grbl's `mc_arc`: equal points are a
+/// full circle.
+fn sweep(arc: Arc, start: [f64; 3], end: [f64; 3], ccw: bool) -> f64 {
+    let a0 = (start[1] - arc.center[1]).atan2(start[0] - arc.center[0]);
+    let a1 = (end[1] - arc.center[1]).atan2(end[0] - arc.center[0]);
+    let s = if ccw { a1 - a0 } else { a0 - a1 }.rem_euclid(TAU);
+    if s < 5e-7 { s + TAU } else { s }
+}
+
+/// Start, end and every axis extreme the arc passes, for the soft limit check.
+fn arc_box(arc: Arc, start: [f64; 3], end: [f64; 3], ccw: bool) -> Vec<[f64; 3]> {
+    let a0 = (start[1] - arc.center[1]).atan2(start[0] - arc.center[0]);
+    let s = sweep(arc, start, end, ccw);
+    let mut points = vec![start, end];
+    for k in 0..4 {
+        let theta = f64::from(k) * FRAC_PI_2;
+        let along = if ccw { theta - a0 } else { a0 - theta }.rem_euclid(TAU);
+        if along <= s {
+            points.push([
+                arc.center[0] + arc.radius * theta.cos(),
+                arc.center[1] + arc.radius * theta.sin(),
+                start[2],
+            ]);
+        }
+    }
+    points
 }
 
 fn strip_comment(line: &str) -> String {
@@ -599,23 +970,6 @@ fn strip_comment(line: &str) -> String {
         }
     }
     out.trim().to_owned()
-}
-
-/// Length of a G2/G3 given with I/J; `None` for R arcs (they move as a chord).
-fn arc_length(words: &[Word], start: [f64; 3], end: [f64; 3], ccw: bool) -> Option<f64> {
-    let i = gcode::get(words, 'I').unwrap_or(0.0);
-    let j = gcode::get(words, 'J').unwrap_or(0.0);
-    if i == 0.0 && j == 0.0 {
-        return None;
-    }
-    let (cx, cy) = (start[0] + i, start[1] + j);
-    let a0 = (start[1] - cy).atan2(start[0] - cx);
-    let a1 = (end[1] - cy).atan2(end[0] - cx);
-    let mut sweep = if ccw { a1 - a0 } else { a0 - a1 };
-    while sweep <= 1e-9 {
-        sweep += std::f64::consts::TAU;
-    }
-    Some(i.hypot(j) * sweep)
 }
 
 #[cfg(test)]
@@ -649,7 +1003,10 @@ mod tests {
         assert!(said.iter().any(|l| l.contains("job succeeded")), "{said:?}");
         assert!(!m.status().contains("|SD:"));
         assert_eq!(m.state, State::Idle);
-        assert!(m.execute("$SD/Run=/missing.nc").contains(&"error:60".to_owned()));
+        assert!(
+            m.execute("$SD/Run=/missing.nc")
+                .contains(&"error:60".to_owned())
+        );
     }
 
     #[test]
@@ -731,7 +1088,7 @@ mod tests {
         m.execute("$X");
         m.execute("G0 X500 Y400");
         m.execute("G10 L20 P0 X0 Y0");
-        m.execute("G38.2 Z-200 F3000");
+        m.execute("G38.2 Z-90 F3000");
         run(&mut m, 10.0);
         assert_eq!(m.mpos, [500.0, 400.0, SHEET_Z]);
         assert_eq!(m.wco[..2], [500.0, 400.0]);
@@ -751,7 +1108,7 @@ mod tests {
             "G1 Z-1 F500",
             "M62 P0",
             "G2 X100 Y100 I10 J0 F6000",
-            "X150",
+            "G1 X150",
             "M63 P0",
             "M5",
             "G0 Z0",
@@ -763,7 +1120,7 @@ mod tests {
         assert_eq!(m.state, State::Idle);
         assert!(
             (m.mpos[0] - 150.0).abs() < 1e-6,
-            "modal G1 continued: {:?}",
+            "G1 after the arc: {:?}",
             m.mpos
         );
         assert!(
@@ -783,8 +1140,261 @@ mod tests {
     fn soft_limit_alarm() {
         let mut m = Machine::default();
         m.execute("$X");
-        m.execute("G0 X-5");
-        run(&mut m, 1.0);
+        assert!(m.execute("G0 X-5").is_empty(), "no ok for the line");
+        assert_eq!(m.state, State::Alarm, "before anything moved");
+        assert_eq!(m.tick(0.01)[0], "ALARM:2");
+        assert_eq!(m.mpos, [0.0; 3]);
+    }
+
+    fn unlocked() -> Machine {
+        let mut m = Machine::default();
+        m.execute("$X");
+        m
+    }
+
+    /// Runs until idle or alarm; returns everything broadcast meanwhile.
+    fn settle(m: &mut Machine) -> Vec<String> {
+        let mut said = Vec::new();
+        for _ in 0..3000 {
+            said.extend(m.tick(0.01));
+            if matches!(m.state, State::Idle | State::Alarm) && !m.busy() {
+                break;
+            }
+        }
+        said
+    }
+
+    #[test]
+    fn arcs_are_checked_like_fluidnc() {
+        let mut m = unlocked();
+        m.execute("G0 X100 Y100");
+        settle(&mut m);
+        let answer = |m: &mut Machine, line: &str| m.execute(line).join(" ");
+        // Start radius 4, end radius 6.
+        assert_eq!(answer(&mut m, "G2 X110 Y100 I4 J0 F1000"), "error:33");
+        // Chord 10 > 2·R.
+        assert_eq!(answer(&mut m, "G2 X110 Y100 R2 F1000"), "error:34");
+        assert_eq!(answer(&mut m, "G2 X110 Y100 F1000"), "error:35");
+        assert_eq!(answer(&mut m, "G2 Z-5 I5 J0 F1000"), "error:32");
+        assert_eq!(answer(&mut m, "G2 X110 Y100 R5 I5 F1000"), "error:36");
+        assert_eq!(answer(&mut m, "G2 X100 Y100 R5 F1000"), "error:33");
+        // Nothing of that moved or queued anything.
+        assert_eq!(m.state, State::Idle);
+        assert_eq!(answer(&mut m, "G2 X110 Y100 I5 J0 F1000"), "ok");
+        assert_eq!(answer(&mut m, "G3 X100 Y100 R-5"), "ok");
+        settle(&mut m);
+        assert!((m.mpos[0] - 100.0).abs() < 1e-9 && m.state == State::Idle);
+    }
+
+    /// FluidNC's tolerance: |end radius − start radius| up to max(0.005 mm, 0.1 % of r), and
+    /// never more than 0.5 mm.
+    #[test]
+    fn arc_radius_tolerance() {
+        let check = |r: f64, dr: f64| {
+            let mut m = unlocked();
+            m.soft_limits = false; // the big arcs leave the table
+            m.execute("G0 X0 Y500");
+            settle(&mut m);
+            // Half circle from (0, 500) around (r, 500), end radius r + dr.
+            m.execute(&format!("G2 X{} Y500 I{r} J0 F3000", 2.0 * r + dr))
+                .join(" ")
+        };
+        assert_eq!(check(1.0, 0.0045), "ok");
+        assert_eq!(check(1.0, 0.0055), "error:33");
+        assert_eq!(check(100.0, 0.09), "ok", "0.1 % of 100 mm");
+        assert_eq!(check(100.0, 0.11), "error:33");
+        assert_eq!(check(450.0, 0.44), "ok");
+        assert_eq!(check(450.0, 0.46), "error:33", "0.1 % of 450 mm");
+        // 0.1 % of 600 mm would be 0.6 mm, but more than 0.5 mm is always too much.
+        assert_eq!(check(600.0, 0.49), "ok");
+        assert_eq!(check(600.0, 0.51), "error:33");
+    }
+
+    #[test]
+    fn arcs_are_checked_against_the_travel_over_their_sweep() {
+        let mut m = unlocked();
+        m.execute("G0 X500 Y1495");
+        settle(&mut m);
+        // Clockwise from the left of the centre: over the top, apex Y 1505.
+        assert!(m.execute("G2 X520 Y1495 I10 J0 F3000").is_empty());
         assert_eq!(m.state, State::Alarm);
+        assert_eq!(m.tick(0.01)[0], "ALARM:2");
+        assert_eq!(m.mpos, [500.0, 1495.0, 0.0]);
+        // Counter-clockwise the same arc goes below the centre: fine.
+        let mut m = unlocked();
+        m.execute("G0 X500 Y1495");
+        assert_eq!(m.execute("G3 X520 Y1495 I10 J0 F3000"), vec!["ok"]);
+        settle(&mut m);
+        assert_eq!(m.state, State::Idle);
+        assert!((m.mpos[0] - 520.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn moves_outside_the_travel_alarm_before_moving() {
+        let mut m = unlocked();
+        m.execute("G1 X100 F6000");
+        run(&mut m, 0.2);
+        let x = m.mpos[0];
+        assert!(m.execute("G0 Y1600").is_empty());
+        let said = m.tick(0.01);
+        assert_eq!(said[0], "ALARM:2", "{said:?}");
+        assert_eq!(m.mpos[0], x, "the move before stops too");
+        assert_eq!(m.execute("G0 X10"), vec!["error:9"]);
+        // Without soft limits (today's Corgi config) the controller takes it.
+        let mut m = unlocked();
+        m.soft_limits = false;
+        assert_eq!(m.execute("G0 Y1600"), vec!["ok"]);
+    }
+
+    #[test]
+    fn jogs_stop_at_the_soft_limit() {
+        let mut m = unlocked();
+        assert_eq!(m.execute("$J=G91 X-5 F1000"), vec!["ok"]);
+        assert_eq!(m.state, State::Idle, "nothing to move");
+        assert_eq!(m.execute("$J=G90 X1200 F60000"), vec!["ok"]);
+        settle(&mut m);
+        assert_eq!(m.mpos[0], 1000.0);
+        assert_eq!(m.state, State::Idle);
+        // Outside the travel (soft limits switched on late) a jog may only go back in.
+        let mut m = unlocked();
+        m.mpos = [1010.0, 0.0, 0.0];
+        m.execute("$J=G91 X5 F1000");
+        assert_eq!(m.state, State::Idle);
+        m.execute("$J=G91 X-20 F60000");
+        settle(&mut m);
+        assert_eq!(m.mpos[0], 990.0);
+    }
+
+    #[test]
+    fn reset_during_a_jog_raises_alarm_3() {
+        let mut m = unlocked();
+        m.execute("$J=G91 X100 F1000");
+        run(&mut m, 0.1);
+        assert_eq!(m.realtime(0x18), vec!["ALARM:3"]);
+        // A jog cancel instead stops without an alarm.
+        let mut m = unlocked();
+        m.execute("$J=G91 X100 F1000");
+        run(&mut m, 0.1);
+        assert!(m.realtime(0x85).is_empty());
+        assert_eq!(m.state, State::Idle);
+    }
+
+    #[test]
+    fn probe_without_contact_raises_alarm_5() {
+        let mut m = unlocked();
+        assert_eq!(m.execute("G38.2 Z-50 F3000"), vec!["ok"]);
+        let said = settle(&mut m);
+        assert!(said.contains(&"ALARM:5".to_owned()), "{said:?}");
+        assert_eq!(m.state, State::Alarm);
+        assert_eq!(m.mpos[2], -50.0);
+    }
+
+    #[test]
+    fn probe_on_the_sheet_raises_alarm_4() {
+        let mut m = unlocked();
+        m.execute("G38.2 Z-90 F3000");
+        settle(&mut m);
+        assert_eq!(m.mpos[2], SHEET_Z);
+        assert_eq!(m.execute("G38.2 Z-90 F3000"), vec!["ok"]);
+        let said = settle(&mut m);
+        assert_eq!(
+            said.first().map(String::as_str),
+            Some("ALARM:4"),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn probe_target_outside_the_travel_raises_alarm_2() {
+        let mut m = unlocked();
+        assert!(m.execute("G38.2 Z-120 F3000").is_empty());
+        assert_eq!(m.tick(0.01)[0], "ALARM:2");
+        assert_eq!(m.mpos[2], 0.0);
+    }
+
+    #[test]
+    fn unknown_and_conflicting_codes() {
+        let mut m = unlocked();
+        for (line, want) in [
+            ("G0 G1 X5", "error:21"),
+            ("G90 G91", "error:21"),
+            ("M3 M5", "error:21"),
+            ("G41 D1", "error:20"),
+            ("G64", "error:20"),
+            ("M99", "error:20"),
+            ("G1 X5 X6 F100", "error:25"),
+            ("G53 G2 X5 I1", "error:30"),
+            ("G80 X5", "error:31"),
+        ] {
+            assert_eq!(m.execute(line), vec![want], "{line}");
+        }
+        assert_eq!(m.state, State::Idle);
+        assert_eq!(m.execute("G0"), vec!["ok"], "G80 ends with a motion code");
+        for line in [
+            "G90 G21 G17 G94 G54",
+            "G40 G49 G61",
+            "M7 M8",
+            "M9",
+            "G53 G0 Z0",
+        ] {
+            assert_eq!(m.execute(line), vec!["ok"], "{line}");
+        }
+    }
+
+    #[test]
+    fn g10_sets_offsets_without_moving() {
+        let mut m = unlocked();
+        m.execute("G0 X100");
+        settle(&mut m);
+        m.execute("G10 L20 P1 X0");
+        assert_eq!(m.wco[0], 100.0);
+        assert_eq!(m.execute("G10 L2 P1 X5.8"), vec!["ok"]);
+        assert_eq!(m.wco[0], 5.8);
+        assert_eq!(m.state, State::Idle);
+        assert_eq!(m.mpos[0], 100.0);
+    }
+
+    #[test]
+    fn inches_are_converted() {
+        let mut m = unlocked();
+        m.execute("G20 G0 X1");
+        settle(&mut m);
+        assert!((m.mpos[0] - 25.4).abs() < 1e-9);
+        m.execute("G21 G0 X1");
+        settle(&mut m);
+        assert!((m.mpos[0] - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn program_end_switches_the_torch_off() {
+        let mut m = unlocked();
+        m.execute("M3");
+        assert!(m.torch);
+        m.execute("M30");
+        assert!(!m.torch);
+    }
+
+    #[test]
+    fn sd_job_error_names_the_line() {
+        let mut m = unlocked();
+        m.sd_files.insert(
+            "kerf-job.nc".into(),
+            "G90 G21\nG1 X30 F6000\nG1 Y10 F0\nG0 X0\n".into(),
+        );
+        m.execute("$SD/Run=/kerf-job.nc");
+        let said = settle(&mut m);
+        assert!(
+            said.contains(&"[MSG:ERR: 22 in /sd/kerf-job.nc at line 3]".to_owned()),
+            "{said:?}"
+        );
+        assert!(!m.status().contains("|SD:"));
+        // An unsupported command is skipped, the file runs on (FluidNC does that too).
+        let mut m = unlocked();
+        m.sd_files
+            .insert("a.nc".into(), "G64\nG1 X5 F6000\n".into());
+        m.execute("$SD/Run=/a.nc");
+        let said = settle(&mut m);
+        assert!(said.iter().any(|l| l.contains("20 in /sd/a.nc at line 1")));
+        assert!((m.mpos[0] - 5.0).abs() < 1e-9, "{said:?}");
     }
 }

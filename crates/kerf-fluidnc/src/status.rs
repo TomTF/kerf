@@ -318,6 +318,41 @@ mod tests {
     }
 
     #[test]
+    fn door_pins_and_other_states() {
+        let s = MachineStatus::parse("<Door:1|MPos:0,0,0|Pn:PDHRS>").unwrap();
+        assert_eq!(s.state, MachineState::Door(1));
+        let p = s.pins;
+        assert!(p.probe && p.door && p.hold && p.reset && p.cycle_start);
+        assert!(!p.limit_x && !p.limit_y && !p.limit_z);
+        for (text, state) in [
+            ("Sleep", MachineState::Sleep),
+            ("Check", MachineState::Check),
+            ("Home", MachineState::Home),
+            ("Hold", MachineState::Hold(0)),
+        ] {
+            let s = MachineStatus::parse(&format!("<{text}|MPos:0,0,0>")).unwrap();
+            assert_eq!(s.state, state, "{text}");
+        }
+    }
+
+    #[test]
+    fn axes_beyond_z_are_ignored_but_fewer_are_an_error() {
+        let s = MachineStatus::parse("<Idle|MPos:1,2,3,4>").unwrap();
+        assert_eq!(
+            s.mpos,
+            Some(Position {
+                x: 1.0,
+                y: 2.0,
+                z: 3.0
+            })
+        );
+        assert!(matches!(
+            MachineStatus::parse("<Idle|MPos:1,2>"),
+            Err(StatusError::Field(_))
+        ));
+    }
+
+    #[test]
     fn rejects_garbage() {
         assert!(matches!(
             MachineStatus::parse("ok"),

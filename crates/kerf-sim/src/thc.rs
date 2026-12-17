@@ -84,7 +84,10 @@ impl Default for Thc {
             ("voltScale", 50.0),
         ];
         Self {
-            settings: defaults.iter().map(|&(k, v)| (k.to_owned(), json!(v))).collect(),
+            settings: defaults
+                .iter()
+                .map(|&(k, v)| (k.to_owned(), json!(v)))
+                .collect(),
             phase: Phase::Off,
             torch_on_for: 0.0,
             pierce_left: 0.0,
@@ -99,7 +102,10 @@ impl Default for Thc {
 
 impl Thc {
     fn setting(&self, name: &str) -> f64 {
-        self.settings.get(name).and_then(Value::as_f64).unwrap_or(0.0)
+        self.settings
+            .get(name)
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
     }
 
     /// Advances by `dt` seconds with the machine's torch and enable outputs and Z (machine mm).
@@ -112,12 +118,20 @@ impl Thc {
         self.arc = self.torch_on_for >= ARC_DELAY && gap <= ARC_REACH;
         // A little ripple, so the display moves like a real arc.
         let ripple = (self.up * 37.0).sin() * 0.3;
-        self.volts = if self.arc { VOLTS_BASE + VOLTS_PER_MM * gap + ripple } else { 0.0 };
+        self.volts = if self.arc {
+            VOLTS_BASE + VOLTS_PER_MM * gap + ripple
+        } else {
+            0.0
+        };
 
         let was = self.phase;
         self.phase = match (self.arc, enable, was) {
             // End of cut while regulating: drive the correction back first.
-            (false, _, Phase::Active | Phase::Hold | Phase::Retract) if self.offset.abs() > 1e-3 => Phase::Retract,
+            (false, _, Phase::Active | Phase::Hold | Phase::Retract)
+                if self.offset.abs() > 1e-3 =>
+            {
+                Phase::Retract
+            }
             (false, true, _) => Phase::WaitArc,
             (false, false, _) => Phase::Off,
             (true, false, Phase::Active | Phase::Hold) => Phase::Hold,
@@ -204,14 +218,20 @@ impl Thc {
                     return Some(answer(Err("THC ist nicht aus".into())));
                 }
                 let mut changes = Vec::new();
-                for (k, v) in req.iter().filter(|(k, _)| !matches!(k.as_str(), "cmd" | "id")) {
+                for (k, v) in req
+                    .iter()
+                    .filter(|(k, _)| !matches!(k.as_str(), "cmd" | "id"))
+                {
                     let Some(&(_, lo, hi)) = SETTABLE.iter().find(|(n, _, _)| n == k) else {
                         return Some(answer(Err(format!("{k} nicht einstellbar"))));
                     };
                     match v.as_f64() {
                         // Like the firmware: the pierce delay is whole milliseconds.
                         Some(x) if (lo..=hi).contains(&x) => {
-                            changes.push((k.clone(), if k == "pierceDelayMs" { x.round() } else { x }));
+                            changes.push((
+                                k.clone(),
+                                if k == "pierceDelayMs" { x.round() } else { x },
+                            ));
                         }
                         _ => return Some(answer(Err(format!("{k} außerhalb {lo} … {hi}")))),
                     }
@@ -251,7 +271,11 @@ mod tests {
         t.tick(0.1, true, false, cut_z);
         assert_eq!(t.phase, Phase::Hold);
         t.tick(0.1, true, true, cut_z);
-        assert_eq!(t.phase, Phase::Active, "back from hold without a new pierce");
+        assert_eq!(
+            t.phase,
+            Phase::Active,
+            "back from hold without a new pierce"
+        );
         t.tick(0.1, false, false, cut_z);
         assert_eq!(t.phase, Phase::Retract);
         for _ in 0..50 {
@@ -273,15 +297,23 @@ mod tests {
     #[test]
     fn settings_only_while_off_and_in_range() {
         let mut t = Thc::default();
-        let ok = t.request(r#"{"cmd":"set","id":1,"targetVolts":128.5}"#).unwrap();
+        let ok = t
+            .request(r#"{"cmd":"set","id":1,"targetVolts":128.5}"#)
+            .unwrap();
         assert!(ok.contains(r#""ok":1"#) && ok.contains("128.5"), "{ok}");
-        let bad = t.request(r#"{"cmd":"set","id":2,"targetVolts":300,"gain":1}"#).unwrap();
+        let bad = t
+            .request(r#"{"cmd":"set","id":2,"targetVolts":300,"gain":1}"#)
+            .unwrap();
         assert!(bad.contains(r#""ok":0"#));
         assert_eq!(t.setting("gain"), 0.4, "all or nothing");
-        let cal = t.request(r#"{"cmd":"set","id":3,"stepsPerMm":400}"#).unwrap();
+        let cal = t
+            .request(r#"{"cmd":"set","id":3,"stepsPerMm":400}"#)
+            .unwrap();
         assert!(cal.contains(r#""ok":0"#));
         t.tick(0.1, true, true, SHEET_Z + 1.0);
-        let busy = t.request(r#"{"cmd":"set","id":4,"targetVolts":110}"#).unwrap();
+        let busy = t
+            .request(r#"{"cmd":"set","id":4,"targetVolts":110}"#)
+            .unwrap();
         assert!(busy.contains("nicht aus"), "{busy}");
     }
 }

@@ -51,7 +51,12 @@ impl ThcClient {
             let _ = closed_tx.send(Some(reason));
             drop(status_tx);
         });
-        Ok(Self { requests, status, closed, task })
+        Ok(Self {
+            requests,
+            status,
+            closed,
+            task,
+        })
     }
 
     /// Latest status; `None` until the first report.
@@ -68,15 +73,21 @@ impl ThcClient {
         self.ask(None).await
     }
 
-    /// Changes settings. The THC accepts them only while it is off, and all or none.
+    /// Changes settings. The THC accepts them only while it is off, and all or none. An answer
+    /// that does not show the new values (one meant for another request) counts as refused.
     pub async fn set(&self, values: Settings) -> Result<Settings, ThcError> {
         protocol::check(&values).map_err(ThcError::Refused)?;
-        self.ask(Some(values)).await
+        let now = self.ask(Some(values.clone())).await?;
+        protocol::confirmed(&values, &now).map_err(ThcError::Refused)?;
+        Ok(now)
     }
 
     async fn ask(&self, values: Option<Settings>) -> Result<Settings, ThcError> {
         let (tx, rx) = oneshot::channel();
-        self.requests.send((values, tx)).await.map_err(|_| ThcError::Closed)?;
+        self.requests
+            .send((values, tx))
+            .await
+            .map_err(|_| ThcError::Closed)?;
         match tokio::time::timeout(ANSWER_TIMEOUT, rx).await {
             Err(_) => Err(ThcError::Timeout),
             Ok(Err(_)) => Err(ThcError::Closed),
@@ -91,7 +102,8 @@ impl Drop for ThcClient {
     }
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// The firmware queues one request at a time (busy answers have id −1), so requests go out one
 /// by one: the next only after the answer to the previous one, or after it timed out.
@@ -103,22 +115,30 @@ async fn pump(
     let (mut sink, mut stream) = ws.split();
     let mut waiting: Option<(i64, Reply, Instant)> = None;
     let mut next_id = 1i64;
-    let mut last_frame = Instant::now();
+    // Only a readable status counts as alive: frames alone would keep a frozen status on screen.
+    let mut last_status = Instant::now();
+    let mut unreadable = false;
     let mut check = tokio::time::interval(Duration::from_millis(500));
     loop {
         tokio::select! {
             frame = stream.next() => {
-                last_frame = Instant::now();
                 match frame {
                     Some(Ok(Message::Text(t))) => match protocol::parse(&t) {
-                        Some(Incoming::Status(s)) => { let _ = status.send(Some(s)); }
+                        Some(Incoming::Status(s)) => {
+                            last_status = Instant::now();
+                            unreadable = false;
+                            let _ = status.send(Some(s));
+                        }
                         Some(Incoming::Settings { id, result }) => {
                             // −1: the THC could not tell which request (busy, unreadable).
                             if let Some((_, reply, _)) = waiting.take_if(|(w, _, _)| *w == id || id == -1) {
                                 let _ = reply.send(result);
                             }
                         }
-                        None => tracing::debug!(text = %t, "unknown thc message"),
+                        None => {
+                            unreadable |= protocol::is_status(&t);
+                            tracing::debug!(text = %t, "unknown thc message");
+                        }
                     },
                     Some(Ok(Message::Close(_))) | None => return "vom THC geschlossen".into(),
                     Some(Ok(_)) => {}
@@ -135,8 +155,8 @@ async fn pump(
                 waiting = Some((id, reply, Instant::now()));
             }
             _ = check.tick() => {
-                if last_frame.elapsed() > SILENCE {
-                    return "THC sendet nichts mehr".into();
+                if last_status.elapsed() > SILENCE {
+                    return if unreadable { "THC-Status nicht lesbar" } else { "THC sendet nichts mehr" }.into();
                 }
                 // The caller has given up after ANSWER_TIMEOUT; free the slot for the next one.
                 if waiting.as_ref().is_some_and(|(_, r, t)| r.is_closed() || t.elapsed() > ANSWER_TIMEOUT) {
