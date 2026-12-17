@@ -19,6 +19,8 @@ const PROBE_TO: f64 = -50.0;
 const MIN_SAGITTA: f64 = 0.002;
 /// Arcs with a smaller radius (mm) are written as lines.
 const MIN_RADIUS: f64 = 0.01;
+/// Names in comments are cut to this many characters.
+const MAX_NAME: usize = 80;
 
 /// Number with up to three decimals, no trailing zeros.
 pub fn num(v: f64) -> String {
@@ -36,18 +38,50 @@ pub fn clock(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Text for a comment: parentheses would end it early or nest it, a line break would end it,
-/// and readers that strip `;` comments first would cut it.
+/// Text for a comment: parentheses would end it early or nest it, a line break (also the
+/// Unicode ones) or another control character would end or garble it, and readers that strip
+/// `;` comments first would cut it. Long names are cut to [`MAX_NAME`] characters.
 fn plain(s: &str) -> String {
-    s.replace(['(', ')'], "")
-        .replace(['\r', '\n', ';'], " ")
-        .trim()
-        .to_string()
+    let s: String = s
+        .chars()
+        .filter(|c| !matches!(c, '(' | ')'))
+        .map(|c| {
+            if c == ';' || c == '\u{2028}' || c == '\u{2029}' || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let s = s.trim();
+    if s.chars().count() <= MAX_NAME {
+        return s.to_string();
+    }
+    let mut cut: String = s.chars().take(MAX_NAME - 1).collect();
+    cut.truncate(cut.trim_end().len());
+    cut.push('…');
+    cut
 }
 
 /// Writes the segment from `a` to `b` (line or arc by `a`'s bulge), with `note` as comment.
-fn segment(out: &mut String, a: Vertex, b: Vertex, feed: Option<f64>, note: &str) {
-    let f = feed.map(|f| format!(" F{}", num(f))).unwrap_or_default();
+/// `at` is the position as last written; a move that ends there after rounding is left out (an
+/// arc would even be a full circle). `feed` is written with the first move and then cleared.
+fn segment(
+    out: &mut String,
+    at: &mut (String, String),
+    a: Vertex,
+    b: Vertex,
+    feed: &mut Option<f64>,
+    note: &str,
+) {
+    let to = (num(b.x), num(b.y));
+    if to == *at {
+        return;
+    }
+    let f = feed
+        .take()
+        .map(|f| format!(" F{}", num(f)))
+        .unwrap_or_default();
     let note = if note.is_empty() {
         String::new()
     } else {
@@ -60,19 +94,20 @@ fn segment(out: &mut String, a: Vertex, b: Vertex, feed: Option<f64>, note: &str
     let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
     let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
     if a.b == 0.0 || flat || tiny {
-        let _ = writeln!(out, "G1 X{} Y{}{f}{note}", num(b.x), num(b.y));
+        let _ = writeln!(out, "G1 X{} Y{}{f}{note}", to.0, to.1);
     } else {
         let ((cx, cy), _) = arc_center(a, b);
         let g = if a.b > 0.0 { 3 } else { 2 };
         let _ = writeln!(
             out,
             "G{g} X{} Y{} I{} J{}{f}{note}",
-            num(b.x),
-            num(b.y),
+            to.0,
+            to.1,
             num(cx - a.x),
             num(cy - a.y)
         );
     }
+    *at = to;
 }
 
 /// "Kontur 3/27 – Fußplatte 1: Loch 1 von 4, Ø14" for each toolpath.
@@ -150,6 +185,15 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     let length: f64 = plan.toolpaths.iter().map(|t| t.length()).sum();
     let secs = estimate_seconds(plan, cut, o);
     let _ = writeln!(g, "%");
+    // Kerf reads these two lines from the start of the file: the THC voltage to set and check
+    // before the start, and the summary on the sheet.
+    let _ = writeln!(g, "(THC-Soll: {} V)", num(cut.volts));
+    let _ = writeln!(
+        g,
+        "(Zündungen: {pierces}, Schnittlänge: {} mm, Zeit ca. {})",
+        num(length.round()),
+        clock(secs)
+    );
     let _ = writeln!(g, "(Kerf: {})", plain(name));
     let _ = writeln!(
         g,
@@ -173,15 +217,6 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         comma(cut.pierce_height),
         comma(cut.cut_height),
         comma(cut.pierce_delay),
-    );
-    // Kerf reads this line to set and check the THC before the start.
-    let _ = writeln!(g, "(THC-Soll: {} V)", num(cut.volts));
-    // Kerf reads this line for the summary on the sheet.
-    let _ = writeln!(
-        g,
-        "(Zündungen: {pierces}, Schnittlänge: {} mm, Zeit ca. {})",
-        num(length.round()),
-        clock(secs)
     );
     let _ = writeln!(
         g,
@@ -209,30 +244,21 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             num(cut.cut_height),
             num(o.plunge_feed)
         );
+        let mut at = (num(tp.pierce.0), num(tp.pierce.1));
         let start = tp.path.verts[0];
         let mut feed = Some(tp.feed);
         for (i, a) in tp.lead_in.iter().enumerate() {
             let b = tp.lead_in.get(i + 1).copied().unwrap_or(start);
-            segment(
-                &mut g,
-                *a,
-                b,
-                feed.take(),
-                if i == 0 { "Anschnitt" } else { "" },
-            );
+            let note = if i == 0 { "Anschnitt" } else { "" };
+            segment(&mut g, &mut at, *a, b, &mut feed, note);
         }
         if tp.thc {
             let _ = writeln!(g, "M62 P0 (THC ein)");
         }
         let n = tp.path.verts.len();
         for i in 0..n {
-            segment(
-                &mut g,
-                tp.path.verts[i],
-                tp.path.verts[(i + 1) % n],
-                feed.take(),
-                "",
-            );
+            let (a, b) = (tp.path.verts[i], tp.path.verts[(i + 1) % n]);
+            segment(&mut g, &mut at, a, b, &mut feed, "");
         }
         if tp.thc {
             let _ = writeln!(g, "M63 P0 (THC aus, Höhe halten)");
@@ -243,7 +269,7 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
                 (0, _) => "Auslauf",
                 _ => "",
             };
-            segment(&mut g, w[0], w[1], None, note);
+            segment(&mut g, &mut at, w[0], w[1], &mut None, note);
         }
         let _ = writeln!(g, "M5 (Brenner aus)");
         let _ = writeln!(g, "G0 Z{}", num(o.safe_z));
@@ -318,35 +344,78 @@ mod tests {
     #[test]
     fn comments_stay_comments() {
         assert_eq!(plain("a (b)\nG0 X0; c"), "a b G0 X0  c");
+        assert_eq!(
+            plain("a\u{2028}G0\u{2029}b\u{85}c\td\u{0}e"),
+            "a G0 b c d e"
+        );
+        let long = plain(&"Ä".repeat(200));
+        assert_eq!(long.chars().count(), MAX_NAME);
+        assert!(long.ends_with("Ä…"));
     }
 
     #[test]
     fn flat_and_tiny_arcs_become_lines() {
         let mut g = String::new();
+        let mut at = ("0".to_string(), "0".to_string());
         // 100 mm chord, bulge 1e-7: radius 2.5e8 mm.
+        let a = Vertex::new(0.0, 0.0, 1e-7);
         segment(
             &mut g,
-            Vertex::new(0.0, 0.0, 1e-7),
+            &mut at,
+            a,
             Vertex::new(100.0, 0.0, 0.0),
-            None,
+            &mut None,
             "",
         );
         // Half circle of radius 0.008 mm.
+        let a = Vertex::new(0.0, 0.0, 1.0);
         segment(
             &mut g,
-            Vertex::new(0.0, 0.0, 1.0),
+            &mut at,
+            a,
             Vertex::new(0.016, 0.0, 0.0),
-            None,
+            &mut None,
             "",
         );
-        // A real arc stays one.
+        // A real arc stays one, and takes the feed.
+        let mut feed = Some(900.0);
         segment(
             &mut g,
-            Vertex::new(0.0, 0.0, 1.0),
+            &mut at,
+            a,
             Vertex::new(10.0, 0.0, 0.0),
-            Some(900.0),
+            &mut feed,
             "x",
         );
         assert_eq!(g, "G1 X100 Y0\nG1 X0.016 Y0\nG3 X10 Y0 I5 J0 F900 (x)\n");
+        assert_eq!(feed, None);
+    }
+
+    #[test]
+    fn moves_to_the_current_position_are_left_out() {
+        let mut g = String::new();
+        let mut at = ("10".to_string(), "0".to_string());
+        let mut feed = Some(900.0);
+        // Ends 0.0004 mm away: the same point in 3 decimals. As an arc it would be a full circle.
+        let a = Vertex::new(9.9996, 0.0, 1.0);
+        segment(
+            &mut g,
+            &mut at,
+            a,
+            Vertex::new(10.0004, 0.0, 0.0),
+            &mut feed,
+            "",
+        );
+        assert_eq!(g, "");
+        assert_eq!(feed, Some(900.0), "the feed goes with the next move");
+        segment(
+            &mut g,
+            &mut at,
+            a,
+            Vertex::new(12.0, 0.0, 0.0),
+            &mut feed,
+            "",
+        );
+        assert_eq!(g, "G3 X12 Y0 I1 J0 F900\n");
     }
 }

@@ -43,6 +43,24 @@ impl BBox {
     pub fn height(&self) -> f64 {
         self.max_y - self.min_y
     }
+    /// The box grown by `d` on every side.
+    pub fn grown(&self, d: f64) -> BBox {
+        BBox {
+            min_x: self.min_x - d,
+            min_y: self.min_y - d,
+            max_x: self.max_x + d,
+            max_y: self.max_y + d,
+        }
+    }
+    pub fn overlaps(&self, o: &BBox) -> bool {
+        self.min_x <= o.max_x
+            && o.min_x <= self.max_x
+            && self.min_y <= o.max_y
+            && o.min_y <= self.max_y
+    }
+    pub fn holds(&self, p: (f64, f64)) -> bool {
+        p.0 >= self.min_x && p.0 <= self.max_x && p.1 >= self.min_y && p.1 <= self.max_y
+    }
 }
 
 impl Contour {
@@ -176,35 +194,7 @@ impl Contour {
         let n = self.verts.len();
         let mut best = (0, 0.0, f64::INFINITY);
         for i in 0..n {
-            let a = self.verts[i];
-            let b = self.verts[(i + 1) % n];
-            let (t, q) = if a.b == 0.0 {
-                let (dx, dy) = (b.x - a.x, b.y - a.y);
-                let len2 = dx * dx + dy * dy;
-                let t = if len2 == 0.0 {
-                    0.0
-                } else {
-                    (((p.0 - a.x) * dx + (p.1 - a.y) * dy) / len2).clamp(0.0, 1.0)
-                };
-                (t, (a.x + dx * t, a.y + dy * t))
-            } else {
-                let sweep = 4.0 * a.b.atan();
-                let (c, r) = arc_center(a, b);
-                let a0 = (a.y - c.1).atan2(a.x - c.0);
-                // Angle of p from the arc start, in the arc's direction, 0..2π.
-                let mut d = ((p.1 - c.1).atan2(p.0 - c.0) - a0) * sweep.signum();
-                d = d.rem_euclid(2.0 * PI);
-                let t = if d <= sweep.abs() {
-                    d / sweep.abs()
-                } else if d - sweep.abs() < 2.0 * PI - d {
-                    1.0
-                } else {
-                    0.0
-                };
-                let am = a0 + sweep * t;
-                (t, (c.0 + r * am.cos(), c.1 + r * am.sin()))
-            };
-            let dist = (q.0 - p.0).hypot(q.1 - p.1);
+            let (t, dist) = segment_nearest(self.verts[i], self.verts[(i + 1) % n], p);
             if dist < best.2 {
                 best = (i, t, dist);
             }
@@ -241,6 +231,10 @@ impl Contour {
         Self { verts }
     }
 }
+
+/// Shorter segments are dropped from a simplified contour (mm). Two points at least this far
+/// apart differ by 0.001 or more in X or Y, so they stay apart in the program's 3 decimals.
+pub const MIN_SEGMENT: f64 = 0.0015;
 
 impl Contour {
     /// The same path with detail below `tol` (mm) taken out: arcs that bulge less than `tol` become
@@ -281,12 +275,120 @@ impl Contour {
             }
         }
         let out = drop_collinear(&v, tol);
-        if out.len() >= 3 || out.len() == v.len() {
-            Self { verts: out }
+        let mut out = if out.len() >= 3 || out.len() == v.len() {
+            out
         } else {
-            Self { verts: v }
+            v
+        };
+        // Shorter segments vanish in the program's 3 decimals. The neighbour that takes over
+        // the short one's length is a line if there is one, else the flatter arc: moving the end
+        // of a nearly full arc would change its radius a lot.
+        let mut i = 0;
+        while i < out.len() && out.len() > 2 {
+            let n = out.len();
+            let (a, b) = (out[i], out[(i + 1) % n]);
+            if (b.x - a.x).hypot(b.y - a.y) >= MIN_SEGMENT {
+                i += 1;
+                continue;
+            }
+            let (before, after) = (out[(i + n - 1) % n].b, b.b);
+            // Two segments still close if one of them is an arc.
+            if n == 3 && before == 0.0 && after == 0.0 {
+                break;
+            }
+            if before == 0.0 || (after != 0.0 && before.abs() <= after.abs()) {
+                // The segment before ends where the short one did.
+                out.remove(i);
+            } else {
+                // The segment after starts where the short one did.
+                out[i].b = after;
+                out.remove((i + 1) % n);
+                if (i + 1) % n == 0 {
+                    i = i.saturating_sub(1);
+                }
+            }
         }
+        Self { verts: out }
     }
+
+    /// Arcs with a radius above `max_r` as lines within `tol`: FluidNC computes arcs in 32-bit
+    /// floats, too coarse for I/J of many metres.
+    pub fn huge_arcs_as_lines(&self, max_r: f64, tol: f64) -> Self {
+        let n = self.verts.len();
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let (a, b) = (self.verts[i], self.verts[(i + 1) % n]);
+            let r = if a.b == 0.0 || (b.x - a.x).hypot(b.y - a.y) == 0.0 {
+                0.0
+            } else {
+                arc_center(a, b).1
+            };
+            if r <= max_r {
+                out.push(a);
+                continue;
+            }
+            // A chord of length l bulges l²/8r: pieces of √(8·r·tol) stay within tol.
+            let sweep = 4.0 * a.b.atan();
+            let pieces = (sweep.abs() * r / (8.0 * r * tol).sqrt()).ceil().max(1.0) as usize;
+            out.push(Vertex::new(a.x, a.y, 0.0));
+            out.extend((1..pieces).map(|k| {
+                let p = point_on(a, b, k as f64 / pieces as f64);
+                Vertex::new(p.0, p.1, 0.0)
+            }));
+        }
+        Self { verts: out }
+    }
+
+    /// Arcs over 180° in two halves. The offset library takes arcs up to 180°, and the ends of a
+    /// nearly full arc are so close that rounding can turn it into a full circle or a dot.
+    pub fn split_wide_arcs(&self) -> Self {
+        let n = self.verts.len();
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            let (a, b) = (self.verts[i], self.verts[(i + 1) % n]);
+            if a.b.abs() <= 1.0 || (b.x - a.x).hypot(b.y - a.y) == 0.0 {
+                out.push(a);
+                continue;
+            }
+            let half = (a.b.atan() / 2.0).tan();
+            let m = point_on(a, b, 0.5);
+            out.push(Vertex::new(a.x, a.y, half));
+            out.push(Vertex::new(m.0, m.1, half));
+        }
+        Self { verts: out }
+    }
+}
+
+/// The point of the segment from `a` to `b` (line or arc by `a`'s bulge) nearest to `p`: its
+/// parameter 0..1 along the segment and the distance.
+pub fn segment_nearest(a: Vertex, b: Vertex, p: (f64, f64)) -> (f64, f64) {
+    let (t, q) = if a.b == 0.0 {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let len2 = dx * dx + dy * dy;
+        let t = if len2 == 0.0 {
+            0.0
+        } else {
+            (((p.0 - a.x) * dx + (p.1 - a.y) * dy) / len2).clamp(0.0, 1.0)
+        };
+        (t, (a.x + dx * t, a.y + dy * t))
+    } else {
+        let sweep = 4.0 * a.b.atan();
+        let (c, r) = arc_center(a, b);
+        let a0 = (a.y - c.1).atan2(a.x - c.0);
+        // Angle of p from the arc start, in the arc's direction, 0..2π.
+        let mut d = ((p.1 - c.1).atan2(p.0 - c.0) - a0) * sweep.signum();
+        d = d.rem_euclid(2.0 * PI);
+        let t = if d <= sweep.abs() {
+            d / sweep.abs()
+        } else if d - sweep.abs() < 2.0 * PI - d {
+            1.0
+        } else {
+            0.0
+        };
+        let am = a0 + sweep * t;
+        (t, (c.0 + r * am.cos(), c.1 + r * am.sin()))
+    };
+    (t, (q.0 - p.0).hypot(q.1 - p.1))
 }
 
 /// Where the line p→a, carried on, meets the line b→q; `None` when they are parallel.

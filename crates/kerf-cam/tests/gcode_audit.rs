@@ -25,6 +25,9 @@ const TOL: f64 = 0.003;
 /// FluidNC (like Grbl) rejects an arc whose start and end radius differ by more than 0.005 mm
 /// and more than 0.1 % of the radius (error 33).
 const ARC_DR: f64 = 0.005;
+/// Larger arc radii lose too much in FluidNC's 32-bit floats: I/J of 10 m keep about 1 µm, the
+/// arc check then hangs on rounding of the program's 3 decimals.
+const MAX_RADIUS: f64 = 1.0e4;
 
 fn steel(t: f64) -> CutParams {
     builtin()
@@ -349,10 +352,12 @@ fn read(g: &str) -> Read {
                 issue("feed move without F".into());
             }
             r.z_travel += (to[2] - pos[2]).abs();
+            if !xy_moved && (to[2] - pos[2]).abs() < 1e-9 {
+                // Also an arc: start = end is a full circle to the controller.
+                r.zero_moves += 1;
+                issue("move to the current position".into());
+            }
             if motion == 1.0 && !xy_moved {
-                if (to[2] - pos[2]).abs() < 1e-9 {
-                    r.zero_moves += 1;
-                }
                 if let Some(c) = cut.as_mut() {
                     c.cut_z = Some(to[2]);
                 }
@@ -375,9 +380,9 @@ fn read(g: &str) -> Read {
                     if dr > ARC_DR && dr > 0.001 * r0 {
                         issue(format!("FluidNC rejects this arc: radius {r0} vs {r1}"));
                     }
-                    if r0 > 1.0e5 {
+                    if r0 > MAX_RADIUS {
                         issue(format!(
-                            "arc radius {r0:.0} mm: beyond float32 precision in FluidNC"
+                            "arc radius {r0:.0} mm: too large for float32 in FluidNC"
                         ));
                     }
                     Kind::Arc {
@@ -575,6 +580,36 @@ fn allowed(q: P, corners: &[(P, f64, f64)], k: f64) -> f64 {
         .filter(|(apex, reach, _)| dist(q, *apex) <= *reach)
         .map(|c| c.2)
         .fold(k, f64::max)
+}
+
+/// Points along one segment from `a` to `b` (line or bulge arc), both ends included.
+fn open_points(a: Vertex, b: Vertex, step: f64) -> Vec<P> {
+    let n = 1 + (seg_len(a, b) / step).ceil() as usize;
+    if a.b == 0.0 {
+        return (0..=n)
+            .map(|k| {
+                let t = k as f64 / n as f64;
+                (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+            })
+            .collect();
+    }
+    let (c, r) = bulge_centre(a, b);
+    let a0 = (a.y - c.1).atan2(a.x - c.0);
+    let sweep = 4.0 * a.b.atan();
+    (0..=n)
+        .map(|k| {
+            let t = a0 + sweep * k as f64 / n as f64;
+            (c.0 + r * t.cos(), c.1 + r * t.sin())
+        })
+        .collect()
+}
+
+fn seg_len(a: Vertex, b: Vertex) -> f64 {
+    let chord = dist((a.x, a.y), (b.x, b.y));
+    if a.b == 0.0 || chord == 0.0 {
+        return chord;
+    }
+    bulge_centre(a, b).1 * (4.0 * a.b.atan()).abs()
 }
 
 fn inside(poly: &[P], p: P) -> bool {
@@ -871,6 +906,26 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
                 i + 1,
                 nominal[i].shape.holes.len()
             ));
+        }
+    }
+    // A part in another part's hole, at any depth, is cut before that hole frees its slug.
+    for (i, ni) in nominal.iter().enumerate() {
+        let Some(v) = ni.shape.outer.verts.first() else {
+            continue;
+        };
+        let last = plan.toolpaths.iter().rposition(|t| t.part == i);
+        for (n, tp) in plan.toolpaths.iter().enumerate() {
+            if tp.part != i
+                && tp.kind != PathKind::Outer
+                && tp.path.contains(v.x, v.y)
+                && last.is_some_and(|l| l > n)
+            {
+                f.push(format!(
+                    "part {}: cut after the hole of part {} it lies in",
+                    i + 1,
+                    tp.part + 1
+                ));
+            }
         }
     }
     if read.torch_at_end || read.thc_at_end || read.end_z < o.safe_z - 1e-6 {
@@ -1263,16 +1318,17 @@ fn every_word_is_fluidnc_and_the_program_ends_safely() {
         ]
     );
     assert!(a.read.program_end);
-    // Header names material, thickness, pierces and the THC set point.
+    // Header: the THC set point and the summary first (the UI reads only the start of the
+    // file), then material, thickness and parts.
     let head: Vec<&str> = g.lines().take(7).collect();
-    assert!(head[2].contains("Baustahl 3 mm"), "{head:?}");
-    assert_eq!(head[3], "(Teile: 8, Fuge 1,4 mm)");
-    assert!(head[4].contains("Zündhöhe 3,8 mm"));
-    assert!(head[5].starts_with("(THC-Soll:"));
-    assert!(head[6].starts_with(&format!(
+    assert!(head[1].starts_with("(THC-Soll:"), "{head:?}");
+    assert!(head[2].starts_with(&format!(
         "(Zündungen: {}, Schnittlänge: ",
         a.plan.toolpaths.len()
     )));
+    assert!(head[4].contains("Baustahl 3 mm"));
+    assert_eq!(head[5], "(Teile: 8, Fuge 1,4 mm)");
+    assert!(head[6].contains("Zündhöhe 3,8 mm"));
     assert!(g.contains("(Kontur 1/27 – "));
 }
 
@@ -1405,6 +1461,28 @@ fn names_cannot_break_out_of_a_comment() {
     let g = program("Blech\nG0 X0 Y0; (x)", &p, &cut, &o).unwrap();
     let r = read(&g);
     assert!(r.issues.is_empty(), "{:#?}", r.issues);
+    // Unicode line breaks and other control characters, and a very long name: the UI reads the
+    // THC set point and the summary from the first 2000 characters.
+    let p = plan(
+        &[at(
+            tpl(Template::Circle { d: 50.0 }),
+            20.0,
+            20.0,
+            0.0,
+            "Fußplatte\u{2028}G0 X0\u{2029}\u{85}\u{1b}",
+        )],
+        &cut,
+        &o,
+    );
+    let g = program(&"Ä".repeat(1200), &p, &cut, &o).unwrap();
+    assert!(read(&g).issues.is_empty());
+    assert!(
+        !g.chars()
+            .any(|c| c != '\n' && c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    );
+    let head: String = g.chars().take(2000).collect();
+    assert!(head.contains("(THC-Soll: ") && head.contains("(Zündungen: "));
+    assert!(g.lines().all(|l| l.chars().count() <= 120), "names are cut");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1870,4 +1948,313 @@ fn demo_sheet_numbers() {
     // Arcs stay arcs: the demo sheet has only plates, rounds and gussets.
     assert!(a.read.sent < 40 * a.plan.toolpaths.len());
     assert_eq!(a.read.zero_moves, 0);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Leads among neighbouring parts
+// ---------------------------------------------------------------------------------------------
+
+/// About 195 letters in three lines, as in a sign or a nameplate set.
+const SIGN_TEXT: &str = "Sehr geehrte Damen und Herren, wir bedanken uns fuer Ihre Anfrage.\nGrosse Mengen BBB888%%%@@@ werden hier geschnitten; Qualitaet 8 & 0\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&@%$";
+
+fn letters(h: f64) -> Option<Vec<Placement>> {
+    let font = std::fs::read("C:/Windows/Fonts/arial.ttf").ok()?;
+    let imp = kerf_cam::text::text(
+        &font,
+        &kerf_cam::text::TextOptions {
+            text: SIGN_TEXT.into(),
+            height: h,
+            ..Default::default()
+        },
+    )
+    .ok()?;
+    Some(
+        imp.parts
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                at(
+                    p.shape.clone(),
+                    30.0 + p.x,
+                    30.0 + p.y,
+                    0.0,
+                    &format!("Z{i}"),
+                )
+            })
+            .collect(),
+    )
+}
+
+/// Toolpaths whose lead-in or lead-out brings the kerf onto another part (closer than half the
+/// kerf to its drawn edge, or into it).
+fn leads_on_other_parts(parts: &[Placement], plan: &Plan, k: f64) -> Vec<usize> {
+    let nominal: Vec<Nominal> = parts.iter().map(Nominal::new).collect();
+    let pts = |verts: &[Vertex], end: Vertex| -> Vec<P> {
+        let mut out = Vec::new();
+        for (i, a) in verts.iter().enumerate() {
+            let b = verts.get(i + 1).copied().unwrap_or(end);
+            out.extend(open_points(*a, b, 0.1));
+        }
+        out
+    };
+    plan.toolpaths
+        .iter()
+        .filter(|tp| {
+            let mut q = pts(&tp.lead_in, tp.path.verts[0]);
+            if let Some((end, rest)) = tp.lead_out.split_last() {
+                q.extend(pts(rest, *end));
+            }
+            nominal.iter().enumerate().any(|(j, n)| {
+                j != tp.part
+                    && q.iter()
+                        .any(|p| n.near(*p) && (n.material(*p) || n.edge(*p) < k - TOL))
+            })
+        })
+        .map(|tp| tp.part)
+        .collect()
+}
+
+/// FluidNC's arc check on the program text, in 32-bit floats as the controller computes it:
+/// the largest difference of start and end radius, and the radius there.
+fn f32_arc_check(g: &str) -> (f32, f32) {
+    let (mut x, mut y) = (0f32, 0f32);
+    let mut worst = (0f32, 0f32);
+    for l in g.lines() {
+        let code = l.split('(').next().unwrap_or("");
+        let w: Vec<&str> = code.split_whitespace().collect();
+        let get = |c: char| {
+            w.iter()
+                .find(|t| t.starts_with(c))
+                .map(|t| t[1..].parse::<f32>().unwrap())
+        };
+        let (nx, ny) = (get('X').unwrap_or(x), get('Y').unwrap_or(y));
+        if matches!(w.first(), Some(&"G2") | Some(&"G3")) {
+            let (i, j) = (get('I').unwrap_or(0.0), get('J').unwrap_or(0.0));
+            let r = i.hypot(j);
+            let dr = ((nx - x - i).hypot(ny - y - j) - r).abs();
+            if dr > worst.0 {
+                worst = (dr, r);
+            }
+        }
+        if w.first().is_some_and(|t| t.starts_with('G')) {
+            (x, y) = (nx, ny);
+        }
+    }
+    worst
+}
+
+/// Nearly straight arcs of up to 2 m, from just above the line limit (0.002 mm bulge) to radii
+/// of 100 m: no arc above 10 m reaches the program, the rest passes FluidNC's check in 32-bit
+/// floats, and the cut stays within the tolerance of the drawn edge.
+#[test]
+fn long_flat_arcs_pass_the_controller_check() {
+    for (chord, sag) in [
+        (100.0, 0.0021),
+        (400.0, 0.0021),
+        (1000.0, 0.0021),
+        (1000.0, 0.01),
+        (1000.0, 1.25),
+        (2000.0, 0.03),
+        (2000.0, 5.0),
+        (2000.0, 50.0),
+    ] {
+        let r = chord * chord / (8.0 * sag) + sag / 2.0;
+        let b: f64 = 2.0 * sag / chord;
+        for (side, bulge) in [("out", -b), ("in", b)] {
+            let s = Shape {
+                outer: poly(&[
+                    (0.0, 0.0, bulge),
+                    (chord, 0.0, 0.0),
+                    (chord, 80.0, 0.0),
+                    (0.0, 80.0, 0.0),
+                ]),
+                holes: vec![],
+            };
+            let a = audit(
+                &[at(s, 20.0, 1000.0, 0.0, "Flach")],
+                &steel(3.0),
+                &CamOptions::default(),
+            );
+            a.assert_clean();
+            let (dr, at_r) = f32_arc_check(&a.gcode);
+            assert!(
+                dr <= 0.005 || dr <= 0.001 * at_r,
+                "chord {chord}, sagitta {sag} ({side}, r {r:.0}): f32 radius error {dr} at r {at_r}"
+            );
+        }
+    }
+}
+
+#[test]
+fn parts_nested_three_deep_are_cut_inside_out() {
+    // C: a plate with a round hole r120; B: a ring r100/r70 in it, A: a disc r15 in B's hole.
+    // The first hole found around A is C's: A must still come before B's hole.
+    for rot in [0.0, 90.0, 180.0, 270.0] {
+        for (ax, ay) in [
+            (185.0, 185.0),
+            (115.0, 115.0),
+            (185.0, 115.0),
+            (115.0, 185.0),
+            (150.0, 100.0),
+        ] {
+            let c = Shape {
+                outer: poly(&[
+                    (0.0, 0.0, 0.0),
+                    (300.0, 0.0, 0.0),
+                    (300.0, 300.0, 0.0),
+                    (0.0, 300.0, 0.0),
+                ]),
+                holes: vec![Contour::circle(150.0, 150.0, 120.0)],
+            };
+            let b = Shape {
+                outer: Contour::circle(100.0, 100.0, 100.0),
+                holes: vec![Contour::circle(100.0, 100.0, 70.0)],
+            };
+            let a = Shape {
+                outer: Contour::circle(15.0, 15.0, 15.0),
+                holes: vec![],
+            };
+            for parts in [
+                vec![
+                    at(c.clone(), 0.0, 0.0, 0.0, "C"),
+                    at(b.clone(), 50.0, 50.0, rot, "B"),
+                    at(a.clone(), ax - 15.0, ay - 15.0, 0.0, "A"),
+                ],
+                vec![
+                    at(a, ax - 15.0, ay - 15.0, 0.0, "A"),
+                    at(b, 50.0, 50.0, rot, "B"),
+                    at(c, 0.0, 0.0, 0.0, "C"),
+                ],
+            ] {
+                let au = job(&parts);
+                au.assert_clean();
+                let order: Vec<&str> = au
+                    .plan
+                    .toolpaths
+                    .iter()
+                    .map(|t| parts[t.part].name.as_str())
+                    .collect();
+                assert_eq!(
+                    order,
+                    ["A", "B", "B", "C", "C"],
+                    "rot {rot}, A at {ax},{ay}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn disc_low_in_a_ring_hole_keeps_its_leads_off_the_ring() {
+    // The disc sits 5 mm above the bottom of the ring's hole, where both would start by default:
+    // the disc's lead-out and the hole's lead-in would cut into the other part.
+    let ring = Shape {
+        outer: Contour::circle(100.0, 100.0, 100.0),
+        holes: vec![Contour::circle(100.0, 100.0, 70.0)],
+    };
+    let disc = Shape {
+        outer: Contour::circle(15.0, 15.0, 15.0),
+        holes: vec![],
+    };
+    for rot in [0.0, 90.0, 180.0, 270.0] {
+        let parts = [
+            at(ring.clone(), 50.0, 50.0, rot, "B"),
+            at(disc.clone(), 135.0, 85.0, 0.0, "A"),
+        ];
+        let a = job(&parts);
+        a.assert_clean();
+        assert!(a.plan.warnings.is_empty(), "{:?}", a.plan.warnings);
+    }
+}
+
+#[test]
+fn no_room_for_a_lead_between_parts_gives_a_warning() {
+    // A disc 2 mm smaller than the ring's hole: 0.6 mm between the two cut paths, less than
+    // half a kerf on each side of a lead.
+    let ring = Shape {
+        outer: Contour::circle(30.0, 30.0, 30.0),
+        holes: vec![Contour::circle(30.0, 30.0, 17.0)],
+    };
+    let disc = Shape {
+        outer: Contour::circle(15.0, 15.0, 15.0),
+        holes: vec![],
+    };
+    let parts = [
+        at(ring, 100.0, 100.0, 0.0, "Ring"),
+        at(disc, 115.0, 115.0, 0.0, "Scheibe"),
+    ];
+    let p = plan(&parts, &steel(3.0), &CamOptions::default());
+    for w in [
+        "Scheibe: Anschnitt berührt ein Nachbarteil",
+        "Ring: Anschnitt von Loch 1 berührt ein Nachbarteil",
+    ] {
+        assert!(
+            p.warnings.iter().any(|x| x.starts_with(w)),
+            "{:?}",
+            p.warnings
+        );
+    }
+}
+
+/// A C-shaped part: an arc of 359.985° closed by a 0.005 mm line, as a part and as a hole. The
+/// near-full arc used to lose its radius when a short segment next to it was dropped, and to be
+/// written as a line.
+#[test]
+fn nearly_full_arc_keeps_its_radius() {
+    let sweep = 359.985f64.to_radians();
+    let r = 20.0;
+    let c = |x: f64, y: f64| {
+        poly(&[
+            (x + r, y, (sweep / 4.0).tan()),
+            (x + r * sweep.cos(), y + r * sweep.sin(), 0.0),
+        ])
+    };
+    let part = Shape {
+        outer: c(0.0, 0.0),
+        holes: vec![],
+    };
+    job(&[at(part, 50.0, 50.0, 0.0, "C")]).assert_clean();
+    let plate = Shape {
+        outer: poly(&[
+            (0.0, 0.0, 0.0),
+            (100.0, 0.0, 0.0),
+            (100.0, 100.0, 0.0),
+            (0.0, 100.0, 0.0),
+        ]),
+        holes: vec![c(50.0, 50.0)],
+    };
+    let a = job(&[at(plate, 50.0, 50.0, 0.0, "Platte")]);
+    a.assert_clean();
+    assert_eq!(a.plan.toolpaths[0].kind, PathKind::Hole);
+}
+
+#[test]
+fn letter_leads_stay_off_other_letters() {
+    let cut = steel(3.0);
+    let mut hit = Vec::new();
+    for h in [20.0, 40.0, 80.0] {
+        let Some(parts) = letters(h) else { return };
+        let t = std::time::Instant::now();
+        let p = plan(&parts, &cut, &CamOptions::default());
+        let dt = t.elapsed();
+        let hits = leads_on_other_parts(&parts, &p, cut.kerf / 2.0);
+        let warned: Vec<&String> = p
+            .warnings
+            .iter()
+            .filter(|w| w.contains("Anschnitt"))
+            .collect();
+        println!(
+            "{h} mm: {} letters, {} toolpaths, plan {dt:?}, {} leads on other letters, {} warned",
+            parts.len(),
+            p.toolpaths.len(),
+            hits.len(),
+            warned.len()
+        );
+        hit.extend(
+            hits.iter()
+                .map(|&part| format!("{h} mm: {}", parts[part].name)),
+        );
+        assert!(warned.is_empty(), "{h} mm: {warned:?}");
+    }
+    assert!(hit.is_empty(), "leads on other letters: {hit:?}");
 }
