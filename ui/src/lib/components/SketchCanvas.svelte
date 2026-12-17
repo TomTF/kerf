@@ -1,7 +1,7 @@
 <script lang="ts">
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { addCon, addEnt, addPoint, bounds, distance, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
+  import { addCon, addEnt, addPoint, bounds, distance, legs, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
   import { sketch } from '../sketch/sketch.svelte';
   import Button from './Button.svelte';
 
@@ -346,6 +346,7 @@
     for (const c of s.cons) {
       const e = s.ents.find((x) => x.id === c.e);
       if (!e) continue;
+      if (c.kind === 'angle' || c.kind === 'between') continue;
       if (c.kind === 'length' || c.kind === 'radius') {
         // Lines: beside the middle, outwards; arcs and circles: above the top.
         let m = middle(s, e);
@@ -379,6 +380,62 @@
         oy = -n.y * 16;
       }
       out.push({ key: -id, x: sx(m.x) + ox, y: sy(m.y) + oy, text: syms.join(' '), kind: 'mark' });
+    }
+    return out;
+  });
+
+  /**
+   * Set angles: an arc between the two legs and the value beside it. A line against the
+   * horizontal gets a short dashed reference from its left end.
+   */
+  const angleMarks = $derived.by(() => {
+    const s = sketch.s;
+    const out: { key: number; d: string; ref: string; x: number; y: number; text: string; sel: boolean }[] = [];
+    const big = w > 1100 ? 50 : 34;
+    let on = false;
+    /** Arc of `r` px at screen point (px, py) from model direction u to model direction v. */
+    const mark = (key: number, px: number, py: number, u: number, v: number, r: number, value: number, ref = '') => {
+      const th = Math.atan2(Math.sin(v - u), Math.cos(v - u));
+      const at = (t: number, k: number) => [px + k * Math.cos(t), py - k * Math.sin(t)] as const;
+      const [x0, y0] = at(u, r);
+      const [x1, y1] = at(v, r);
+      const [lx, ly] = at(u + th / 2, r + 24);
+      // Model counter-clockwise is sweep flag 0 on the mirrored screen.
+      out.push({ key, d: `M${x0} ${y0}A${r} ${r} 0 0 ${th > 0 ? 0 : 1} ${x1} ${y1}`, ref, x: lx, y: ly, text: `${n(value)}°`, sel: on });
+    };
+    for (const c of s.cons) {
+      const e = s.ents.find((x) => x.id === c.e);
+      on = sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f));
+      if (c.kind === 'angle' && e?.kind === 'arc') {
+        const m = middle(s, e);
+        const o = point(s, e.c);
+        const l = Math.hypot(m.x - o.x, m.y - o.y) || 1;
+        out.push({ key: c.id, d: '', ref: '', x: sx(m.x) - ((m.x - o.x) / l) * 18, y: sy(m.y) + ((m.y - o.y) / l) * 18, text: `${n(c.value)}°`, sel: on });
+      } else if (c.kind === 'angle' && e?.kind === 'line') {
+        let a = point(s, e.a);
+        let b = point(s, e.b);
+        if (b.x < a.x) [a, b] = [b, a];
+        const len = Math.hypot(b.x - a.x, b.y - a.y) * view.k;
+        const r = Math.max(18, Math.min(big, len * 0.4));
+        const ref = `M${sx(a.x)} ${sy(a.y)}h${r + 14}`;
+        mark(c.id, sx(a.x), sy(a.y), 0, Math.atan2(b.y - a.y, b.x - a.x), r, c.value, ref);
+      } else if (c.kind === 'between') {
+        const f = s.ents.find((x) => x.id === c.f);
+        if (e?.kind !== 'line' || f?.kind !== 'line') continue;
+        const ids = legs(e, f);
+        const [p, q, r0, t] = ids.map((id) => point(s, id)) as [ReturnType<typeof point>, ReturnType<typeof point>, ReturnType<typeof point>, ReturnType<typeof point>];
+        const u = Math.atan2(q.y - p.y, q.x - p.x);
+        const v = Math.atan2(t.y - r0.y, t.x - r0.x);
+        if (ids[0] === ids[2]) {
+          const short = Math.min(Math.hypot(q.x - p.x, q.y - p.y), Math.hypot(t.x - p.x, t.y - p.y)) * view.k;
+          mark(c.id, sx(p.x), sy(p.y), u, v, Math.max(18, Math.min(big, short * 0.4)), c.value);
+        } else {
+          // Lines apart: only the value, between their middles.
+          const a = middle(s, e);
+          const b = middle(s, f);
+          out.push({ key: c.id, d: '', ref: '', x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: `∠ ${n(c.value)}°`, sel: on });
+        }
+      }
     }
     return out;
   });
@@ -454,6 +511,11 @@
     {#if hover && sketch.tool !== 'select'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
+    {#each angleMarks as m (m.key)}
+      {#if m.ref}<path class="angle ref" class:on={m.sel} d={m.ref} />{/if}
+      {#if m.d}<path class="angle" class:on={m.sel} d={m.d} />{/if}
+      <text class="size" class:on={m.sel} x={m.x} y={m.y}>{m.text}</text>
+    {/each}
     {#each labels as l (l.key)}
       <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
     {/each}
@@ -544,6 +606,20 @@
   }
   text.size {
     fill: var(--text);
+  }
+  .angle {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+  }
+  .angle.on {
+    stroke: var(--accent);
+  }
+  text.size.on {
+    fill: var(--accent);
+  }
+  .angle.ref {
+    stroke-dasharray: 4 4;
   }
   text.mark {
     fill: var(--text-2);

@@ -23,7 +23,14 @@ export type Con =
   | { id: number; kind: 'length' | 'radius'; e: number; value: number }
   | { id: number; kind: 'equal' | 'parallel' | 'perpendicular'; e: number; f: number }
   /** Line touching a circle, or two circles touching (from inside when `inside`). */
-  | { id: number; kind: 'tangent'; e: number; f: number; inside?: boolean };
+  | { id: number; kind: 'tangent'; e: number; f: number; inside?: boolean }
+  /**
+   * Degrees. A line against the horizontal (0 … 90, `side` -1 when it rises to the left),
+   * or the opening of an arc (0 … 360).
+   */
+  | { id: number; kind: 'angle'; e: number; value: number; side: 1 | -1 }
+  /** Degrees between two lines (0 … 180), at their corner when they meet; `side`: which way round. */
+  | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1 };
 
 export type ConKind = Con['kind'];
 
@@ -125,6 +132,36 @@ export function sweep(s: Sketch, e: Extract<Ent, { kind: 'arc' }>): number {
   while (d <= 1e-9) d += 2 * Math.PI;
   while (d > 2 * Math.PI) d -= 2 * Math.PI;
   return d;
+}
+
+type Line = Extract<Ent, { kind: 'line' }>;
+export const DEG = Math.PI / 180;
+
+/** Signed angle turning from (ux, uy) to (vx, vy), −π … π. */
+export function turn(ux: number, uy: number, vx: number, vy: number): number {
+  return Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+}
+
+/** Point ids of two lines' legs (from, to, from, to): out of the shared point when they meet, else as drawn. */
+export function legs(e: Line, f: Line): [number, number, number, number] {
+  const shared = [e.a, e.b].find((p) => p === f.a || p === f.b);
+  if (shared === undefined) return [e.a, e.b, f.a, f.b];
+  return [shared, shared === e.a ? e.b : e.a, shared, shared === f.a ? f.b : f.a];
+}
+
+/** A line's angle against the horizontal, 0 … 90°, and which way it rises (1: to the right). */
+export function slope(s: Sketch, e: Line): { value: number; side: 1 | -1 } {
+  const a = point(s, e.a);
+  const b = point(s, e.b);
+  const l = (((Math.atan2(b.y - a.y, b.x - a.x) % Math.PI) + Math.PI) % Math.PI) / DEG;
+  return l <= 90 + 1e-9 ? { value: l, side: 1 } : { value: 180 - l, side: -1 };
+}
+
+/** Angle between two lines, 0 … 180°, at their corner when they meet. */
+export function between(s: Sketch, e: Line, f: Line): { value: number; side: 1 | -1 } {
+  const [p, q, r, t] = legs(e, f).map((id) => point(s, id)) as [Pt, Pt, Pt, Pt];
+  const th = turn(q.x - p.x, q.y - p.y, t.x - r.x, t.y - r.y);
+  return { value: Math.abs(th) / DEG, side: th < 0 ? -1 : 1 };
 }
 
 export function length(s: Sketch, e: Ent): number {
@@ -240,6 +277,7 @@ export function sampleSketch(s: Sketch) {
   addCon(s, { kind: 'vertical', e: left });
   addCon(s, { kind: 'length', e: l[0]!, value: 160 });
   addCon(s, { kind: 'length', e: left, value: 90 });
+  addCon(s, { kind: 'angle', e: l[2]!, value: 45, side: -1 });
   const hole = addEnt(s, { kind: 'circle', c: addPoint(s, 45, 45), r: 15 });
   addCon(s, { kind: 'radius', e: hole, value: 15 });
 }

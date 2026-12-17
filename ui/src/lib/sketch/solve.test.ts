@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addCon, addEnt, addPoint, emptySketch, length, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
+import { addCon, addEnt, addPoint, between, emptySketch, entity, length, slope, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
 import { solve } from './solve';
 
 /** A rough rectangle from four lines sharing their corners. */
@@ -93,5 +93,40 @@ describe('sketch solver', () => {
     repair(s);
     expect(s.ents).toHaveLength(0);
     expect(s.cons).toHaveLength(0);
+  });
+
+  it('turns a line to an angle against the horizontal, keeping which way it rises', () => {
+    const s = emptySketch();
+    const l = addEnt(s, { kind: 'line', a: addPoint(s, 50, 0), b: addPoint(s, 0, 20) });
+    const line = entity(s, l) as Extract<ReturnType<typeof entity>, { kind: 'line' }>;
+    expect(slope(s, line).side).toBe(-1);
+    addCon(s, { kind: 'angle', e: l, value: 30, side: -1 });
+    addCon(s, { kind: 'length', e: l, value: 40 });
+    expect(solve(s).ok).toBe(true);
+    expect(slope(s, line).value).toBeCloseTo(30, 6);
+    expect(slope(s, line).side).toBe(-1);
+  });
+
+  it('sets the angle at a corner of two lines', () => {
+    const s = emptySketch();
+    const p = [addPoint(s, 40, 2), addPoint(s, 0, 0), addPoint(s, 30, 25)];
+    const e = addEnt(s, { kind: 'line', a: p[1]!, b: p[0]! });
+    const f = addEnt(s, { kind: 'line', a: p[2]!, b: p[1]! });
+    const E = entity(s, e) as Extract<ReturnType<typeof entity>, { kind: 'line' }>;
+    const F = entity(s, f) as Extract<ReturnType<typeof entity>, { kind: 'line' }>;
+    addCon(s, { kind: 'horizontal', e });
+    addCon(s, { kind: 'between', e, f, value: 120, side: between(s, E, F).side });
+    expect(solve(s).ok).toBe(true);
+    // Measured at the shared corner, not between the lines as drawn.
+    expect(between(s, E, F).value).toBeCloseTo(120, 6);
+  });
+
+  it('sets the opening of an arc', () => {
+    const s = emptySketch();
+    const c = addPoint(s, 0, 0);
+    const a = addEnt(s, { kind: 'arc', c, a: addPoint(s, 20, 0), b: addPoint(s, 0, 20) });
+    addCon(s, { kind: 'angle', e: a, value: 135, side: 1 });
+    expect(solve(s).ok).toBe(true);
+    expect(sweep(s, entity(s, a) as Extract<ReturnType<typeof entity>, { kind: 'arc' }>)).toBeCloseTo((135 * Math.PI) / 180, 6);
   });
 });

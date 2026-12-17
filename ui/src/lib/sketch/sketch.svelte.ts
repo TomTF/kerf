@@ -2,7 +2,7 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, emptySketch, entity, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
+import { addCon, between, emptySketch, entity, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
 import { solve } from './solve';
 
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
@@ -192,6 +192,32 @@ class SketchStore {
     });
   }
 
+  /**
+   * Angle in degrees: of a line against the horizontal or the opening of an arc (`f` undefined),
+   * or between two lines. Straight values become the plain conditions (waagrecht, parallel …).
+   */
+  setAngle(e: number, f: number | undefined, value: number): boolean {
+    return this.change((s) => {
+      const E = entity(s, e);
+      const F = f === undefined ? undefined : entity(s, f);
+      if (E?.kind === 'line' && F?.kind === 'line' && f !== undefined) {
+        const pair = (c: Con) => 'f' in c && ((c.e === e && c.f === f) || (c.e === f && c.f === e));
+        s.cons = s.cons.filter((c) => !(pair(c) && (c.kind === 'parallel' || c.kind === 'perpendicular' || c.kind === 'between')));
+        if (value === 0 || value === 180) addCon(s, { kind: 'parallel', e, f });
+        else if (value === 90) addCon(s, { kind: 'perpendicular', e, f });
+        else addCon(s, { kind: 'between', e, f, value, side: between(s, E, F).side });
+      } else if (E?.kind === 'line' && F === undefined) {
+        s.cons = s.cons.filter((c) => !(c.e === e && (c.kind === 'horizontal' || c.kind === 'vertical' || c.kind === 'angle')));
+        if (value === 0) addCon(s, { kind: 'horizontal', e });
+        else if (value === 90) addCon(s, { kind: 'vertical', e });
+        else addCon(s, { kind: 'angle', e, value, side: slope(s, E).side });
+      } else if (E?.kind === 'arc' && F === undefined) {
+        s.cons = s.cons.filter((c) => !(c.e === e && c.kind === 'angle'));
+        addCon(s, { kind: 'angle', e, value, side: 1 });
+      }
+    });
+  }
+
   /** The condition of this kind between exactly the selected elements (either order), if any. */
   find(kind: ConKind): Con | undefined {
     const [e, f] = this.sel;
@@ -209,9 +235,12 @@ class SketchStore {
     return this.change((s) => {
       if (kind === 'horizontal' || kind === 'vertical') {
         // A line is either: the other one goes.
-        s.cons = s.cons.filter((c) => !((c.kind === 'horizontal' || c.kind === 'vertical') && c.e === e));
+        s.cons = s.cons.filter((c) => !((c.kind === 'horizontal' || c.kind === 'vertical' || c.kind === 'angle') && c.e === e));
         addCon(s, { kind, e });
       } else if (f !== undefined) {
+        // A set angle between the two lines would fight parallel or perpendicular.
+        if (kind === 'parallel' || kind === 'perpendicular')
+          s.cons = s.cons.filter((c) => !(c.kind === 'between' && ((c.e === e && c.f === f) || (c.e === f && c.f === e))));
         addCon(s, kind === 'tangent' ? { kind, e, f, inside: insideTangent(s, e, f) } : ({ kind, e, f } as New<Con>));
       }
     });

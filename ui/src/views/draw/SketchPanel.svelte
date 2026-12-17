@@ -11,7 +11,7 @@
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { entity, length, possible, radius, toSegments, type Con, type ConKind, type Ent } from '../../lib/sketch/model';
+  import { between, entity, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent } from '../../lib/sketch/model';
   import { sketch, type Tool } from '../../lib/sketch/sketch.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
@@ -48,7 +48,16 @@
 
   const sel = $derived(sketch.sel.map((id) => entity(sketch.s, id)).filter((e): e is Ent => !!e));
   const one = $derived(sel.length === 1 ? sel[0] : undefined);
-  const can = $derived(possible(sketch.s, sketch.sel));
+  /** Two lines: the angle between them, at their corner when they meet. */
+  const pair = $derived.by(() => {
+    const [e, f] = sel;
+    if (sel.length !== 2 || e?.kind !== 'line' || f?.kind !== 'line') return null;
+    const [p, , r] = legs(e, f);
+    return { e, f, corner: p === r, ...between(sketch.s, e, f) };
+  });
+  const deg = (v: number) => `${fmt(v)}°`;
+  /** Two lines meeting at a corner can only be parallel by folding onto each other: not offered. */
+  const can = $derived(possible(sketch.s, sketch.sel).filter((k) => !(k === 'parallel' && pair?.corner)));
   const rounds = $derived(sel.length > 0 && sel.every((e) => e.kind !== 'line'));
 
   const conName = (k: ConKind): string =>
@@ -57,6 +66,8 @@
       vertical: 'Senkrecht',
       length: 'Länge',
       radius: 'Radius',
+      angle: 'Winkel',
+      between: 'Winkel',
       equal: rounds ? 'Gleich groß' : 'Gleich lang',
       parallel: 'Parallel',
       perpendicular: 'Rechtwinklig',
@@ -66,7 +77,8 @@
   /** Conditions on the selected elements. */
   const onSel = $derived(sketch.s.cons.filter((c) => sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f))));
   /** Those not already shown as a pressed button. */
-  const listed = $derived(onSel.filter((c) => !(can.includes(c.kind) && covered(c))));
+  /** With two elements chosen, only what is between them; the single-line ones show when one is chosen. */
+  const listed = $derived(onSel.filter((c) => !(can.includes(c.kind) && covered(c)) && (sel.length < 2 || covered(c))));
   const covered = (c: Con) => sketch.sel.includes(c.e) && (!('f' in c) || sketch.sel.includes(c.f));
 
   function describe(c: Con): string {
@@ -75,6 +87,8 @@
       const e = entity(sketch.s, c.e);
       return e?.kind === 'circle' ? `Durchmesser ${fmt(c.value * 2)} mm` : `Radius ${fmt(c.value)} mm`;
     }
+    if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? `Öffnungswinkel ${deg(c.value)}` : `Winkel ${deg(c.value)} zur Waagrechten`;
+    if (c.kind === 'between') return `Winkel ${deg(c.value)}`;
     return conName(c.kind);
   }
 
@@ -155,18 +169,28 @@
   <Card title={sel.length === 0 ? 'Längen und Bedingungen' : sel.length === 1 ? 'Ein Element gewählt' : 'Zwei Elemente gewählt'}>
     {#if sel.length === 0}
       <p class="hint">
-        Mit „Auswählen“ eine Linie oder einen Kreis antippen, um Maße zu setzen. Zwei Elemente nacheinander antippen für Bedingungen wie parallel
-        oder berührend.
+        Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Linien antippen für den Winkel dazwischen.
       </p>
       {#if sketch.s.ents.length}<Button onclick={() => sketch.clear()}>Alles löschen</Button>{/if}
     {:else}
       <div class="draw-stack">
         {#if one?.kind === 'line'}
           <NumberField label="Länge" value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+          <NumberField label="Winkel zur Waagrechten" unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
         {:else if one?.kind === 'circle'}
           <NumberField label="Durchmesser" value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
         {:else if one?.kind === 'arc'}
           <NumberField label="Radius" value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+          <NumberField label="Öffnungswinkel" unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+        {:else if pair}
+          <NumberField
+            label={pair.corner ? 'Winkel an der Ecke' : 'Winkel dazwischen'}
+            unit="°"
+            value={pair.value}
+            min={0}
+            max={180}
+            onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
+          />
         {/if}
         {#if can.length}
           <div class="conds">
@@ -312,9 +336,9 @@
     padding: 0 var(--space-3);
     background: none;
     border: none;
-    color: var(--accent);
+    color: var(--text-2);
     font: inherit;
-    text-decoration: underline;
+    font-weight: 600;
     cursor: pointer;
   }
 </style>

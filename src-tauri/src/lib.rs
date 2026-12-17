@@ -33,6 +33,22 @@ pub fn run() {
             fonts::font_list,
             fonts::font_read,
         ])
+        .setup(|app| {
+            // The window starts hidden and the UI shows it after its first frame. Should the UI
+            // never get there, it still appears, so Kerf is not left running unseen.
+            use tauri::Manager;
+            if let Some(window) = app.get_webview_window("main") {
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    if !window.is_visible().unwrap_or(true)
+                        && let Err(e) = window.show()
+                    {
+                        tracing::warn!(%e, "could not show the window");
+                    }
+                });
+            }
+            Ok(())
+        })
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
             tracing::error!(%e, "Kerf could not start");

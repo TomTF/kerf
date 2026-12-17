@@ -3,7 +3,7 @@
  * little as possible. Sketches have tens of values, so a numeric Jacobian and a dense solve
  * are fast enough.
  */
-import { point, type Con, type Ent, type Sketch } from './model';
+import { DEG, legs, point, sweep, turn, type Con, type Ent, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -97,6 +97,23 @@ function residuals(s: Sketch): number[] {
         const n = P(other.c);
         const d = Math.hypot(m.x - n.x, m.y - n.y);
         return c.inside ? d - Math.abs(rad(round) - rad(other)) : d - (rad(round) + rad(other));
+      }
+      // Angles in radians, like the unit directions of parallel and perpendicular.
+      case 'angle': {
+        if (e.kind === 'arc') return sweep(s, e) - c.value * DEG;
+        if (e.kind !== 'line') return 0;
+        const a = P(e.a);
+        const b = P(e.b);
+        const want = c.side > 0 ? c.value * DEG : Math.PI - c.value * DEG;
+        // A line has no direction: 30° and 210° are the same line.
+        const d = Math.atan2(b.y - a.y, b.x - a.x) - want;
+        return d - Math.PI * Math.round(d / Math.PI);
+      }
+      case 'between': {
+        if (!f || e.kind !== 'line' || f.kind !== 'line') return 0;
+        const [p, q, r, t] = legs(e, f).map(P);
+        const d = turn(q!.x - p!.x, q!.y - p!.y, t!.x - r!.x, t!.y - r!.y) - c.side * c.value * DEG;
+        return d - 2 * Math.PI * Math.round(d / (2 * Math.PI));
       }
     }
   }

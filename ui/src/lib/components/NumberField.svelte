@@ -93,7 +93,7 @@
 
 <button type="button" class="field" {disabled} onclick={start}>
   <span class="label">{label}</span>
-  <span class="value">{show(value)}{#if unit}<small>{unit}</small>{/if}</span>
+  <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
 </button>
 
 {#if open}
@@ -102,7 +102,7 @@
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
     <div class="pad" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
       <div class="head">{label}</div>
-      <output class="entry" class:fresh>{entry || ' '}{#if unit}<small>{unit}</small>{/if}</output>
+      <output class="entry" class:fresh>{entry || ' '}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</output>
       <p class="hint" class:bad={!!problem && !fresh}>{problem && !fresh ? problem : `${show(min)} bis ${show(max)} ${unit}`.trim()}</p>
       <div class="keys">
         {#each KEYS as k (k)}
@@ -158,6 +158,9 @@
     margin-left: 0.3em;
     color: var(--text-2);
     font-size: max(0.8em, 13px);
+  }
+  small.deg {
+    margin-left: 0.05em;
   }
   .backdrop {
     position: fixed;

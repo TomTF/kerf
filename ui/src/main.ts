@@ -10,4 +10,19 @@ import App from './App.svelte';
 
 const target = document.getElementById('app');
 if (!target) throw new Error('#app fehlt in index.html');
-export default mount(App, { target });
+const app = mount(App, { target });
+
+/** The start screen (index.html) plays its cut once, then fades out. `?splash` keeps it (review). */
+const SPLASH_MS = 1700;
+const splash = document.getElementById('splash');
+if (splash && !new URLSearchParams(location.search).has('splash')) {
+  setTimeout(
+    () => {
+      splash.classList.add('gone');
+      setTimeout(() => splash.remove(), 400);
+    },
+    Math.max(0, SPLASH_MS - performance.now()),
+  );
+}
+
+export default app;
