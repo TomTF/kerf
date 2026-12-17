@@ -1,13 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import type { MachineStatus } from './backend/types';
+import type { MachineStatus, Target } from './backend/types';
 import {
   chipLabel,
+  connectBlock,
   connectFailure,
+  DETACHED_BLOCK,
+  detachedEnd,
+  disconnectWarning,
   hostOf,
   KIND_KEY,
   lossText,
   menuActions,
   readLastTarget,
+  runAction,
+  sameTarget,
   saveLastTarget,
   scanOffer,
   scanQuestion,
@@ -15,8 +21,10 @@ import {
   showStartCard,
   switchBlock,
   URL_KEY,
+  type ConnectContext,
   type KeyStore,
   type LinkView,
+  type MenuAction,
 } from './connection';
 
 function memory(init: Record<string, string> = {}): KeyStore & { data: Record<string, string> } {
@@ -25,8 +33,8 @@ function memory(init: Record<string, string> = {}): KeyStore & { data: Record<st
 }
 
 const device = (url: string) => ({ url, hostName: 'fluidnc', version: 'v4.0.3' });
-const status = (kind: 'idle' | 'run' | 'alarm' | 'jog', sd: MachineStatus['sd'] = null): MachineStatus => ({
-  state: { kind },
+const status = (kind: 'idle' | 'run' | 'alarm' | 'jog' | 'hold', sd: MachineStatus['sd'] = null): MachineStatus => ({
+  state: kind === 'hold' ? { kind, code: 0 } : { kind },
   mpos: null,
   wpos: null,
   wco: null,
@@ -83,6 +91,8 @@ describe('connect failure texts', () => {
     expect(connectFailure(machine, 'WebSocket: IO error: ... verweigerte (os error 10061)')).toContain('lehnt die Verbindung ab');
     expect(connectFailure(machine, 'WebSocket: HTTP error: 404 Not Found')).toBe('192.168.0.190 antwortet, ist aber keine FluidNC-Steuerung.');
     expect(connectFailure({ kind: 'controller', url: '192.168.0.190' }, 'WebSocket: URL error: unsupported scheme')).toContain('keine gültige Adresse');
+    // A device that answers in a strange way is a wrong device, not a wrong address.
+    expect(connectFailure(machine, 'WebSocket: HTTP format error: invalid HTTP version parsed')).toContain('keine FluidNC-Steuerung');
   });
 
   it('names the simulator', () => {
@@ -131,6 +141,7 @@ describe('sd check after connecting', () => {
     expect(sdCheckAllowed(status('alarm'))).toBe(true);
     expect(sdCheckAllowed(status('run'))).toBe(false);
     expect(sdCheckAllowed(status('jog'))).toBe(false);
+    expect(sdCheckAllowed(status('hold'))).toBe(false);
     // Idle but still reporting SD progress: the file is not closed yet.
     expect(sdCheckAllowed(status('idle', { percent: 40, file: 'kerf-job.nc' }))).toBe(false);
   });
@@ -146,22 +157,136 @@ describe('switching target', () => {
     expect(switchBlock(false, undefined)).toBeNull();
   });
 
-  it('offers the other target, or both when nothing is open', () => {
-    const url = 'ws://192.168.0.190/';
-    const onSim = menuActions({ link: 'connected', reconnect: null, targetKind: 'simulator', savedUrl: url });
-    expect(onSim.map((a) => a.label)).toEqual(['Trennen', 'Zur Maschine wechseln']);
-    expect(onSim[1]).toMatchObject({ kind: 'connect', target: { kind: 'controller', url } });
-    const onMachine = menuActions({ link: 'connected', reconnect: null, targetKind: 'controller', savedUrl: url });
-    expect(onMachine.map((a) => a.label)).toEqual(['Trennen', 'Zum Simulator wechseln']);
-    // No machine address known yet: only the simulator can be offered.
-    expect(menuActions({ link: 'connected', reconnect: null, targetKind: 'simulator', savedUrl: '' }).map((a) => a.label)).toEqual(['Trennen']);
-    expect(menuActions({ link: 'disconnected', reconnect: null, targetKind: null, savedUrl: url }).map((a) => a.label)).toEqual([
-      'Mit Maschine verbinden',
-      'Ohne Maschine ausprobieren',
-    ]);
-    expect(menuActions({ link: 'connecting', reconnect: null, targetKind: null, savedUrl: url })).toEqual([{ kind: 'disconnect', label: 'Abbrechen' }]);
-    // A dropped link can still be given up.
-    expect(menuActions({ link: 'disconnected', reconnect: { attempt: 1, inSeconds: 2 }, targetKind: 'controller', savedUrl: url })[0]?.kind).toBe('disconnect');
+  it('also waits while the door is open or a program is checked', () => {
+    expect(switchBlock(false, 'door')).toContain('nicht in Ruhe');
+    expect(switchBlock(false, 'check')).toContain('nicht in Ruhe');
+  });
+});
+
+const URL = 'ws://192.168.0.190/';
+const CONTROLLER = { kind: 'controller', url: URL } as const;
+const SIM = { kind: 'simulator' } as const;
+const ctx = (over: Partial<ConnectContext> = {}): ConnectContext => ({
+  link: 'disconnected',
+  reconnect: null,
+  target: null,
+  jobBusy: false,
+  detachedOn: null,
+  state: undefined,
+  ...over,
+});
+const labels = (a: MenuAction[]) => a.map((x) => x.label);
+
+describe('connect block', () => {
+  it('holds back everything but the controller of a detached SD job, in every state', () => {
+    const detached = ctx({ jobBusy: true, detachedOn: CONTROLLER });
+    expect(connectBlock(SIM, detached)).toBe(DETACHED_BLOCK);
+    expect(connectBlock({ kind: 'controller', url: 'ws://192.168.0.191/' }, detached)).toBe(DETACHED_BLOCK);
+    expect(connectBlock({ kind: 'controller', url: 'ws://192.168.0.190:80' }, detached)).toBeNull();
+    expect(connectBlock(SIM, { ...detached, link: 'connecting', reconnect: { attempt: 2, inSeconds: 0 }, target: CONTROLLER })).toBe(DETACHED_BLOCK);
+  });
+
+  it('waits for a job or a moving machine before switching, and for a connect the operator started', () => {
+    expect(connectBlock(SIM, ctx({ link: 'connected', target: CONTROLLER, jobBusy: true }))).toContain('Job läuft');
+    expect(connectBlock(SIM, ctx({ link: 'connected', target: CONTROLLER, state: 'jog' }))).toContain('fährt');
+    expect(connectBlock(SIM, ctx({ link: 'connected', target: CONTROLLER, state: 'idle' }))).toBeNull();
+    expect(connectBlock(SIM, ctx({ link: 'connecting' }))).not.toBeNull();
+    // An attempt of the reconnect loop may be overtaken.
+    expect(connectBlock(SIM, ctx({ link: 'connecting', reconnect: { attempt: 1, inSeconds: 0 }, target: CONTROLLER }))).toBeNull();
+  });
+
+  it('compares targets by kind and host', () => {
+    expect(sameTarget(SIM, { kind: 'simulator' })).toBe(true);
+    expect(sameTarget(CONTROLLER, { kind: 'controller', url: 'ws://192.168.0.190' })).toBe(true);
+    expect(sameTarget(CONTROLLER, SIM)).toBe(false);
+    expect(sameTarget(null, SIM)).toBe(false);
+  });
+});
+
+describe('detached SD job', () => {
+  it('is judged only by its own controller', () => {
+    expect(detachedEnd(CONTROLLER, SIM, status('idle'))).toBeNull();
+    expect(detachedEnd(CONTROLLER, { kind: 'controller', url: 'ws://10.0.0.9/' }, status('idle'))).toBeNull();
+    expect(detachedEnd(CONTROLLER, CONTROLLER, status('run', { percent: 50, file: 'kerf-job.nc' }))).toBeNull();
+    expect(detachedEnd(CONTROLLER, CONTROLLER, status('idle'))).toEqual({ alarm: false });
+    expect(detachedEnd(CONTROLLER, CONTROLLER, status('alarm'))).toEqual({ alarm: true });
+    expect(detachedEnd(null, CONTROLLER, status('idle'))).toBeNull();
+  });
+});
+
+describe('disconnect warning', () => {
+  it('says that disconnecting stops a job Kerf sends', () => {
+    const w = disconnectWarning('running');
+    expect(w?.text).toBe('Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.');
+    expect(w?.confirm).toBe('Trennen und Job abbrechen');
+    expect(w?.stops).toBe(true);
+  });
+
+  it('says that a detached SD job goes on, and is quiet otherwise', () => {
+    expect(disconnectWarning('detached')).toMatchObject({ text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', stops: false });
+    expect(disconnectWarning('idle')).toBeNull();
+    expect(disconnectWarning('done')).toBeNull();
+    expect(disconnectWarning('failed')).toBeNull();
+  });
+});
+
+describe('menu', () => {
+  const menu = (over: Partial<ConnectContext> & { savedUrl?: string; failure?: Target | null } = {}) =>
+    menuActions({ savedUrl: URL, failure: null, ...ctx(over), ...over });
+
+  it('offers the other target while connected', () => {
+    const onSim = menu({ link: 'connected', target: SIM, state: 'idle' });
+    expect(labels(onSim)).toEqual(['Trennen', 'Zur Maschine wechseln']);
+    expect(onSim[1]).toMatchObject({ kind: 'connect', target: CONTROLLER, block: null, tone: 'secondary' });
+    const onMachine = menu({ link: 'connected', target: CONTROLLER, state: 'idle' });
+    expect(labels(onMachine)).toEqual(['Trennen', 'Zum Simulator wechseln']);
+    expect(onMachine[1]?.tone).toBe('sim');
+  });
+
+  it('opens the connection tab when no machine address is known', () => {
+    const a = menu({ link: 'connected', target: SIM, savedUrl: '' });
+    expect(a[1]).toMatchObject({ kind: 'address', label: 'Mit Maschine verbinden …' });
+    expect(labels(menu({ savedUrl: '' }))).toEqual(['Mit Maschine verbinden …', 'Ohne Maschine ausprobieren']);
+  });
+
+  it('carries the reason a switch waits', () => {
+    expect(menu({ link: 'connected', target: CONTROLLER, jobBusy: true })[1]?.block).toContain('Job läuft');
+  });
+
+  it('says "Nicht mehr versuchen" while the link is lost, "Abbrechen" while connecting', () => {
+    expect(menu({ link: 'connecting', reconnect: { attempt: 1, inSeconds: 0 }, target: CONTROLLER })[0]?.label).toBe('Nicht mehr versuchen');
+    expect(menu({ link: 'connecting' })).toEqual([{ kind: 'disconnect', label: 'Abbrechen', tone: 'secondary', block: null }]);
+  });
+
+  it('puts a retry of the failed target first, and never tints the simulator blue', () => {
+    const failed = menu({ failure: { kind: 'controller', url: 'ws://10.0.0.5/' } });
+    expect(labels(failed)).toEqual(['Erneut versuchen', 'Ohne Maschine ausprobieren']);
+    expect(failed[0]).toMatchObject({ tone: 'primary', target: { kind: 'controller', url: 'ws://10.0.0.5/' } });
+    expect(failed[1]?.tone).toBe('sim');
+    const simFailed = menu({ failure: SIM });
+    expect(labels(simFailed)).toEqual(['Erneut versuchen', 'Mit Maschine verbinden']);
+    expect(simFailed[0]?.tone).toBe('sim');
+    const plain = menu();
+    expect(labels(plain)).toEqual(['Mit Maschine verbinden', 'Ohne Maschine ausprobieren']);
+    expect(plain.map((a) => a.tone)).toEqual(['primary', 'sim']);
+  });
+
+  it('offers to reconnect to a detached SD job and holds back the simulator', () => {
+    const a = menu({ jobBusy: true, detachedOn: CONTROLLER });
+    expect(labels(a)).toEqual(['Wieder verbinden', 'Ohne Maschine ausprobieren']);
+    expect(a[0]?.block).toBeNull();
+    expect(a[1]?.block).toBe(DETACHED_BLOCK);
+  });
+
+  it('runs a choice, but not a held-back one', () => {
+    const calls: string[] = [];
+    const to = { disconnect: () => calls.push('disconnect'), connect: (t: { kind: string }) => calls.push(`connect:${t.kind}`), address: () => calls.push('address') };
+    const [disconnect, toSim] = menu({ link: 'connected', target: CONTROLLER, state: 'idle' });
+    expect(runAction(disconnect!, to)).toBe(true);
+    expect(runAction(toSim!, to)).toBe(true);
+    expect(runAction(menu({ link: 'connected', target: SIM, savedUrl: '' })[1]!, to)).toBe(true);
+    expect(runAction(menu({ link: 'connected', target: CONTROLLER, jobBusy: true })[1]!, to)).toBe(false);
+    expect(calls).toEqual(['disconnect', 'connect:simulator', 'address']);
   });
 });
 
@@ -169,7 +294,8 @@ describe('network search', () => {
   it('asks before connecting to a controller at a new address', () => {
     const offer = scanOffer([device('ws://192.168.0.191/')], 'ws://192.168.0.190/');
     expect(offer).toEqual({ kind: 'one', device: device('ws://192.168.0.191/'), moved: true });
-    expect(scanQuestion(device('ws://192.168.0.191/'))).toBe('Gefunden unter 192.168.0.191, verbinden?');
+    expect(scanQuestion(device('ws://192.168.0.191/'))).toBe('Steuerung „fluidnc“ gefunden unter 192.168.0.191. Verbinden?');
+    expect(scanQuestion({ ...device('ws://192.168.0.191/'), hostName: '' })).toBe('Steuerung gefunden unter 192.168.0.191. Verbinden?');
   });
 
   it('knows the same controller however its address is written', () => {

@@ -1,10 +1,21 @@
 import { backend } from './backend';
 import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
-import { connectFailure, readLastTarget, readSavedUrl, saveLastTarget, sdCheckAllowed, storage, switchBlock, type Link } from './connection';
-import { homingStep, NO_ZERO, NOT_HOMED, zeroAxes, type Homing, type ZeroTimes } from './job/preflight';
+import {
+  connectFailure,
+  readLastTarget,
+  readSavedUrl,
+  sameTarget,
+  saveLastTarget,
+  sdCheckAllowed,
+  storage,
+  switchBlock,
+  type Link,
+  type Reconnect,
+} from './connection';
+import { homingReply, homingSent, homingStep, NO_ZERO, NOT_HOMED, zeroAxes, type Homing, type ZeroTimes } from './job/preflight';
 import { alarmText, messageText } from './machine-format';
 
-export type { Link };
+export type { Link, Reconnect };
 
 export interface LogLine {
   dir: 'in' | 'out';
@@ -21,13 +32,6 @@ const OFFSET_WAIT_MS = 6000;
 const RECONNECT_DELAYS = [1, 2, 4, 8, 15];
 
 export type SdCard = 'unknown' | 'ready' | 'none';
-
-export interface Reconnect {
-  /** Attempt number, from 1. */
-  attempt: number;
-  /** Seconds until the next attempt; 0 while it runs. */
-  inSeconds: number;
-}
 
 function wcoKey(w: { x: number; y: number; z: number }): string {
   return `${w.x},${w.y},${w.z}`;
@@ -95,7 +99,10 @@ class MachineStore {
   #retryLoop = 0;
   #retryNow: (() => void) | null = null;
 
-  /** Connects on the operator's request; stops any reconnect in progress. */
+  /**
+   * Connects on the operator's request. Stops any reconnect in progress, and a connect still in
+   * flight is dropped in favour of this one.
+   */
   async connect(target: Target) {
     this.#stopReconnect();
     this.#setHoming(NOT_HOMED);
@@ -113,12 +120,11 @@ class MachineStore {
 
   /** Changes between simulator and machine; refused while a job runs or the machine moves. */
   async switchTo(target: Target, jobBusy: boolean) {
-    if (switchBlock(jobBusy, this.status?.state.kind)) return;
+    if (!sameTarget(target, this.target) && switchBlock(jobBusy, this.status?.state.kind)) return;
     await this.connect(target);
   }
 
   async #connect(target: Target): Promise<boolean> {
-    if (this.link === 'connecting') return false;
     const attempt = ++this.#attempt;
     this.link = 'connecting';
     this.pending = target;
@@ -127,12 +133,17 @@ class MachineStore {
     this.#session = 0;
     this.#early = [];
     try {
-      this.#listening ??= backend.onEvent((ev) => this.#onEvent(ev));
+      this.#listening ??= backend.onEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
+        this.#listening = null; // try to listen again with the next connect
+        throw e;
+      });
       await this.#listening;
       const c = await backend.connect(target);
       if (attempt !== this.#attempt) {
-        // Disconnect was pressed while connecting: honour it.
-        await backend.disconnect();
+        // Cancelled meanwhile. After "Trennen" the late connection is closed; a newer connect
+        // replaces it in the backend anyway, and closing here could hit that newer one.
+        // `link` may have changed while awaiting; TypeScript still sees 'connecting'.
+        if ((this.link as Link) === 'disconnected') await backend.disconnect();
         return false;
       }
       this.#session = c.session;
@@ -240,6 +251,7 @@ class MachineStore {
   async send(line: string) {
     const text = line.trim();
     if (!text) return;
+    this.#setHoming(homingSent(this.#homing, text));
     this.#push({ dir: 'out', text });
     try {
       await backend.send(text);
@@ -299,6 +311,7 @@ class MachineStore {
           return;
         }
         if (m.type === 'alarm') this.alarm = alarmText(m.value);
+        if (m.type === 'ok' || m.type === 'error' || m.type === 'alarm') this.#setHoming(homingReply(this.#homing, m.type));
         this.#push({ dir: 'in', text: messageText(m) });
         return;
       }

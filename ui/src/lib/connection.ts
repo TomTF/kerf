@@ -80,18 +80,28 @@ export function machineLabel(url: string, name: string | null): string {
 export function connectFailure(target: Target, raw: string): string {
   if (target.kind === 'simulator') return 'Der Simulator ließ sich nicht starten.';
   const host = hostOf(target.url);
-  if (!/^wss?:\/\/[^/\s]+/i.test(target.url.trim()) || /URL error|Adresse nicht lesbar|relative URL|invalid/i.test(raw)) {
-    return `„${target.url.trim()}“ ist keine gültige Adresse. Sie sieht so aus: ${DEFAULT_URL}`;
-  }
-  if (/HTTP error|HTTP \d{3}|Handshake/i.test(raw)) return `${host} antwortet, ist aber keine FluidNC-Steuerung.`;
+  // The answer of a device first: "invalid HTTP version" is a wrong device, not a wrong address.
+  if (/HTTP error|HTTP \d{3}|HTTP version|Handshake/i.test(raw)) return `${host} antwortet, ist aber keine FluidNC-Steuerung.`;
   if (/verweiger|refused|10061|111\)/i.test(raw)) {
     return `${host} lehnt die Verbindung ab. Ist das die Steuerung, und ist sie fertig hochgefahren?`;
+  }
+  if (!/^wss?:\/\/[^/\s]+/i.test(target.url.trim()) || /URL error|Adresse nicht lesbar|relative URL|invalid/i.test(raw)) {
+    return `„${target.url.trim()}“ ist keine gültige Adresse. Sie sieht so aus: ${DEFAULT_URL}`;
   }
   return `Keine Antwort von ${host}. Ist die Maschine eingeschaltet und im selben WLAN?`;
 }
 
-export interface Reconnecting {
+/** Same simulator, or the same controller however its address was written. */
+export function sameTarget(a: Target | null, b: Target | null): boolean {
+  if (!a || !b || a.kind !== b.kind) return false;
+  return a.kind === 'simulator' || (b.kind === 'controller' && sameHost(a.url, b.url));
+}
+
+/** A dropped link being retried. */
+export interface Reconnect {
+  /** Attempt number, from 1. */
   attempt: number;
+  /** Seconds until the next attempt; 0 while it runs. */
   inSeconds: number;
 }
 
@@ -100,7 +110,7 @@ export type Link = 'disconnected' | 'connecting' | 'connected';
 /** What the header chip needs to know. */
 export interface LinkView {
   link: Link;
-  reconnect: Reconnecting | null;
+  reconnect: Reconnect | null;
   /** The open (or dropped) connection's target. */
   target: Target | null;
   /** Target of a connect in progress. */
@@ -124,14 +134,17 @@ export function chipLabel(v: LinkView): { text: string; tone: ChipTone } {
 }
 
 /** The start card replaces the machine page while nothing is connected; never after a drop. */
-export function showStartCard(link: Link, reconnect: Reconnecting | null): boolean {
+export function showStartCard(link: Link, reconnect: Reconnect | null): boolean {
   return link !== 'connected' && reconnect === null;
 }
 
 /** Top line of the loss banner. */
-export function lossText(r: Reconnecting): string {
+export function lossText(r: Reconnect): string {
   return r.inSeconds > 0 ? `Verbindung verloren · nächster Versuch in ${r.inSeconds} s` : 'Verbindung verloren · verbinde neu …';
 }
+
+/** Said whenever the link to the real machine is lost: Kerf can no longer stop it. */
+export const LOSS_NOTE = 'Läuft ein Job, fährt die Maschine weiter. Anhalten nur mit Not-Aus oder Feed-Hold-Taster an der Maschine.';
 
 /**
  * Whether the SD card may be asked right now. A job that still runs on the controller (e.g. the
@@ -141,12 +154,79 @@ export function sdCheckAllowed(status: MachineStatus): boolean {
   return (status.state.kind === 'idle' || status.state.kind === 'alarm') && status.sd === null;
 }
 
+/**
+ * Back after a drop during an SD job: whether the controller's report says that job has ended.
+ * Only a report of the controller the job runs on counts; null while it is not known.
+ */
+export function detachedEnd(ranOn: Target | null, now: Target | null, status: MachineStatus | null): { alarm: boolean } | null {
+  if (!sameTarget(ranOn, now) || !status || status.sd) return null;
+  if (status.state.kind === 'idle' || status.state.kind === 'alarm') return { alarm: status.state.kind === 'alarm' };
+  return null;
+}
+
+/** States in which the machine moves or holds in the middle of a move. */
 const MOVING: MachineState['kind'][] = ['run', 'jog', 'home', 'hold'];
 
 /** Why the target may not be switched now; null when it may. */
 export function switchBlock(jobBusy: boolean, state: MachineState['kind'] | undefined): string | null {
   if (jobBusy) return 'Ein Job läuft. Wechseln geht erst nach dem Ende.';
   if (state && MOVING.includes(state)) return 'Die Maschine fährt gerade. Wechseln geht erst, wenn sie steht.';
+  // A held job may go on once the door closes; a program in check mode is still running.
+  if (state === 'door' || state === 'check') return 'Die Maschine ist nicht in Ruhe (Tür offen oder Prüfmodus). Wechseln geht erst danach.';
+  return null;
+}
+
+/** An SD job that went on without Kerf: anything but its own controller is held back. */
+export const DETACHED_BLOCK = 'Auf der Steuerung läuft noch ein Job';
+
+/** What decides whether a connect may start. */
+export interface ConnectContext {
+  link: Link;
+  reconnect: Reconnect | null;
+  /** The open (or dropped) connection's target. */
+  target: Target | null;
+  jobBusy: boolean;
+  /** Where a detached SD job runs (job run `detached`); null otherwise. */
+  detachedOn: Target | null;
+  state: MachineState['kind'] | undefined;
+}
+
+/**
+ * Why connecting to `to` is held back now; null when it may start. Checked in every state, not
+ * only while connected: a detached SD job also holds back the simulator after "Nicht mehr versuchen".
+ */
+export function connectBlock(to: Target, c: ConnectContext): string | null {
+  if (c.detachedOn && !sameTarget(to, c.detachedOn)) return DETACHED_BLOCK;
+  // A connect the operator started is running: it can be cancelled, not overtaken.
+  if (c.link === 'connecting' && !c.reconnect) return 'Verbindung wird gerade aufgebaut';
+  const open = c.link === 'connected' || c.reconnect !== null;
+  if (open && !sameTarget(to, c.target)) return switchBlock(c.jobBusy, c.state);
+  return null;
+}
+
+/** What disconnecting does to a job; null when no job runs. */
+export interface DisconnectWarning {
+  text: string;
+  confirm: string;
+  /** Disconnecting stops the cut. */
+  stops: boolean;
+}
+
+/**
+ * Asked before disconnecting while a job runs. A job Kerf sends (streamed, or SD while Kerf
+ * watches) gets a reset on disconnect (src-tauri machine.rs `close`); a detached SD job does not.
+ */
+export function disconnectWarning(run: string): DisconnectWarning | null {
+  if (run === 'running') {
+    return {
+      text: 'Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.',
+      confirm: 'Trennen und Job abbrechen',
+      stops: true,
+    };
+  }
+  if (run === 'detached') {
+    return { text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', confirm: 'Trotzdem trennen', stops: false };
+  }
   return null;
 }
 
@@ -165,28 +245,62 @@ export function scanOffer(found: Device[], savedUrl: string): ScanOffer {
 
 /** The question asked before connecting to a found controller. Kerf never connects to it on its own. */
 export function scanQuestion(d: Device): string {
-  return `Gefunden unter ${hostOf(d.url)}, verbinden?`;
+  const who = d.hostName ? `Steuerung „${d.hostName}“` : 'Steuerung';
+  return `${who} gefunden unter ${hostOf(d.url)}. Verbinden?`;
 }
 
-export type MenuAction = { kind: 'disconnect'; label: string } | { kind: 'connect'; label: string; target: Target };
+/** Look of a choice: the main one, a plain one, or the simulator's own tint. */
+export type ActionTone = 'primary' | 'secondary' | 'sim';
+
+export type MenuAction =
+  | { kind: 'disconnect'; label: string; tone: ActionTone; block: null }
+  | { kind: 'connect'; label: string; tone: ActionTone; target: Target; block: string | null }
+  /** Opens the connection tab to type a machine address. */
+  | { kind: 'address'; label: string; tone: ActionTone; block: null };
+
+const SIM: Target = { kind: 'simulator' };
 
 /**
- * Choices in the chip's menu. Switching closes the current connection, so it waits for the job
- * and the machine (`block`); disconnecting is always offered.
+ * Choices in the chip's menu. Connecting elsewhere closes the current connection, so it carries
+ * the reason it is held back (`block`); disconnecting is always offered (with a warning while a
+ * job runs, see `disconnectWarning`).
  */
-export function menuActions(v: { link: Link; reconnect: Reconnecting | null; targetKind: Target['kind'] | null; savedUrl: string }): MenuAction[] {
-  const machine: Target | null = v.savedUrl ? { kind: 'controller', url: v.savedUrl } : null;
-  const sim: Target = { kind: 'simulator' };
-  const open = v.link === 'connected' || v.reconnect !== null;
-  if (!open && v.link === 'connecting') return [{ kind: 'disconnect', label: 'Abbrechen' }];
-  if (!open) {
-    return [
-      ...(machine ? [{ kind: 'connect' as const, label: 'Mit Maschine verbinden', target: machine }] : []),
-      { kind: 'connect', label: 'Ohne Maschine ausprobieren', target: sim },
-    ];
+export function menuActions(c: ConnectContext & { savedUrl: string; failure: Target | null }): MenuAction[] {
+  const machine: Target | null = c.savedUrl ? { kind: 'controller', url: c.savedUrl } : null;
+  const connect = (label: string, target: Target): MenuAction => ({
+    kind: 'connect',
+    label,
+    target,
+    tone: target.kind === 'simulator' ? 'sim' : 'secondary',
+    block: connectBlock(target, c),
+  });
+  const address: MenuAction = { kind: 'address', label: 'Mit Maschine verbinden …', tone: 'secondary', block: null };
+  const open = c.link === 'connected' || c.reconnect !== null;
+  if (!open && c.link === 'connecting') return [{ kind: 'disconnect', label: 'Abbrechen', tone: 'secondary', block: null }];
+  if (open) {
+    const out: MenuAction[] = [{ kind: 'disconnect', label: c.reconnect ? 'Nicht mehr versuchen' : 'Trennen', tone: 'secondary', block: null }];
+    if (c.target?.kind === 'controller') out.push(connect('Zum Simulator wechseln', SIM));
+    else out.push(machine ? connect('Zur Maschine wechseln', machine) : address);
+    return out;
   }
-  const out: MenuAction[] = [{ kind: 'disconnect', label: 'Trennen' }];
-  if (v.targetKind === 'controller') out.push({ kind: 'connect', label: 'Zum Simulator wechseln', target: sim });
-  else if (machine) out.push({ kind: 'connect', label: 'Zur Maschine wechseln', target: machine });
+  const out: MenuAction[] = [];
+  if (c.detachedOn) out.push(connect('Wieder verbinden', c.detachedOn));
+  else if (c.failure) out.push(connect('Erneut versuchen', c.failure));
+  if (!out.some((a) => a.kind === 'connect' && a.target.kind === 'controller')) {
+    out.push(machine ? connect('Mit Maschine verbinden', machine) : address);
+  }
+  if (!out.some((a) => a.kind === 'connect' && a.target.kind === 'simulator')) out.push(connect('Ohne Maschine ausprobieren', SIM));
+  // The first real choice is the main one; the simulator keeps its own tint.
+  const first = out[0];
+  if (first && first.tone === 'secondary') out[0] = { ...first, tone: 'primary' };
   return out;
+}
+
+/** What a menu choice does; a held-back choice does nothing. Returns whether it ran. */
+export function runAction(a: MenuAction, to: { disconnect(): void; connect(target: Target): void; address(): void }): boolean {
+  if (a.block) return false;
+  if (a.kind === 'disconnect') to.disconnect();
+  else if (a.kind === 'connect') to.connect(a.target);
+  else to.address();
+  return true;
 }

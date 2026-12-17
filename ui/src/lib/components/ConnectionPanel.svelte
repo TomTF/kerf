@@ -1,9 +1,11 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import DisconnectButton from './DisconnectButton.svelte';
   import Icon from './Icon.svelte';
   import { backend } from '../backend';
-  import type { Device } from '../backend/types';
-  import { DEFAULT_URL } from '../connection';
+  import type { Device, Target } from '../backend/types';
+  import { connectBlock, DEFAULT_URL, LOSS_NOTE } from '../connection';
+  import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
 
   /** `start`: the side to show first (the start card asks for an address); else the one that failed or was used last. */
@@ -20,8 +22,21 @@
   let found = $state<Device[] | null>(null);
   let scanError = $state<string | null>(null);
 
+  const wanted = $derived<Target>(mode === 'simulator' ? { kind: 'simulator' } : { kind: 'controller', url: url.trim() });
+  /** Why "Verbinden" is held back (a detached SD job, a connect already running); null when it may. */
+  const block = $derived(
+    connectBlock(wanted, {
+      link: machine.link,
+      reconnect: machine.reconnect,
+      target: machine.target,
+      jobBusy: job.busy,
+      detachedOn: job.run === 'detached' ? job.ranOn : null,
+      state: machine.status?.state.kind,
+    }),
+  );
+
   function connect() {
-    machine.connect(mode === 'simulator' ? { kind: 'simulator' } : { kind: 'controller', url: url.trim() });
+    void machine.connect(wanted);
   }
 
   async function scan() {
@@ -76,16 +91,17 @@
   {/if}
   <div class="row">
     {#if connected}
-      <Button onclick={() => machine.disconnect()}>Trennen</Button>
+      <DisconnectButton label="Trennen" />
       <span class="hint mono">{machine.url}</span>
     {:else if machine.reconnect}
       <!-- Shown below the message. -->
     {:else}
       <div class="wide">
-        <Button variant="primary" size="l" disabled={machine.link === 'connecting'} onclick={connect}>
+        <Button variant="primary" size="l" disabled={block !== null} onclick={connect}>
           <Icon name="link" size={20} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
         </Button>
       </div>
+      {#if block && machine.link !== 'connecting'}<span class="hint">{block}</span>{/if}
     {/if}
   </div>
   {#if machine.reconnect}
@@ -94,17 +110,21 @@
         <strong>Verbindung verloren.</strong>
         {machine.reconnect.inSeconds ? `Neuer Versuch in ${machine.reconnect.inSeconds} s` : 'Verbinde neu …'} (Versuch {machine.reconnect.attempt})
       </p>
-      {#if mode === 'controller'}
-        <p>Läuft ein Job, fährt die Maschine weiter. Anhalten nur mit Not-Aus oder Feed-Hold-Taster an der Maschine.</p>
-      {/if}
+      {#if machine.targetKind === 'controller'}<p>{LOSS_NOTE}</p>{/if}
       <div class="row">
         <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
-        <Button onclick={() => machine.disconnect()}>Nicht mehr versuchen</Button>
+        <DisconnectButton label="Nicht mehr versuchen" />
       </div>
     </div>
   {:else if machine.failure}
-    <p class="error" role="alert">{machine.failure.text}</p>
-    <p class="hint mono">{machine.error}</p>
+    <!-- Not a fault of the machine: amber, with the backend's own words behind "Details". -->
+    <p class="failure" role="alert">{machine.failure.text}</p>
+    {#if machine.error}
+      <details class="hint">
+        <summary>Details</summary>
+        <span class="mono">{machine.error}</span>
+      </details>
+    {/if}
   {:else if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
   {#if connected && machine.sd !== 'unknown'}
     <p class="hint">
@@ -113,7 +133,9 @@
         : 'SD-Karte nicht lesbar: Jobs gehen Zeile für Zeile über WLAN. Ein Aussetzer stoppt den Job.'}
     </p>
   {/if}
-  <p class="hint">Der Simulator verhält sich wie der Corgi und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.</p>
+  {#if mode === 'simulator'}
+    <p class="hint">Der Simulator verhält sich wie der Corgi und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.</p>
+  {/if}
 </div>
 
 <style>
@@ -225,6 +247,16 @@
     grid-row: 1 / 3;
     grid-column: 2;
     color: var(--text-2);
+  }
+  .failure {
+    margin: 0;
+    color: var(--warn);
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  details summary {
+    padding: var(--space-3) 0; /* a touch target */
+    cursor: pointer;
   }
   .error {
     margin: 0;

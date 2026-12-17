@@ -1,5 +1,5 @@
 import { backend } from '../backend';
-import type { JobEnd, SessionJobEvent } from '../backend/types';
+import type { JobEnd, SessionJobEvent, Target } from '../backend/types';
 import { errorText, alarmText } from '../machine-format';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
@@ -62,6 +62,8 @@ class JobStore {
   #listening: Promise<unknown> | null = null;
   /** Session of the running job; events from another one are late leftovers. */
   #runSession = 0;
+  /** Where the current or last run went: a detached SD job is only judged by its own controller. */
+  ranOn = $state<Target | null>(null);
 
   // Through a string, so a new status with the same offset does not re-read the program.
   #wcoKey = $derived(machine.status?.wco ? `${machine.status.wco.x},${machine.status.wco.y},${machine.status.wco.z}` : '');
@@ -273,11 +275,15 @@ class JobStore {
     this.sdPercent = 0;
     this.#sourceLine = sourceLine;
     this.#runSession = machine.session;
+    this.ranOn = machine.target;
     this.acked = 0;
     this.total = lines.length;
     this.result = null;
     try {
-      this.#listening ??= backend.onJobEvent((ev) => this.#onEvent(ev));
+      this.#listening ??= backend.onJobEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
+        this.#listening = null; // listen again with the next run
+        throw e;
+      });
       await this.#listening;
       await backend.jobStart(lines, via === 'sd');
     } catch (e) {

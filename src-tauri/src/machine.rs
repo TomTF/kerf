@@ -41,6 +41,8 @@ pub struct MachineState {
     connecting: tokio::sync::Mutex<()>,
     /// Console lines on their way out; a job must not start while their `ok` is outstanding.
     console_sends: AtomicUsize,
+    /// The last controller's name by URL: a reconnect to it does not ask again.
+    known_name: Mutex<Option<(String, String)>>,
 }
 
 /// Counts a console line as in flight until dropped.
@@ -181,8 +183,8 @@ pub struct Connected {
 
 /// The controller's host name, read with `[ESP800]` over HTTP: a read-only WebUI command that does
 /// not touch the motion or the SD card.
-async fn controller_name(url: &str) -> Option<String> {
-    let host = http::http_host(url).ok()?;
+async fn controller_name(url: String) -> Option<String> {
+    let host = http::http_host(&url).ok()?;
     let device = http::identify(&host, NAME_TIMEOUT).await?;
     Some(device.host_name).filter(|n| !n.is_empty())
 }
@@ -209,16 +211,34 @@ pub async fn machine_connect(
         Target::Controller { url } => (url, None),
     };
     // Connecting only reads: the connection polls `?` and nothing else is sent.
-    let is_sim = sim.is_some();
-    let name = async {
-        if is_sim {
-            None
-        } else {
-            controller_name(&url).await
+    // The name is asked beside the WebSocket connect, and only once per controller: reconnects
+    // after a drop reuse it.
+    let cached = state
+        .known_name
+        .lock()
+        .ok()
+        .and_then(|k| k.clone())
+        .filter(|(u, _)| *u == url)
+        .map(|(_, n)| n);
+    let lookup = (sim.is_none() && cached.is_none())
+        .then(|| tauri::async_runtime::spawn(controller_name(url.clone())));
+    let conn = match Connection::connect(&url, STATUS_POLL).await {
+        Ok(conn) => conn,
+        Err(e) => {
+            // Nothing to name: do not wait for the lookup.
+            if let Some(task) = lookup {
+                task.abort();
+            }
+            return Err(format!("Keine Verbindung zu {url}: {e}"));
         }
     };
-    let (conn, name) = tokio::join!(Connection::connect(&url, STATUS_POLL), name);
-    let conn = conn.map_err(|e| format!("Keine Verbindung zu {url}: {e}"))?;
+    let name = match lookup {
+        Some(task) => task.await.ok().flatten(),
+        None => cached,
+    };
+    if let (Some(n), Ok(mut known)) = (&name, state.known_name.lock()) {
+        *known = Some((url.clone(), n.clone()));
+    }
 
     let session = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let mut rx = conn.subscribe();

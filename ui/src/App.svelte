@@ -15,7 +15,9 @@
   import { sketch } from './lib/sketch/sketch.svelte';
   import { sampleSketch } from './lib/sketch/model';
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
-  import { chipLabel, DEFAULT_URL } from './lib/connection';
+  import LinkState from './lib/components/LinkState.svelte';
+  import { nav } from './lib/nav.svelte';
+  import { chipLabel, DEFAULT_URL, detachedEnd } from './lib/connection';
   import { takeSheet } from './lib/job/take-sheet';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
@@ -95,10 +97,11 @@
     if (job.busy && pct !== undefined) job.sdPercent = pct;
   });
   $effect(() => {
-    // Back after a drop during an SD job: has the controller finished meanwhile?
-    const st = machine.status;
-    if (job.run !== 'detached' || machine.link !== 'connected' || !st || st.sd) return;
-    if (st.state.kind === 'idle' || st.state.kind === 'alarm') job.detachedEnded(st.state.kind === 'alarm');
+    // Back after a drop during an SD job: has the controller finished meanwhile? Only that
+    // controller can tell; the simulator or another machine says nothing about it.
+    if (job.run !== 'detached' || machine.link !== 'connected') return;
+    const end = detachedEnd(job.ranOn, machine.target, machine.status);
+    if (end) job.detachedEnded(end.alarm);
   });
   const chip = $derived(chipLabel(machine));
   let menuOpen = $state(false);
@@ -116,10 +119,19 @@
     <header>
       <h1>{view === 'machine' && simulating ? 'Vorschau' : TITLES[view]}</h1>
       <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-        <span class="dot"></span><span class="text">{chip.text}</span>
+        <LinkState text={chip.text} tone={chip.tone} />
       </button>
     </header>
-    {#if menuOpen}<ConnectionMenu onclose={() => (menuOpen = false)} />{/if}
+    {#if menuOpen}
+      <ConnectionMenu
+        onclose={() => (menuOpen = false)}
+        onaddress={() => {
+          view = 'machine';
+          simulating = false;
+          nav.connectionTab = true;
+        }}
+      />
+    {/if}
     <main>
     {#if view === 'machine' && simulating}
       <SimulationView
@@ -203,43 +215,10 @@
     white-space: nowrap;
     cursor: pointer;
   }
-  .chip .text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .chip[aria-expanded='true'] {
     border-color: var(--border-strong);
   }
-  .dot {
-    flex-shrink: 0;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--text-muted);
-  }
-  .chip.ok .dot {
-    background: var(--ok);
-  }
   .chip.sim {
     background: var(--sim-bg);
-    color: var(--sim);
-  }
-  .chip.sim .dot {
-    background: var(--sim);
-  }
-  .chip.busy .dot {
-    background: var(--accent);
-    animation: pulse 1s ease-in-out infinite alternate;
-  }
-  @keyframes pulse {
-    to {
-      opacity: 0.25;
-    }
-  }
-  .chip.lost {
-    color: var(--warn);
-  }
-  .chip.lost .dot {
-    background: var(--warn);
   }
 </style>

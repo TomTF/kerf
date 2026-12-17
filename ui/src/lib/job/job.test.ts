@@ -2,6 +2,7 @@
 // the start (list "Vor dem Start").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MachineBackend, MachineStatus, SessionEvent, SessionJobEvent } from '../backend/types';
+import { connectBlock, DETACHED_BLOCK, detachedEnd } from '../connection';
 import { PLATE_WITH_HOLE } from './fixtures';
 
 const fake = vi.hoisted(() => ({
@@ -147,5 +148,25 @@ describe('stamps', () => {
     await job.frame();
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'cancelled' } } });
     expect(job.stamps.framedAt).toBeNull();
+  });
+});
+
+describe('detached SD job', () => {
+  it('remembers its controller, so the simulator neither ends it nor may be connected', async () => {
+    const { machine, job } = await fresh();
+    const controller = { kind: 'controller', url: 'ws://192.168.0.190/' } as const;
+    await machine.connect(controller);
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    expect(job.ranOn).toEqual(controller);
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
+    expect(job.run).toBe('detached');
+    const context = { link: 'disconnected', reconnect: null, target: null, jobBusy: job.busy, detachedOn: job.ranOn, state: undefined } as const;
+    expect(connectBlock({ kind: 'simulator' }, context)).toBe(DETACHED_BLOCK);
+    expect(connectBlock(controller, context)).toBeNull();
+    // An idle simulator says nothing about the job on the controller.
+    expect(detachedEnd(job.ranOn, { kind: 'simulator' }, machine.status)).toBeNull();
+    expect(detachedEnd(job.ranOn, controller, machine.status)).toEqual({ alarm: false });
   });
 });

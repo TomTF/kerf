@@ -6,8 +6,10 @@ import type { Connected, MachineBackend, MachineStatus, SessionEvent, Target } f
 const fake = vi.hoisted(() => {
   const state = {
     handler: null as ((ev: SessionEvent) => void) | null,
-    /** What the next connect does. */
-    answer: 'ok' as 'ok' | 'fail',
+    /** What the next connect does; 'hold' waits for `release`. */
+    answer: 'ok' as 'ok' | 'fail' | 'hold',
+    /** Settles the held connects, oldest first. */
+    held: [] as ((ok: boolean) => void)[],
     connects: [] as unknown[],
     /** Everything that would reach the controller apart from connecting. */
     sent: [] as string[],
@@ -21,11 +23,18 @@ vi.mock('./backend', () => {
   const backend: MachineBackend = {
     async connect(target: Target): Promise<Connected> {
       fake.connects.push(target);
-      if (fake.answer === 'fail') throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
+      if (fake.answer === 'hold') {
+        const ok = await new Promise<boolean>((resolve) => fake.held.push(resolve));
+        if (!ok) throw new Error('keine Antwort innerhalb von 5 s');
+      } else if (fake.answer === 'fail') {
+        throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
+      }
       session += 1;
       return { session, url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/', name: target.kind === 'controller' ? 'plasma' : null };
     },
-    async disconnect() {},
+    async disconnect() {
+      fake.sent.push('disconnect');
+    },
     async send(line) {
       fake.sent.push(line);
     },
@@ -55,9 +64,9 @@ vi.mock('./backend', () => {
 
 const CONTROLLER: Target = { kind: 'controller', url: 'ws://192.168.0.190/' };
 
-function report(machine: { session: number }, kind: 'idle' | 'run' | 'home' | 'alarm', sd: MachineStatus['sd'] = null) {
+function report(machine: { session: number }, kind: 'idle' | 'run' | 'home' | 'alarm' | 'hold' | 'door', sd: MachineStatus['sd'] = null) {
   const value: MachineStatus = {
-    state: { kind },
+    state: kind === 'hold' || kind === 'door' ? { kind, code: 0 } : { kind },
     mpos: { x: 0, y: 0, z: 0 },
     wpos: { x: 0, y: 0, z: 0 },
     wco: null,
@@ -79,6 +88,7 @@ async function freshMachine() {
 beforeEach(() => {
   fake.handler = null;
   fake.answer = 'ok';
+  fake.held = [];
   fake.connects = [];
   fake.sent = [];
   fake.sdChecks = 0;
@@ -243,5 +253,117 @@ describe('work zero time', () => {
     expect(machine.zero).toEqual({ x: t, y: t });
     await machine.switchTo(CONTROLLER, false);
     expect(machine.zero).toEqual({ x: null, y: null });
+  });
+});
+
+/** Lets the awaited steps of a connect run. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+const answer = (machine: { session: number }, type: 'ok' | 'error') =>
+  fake.handler?.({ session: machine.session, event: { type: 'message', value: type === 'ok' ? { type: 'ok' } : { type: 'error', value: 9 } } });
+
+describe('cancelled and overtaken connects', () => {
+  it('drops a connection that arrives after "Abbrechen"', async () => {
+    const machine = await freshMachine();
+    fake.answer = 'hold';
+    const pending = machine.connect(CONTROLLER);
+    await settle();
+    expect(machine.link).toBe('connecting');
+    await machine.disconnect();
+    expect(fake.sent).toEqual(['disconnect']);
+    fake.held.shift()?.(true);
+    await pending;
+    expect(machine.link).toBe('disconnected');
+    expect(machine.target).toBeNull();
+    // The late connection is closed again.
+    expect(fake.sent).toEqual(['disconnect', 'disconnect']);
+  });
+
+  it('lets a switch overtake an attempt of the reconnect loop', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    fake.answer = 'hold';
+    fake.handler?.({ session: machine.session, event: { type: 'disconnected', value: 'keine Antwort seit 2 s' } });
+    await vi.advanceTimersByTimeAsync(1000); // the first attempt starts and hangs
+    expect(machine.link).toBe('connecting');
+    expect(machine.reconnect?.inSeconds).toBe(0);
+    fake.answer = 'ok';
+    await machine.connect({ kind: 'simulator' });
+    expect(machine.link).toBe('connected');
+    expect(machine.targetKind).toBe('simulator');
+    expect(machine.reconnect).toBeNull();
+    // The old attempt answers late: ignored, and the new connection is not closed by it.
+    fake.held.shift()?.(true);
+    await settle();
+    expect(machine.targetKind).toBe('simulator');
+    expect(machine.link).toBe('connected');
+    expect(fake.sent).toEqual([]);
+  });
+
+  it('a successful reconnect clears the loss and the failure', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    fake.answer = 'fail';
+    fake.handler?.({ session: machine.session, event: { type: 'disconnected', value: 'keine Antwort seit 2 s' } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(machine.failure).not.toBeNull();
+    fake.answer = 'ok';
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(machine.link).toBe('connected');
+    expect(machine.reconnect).toBeNull();
+    expect(machine.failure).toBeNull();
+  });
+});
+
+describe('sd card check, more states', () => {
+  it('waits in hold and with the door open, asks in an alarm, and once more per new session', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'hold');
+    report(machine, 'door');
+    await settle();
+    expect(fake.sdChecks).toBe(0);
+    report(machine, 'alarm');
+    await settle();
+    expect(fake.sdChecks).toBe(1);
+    // The link drops and comes back: a new session, a new check (the card may have changed).
+    fake.handler?.({ session: machine.session, event: { type: 'disconnected', value: 'keine Antwort seit 2 s' } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(machine.link).toBe('connected');
+    report(machine, 'run', { percent: 10, file: 'kerf-job.nc' });
+    await settle();
+    expect(fake.sdChecks).toBe(1);
+    report(machine, 'idle');
+    await settle();
+    expect(fake.sdChecks).toBe(2);
+    expect(fake.sent).toEqual([]);
+  });
+});
+
+describe('homing by its answer', () => {
+  it('counts `$H` answered with ok and then Idle, though no poll saw Home', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    await machine.send('$H');
+    report(machine, 'idle'); // still before the homing
+    expect(machine.homed).toBe(false);
+    answer(machine, 'ok');
+    expect(machine.homed).toBe(false);
+    report(machine, 'idle');
+    expect(machine.homed).toBe(true);
+  });
+
+  it('does not count a homing answered with an error', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    await machine.send('$H');
+    answer(machine, 'error');
+    report(machine, 'idle');
+    expect(machine.homed).toBe(false);
+    // An ok of another line later does not count either.
+    answer(machine, 'ok');
+    report(machine, 'idle');
+    expect(machine.homed).toBe(false);
   });
 });

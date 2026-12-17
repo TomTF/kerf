@@ -9,18 +9,40 @@ import type { Axis } from '../jog';
 /** Homing seen since connecting. */
 export interface Homing {
   homed: boolean;
-  /** The controller reported `Home`; homed once it is idle again. */
+  /** The homing has ended (`Home` seen, or `$H` answered `ok`); homed once the machine reports idle. */
   running: boolean;
+  /** Kerf sent `$H` and waits for its answer. */
+  sent: boolean;
 }
 
-export const NOT_HOMED: Homing = { homed: false, running: false };
+export const NOT_HOMED: Homing = { homed: false, running: false, sent: false };
 
-/** Follows the reported state: `Home` then `Idle` is a homing; any alarm loses it again. */
+/**
+ * Follows the reported state: `Home` then `Idle` is a homing; any alarm loses it again. The
+ * `Home` state may fall between two status polls, so the answer to `$H` counts too (`homingReply`).
+ */
 export function homingStep(h: Homing, state: MachineState['kind']): Homing {
-  if (state === 'home') return { homed: false, running: true };
+  if (state === 'home') return { homed: false, running: true, sent: h.sent };
   if (state === 'alarm') return NOT_HOMED;
-  if (state === 'idle' && h.running) return { homed: true, running: false };
+  if (state === 'idle' && h.running) return { homed: true, running: false, sent: h.sent };
   return h;
+}
+
+/** Kerf sent `$H` (the whole homing; `$HX` and the like home one axis and do not count). */
+export function homingSent(h: Homing, line: string): Homing {
+  return /^\$H$/i.test(line.trim()) ? { homed: false, running: false, sent: true } : h;
+}
+
+/**
+ * The controller answered the line Kerf sent: FluidNC answers `$H` with `ok` only once the homing
+ * is done, with `error` or an alarm when it failed.
+ */
+export function homingReply(h: Homing, reply: 'ok' | 'error' | 'alarm'): Homing {
+  if (reply === 'alarm') return NOT_HOMED;
+  if (!h.sent) return h;
+  if (reply === 'error') return { ...h, sent: false };
+  // The poll may have seen Home and Idle already.
+  return h.homed ? { ...h, sent: false } : { homed: false, running: true, sent: false };
 }
 
 /** Axes a "zero here" line sets: `G10 L20 P1 X0 Y0` → x, y. */

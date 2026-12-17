@@ -216,7 +216,7 @@
         <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
       {/if}
       {#if machine.link === 'connected' && machine.sd !== 'unknown'}
-        <div class="wide"><dt>Übertragung</dt><dd>{machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
+        <div class="wide"><dt>Übertragung</dt><dd>{simulated ? 'Simulator (kein WLAN)' : machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
       {/if}
       {#if job.rotation}
         <div><dt>Gedreht</dt><dd>{rotationText(job.rotation)}</dd></div>
@@ -282,7 +282,7 @@
     {/if}
     {#if confirming && confirmation}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div class="confirm" use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
+      <div class="confirm" class:sim={simulated} use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
         <p><strong>{confirmation.title}</strong> {confirmation.note}</p>
         <ul class="values">
           {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
@@ -307,7 +307,7 @@
           {/if}
         {/if}
         {#if offerSet && jobTarget !== null && thc.status}
-          <Button variant="ok" size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
+          <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
             {targetBusy ? 'Sollwert wird gesetzt …' : `Auf ${formatVolts(jobTarget)} V setzen und starten`}
           </Button>
           <div class="pair apart">
@@ -317,7 +317,7 @@
         {:else}
           <div class="pair">
             <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-            <Button variant="ok" onclick={start}>{simulated ? 'Im Simulator starten' : 'Starten'}</Button>
+            <Button variant={simulated ? 'sim' : 'ok'} onclick={start}>{simulated ? 'Im Simulator starten' : 'Starten'}</Button>
           </div>
         {/if}
       </div>
@@ -617,6 +617,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  /* In the simulator the confirmation is violet: nothing there looks like a real start. */
+  .confirm.sim {
+    border-left-color: var(--sim);
   }
   .confirm p {
     margin: 0;

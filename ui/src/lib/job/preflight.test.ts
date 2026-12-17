@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   clockTime,
   confirmText,
+  homingReply,
+  homingSent,
   homingStep,
   minutesText,
   NO_ZERO,
@@ -34,9 +36,9 @@ describe('homingStep', () => {
     let h = homingStep(NOT_HOMED, 'idle');
     expect(h.homed).toBe(false);
     h = homingStep(h, 'home');
-    expect(h).toEqual({ homed: false, running: true });
+    expect(h).toEqual({ homed: false, running: true, sent: false });
     h = homingStep(h, 'idle');
-    expect(h).toEqual({ homed: true, running: false });
+    expect(h).toEqual({ homed: true, running: false, sent: false });
     expect(homingStep(h, 'run')).toBe(h);
     expect(homingStep(h, 'alarm')).toEqual(NOT_HOMED);
   });
@@ -44,6 +46,31 @@ describe('homingStep', () => {
   it('a homing that ends in an alarm does not count', () => {
     const h = homingStep(homingStep(NOT_HOMED, 'home'), 'alarm');
     expect(homingStep(h, 'idle').homed).toBe(false);
+  });
+
+  it('counts `$H` answered with ok and then Idle, even when no poll saw Home', () => {
+    let h = homingSent(NOT_HOMED, '$H');
+    expect(h).toEqual({ homed: false, running: false, sent: true });
+    h = homingStep(h, 'idle'); // a report from before the homing started
+    expect(h.homed).toBe(false);
+    h = homingReply(h, 'ok');
+    expect(h.homed).toBe(false);
+    h = homingStep(h, 'idle');
+    expect(h).toEqual({ homed: true, running: false, sent: false });
+  });
+
+  it('does not count a failed or partial homing, or an ok without `$H`', () => {
+    expect(homingStep(homingReply(homingSent(NOT_HOMED, '$H'), 'error'), 'idle').homed).toBe(false);
+    expect(homingReply(homingSent(NOT_HOMED, '$H'), 'alarm')).toEqual(NOT_HOMED);
+    expect(homingSent(NOT_HOMED, '$HX')).toBe(NOT_HOMED);
+    expect(homingStep(homingReply(NOT_HOMED, 'ok'), 'idle').homed).toBe(false);
+  });
+
+  it('keeps a homing the poll already saw when the ok comes late', () => {
+    let h = homingStep(homingStep(homingSent(NOT_HOMED, ' $h '), 'home'), 'idle');
+    expect(h.homed).toBe(true);
+    h = homingReply(h, 'ok');
+    expect(h).toEqual({ homed: true, running: false, sent: false });
   });
 });
 

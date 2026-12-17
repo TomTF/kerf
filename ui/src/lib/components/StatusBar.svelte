@@ -9,6 +9,8 @@
   const state = $derived(
     machine.reconnect
       ? { label: 'Verbindung verloren', tone: 'warn' as const }
+      : machine.link === 'connecting'
+      ? { label: 'Verbinde …', tone: 'neutral' as const } // same as the chip, not "Nicht verbunden"
       : machine.stale
       ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const }
       : st?.state.kind === 'alarm' && !machine.alarm
@@ -125,6 +127,10 @@
     footer.sim .soll {
       display: none;
     }
+  }
+  /* The simulator's dot is violet, so "Bereit" there never looks like the real machine's green. */
+  footer.sim .state.ok .dot {
+    background: var(--sim);
   }
   .simtag {
     color: var(--sim);

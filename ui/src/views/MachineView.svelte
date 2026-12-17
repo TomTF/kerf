@@ -12,7 +12,8 @@
   import { job } from '../lib/job/job.svelte';
   import { PROBE_TEST, zeroHere, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
-  import { lossText, showStartCard } from '../lib/connection';
+  import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
+  import { nav } from '../lib/nav.svelte';
   import type { PreflightId } from '../lib/job/preflight';
   import { formatMm } from '../lib/machine-format';
 
@@ -45,6 +46,21 @@
     wasConnected = now;
   });
   const startCard = $derived(!manual && showStartCard(machine.link, machine.reconnect));
+
+  /** Shows the connection tab for a machine address (from the start card or the chip menu). */
+  function askAddress() {
+    manual = true;
+    wantsAddress = true;
+    tab = 'conn';
+  }
+  $effect(() => {
+    if (!nav.connectionTab) return;
+    nav.connectionTab = false;
+    askAddress();
+  });
+
+  /** Height of the banners above the cards: the sticky job panel (narrow screens) leaves room for them. */
+  let bannersHeight = $state(0);
 
   /** Card a line of "Vor dem Start" pointed to; ringed for a moment. */
   let spot = $state<'home' | 'zero' | null>(null);
@@ -107,21 +123,14 @@
 </script>
 
 {#if startCard}
-  <StartCard
-    {ondraw}
-    onaddress={() => {
-      manual = true;
-      wantsAddress = true;
-      tab = 'conn';
-    }}
-  />
+  <StartCard {ondraw} onaddress={askAddress} />
 {:else}
+<div class="banners" bind:clientHeight={bannersHeight}>
 {#if machine.reconnect}
+  <!-- One compact line, so the job panel below stays in view. -->
   <div class="banner loss" role="status">
     <strong>{lossText(machine.reconnect)}</strong>
-    {#if machine.targetKind === 'controller'}
-      <span>Läuft ein Job, fährt die Maschine weiter. Anhalten nur mit Not-Aus oder Feed-Hold-Taster an der Maschine.</span>
-    {/if}
+    {#if machine.targetKind === 'controller'}<span class="note">{LOSS_NOTE}</span>{/if}
     <span class="banner-actions">
       <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
     </span>
@@ -141,7 +150,8 @@
     {/if}
   </div>
 {/if}
-<div class="grid">
+</div>
+<div class="grid" style:--banners="{bannersHeight}px">
   <div class="col">
     <Card title="Position" anchor="card-zero" spot={spot === 'zero'}>
       <!-- One grid for heading and rows, so the columns line up. -->
@@ -282,6 +292,12 @@
     display: flex;
     flex-direction: column;
   }
+  /* A flex column, so the banners' margins count in its measured height. */
+  .banners {
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+  }
   /* Calm by default (start lock is a normal state); red only for a real alarm. */
   .banner {
     margin: var(--space-4) var(--space-6) 0;
@@ -310,6 +326,19 @@
   }
   .banner.loss {
     align-items: center;
+    flex-wrap: nowrap;
+    padding-top: var(--space-1);
+    padding-bottom: var(--space-1);
+  }
+  .banner.loss strong {
+    flex-shrink: 0;
+    font-size: 16px;
+  }
+  .banner.loss .note {
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--text-muted);
   }
   .banner-actions {
     margin-left: auto;
@@ -435,7 +464,7 @@
       align-self: start;
       position: sticky;
       top: 0;
-      height: calc(100dvh - 174px);
+      height: calc(100dvh - 174px - var(--banners, 0px));
     }
   }
 </style>

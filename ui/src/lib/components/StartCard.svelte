@@ -3,7 +3,8 @@
   import Icon from './Icon.svelte';
   import { backend } from '../backend';
   import type { Device, Target } from '../backend/types';
-  import { hostOf, place, scanOffer, scanQuestion, type ScanOffer } from '../connection';
+  import { connectBlock, hostOf, place, scanOffer, scanQuestion, type ScanOffer } from '../connection';
+  import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
 
   /** `onaddress`: show the connection tab to type an address. */
@@ -15,6 +16,19 @@
   const saved = $derived<Target | null>(machine.savedUrl ? { kind: 'controller', url: machine.savedUrl } : null);
   /** The address a search result is compared with: the one that just failed, else the last used. */
   const known = $derived(failure?.target.kind === 'controller' ? failure.target.url : machine.savedUrl);
+  /** An SD job went on without Kerf after "Nicht mehr versuchen": only its own controller may be connected. */
+  const detachedOn = $derived(job.run === 'detached' ? job.ranOn : null);
+  /** Why connecting to `to` is held back now (null: it may). */
+  const blockFor = (to: Target) =>
+    connectBlock(to, {
+      link: machine.link,
+      reconnect: machine.reconnect,
+      target: machine.target,
+      jobBusy: job.busy,
+      detachedOn,
+      state: machine.status?.state.kind,
+    });
+  const simBlock = $derived(blockFor(SIM));
 
   let scanning = $state(false);
   let offer = $state<ScanOffer | null>(null);
@@ -54,6 +68,17 @@
   <section class="card" aria-labelledby="start-title">
     <h2 id="start-title">Womit möchtest du arbeiten?</h2>
 
+    {#if detachedOn && !connecting}
+      {@const back = detachedOn}
+      <div class="fail" role="status">
+        <strong>Auf der Maschine läuft noch ein Job von der SD-Karte</strong>
+        <p class="muted">Kerf sieht ihn erst wieder nach dem Verbinden. Anhalten nur an der Maschine.</p>
+        <div class="row">
+          <Button variant="primary" onclick={() => connect(back)}>Wieder verbinden</Button>
+        </div>
+      </div>
+    {/if}
+
     {#if connecting}
       <div class="busy" role="status">
         <span class="pulse"></span>
@@ -67,10 +92,10 @@
       <div class="fail" role="alert">
         <strong>{failure.text}</strong>
         <div class="row">
-          <Button variant={offer?.kind === 'one' ? 'secondary' : 'primary'} onclick={() => connect(failure.target)}>Erneut versuchen</Button>
+          <Button variant={offer?.kind === 'one' ? 'secondary' : 'primary'} disabled={blockFor(failure.target) !== null} onclick={() => connect(failure.target)}>Erneut versuchen</Button>
           {#if failure.target.kind === 'controller'}
             <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
-            <Button onclick={() => connect(SIM)}>Ohne Maschine ausprobieren</Button>
+            <Button variant="sim" disabled={simBlock !== null} onclick={() => connect(SIM)}>Ohne Maschine ausprobieren</Button>
           {:else if saved}
             <Button onclick={() => connect(saved)}>Mit Maschine verbinden</Button>
           {/if}
@@ -82,19 +107,20 @@
     {:else}
       <div class="choices">
         <div class="choice">
-          <button type="button" class="tile machine" onclick={connectMachine}>
+          <button type="button" class="tile machine" disabled={scanning} onclick={connectMachine}>
             <span class="title"><Icon name="link" size={22} />Mit Maschine verbinden</span>
-            <span class="sub">{saved ? `Zuletzt: ${hostOf(machine.savedUrl)}` : 'Noch keine Adresse: Kerf sucht im Netz'}</span>
+            <span class="sub">{saved ? `Zuletzt: ${hostOf(machine.savedUrl)}` : scanning ? 'Suche läuft …' : 'Noch keine Adresse: Kerf sucht im Netz'}</span>
           </button>
           <div class="row">
-            <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
+            <!-- Without an address the tile itself searches; a second search button would repeat it. -->
+            {#if saved}<Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>{/if}
             <Button onclick={onaddress}>Adresse eingeben</Button>
           </div>
         </div>
         <div class="choice">
-          <button type="button" class="tile sim" onclick={() => connect(SIM)}>
+          <button type="button" class="tile sim" disabled={simBlock !== null} onclick={() => connect(SIM)}>
             <span class="title">Ohne Maschine ausprobieren</span>
-            <span class="sub">Simulator: nichts bewegt sich, kein Brenner</span>
+            <span class="sub">{simBlock ?? 'Simulator: nichts bewegt sich, kein Brenner'}</span>
           </button>
         </div>
       </div>
@@ -110,14 +136,14 @@
             <strong>{scanQuestion(d)}</strong>
             {#if offer.moved}<span class="muted">Bisher: {hostOf(known)}</span>{/if}
           </p>
-          <Button variant="primary" onclick={() => connectFound(d)}>Verbinden</Button>
+          <Button variant="primary" disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>Verbinden</Button>
         {:else}
           <p><strong>Mehrere Steuerungen gefunden. Mit welcher verbinden?</strong></p>
           <ul>
             {#each offer.devices as d (d.url)}
               <li>
                 <span><strong>{d.hostName || 'FluidNC'}</strong> <span class="mono muted">{hostOf(d.url)}</span></span>
-                <Button onclick={() => connectFound(d)}>Verbinden</Button>
+                <Button disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>Verbinden</Button>
               </li>
             {/each}
           </ul>
@@ -183,7 +209,11 @@
     gap: var(--space-2);
     cursor: pointer;
   }
-  .tile:active {
+  .tile:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+  .tile:active:not(:disabled) {
     filter: brightness(1.15);
   }
   .tile.machine {
@@ -305,7 +335,7 @@
   .link {
     align-self: flex-start;
     min-height: var(--touch);
-    padding: 0 var(--space-2);
+    padding: 0 var(--space-4);
     border: none;
     background: none;
     color: var(--accent);
@@ -321,5 +351,14 @@
   .error {
     color: var(--danger);
     font-size: 14px;
+  }
+  /* Wide screens: the choices grow with the room. */
+  @media (min-width: 1600px) {
+    .card {
+      width: min(960px, 100%);
+    }
+    .tile {
+      min-height: 160px;
+    }
   }
 </style>

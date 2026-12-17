@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger';
+  /** `sim`: actions that go to the simulator, in its own violet, never the main blue. */
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim';
   let {
     variant = 'secondary',
     size = 'm',
@@ -88,5 +89,10 @@
   .danger {
     background: var(--danger);
     color: var(--on-danger);
+  }
+  .sim {
+    background: var(--sim-bg);
+    border-color: color-mix(in srgb, var(--sim) 55%, transparent);
+    color: var(--sim);
   }
 </style>
