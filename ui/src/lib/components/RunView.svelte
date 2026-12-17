@@ -123,13 +123,14 @@
   .name::before {
     content: '· ';
   }
+  /* The contour and the arc voltage are the two largest values, the time left right below. */
   .contour {
     font-family: var(--font-display);
-    font-size: 30px;
+    font-size: 34px;
     line-height: 1.15;
   }
   .time {
-    font-size: 17px;
+    font-size: 24px;
     color: var(--text-2);
   }
   .bar {
@@ -215,7 +216,10 @@
       padding: var(--space-3) var(--space-4);
     }
     .contour {
-      font-size: 26px;
+      font-size: 30px;
+    }
+    .time {
+      font-size: 21px;
     }
     .val.main strong {
       font-size: 30px;

@@ -1,32 +1,51 @@
 import { describe, expect, it } from 'vitest';
 import { NO_ZERO } from './job/preflight';
-import { settle, takeUndo, undoFits, undoLine, undoText } from './zero-undo';
+import { axisList, backAtBefore, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult } from './zero-undo';
 
 const before = { x: 5.853, y: 25.802, z: -15.8 };
-const after = { x: 452, y: 233.5, z: -15.8 };
+const after = { x: 452, y: 25.802, z: -15.8 };
+const wpos = { x: 446.147, y: 207.698, z: 3.8 };
+const take = (axes: ('x' | 'y' | 'z')[] = ['x'], at = wpos) => takeUndo(axes, before, at, NO_ZERO, null, 3);
 
 describe('zero undo', () => {
   it('sets the old offset of the zeroed axes back, without a move', () => {
-    expect(undoLine(takeUndo(['x'], before, NO_ZERO))).toBe('G10 L2 P1 X5.853');
-    expect(undoLine(takeUndo(['x', 'y'], before, NO_ZERO))).toBe('G10 L2 P1 X5.853 Y25.802');
-    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, NO_ZERO))).toBe('G10 L2 P1 Z-15.8');
+    expect(undoLine(take(['x']))).toBe('G10 L2 P1 X5.853');
+    expect(undoLine(take(['x', 'y']))).toBe('G10 L2 P1 X5.853 Y25.802');
+    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, wpos, NO_ZERO, null, 0))).toBe('G10 L2 P1 Z-15.8');
   });
 
-  it('fits only once the zero showed and while the offset is still the one it left', () => {
-    const u = takeUndo(['x'], before, NO_ZERO);
-    expect(undoFits(u, after)).toBe(false); // not taken yet
-    const s = settle(u, after);
-    expect(undoFits(s, after)).toBe(true);
-    expect(undoFits(s, { ...after, x: after.x + 0.0005 })).toBe(true);
-    expect(undoFits(s, { ...after, z: -14 })).toBe(false); // a probe or another zero since
-    expect(undoFits(s, null)).toBe(false);
-    // The first report counts; a later one does not move it.
-    expect(settle(s, before).after).toEqual(after);
+  it('is offered only for a zero the controller took', () => {
+    const u = take();
+    expect(zeroResult(u, after, true)).toBe('pending');
+    expect(zeroResult(u, null, false)).toBe('pending');
+    expect(zeroResult(u, after, false)).toBe('taken');
+    // The wait ended without a new offset: rejected (e.g. error 9 in alarm) ...
+    expect(zeroResult(u, before, false)).toBe('refused');
+    // ... unless the axis stood at zero already.
+    expect(zeroResult(take(['x'], { ...wpos, x: 0.0004 }), before, false)).toBe('same');
+  });
+
+  it('can be done only at rest, with no job and no other zero since', () => {
+    const u = settle(take(), after);
+    const ok = { wco: after, idle: true, starts: 3 };
+    expect(undoBlock(u, ok)).toBeNull();
+    expect(undoBlock(u, { ...ok, wco: { ...after, x: after.x + 0.0005 } })).toBeNull();
+    expect(undoBlock(u, { ...ok, starts: 4 })).toBe('inzwischen lief ein Job');
+    expect(undoBlock(u, { ...ok, idle: false })).toBe('die Maschine muss stehen');
+    expect(undoBlock(u, { ...ok, wco: { ...after, z: -14 } })).toBe('der Nullpunkt wurde inzwischen geändert');
+    expect(undoBlock(take(), ok)).toBe('der Nullpunkt wurde inzwischen geändert'); // not taken yet
+  });
+
+  it('lets the sheet rotation follow only once the old offset shows', () => {
+    const u = settle(take(), after);
+    expect(backAtBefore(u, after)).toBe(false);
+    expect(backAtBefore(u, null)).toBe(false);
+    expect(backAtBefore(u, { ...before })).toBe(true);
   });
 
   it('keeps its own copy of the old offset', () => {
     const wco = { ...before };
-    const u = takeUndo(['x'], wco, NO_ZERO);
+    const u = takeUndo(['x'], wco, wpos, NO_ZERO, null, 0);
     wco.x = 99;
     expect(u.before.x).toBe(5.853);
   });
@@ -34,6 +53,6 @@ describe('zero undo', () => {
   it('names the axes', () => {
     expect(undoText(['x'])).toBe('X auf null gesetzt');
     expect(undoText(['x', 'y'])).toBe('X und Y auf null gesetzt');
-    expect(undoText(['x', 'y', 'z'])).toBe('X, Y und Z auf null gesetzt');
+    expect(axisList(['x', 'y', 'z'])).toBe('X, Y und Z');
   });
 });

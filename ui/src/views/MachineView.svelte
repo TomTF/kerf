@@ -11,13 +11,13 @@
   import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
-  import { PROBE_TEST, zeroHere, type Axis } from '../lib/jog';
+  import { PROBE_TEST, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
   import SpotTarget from '../lib/components/SpotTarget.svelte';
   import { formatMm } from '../lib/machine-format';
-  import { settle, takeUndo, UNDO_MS, undoFits, undoLine, undoText, type ZeroUndo } from '../lib/zero-undo';
+  import { zeroing } from '../lib/zeroing.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -105,41 +105,6 @@
     { label: 'Höhenfühler (Schwimmer)', on: st?.pins.probe },
     { label: 'Feed-Hold-Taster', on: st?.pins.hold },
   ]);
-
-  /** The last zero, for "Rückgängig" (see zero-undo.ts); gone after UNDO_MS. */
-  let undo = $state<ZeroUndo | null>(null);
-  let undoTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /**
-   * Sets the work zero of `which` axes here, with an undo. X and Y together are a new sheet
-   * corner: the rotation of the old sheet no longer applies.
-   */
-  function zero(which: Axis[]) {
-    const wco = st?.wco;
-    const corner = which.includes('x') && which.includes('y');
-    const sheet = corner ? { rotation: job.rotation, stamps: $state.snapshot(job.stamps) } : null;
-    undo = wco ? takeUndo(which, wco, $state.snapshot(machine.zero), sheet) : null;
-    clearTimeout(undoTimer);
-    undoTimer = setTimeout(() => (undo = null), UNDO_MS);
-    if (corner) job.setRotation(0);
-    void machine.setOffset(zeroHere(which));
-  }
-  $effect(() => {
-    // The offset the zero left, once the controller shows it.
-    const wco = st?.wco;
-    if (undo && !undo.after && !machine.offsetPending && wco) undo = settle(undo, wco);
-  });
-  const undoReady = $derived(!!undo && undoFits(undo, st?.wco) && !machine.offsetPending);
-
-  /** Puts the old zero (and sheet rotation) back. Sends G10 L2 only: nothing moves. */
-  function undoZero() {
-    const u = undo;
-    if (!u || !undoReady) return;
-    undo = null;
-    clearTimeout(undoTimer);
-    if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
-    void machine.restoreOffset(undoLine(u), u.stamp);
-  }
 </script>
 
 {#if startCard}
@@ -185,17 +150,11 @@
           <span class="name">{ax.name}</span>
           <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
           <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => zero([ax.id])}>Null</Button>
+          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => zeroing.zero([ax.id])}>Null</Button>
         {/each}
       </div>
-      <!-- A wrong tap on "Null" loses the sheet's zero: it can be taken back for a few seconds. -->
-      {#if undo && zeroOk && (!undo.after || undoReady)}
-        <div class="undo" role="status">
-          <span>{undoText(undo.axes)}</span>
-          <Button disabled={!undoReady} onclick={undoZero}>Rückgängig</Button>
-        </div>
-      {/if}
-      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={() => zero(['x', 'y'])} />
+      <!-- A wrong tap on "Null" loses the sheet's zero: the notice bar offers "Rückgängig". -->
+      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={() => zeroing.zero(['x', 'y'])} />
       {#if ready && job.resumedAt}
         <p class="lock">Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.</p>
       {/if}
@@ -226,7 +185,8 @@
   </div>
   {/if}
 
-  <section class="side" aria-label="Job, THC, Konsole und Verbindung">
+  <!-- `short`: the job tab shrinks to name and facts while the job runs (see JobPanel). -->
+  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label="Job, THC, Konsole und Verbindung">
     <div class="tabs" role="tablist">
       {#each TABS as t (t.id)}
         <button type="button" role="tab" aria-selected={tab === t.id} class:sel={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
@@ -426,21 +386,17 @@
     min-width: 84px;
     text-align: right;
   }
+  /* While a job runs, the run display takes the room the job panel does not need. */
+  .grid.running {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(360px, 0.6fr);
+  }
+  .side.short {
+    align-self: start;
+  }
   .runarea {
     grid-column: 1 / span 2;
     align-self: stretch;
     min-height: 0;
-  }
-  .undo {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    padding: 4px 4px 4px 12px;
-    border-radius: var(--radius-m);
-    background: var(--surface-2);
-    font-size: 15px;
-    color: var(--text-2);
   }
   .lock {
     margin: 0;
@@ -507,23 +463,27 @@
     .col:first-child > :global(:nth-child(2)) {
       order: 1;
     }
-    /* Stays in view while the cards scroll; the height is the screen minus title and status bar. */
+    /* Stays in view while the cards scroll; the height is the screen minus title, status bar and
+       the strip kept free for the notice line (see App.svelte main). */
     .side {
       grid-column: 2;
       grid-row: 1 / span 4;
       align-self: start;
       position: sticky;
       top: 0;
-      height: calc(100dvh - 174px - var(--banners, 0px));
+      height: calc(100dvh - 174px - var(--notice-h) + var(--space-2) - var(--banners, 0px));
     }
     /* The run display needs the room more than the job panel beside it. */
     .grid.running {
       grid-template-columns: minmax(380px, 1.4fr) minmax(340px, 1fr);
     }
+    .side.short {
+      height: auto;
+    }
     .runarea {
       grid-column: 1;
       grid-row: 1;
-      height: calc(100dvh - 174px - var(--banners, 0px));
+      height: calc(100dvh - 174px - var(--notice-h) + var(--space-2) - var(--banners, 0px));
     }
   }
 </style>

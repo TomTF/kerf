@@ -27,6 +27,25 @@ export function openContour(p: Program, line: number): number {
   return i < 0 ? p.contours.length : i;
 }
 
+/** Step of the SD percentage FluidNC reports (two decimals); it may be rounded up by that much. */
+export const SD_PERCENT_STEP = 0.01;
+
+/**
+ * Lines of an SD file surely done once the controller reports `percent` of it read (`ends`: byte
+ * offset at the end of each line). As kerf-fluidnc `sd_lines_done`: FluidNC reads a line, then
+ * runs it, and an M5 waits there until the planner is empty. So the last line read does not count,
+ * and a contour is done once the line after its M5 was read. When in doubt one line too few: a
+ * resume starts a contour early rather than skipping the rest of one.
+ */
+export function sdLinesDone(ends: readonly number[], percent: number): number {
+  const size = ends.at(-1) ?? 0;
+  const pct = Math.max(0, Math.min(100, percent) - SD_PERCENT_STEP);
+  const read = (pct / 100) * size;
+  let n = 0;
+  while (n < ends.length && ends[n]! <= read) n++;
+  return Math.max(0, n - 1);
+}
+
 /** Program time (s) at the end of the last move up to line `line`. */
 export function timeAtLine(p: Program, line: number): number {
   let t = 0;

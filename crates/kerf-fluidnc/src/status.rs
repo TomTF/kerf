@@ -255,7 +255,8 @@ mod tests {
 
     #[test]
     fn parses_sd_progress() {
-        let st = MachineStatus::parse("<Run|MPos:1,2,3|FS:2500,0|SD:42.50,/sd/kerf-job.nc>").unwrap();
+        let st =
+            MachineStatus::parse("<Run|MPos:1,2,3|FS:2500,0|SD:42.50,/sd/kerf-job.nc>").unwrap();
         assert_eq!(
             st.sd,
             Some(SdProgress {

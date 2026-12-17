@@ -344,6 +344,52 @@ describe('job run', () => {
   });
 });
 
+describe('the last job run', () => {
+  it('keeps its resume point over homing, a probe test and an outline run', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    const lines = fake.started.at(-1)!;
+    const pierce = lines.flatMap((l, i) => (l.startsWith('M3') ? [i] : []))[1]!;
+    fake.jobHandler?.({ session: machine.session, event: { type: 'progress', value: { acked: pierce + 2, total: lines.length } } });
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'alarm', code: 1 } } });
+    const at = job.outcome;
+    expect(at?.resume).toEqual({ index: 1, number: 2 });
+    const t = job.sentT;
+
+    await machine.send('$H');
+    report(machine.session);
+    await job.sequence(['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90']);
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    await job.frame();
+    // While the outline runs and after it: still the same way on.
+    expect(job.outcome?.resume).toEqual({ index: 1, number: 2 });
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    expect(job.outcome).toEqual(at);
+    expect(job.sentT).toBe(t);
+    expect(job.runDisplay).toBe(false);
+  });
+
+  it('a detached SD job counts the hole cut only after the line behind its M5 was read', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
+    const lines = fake.started.at(-1)!;
+    let at = 0;
+    const ends = lines.map((l) => (at += l.length + 1));
+    const m5 = lines.indexOf('M5');
+    job.sdPercent = Math.ceil((ends[m5]! / at) * 10_000) / 100; // M5 read, waiting for the planner
+    expect(job.progress?.contour).toBe(1);
+    job.sdPercent = Math.ceil((ends[m5 + 1]! / at) * 10_000) / 100 + 0.01;
+    expect(job.progress?.contour).toBe(2);
+  });
+});
+
 describe('restoreRotation', () => {
   it('brings back the angle and what was done for it, for the same job only', async () => {
     const { machine, job } = await fresh();

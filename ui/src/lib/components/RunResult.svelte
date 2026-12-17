@@ -67,8 +67,9 @@
     color: var(--text-2);
     line-height: 1.4;
   }
+  /* A resume that could not be loaded ("Job läuft noch") is no fault of the machine. */
   .reason.err {
-    color: var(--danger);
+    color: var(--warn);
   }
   .steps {
     margin: 0;

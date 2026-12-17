@@ -1,5 +1,5 @@
 import { backend, isTauri } from './backend';
-import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
+import type { MachineStatus, Position, Realtime, SessionEvent, Target } from './backend/types';
 import {
   connectFailure,
   readLastTarget,
@@ -78,6 +78,8 @@ class MachineStore {
   offsetPending = $state(false);
   #offsetBefore = '';
   #offsetTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Waiting for the offset change under way to show (see whenOffsetSettled). */
+  #offsetWaiters: ((wco: Position | null) => void)[] = [];
   #homing = $state<Homing>(NOT_HOMED);
   /**
    * A homing finished since the operator connected (kept over a dropped link, lost by an alarm or
@@ -305,6 +307,15 @@ class MachineStore {
     else this.#offsetSettled();
   }
 
+  /**
+   * The offset the controller reports once the change under way shows, or the wait for it is
+   * over (then it may be the old one: the controller did not take it). Now if none is under way.
+   */
+  whenOffsetSettled(): Promise<Position | null> {
+    if (!this.offsetPending) return Promise.resolve(this.status?.wco ?? null);
+    return new Promise((done) => this.#offsetWaiters.push(done));
+  }
+
   /** Checks wait for the new offset; `axes` are stamped once it shows. */
   #holdChecks(axes: Axis[]) {
     this.#zeroAxes = axes;
@@ -324,6 +335,9 @@ class MachineStore {
     const axes = this.#zeroAxes;
     this.#zeroAxes = [];
     const wco = this.status?.wco;
+    const waiters = this.#offsetWaiters;
+    this.#offsetWaiters = [];
+    for (const done of waiters) done(wco ? { ...wco } : null);
     if (!wco || !(axes.includes('x') || axes.includes('y'))) return;
     const now = Date.now();
     this.zero = { x: axes.includes('x') ? now : this.zero.x, y: axes.includes('y') ? now : this.zero.y, wco: { x: wco.x, y: wco.y } };

@@ -97,8 +97,13 @@ pub async fn upload_sd(host: &str, name: &str, data: &[u8]) -> Result<(), HttpEr
     post_file(host, name, data).await?;
     match sd_file_size(host, name).await? {
         Some(n) if n == data.len() => Ok(()),
-        Some(n) => Err(HttpError::Upload(format!("auf der Karte {n} statt {} Bytes", data.len()))),
-        None => Err(HttpError::Upload("Datei nach dem Hochladen nicht auf der Karte".into())),
+        Some(n) => Err(HttpError::Upload(format!(
+            "auf der Karte {n} statt {} Bytes",
+            data.len()
+        ))),
+        None => Err(HttpError::Upload(
+            "Datei nach dem Hochladen nicht auf der Karte".into(),
+        )),
     }
 }
 
@@ -107,7 +112,10 @@ async fn post_file(host: &str, name: &str, data: &[u8]) -> Result<(), HttpError>
     let mut body = Vec::with_capacity(data.len() + 512);
     let mut field = |name: &str, value: &str| {
         body.extend_from_slice(
-            format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes(),
+            format!(
+                "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+            )
+            .as_bytes(),
         );
     };
     field("path", "/");
@@ -151,7 +159,12 @@ pub async fn identify(host: &str, timeout: Duration) -> Option<Device> {
     let start = text.find('{')?;
     let json: serde_json::Value = serde_json::from_str(text[start..].trim()).ok()?;
     let data = json.get("data")?;
-    let field = |k: &str| data.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+    let field = |k: &str| {
+        data.get(k)
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned()
+    };
     if field("FWTarget") != "FluidNC" {
         return None;
     }
@@ -175,9 +188,9 @@ pub async fn scan() -> Vec<Device> {
     let tasks: Vec<_> = (1u8..=254)
         .filter(|&d| d != me)
         .map(|d| {
-            tokio::spawn(async move {
-                identify(&format!("{a}.{b}.{c}.{d}:80"), SCAN_TIMEOUT).await
-            })
+            tokio::spawn(
+                async move { identify(&format!("{a}.{b}.{c}.{d}:80"), SCAN_TIMEOUT).await },
+            )
         })
         .collect();
     let mut found = Vec::new();
@@ -210,7 +223,10 @@ async fn request(
         let mut stream = TcpStream::connect(host).await?;
         let mut head = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
         if let Some((ct, b)) = body {
-            head.push_str(&format!("Content-Type: {ct}\r\nContent-Length: {}\r\n", b.len()));
+            head.push_str(&format!(
+                "Content-Type: {ct}\r\nContent-Length: {}\r\n",
+                b.len()
+            ));
         }
         head.push_str("\r\n");
         stream.write_all(head.as_bytes()).await?;
@@ -255,7 +271,11 @@ fn parse_response(raw: &[u8]) -> Result<Vec<u8>, HttpError> {
         let l = l.to_ascii_lowercase();
         l.starts_with("transfer-encoding:") && l.contains("chunked")
     });
-    if chunked { dechunk(body) } else { Ok(body.to_vec()) }
+    if chunked {
+        dechunk(body)
+    } else {
+        Ok(body.to_vec())
+    }
 }
 
 fn dechunk(mut body: &[u8]) -> Result<Vec<u8>, HttpError> {
@@ -299,7 +319,10 @@ mod tests {
 
     #[test]
     fn host_from_ws_url() {
-        assert_eq!(http_host("ws://192.168.0.190/").unwrap(), "192.168.0.190:80");
+        assert_eq!(
+            http_host("ws://192.168.0.190/").unwrap(),
+            "192.168.0.190:80"
+        );
         assert_eq!(http_host("ws://127.0.0.1:8081/").unwrap(), "127.0.0.1:8081");
         assert!(http_host("http://x/").is_err());
     }
@@ -318,9 +341,18 @@ mod tests {
 
     #[test]
     fn reads_listing_sizes() {
-        assert_eq!(listed_size("[FILE: /sd/kerf-job.nc|SIZE:1234]", "kerf-job.nc"), Some(1234));
-        assert_eq!(listed_size("[FILE:kerf-job.nc|SIZE:7]", "kerf-job.nc"), Some(7));
-        assert_eq!(listed_size("[FILE: /sd/other.nc|SIZE:7]", "kerf-job.nc"), None);
+        assert_eq!(
+            listed_size("[FILE: /sd/kerf-job.nc|SIZE:1234]", "kerf-job.nc"),
+            Some(1234)
+        );
+        assert_eq!(
+            listed_size("[FILE:kerf-job.nc|SIZE:7]", "kerf-job.nc"),
+            Some(7)
+        );
+        assert_eq!(
+            listed_size("[FILE: /sd/other.nc|SIZE:7]", "kerf-job.nc"),
+            None
+        );
         assert_eq!(listed_size("ok", "kerf-job.nc"), None);
     }
 

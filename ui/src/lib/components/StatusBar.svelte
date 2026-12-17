@@ -4,6 +4,7 @@
   import { barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
+  import { notice } from '../notice.svelte';
   import { describeState, formatMm } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
@@ -41,6 +42,8 @@
   );
   function openJob() {
     if (!job.busy) job.markEndSeen();
+    // Like a tap on the rail: a notice belongs to the view it came from.
+    notice.dismiss();
     nav.jobTab = true;
   }
 </script>

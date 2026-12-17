@@ -1,38 +1,42 @@
 /**
  * Undo for "Null" and "Nullpunkt X/Y": one tap sets the work zero, so a wrong tap must be easy to
- * take back. Kept for a few seconds; the undo puts the old work offset back with G10 L2, which
- * does not move the machine.
+ * take back. The undo puts the old work offset back with G10 L2, which does not move the machine.
+ * The flow (notice, waiting for the controller) is in zeroing.svelte.ts.
  */
 import type { Position } from './backend/types';
 import type { ZeroStamp } from './job/preflight';
 import type { JobStamps } from './job/sheet-job';
 import type { Axis } from './jog';
 
-/** How long "Rückgängig" is offered (ms). */
-export const UNDO_MS = 10_000;
-
-/** Within this (mm), two reported work offsets are the same. */
+/** Within this (mm), two reported positions or offsets are the same. */
 const SAME = 1e-3;
 
 export interface ZeroUndo {
   axes: Axis[];
   /** Work offset before the zero: what the undo sets again. */
   before: Position;
+  /** The zeroed axes stood at work zero already: the same zero again changes nothing. */
+  already: boolean;
   /** Zero times of "Vor dem Start" before the zero; the undo puts them back too. */
   stamp: ZeroStamp;
   /** "Nullpunkt X/Y" clears the sheet rotation; the undo brings it back (null: left alone). */
   sheet: { rotation: number; stamps: JobStamps } | null;
+  /** Job runs started when the zero was set; a job since voids the undo. */
+  starts: number;
   /** Offset the controller reported once it took the zero; null until then. */
   after: Position | null;
 }
 
-export function takeUndo(axes: Axis[], before: Position, stamp: ZeroStamp, sheet: ZeroUndo['sheet'] = null): ZeroUndo {
-  return { axes, before: { ...before }, stamp, sheet, after: null };
-}
-
-/** The zero showed in a report (or the wait for it ended): the offset it left. */
-export function settle(u: ZeroUndo, wco: Position): ZeroUndo {
-  return u.after ? u : { ...u, after: { ...wco } };
+export function takeUndo(
+  axes: Axis[],
+  before: Position,
+  wpos: Position,
+  stamp: ZeroStamp,
+  sheet: ZeroUndo['sheet'],
+  starts: number,
+): ZeroUndo {
+  const already = axes.every((a) => Math.abs(wpos[a]) <= SAME);
+  return { axes, before: { ...before }, already, stamp, sheet, starts, after: null };
 }
 
 function same(a: Position, b: Position): boolean {
@@ -40,18 +44,54 @@ function same(a: Position, b: Position): boolean {
 }
 
 /**
- * The undo still fits: the controller took the zero and nothing changed the offset since (another
- * zero, a job that probed). Otherwise it would set an offset from a different situation.
+ * What became of the zero: `taken` once a report shows a new offset, `same` when nothing had to
+ * change, `refused` when the wait ended without a change although one was due (the controller
+ * rejected the G10, e.g. error 9 in alarm). `pending` until the controller answered.
  */
-export function undoFits(u: ZeroUndo, wco: Position | null | undefined): boolean {
-  return !!u.after && !!wco && same(u.after, wco);
+export function zeroResult(u: ZeroUndo, wco: Position | null | undefined, pending: boolean): 'pending' | 'taken' | 'same' | 'refused' {
+  if (pending || !wco) return 'pending';
+  if (!same(wco, u.before)) return 'taken';
+  return u.already ? 'same' : 'refused';
+}
+
+/** The zero showed: the offset it left. */
+export function settle(u: ZeroUndo, wco: Position): ZeroUndo {
+  return { ...u, after: { ...wco } };
+}
+
+export interface UndoFacts {
+  wco: Position | null | undefined;
+  /** Connected, idle (not jogging: G10 is refused then), no job and no offset change under way. */
+  idle: boolean;
+  /** Job runs started so far. */
+  starts: number;
+}
+
+/**
+ * Why the undo cannot be done now; null when it can. It must not set an offset from another
+ * situation: after a job (which probes and moves the Z zero) or another zero.
+ */
+export function undoBlock(u: ZeroUndo, f: UndoFacts): string | null {
+  if (f.starts !== u.starts) return 'inzwischen lief ein Job';
+  if (!f.idle) return 'die Maschine muss stehen';
+  if (!u.after || !f.wco || !same(u.after, f.wco)) return 'der Nullpunkt wurde inzwischen geändert';
+  return null;
+}
+
+/** The controller reports the old offset again: only then do the sheet rotation and stamps follow. */
+export function backAtBefore(u: ZeroUndo, wco: Position | null | undefined): boolean {
+  return !!wco && same(wco, u.before);
 }
 
 /** `X auf null gesetzt`, `X und Y auf null gesetzt`. */
 export function undoText(axes: Axis[]): string {
+  return `${axisList(axes)} auf null gesetzt`;
+}
+
+/** `X`, `X und Y`, `X, Y und Z`. */
+export function axisList(axes: Axis[]): string {
   const names = axes.map((a) => a.toUpperCase());
-  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names.at(-1)}` : (names[0] ?? '');
-  return `${list} auf null gesetzt`;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names.at(-1)}` : (names[0] ?? '');
 }
 
 /**

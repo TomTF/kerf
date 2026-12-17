@@ -1,0 +1,85 @@
+import { job } from './job/job.svelte';
+import { zeroHere, type Axis } from './jog';
+import { machine } from './machine.svelte';
+import { notice } from './notice.svelte';
+import { axisList, backAtBefore, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult, type ZeroUndo } from './zero-undo';
+
+/**
+ * "Null" and "Nullpunkt X/Y" with an undo in the notice bar. The notice comes once the controller
+ * shows the new offset; a zero it did not take gets an amber notice instead. "Rückgängig" checks
+ * again when tapped, and the sheet rotation follows only once the old offset shows again.
+ */
+class Zeroing {
+  /** Counts the zeros sent: an answer to an older one is late and changes nothing. */
+  #seq = 0;
+  /** The id of the notice that offers the undo. */
+  #offered: number | null = null;
+  #listening = false;
+
+  /** Sets the work zero of `axes` here. X and Y together are a new sheet corner: the old sheet's rotation goes. */
+  async zero(axes: Axis[]) {
+    this.#listen();
+    this.#withdraw();
+    const seq = ++this.#seq;
+    const st = machine.status;
+    const corner = axes.includes('x') && axes.includes('y');
+    const sheet = corner ? { rotation: job.rotation, stamps: $state.snapshot(job.stamps) } : null;
+    const u = st?.wco && st.wpos ? takeUndo(axes, st.wco, st.wpos, $state.snapshot(machine.zero), sheet, job.starts) : null;
+    if (corner) job.setRotation(0);
+    const sent = machine.setOffset(zeroHere(axes));
+    const wco = await machine.whenOffsetSettled();
+    await sent;
+    if (!u || seq !== this.#seq) return;
+    const result = zeroResult(u, wco, false);
+    if (result === 'taken') this.#offer(settle(u, wco!));
+    else if (result === 'refused') notice.show(`Nullpunkt ${axisList(axes)} nicht übernommen. Meldung in der Konsole prüfen.`, null, 'warn');
+  }
+
+  /** Puts the zero before `u` back, if that still fits. Sends G10 L2 only: nothing moves. */
+  async undo(u: ZeroUndo) {
+    this.#offered = null;
+    const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts });
+    if (why) {
+      notice.show(`Nicht zurückgenommen: ${why}.`, null, 'warn');
+      return;
+    }
+    const seq = ++this.#seq;
+    const sent = machine.restoreOffset(undoLine(u), u.stamp);
+    const wco = await machine.whenOffsetSettled();
+    await sent;
+    if (seq !== this.#seq) return;
+    if (!backAtBefore(u, wco)) notice.show('Alter Nullpunkt nicht übernommen. Nullpunkt prüfen.', null, 'warn');
+    else if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
+  }
+
+  /** Connected and at rest (not jogging: the controller refuses G10 then), no job, no rest job loaded. */
+  #idle(): boolean {
+    return (
+      machine.link === 'connected' &&
+      !machine.stale &&
+      machine.status?.state.kind === 'idle' &&
+      !machine.offsetPending &&
+      !job.busy &&
+      !job.resumedAt
+    );
+  }
+
+  /** A job start takes the undo away: the job probes and moves the Z zero. */
+  #listen() {
+    if (this.#listening) return;
+    this.#listening = true;
+    job.onJobStart(() => this.#withdraw());
+  }
+
+  #offer(u: ZeroUndo) {
+    notice.show(undoText(u.axes), { label: 'Rückgängig', run: () => void this.undo(u) });
+    this.#offered = notice.current?.id ?? null;
+  }
+
+  #withdraw() {
+    if (this.#offered !== null) notice.dismiss(this.#offered);
+    this.#offered = null;
+  }
+}
+
+export const zeroing = new Zeroing();

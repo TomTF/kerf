@@ -217,7 +217,8 @@
         <span class="name" title={job.name}>{job.name}</span>
         <Button disabled={job.busy} onclick={() => fileInput?.click()}>Anderer Job</Button>
       </div>
-      <div class="body">
+      <!-- `result`: low screens give the result box in the footer the room of preview and facts. -->
+      <div class="body" class:result={!!job.outcome}>
         {#if stale}
           <div class="strip">
             <div>
@@ -274,7 +275,8 @@
           </div>
         </dl>
 
-        {#if !job.outcome && ((running && !job.runDisplay) || job.result)}
+        <!-- A frame or probe test after a stopped job keeps the job's result below; its own shows here. -->
+        {#if !job.runDisplay && (running || job.result) && (job.kind !== 'job' || !job.outcome)}
           <div class="run" role="status">
             <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
             <span>
@@ -287,12 +289,15 @@
           </div>
         {/if}
 
-        <div class="actions">
-          <Button onclick={onsimulate}>Vorschau ansehen</Button>
-          <SpotTarget id="frame">
-            <Button disabled={!!frameReason} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
-          </SpotTarget>
-        </div>
+        <!-- While the job runs the panel shrinks to name and facts; the run display has the rest. -->
+        {#if !job.runDisplay}
+          <div class="actions">
+            <Button onclick={onsimulate}>Vorschau ansehen</Button>
+            <SpotTarget id="frame">
+              <Button disabled={!!frameReason} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
+            </SpotTarget>
+          </div>
+        {/if}
         {#if frameReason && !running}<p class="muted">Umriss abfahren: {frameReason}</p>{/if}
         {#if showList}
           <section class="before" aria-label="Vor dem Start">
@@ -316,7 +321,9 @@
     {/if}
 
     <div class="foot">
-      {#if confirming && confirmation}
+      {#if job.runDisplay}
+        <!-- Nothing to start while the job runs; Pause and Stopp are in the status bar. -->
+      {:else if confirming && confirmation}
         <ConfirmBox label="Start bestätigen" tone={simulated ? 'sim' : 'ok'} oncancel={() => (confirming = false)}>
           <p class="ctitle">{confirmation.title}</p>
           <p>{confirmation.note}</p>
@@ -361,7 +368,8 @@
         <!-- How the last run ended stays in view next to Start: going on is the next step. -->
         {#if job.outcome}<RunResult outcome={job.outcome} onpick={onsimulate} />{/if}
         <SpotTarget id="start">
-          <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
+          <!-- With a resume point, going on is the main step; starting over is the plain button. -->
+          <Button variant={job.outcome?.resume ? 'secondary' : 'ok'} size="l" disabled={!canStart} onclick={() => {
               confirming = true;
               targetError = null;
               if (thc.link === 'connected') void thc.loadSettings();
@@ -599,11 +607,20 @@
     flex: 1 1 140px;
     min-height: 110px;
   }
-  /* Low screens (1280 × 720): the picture gives way, so the first "Vor dem Start" lines stay in view. */
-  @media (max-height: 760px) {
+  /* Low screens (1280 × 720, 1024 × 768; the notice strip takes 48 px): the picture gives way,
+     so the first "Vor dem Start" lines stay in view. */
+  @media (max-height: 780px) {
     .preview {
       flex-basis: 64px;
       min-height: 56px;
+    }
+  }
+  /* Up to 1024 × 768: with a result in the footer, preview and facts give way (the result names
+     the contour, the preview button shows it). */
+  @media (max-height: 780px) {
+    .body.result .preview,
+    .body.result .facts {
+      display: none;
     }
   }
   .facts {

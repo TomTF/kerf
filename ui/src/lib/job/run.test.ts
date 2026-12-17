@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
-import { barText, contourText, endWord, openContour, remainingSeconds, runOutcome, runProgress, timeAtLine, type OutcomeFacts } from './run';
+import { barText, contourText, endWord, openContour, remainingSeconds, runOutcome, runProgress, SD_PERCENT_STEP, sdLinesDone, timeAtLine, type OutcomeFacts } from './run';
+import { sendableLines } from './program';
 import { restFrom } from './transform';
 
 // PLATE_WITH_HOLE: hole M3 line 10, M5 line 16; outline M3 line 23, M5 line 32; 35 lines.
@@ -141,5 +142,37 @@ describe('runOutcome', () => {
 
   it('has one word for the status bar', () => {
     expect(['done', 'stopped', 'aborted'].map((k) => endWord(k as 'done'))).toEqual(['Fertig', 'Gestoppt', 'Abgebrochen']);
+  });
+});
+
+describe('sdLinesDone', () => {
+  // A small hole whose moves all fit in the planner: its M5 waits until the whole hole is cut.
+  const lines = sendableLines(PLATE_WITH_HOLE);
+  let at = 0;
+  const ends = lines.map((l) => (at += l.length + 1));
+  const m5 = lines.indexOf('M5');
+  /** Percent FluidNC reports once `bytes` are read, rounded up to its two decimals. */
+  const reported = (bytes: number) => Math.ceil((bytes / at) * 10_000) / 100;
+
+  it('counts the M5 only once the line after it was read', () => {
+    expect(sdLinesDone(ends, reported(ends[m5]!))).toBeLessThanOrEqual(m5);
+    expect(sdLinesDone(ends, reported(ends[m5]! + 2))).toBeLessThanOrEqual(m5);
+    expect(sdLinesDone(ends, reported(ends[m5 + 1]!) + SD_PERCENT_STEP)).toBe(m5 + 1);
+  });
+
+  it('never counts a line that may still run, so a resume never skips the rest of a contour', () => {
+    for (let bytes = 0; bytes <= at; bytes++) {
+      const read = ends.filter((e) => e <= bytes).length;
+      expect(sdLinesDone(ends, reported(bytes))).toBeLessThan(Math.max(read, 1));
+    }
+    expect(sdLinesDone(ends, 0)).toBe(0);
+    expect(sdLinesDone([], 50)).toBe(0);
+  });
+
+  it('keeps the hole open while its M5 waits', () => {
+    // Sent lines start with the preamble; here the file lines map 1:1 to the hole's program.
+    const p2 = readProgram(lines.join('\n'));
+    expect(openContour(p2, sdLinesDone(ends, reported(ends[m5]!)))).toBe(0);
+    expect(openContour(p2, sdLinesDone(ends, reported(ends[m5 + 1]!) + SD_PERCENT_STEP))).toBe(1);
   });
 });

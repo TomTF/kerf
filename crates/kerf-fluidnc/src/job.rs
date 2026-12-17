@@ -108,7 +108,10 @@ async fn sd(
     if *cancel.borrow() {
         return (JobEnd::Cancelled, false);
     }
-    (follow(conn, lines.len(), &ends, at, cancel, &mut on_progress).await, true)
+    (
+        follow(conn, lines.len(), &ends, at, cancel, &mut on_progress).await,
+        true,
+    )
 }
 
 /// Starts the uploaded file and follows it until it ends.
@@ -120,7 +123,6 @@ async fn follow(
     mut cancel: watch::Receiver<bool>,
     on_progress: &mut impl FnMut(Progress),
 ) -> JobEnd {
-
     let mut rx = conn.subscribe();
     let mut closed = conn.closed();
     if let Err(e) = conn.send_line(&format!("$SD/Run=/{SD_FILE}")).await {
@@ -163,8 +165,7 @@ async fn follow(
                     if let Some(sd) = &s.sd {
                         seen = true;
                         idle = 0;
-                        let read = (sd.percent.clamp(0.0, 100.0) / 100.0 * at as f64) as usize;
-                        let line = ends.partition_point(|&e| e <= read);
+                        let line = sd_lines_done(ends, at, sd.percent);
                         if line != acked {
                             acked = line;
                             on_progress(Progress { acked, total });
@@ -194,6 +195,22 @@ async fn follow(
             _ = cancel.wait_for(|c| *c) => return JobEnd::Cancelled,
         }
     }
+}
+
+/// Step of the `SD:` percentage FluidNC reports (two decimals); it may be rounded up by that much.
+const SD_PERCENT_STEP: f64 = 0.01;
+
+/// Lines of the SD file surely done once the controller reports `percent` of it read.
+///
+/// FluidNC reads a line, then runs it; M3, M5 and G4 wait there until the planner is empty. So
+/// the last line read may still be waiting: only the lines before it count. A contour is thus
+/// done once the line after its M5 was read. When in doubt this counts a line too few, never one
+/// too many, so a resume starts one contour early rather than skipping the rest of one.
+fn sd_lines_done(ends: &[usize], size: usize, percent: f64) -> usize {
+    let pct = (percent.clamp(0.0, 100.0) - SD_PERCENT_STEP).max(0.0);
+    let read = pct / 100.0 * size as f64;
+    ends.partition_point(|&e| e as f64 <= read)
+        .saturating_sub(1)
 }
 
 /// Sends `lines` one by one. `cancel` set to `true` stops sending and resets the machine.
@@ -298,5 +315,73 @@ fn lost(conn: &Connection, missed: u64) -> JobEnd {
     let _ = conn.realtime(Realtime::Reset);
     JobEnd::Lost {
         reason: format!("{missed} Meldungen verpasst, Maschine zurückgesetzt"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Byte ends of `lines` as `sd` uploads them (one `\n` after each).
+    fn ends(lines: &[&str]) -> (Vec<usize>, usize) {
+        let mut at = 0;
+        let ends = lines
+            .iter()
+            .map(|l| {
+                at += l.len() + 1;
+                at
+            })
+            .collect();
+        (ends, at)
+    }
+
+    /// Percent FluidNC reports once `bytes` are read, rounded up to its two decimals.
+    fn reported(bytes: usize, size: usize) -> f64 {
+        (bytes as f64 / size as f64 * 10_000.0).ceil() / 100.0
+    }
+
+    /// A small hole: every move fits in the planner, so its M5 waits until all of it is cut.
+    const HOLE: [&str; 12] = [
+        "G90 G21 G17 G94 G54",
+        "G0 X25 Y20",
+        "M3 S1000",
+        "G4 P0.5",
+        "G1 Z1.5 F500",
+        "G2 X25 Y20 I0 J5 F2500",
+        "M5",
+        "G0 Z15",
+        "G0 X-2 Y0",
+        "M3 S1000",
+        "G1 X50 Y0 F2500",
+        "M5",
+    ];
+    const M5: usize = 6;
+
+    #[test]
+    fn the_m5_counts_only_once_the_next_line_was_read() {
+        let (ends, size) = ends(&HOLE);
+        // M5 read in full: it may still wait for the planner (the hole is being cut).
+        assert!(sd_lines_done(&ends, size, reported(ends[M5], size)) <= M5);
+        // A little into the next line: still not.
+        assert!(sd_lines_done(&ends, size, reported(ends[M5] + 2, size)) <= M5);
+        // The next line read in full: the M5 ran, the hole is cut.
+        let after = reported(ends[M5 + 1], size) + SD_PERCENT_STEP;
+        assert_eq!(sd_lines_done(&ends, size, after), M5 + 1);
+    }
+
+    #[test]
+    fn never_counts_more_than_was_read() {
+        let (ends, size) = ends(&HOLE);
+        for bytes in 0..=size {
+            let done = sd_lines_done(&ends, size, reported(bytes, size));
+            let read = ends.partition_point(|&e| e <= bytes);
+            assert!(
+                done < read.max(1),
+                "{bytes} bytes: {done} done, {read} read"
+            );
+        }
+        assert_eq!(sd_lines_done(&ends, size, 0.0), 0);
+        // Even at 100 % the last lines may still run; the end of the job comes from the idle state.
+        assert_eq!(sd_lines_done(&ends, size, 150.0), HOLE.len() - 2);
     }
 }

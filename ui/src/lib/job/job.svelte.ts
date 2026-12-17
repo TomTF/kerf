@@ -6,7 +6,7 @@ import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { checkProgram, type Finding } from './checks';
 import { parseLine, readProgram, type Program, type Vec3 } from './program';
-import { runOutcome, runProgress, timeAtLine, type EndKind } from './run';
+import { runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
 
@@ -77,10 +77,21 @@ class JobStore {
   #lineEnds: number[] = [];
   /** What the current or last run sends. */
   kind = $state<RunKind>('job');
-  /** How the last run ended; null while it runs or before the first. */
-  end = $state<EndKind | null>(null);
+  /**
+   * How the last job run ended (not a frame or probe test, which may follow it): kept until the
+   * next job run or another job is loaded, so the resume point survives homing and an outline run.
+   */
+  #lastJob = $state<{ end: EndKind; line: number; result: string } | null>(null);
   /** The end of the last job run was taken note of (the status bar keeps it until then). */
   endSeen = $state(true);
+  /** Job runs started so far (a zero's undo is void after one). */
+  starts = $state(0);
+  #startListeners: (() => void)[] = [];
+
+  /** Calls `fn` whenever a job run starts (not a frame or probe test). */
+  onJobStart(fn: () => void) {
+    this.#startListeners.push(fn);
+  }
   #listening: Promise<unknown> | null = null;
   /** Session of the running job; events from another one are late leftovers. */
   #runSession = 0;
@@ -123,11 +134,16 @@ class JobStore {
   get busy() {
     return this.run === 'running' || this.run === 'detached';
   }
-  /** Program time up to the last accepted line, for drawing progress (also where a run ended). */
+  /** A job run is on (not a frame or probe test). */
+  #jobBusy = $derived(this.kind === 'job' && this.busy);
+
+  /** Program time up to the last accepted line of the job run, for drawing progress (also where it ended). */
   sentT = $derived.by(() => {
-    if (this.run === 'done') return Infinity;
-    if ((!this.busy && this.run !== 'failed') || !this.program) return 0;
-    return timeAtLine(this.program, this.currentLine);
+    if (!this.program) return 0;
+    if (this.#jobBusy) return timeAtLine(this.program, this.currentLine);
+    const last = this.#lastJob;
+    if (!last) return 0;
+    return last.end === 'done' ? Infinity : timeAtLine(this.program, last.line);
   });
 
   /** The running job in numbers (contour, share, time left); null unless a job runs. */
@@ -138,18 +154,18 @@ class JobStore {
   );
 
   /** A job runs where Kerf can follow it: the machine view shows the run display. */
-  runDisplay = $derived(this.kind === 'job' && (this.run === 'running' || (this.run === 'detached' && machine.link === 'connected')));
+  runDisplay = $derived(this.#jobBusy && (this.run === 'running' || machine.link === 'connected'));
 
-  /** How the last job run ended and where it can go on; null while it runs or after other runs. */
+  /** How the last job run ended and where it can go on; null while a job runs or before the first. */
   outcome = $derived(
-    this.kind === 'job' && this.end && (this.run === 'done' || this.run === 'failed') && this.program
+    this.#lastJob && !this.#jobBusy && this.program
       ? runOutcome({
-          end: this.end,
-          result: this.result,
+          end: this.#lastJob.end,
+          result: this.#lastJob.result,
           program: this.program,
           full: this.fullProgram,
           resumedAt: this.resumedAt,
-          line: this.currentLine,
+          line: this.#lastJob.line,
           alarm: machine.alarm !== null || machine.status?.state.kind === 'alarm',
           homed: machine.homed,
         })
@@ -161,13 +177,9 @@ class JobStore {
     this.endSeen = true;
   }
 
-  /** Lines read once the controller reports `pct` percent of the SD file (as kerf-fluidnc counts). */
+  /** Lines surely done once the controller reports `pct` percent of the SD file (see sdLinesDone). */
   #linesRead(pct: number): number {
-    const size = this.#lineEnds.at(-1) ?? 0;
-    const read = (Math.min(100, Math.max(0, pct)) / 100) * size;
-    let n = 0;
-    while (n < this.#lineEnds.length && this.#lineEnds[n]! <= read) n++;
-    return n;
+    return sdLinesDone(this.#lineEnds, pct);
   }
 
   /** Loads a job; refused (false) while one runs. A job from a file is the default. */
@@ -196,7 +208,7 @@ class JobStore {
     this.name = name;
     this.text = text;
     this.run = 'idle';
-    this.end = null;
+    this.#lastJob = null;
     this.acked = 0;
     this.total = 0;
     this.result = null;
@@ -238,9 +250,10 @@ class JobStore {
 
   #ended(run: 'done' | 'failed', end: EndKind, result: string) {
     this.run = run;
-    this.end = end;
     this.result = result;
-    if (this.kind === 'job') this.endSeen = false;
+    if (this.kind !== 'job') return;
+    this.#lastJob = { end, line: this.currentLine, result };
+    this.endSeen = false;
   }
 
   /**
@@ -302,7 +315,7 @@ class JobStore {
     this.text = '';
     this.origin = null;
     this.run = 'idle';
-    this.end = null;
+    this.#lastJob = null;
     this.result = null;
   }
 
@@ -351,8 +364,12 @@ class JobStore {
     if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
     this.kind = kind;
-    this.end = null;
-    if (kind === 'job') this.endSeen = true;
+    if (kind === 'job') {
+      this.#lastJob = null;
+      this.endSeen = true;
+      this.starts += 1;
+      for (const fn of this.#startListeners) fn();
+    }
     this.via = via;
     this.#sdPercent = 0;
     this.#sourceLine = sourceLine;
