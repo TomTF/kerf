@@ -1,4 +1,4 @@
-import { backend } from './backend';
+import { backend, isTauri } from './backend';
 import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
 import {
   connectFailure,
@@ -12,7 +12,19 @@ import {
   type Link,
   type Reconnect,
 } from './connection';
-import { homingReply, homingSent, homingStep, NO_ZERO, NOT_HOMED, zeroAxes, type Homing, type ZeroTimes } from './job/preflight';
+import {
+  homingReply,
+  homingSent,
+  homingStep,
+  isStartupBanner,
+  NO_ZERO,
+  NOT_HOMED,
+  zeroAxes,
+  zeroNow,
+  type Homing,
+  type ZeroStamp,
+} from './job/preflight';
+import type { Axis } from './jog';
 import { alarmText, messageText } from './machine-format';
 
 export type { Link, Reconnect };
@@ -66,11 +78,21 @@ class MachineStore {
   offsetPending = $state(false);
   #offsetBefore = '';
   #offsetTimer: ReturnType<typeof setTimeout> | undefined;
-  /** A homing finished since the operator connected (kept over a dropped link, lost by an alarm). */
-  homed = $state(false);
-  #homing: Homing = NOT_HOMED;
-  /** When Kerf last set the X and Y work zero; cleared when the target changes. */
-  zero = $state<ZeroTimes>(NO_ZERO);
+  #homing = $state<Homing>(NOT_HOMED);
+  /**
+   * A homing finished since the operator connected (kept over a dropped link, lost by an alarm or
+   * a controller restart).
+   */
+  homed = $derived(this.#homing.homed);
+  /**
+   * When Kerf last set the X and Y work zero, with the offset the controller then reported;
+   * cleared when the target changes.
+   */
+  zero = $state<ZeroStamp>(NO_ZERO);
+  /** `zero` while the controller still has that offset (see zeroNow). */
+  zeroTimes = $derived(zeroNow(this.zero, this.status?.wco));
+  /** Axes of the zero being set, stamped once the controller shows the new offset. */
+  #zeroAxes: Axis[] = [];
   /** True while connected but no status arrived for STALE_AFTER_MS. */
   stale = $state(false);
   alarm = $state<string | null>(null);
@@ -248,33 +270,58 @@ class MachineStore {
     }
   }
 
-  async send(line: string) {
+  /** Sends one line; false when it did not get out (the reason is in `error`). */
+  async send(line: string): Promise<boolean> {
     const text = line.trim();
-    if (!text) return;
+    if (!text) return false;
     this.#setHoming(homingSent(this.#homing, text));
     this.#push({ dir: 'out', text });
     try {
       await backend.send(text);
+      return true;
     } catch (e) {
       this.error = String(e);
+      return false;
     }
   }
 
   /** Sends a line that changes the work offset (zero here) and holds checks until it shows. */
   async setOffset(line: string) {
-    const axes = zeroAxes(line);
-    const now = Date.now();
-    this.zero = { x: axes.includes('x') ? now : this.zero.x, y: axes.includes('y') ? now : this.zero.y };
+    this.#zeroAxes = zeroAxes(line);
     this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
     this.offsetPending = true;
     clearTimeout(this.#offsetTimer);
     this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
-    await this.send(line);
+    if (!(await this.send(line))) {
+      this.#zeroAxes = [];
+      this.#offsetSettled();
+    }
   }
 
+  /**
+   * The new offset shows in a report (or the wait is over: the same zero again changes nothing).
+   * Only then is the X/Y zero stamped, with the offset the controller reports.
+   */
   #offsetSettled() {
     clearTimeout(this.#offsetTimer);
     this.offsetPending = false;
+    const axes = this.#zeroAxes;
+    this.#zeroAxes = [];
+    const wco = this.status?.wco;
+    if (!wco || !(axes.includes('x') || axes.includes('y'))) return;
+    const now = Date.now();
+    this.zero = { x: axes.includes('x') ? now : this.zero.x, y: axes.includes('y') ? now : this.zero.y, wco: { x: wco.x, y: wco.y } };
+  }
+
+  /**
+   * Browser preview only (`?ready`, screenshots): as if homed and the X/Y zero just set at the
+   * reported offset.
+   */
+  previewPrepared() {
+    if (isTauri || !this.status?.wco) return;
+    this.#homing = { homed: true, running: false, sent: false };
+    const now = Date.now();
+    this.zero = { x: now, y: now, wco: { x: this.status.wco.x, y: this.status.wco.y } };
   }
 
   async realtime(command: Realtime) {
@@ -312,6 +359,8 @@ class MachineStore {
         }
         if (m.type === 'alarm') this.alarm = alarmText(m.value);
         if (m.type === 'ok' || m.type === 'error' || m.type === 'alarm') this.#setHoming(homingReply(this.#homing, m.type));
+        // A restarted controller (power dip, plasma noise) has lost its position.
+        if (m.type === 'other' && isStartupBanner(m.value)) this.#setHoming(NOT_HOMED);
         this.#push({ dir: 'in', text: messageText(m) });
         return;
       }
@@ -330,7 +379,6 @@ class MachineStore {
 
   #setHoming(h: Homing) {
     this.#homing = h;
-    this.homed = h.homed;
   }
 
   #startWatchdog() {

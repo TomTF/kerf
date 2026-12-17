@@ -2,16 +2,19 @@
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
+  import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
   import SheetView from '../lib/components/SheetView.svelte';
   import { templateSize } from '../lib/cam/catalog';
   import type { Box } from '../lib/cam/layout';
   import { plate, type Part } from '../lib/cam/plate.svelte';
   import { job } from '../lib/job/job.svelte';
-  import { planSummary, replaceNeedsConfirm, sheetMatch } from '../lib/job/sheet-job';
-  import { sheetPlan, sheetReason, takeSheet } from '../lib/job/take-sheet';
+  import { minutesText } from '../lib/job/preflight';
+  import { planSummary, sheetMatch } from '../lib/job/sheet-job';
+  import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../lib/job/take-sheet';
 
-  let { onsimulate, ondraw }: { onsimulate: () => void; ondraw: () => void } = $props();
+  /** `onsimulate` opens the preview of the job just taken; `onmachine` only goes to Maschine. */
+  let { onsimulate, onmachine, ondraw }: { onsimulate: () => void; onmachine: () => void; ondraw: () => void } = $props();
 
   let showPaths = $state(true);
   let note = $state<string | null>(null);
@@ -51,20 +54,23 @@
   const startReason = $derived(sheetReason());
   /** The job at the machine against this sheet, for the line under the button. */
   const match = $derived(sheetMatch(job.origin, plate.fingerprint));
-  /** Asking before a job from a file is replaced by the sheet. */
-  let confirmReplace = $state(false);
+  /** What the button does: only go there (this sheet is the job), ask first, or load. */
+  const step = $derived(sheetStep());
+  /** The question shown before a rest job or a job from a file is replaced. */
+  let question = $state<string | null>(null);
 
   function toMachine() {
+    if (step?.kind === 'open') return onmachine();
     if (!planned || startReason) return;
-    if (replaceNeedsConfirm(job.origin)) {
-      confirmReplace = true;
+    if (step?.kind === 'ask') {
+      question = step.question;
       return;
     }
     replace();
   }
 
   function replace() {
-    confirmReplace = false;
+    question = null;
     if (takeSheet()) onsimulate();
   }
 
@@ -254,24 +260,27 @@
   </aside>
 
   <footer class="go">
-    {#if confirmReplace}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div class="confirm" role="alertdialog" aria-label="Job ersetzen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirmReplace = false)}>
-        <p><strong>An der Maschine liegt „{job.name}“ aus einer Datei.</strong> Durch die Tafel ersetzen?</p>
-        <Button autofocus onclick={() => (confirmReplace = false)}>Abbrechen</Button>
+    {#if question}
+      <ConfirmBox label="Job ersetzen" row oncancel={() => (question = null)}>
+        <p>{question}</p>
+        <Button autofocus onclick={() => (question = null)}>Abbrechen</Button>
         <Button variant="primary" disabled={!!startReason} onclick={replace}>Ersetzen</Button>
-      </div>
+      </ConfirmBox>
     {:else}
       {#if summary}
-        <span class="sum"><strong>{summary.pierces}</strong> Zündungen · <strong>{summary.length}</strong> m Schnitt · ca. <strong>{summary.time}</strong> min</span>
+        <span class="sum"><strong>{summary.pierces}</strong> Zündungen · <strong>{summary.length}</strong> m Schnitt · ca. <strong>{minutesText(summary.duration)}</strong> min</span>
       {/if}
       {#if plate.warnText}
         <span class="warn">{plate.warnText}</span>
         {#if plate.needsAck}<Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>{/if}
       {/if}
-      <span class="reason">{startReason ?? ''}</span>
+      <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
       <div class="goal">
-        <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>Prüfen und an die Maschine</Button>
+        {#if step?.kind === 'open'}
+          <Button variant="primary" size="l" onclick={toMachine}>Zur Maschine</Button>
+        {:else}
+          <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>Prüfen und an die Maschine</Button>
+        {/if}
         {#if match === 'current'}
           <span class="at">An der Maschine: dieser Stand</span>
         {:else if match === 'stale'}
@@ -633,23 +642,5 @@
   }
   .at.stale {
     color: var(--warn);
-  }
-  /* Same look as the start confirmation in the job tab. */
-  .confirm {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: var(--space-3);
-    border-radius: var(--radius-m);
-    border: 1px solid var(--border-strong);
-    border-left: 4px solid var(--warn);
-    background: var(--surface-2);
-  }
-  .confirm p {
-    flex: 1;
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
   }
 </style>

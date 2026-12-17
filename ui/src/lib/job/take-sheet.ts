@@ -5,7 +5,7 @@
 import { plate } from '../cam/plate.svelte';
 import type { PlannedJob } from '../cam/types';
 import { job } from './job.svelte';
-import { takeReason } from './sheet-job';
+import { takeReason, takeStep, type TakeStep } from './sheet-job';
 
 /** The planned job for the sheet, or null (nothing to plan, or the planner failed). */
 export function sheetPlan(): PlannedJob | null {
@@ -22,6 +22,14 @@ export function sheetReason(): string | null {
     planError: p && 'error' in p ? p.error : p ? null : 'Kein Job berechnet',
     needsAck: plate.needsAck,
   });
+}
+
+/** What taking the sheet would do with the job at the machine (see takeStep); null without a plan. */
+export function sheetStep(): TakeStep | null {
+  const p = sheetPlan();
+  if (!p) return null;
+  const cur = { origin: job.origin, name: job.name, text: job.full?.text ?? job.text, resumedAt: job.resumedAt };
+  return takeStep(cur, plate.fingerprint, p.gcode);
 }
 
 /** Loads the sheet as the job, remembering the sheet state. False when it cannot (see sheetReason). */

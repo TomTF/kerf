@@ -9,6 +9,8 @@ const fake = vi.hoisted(() => ({
   handler: null as ((ev: SessionEvent) => void) | null,
   jobHandler: null as ((ev: SessionJobEvent) => void) | null,
   started: [] as string[][],
+  /** The next jobStart fails (the controller did not take the job). */
+  failStart: false,
 }));
 
 vi.mock('../backend', () => {
@@ -26,6 +28,7 @@ vi.mock('../backend', () => {
       return () => {};
     },
     async jobStart(lines) {
+      if (fake.failStart) throw new Error('SD-Karte nicht beschreibbar');
       fake.started.push(lines);
     },
     async sdReady() {
@@ -68,6 +71,7 @@ beforeEach(() => {
   fake.handler = null;
   fake.jobHandler = null;
   fake.started = [];
+  fake.failStart = false;
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 11, 17, 10, 30));
 });
@@ -151,7 +155,57 @@ describe('stamps', () => {
   });
 });
 
+describe('stamps and rotation', () => {
+  it('a new angle undoes preview and outline run; the same angle keeps them', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    job.markPreviewSeen();
+    await job.frame();
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    expect(job.stamps).toMatchObject({ previewSeen: true, framedAt: Date.now() });
+    job.setRotation(0);
+    expect(job.stamps).toMatchObject({ previewSeen: true, framedAt: Date.now() });
+    job.setRotation(1.5);
+    expect(job.stamps).toMatchObject({ previewSeen: false, framedAt: null });
+    job.markPreviewSeen();
+    job.setRotation(0); // "Drehung löschen"
+    expect(job.stamps.previewSeen).toBe(false);
+  });
+});
+
+describe('start', () => {
+  it('counts as started only once the controller took the job', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    fake.failStart = true;
+    await job.start();
+    expect(job.run).toBe('failed');
+    expect(job.stamps.started).toBe(false);
+    fake.failStart = false;
+    await job.start();
+    expect(job.stamps.started).toBe(true);
+  });
+});
+
 describe('detached SD job', () => {
+  it('blocks loading another job while it may still cut', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
+    expect(job.run).toBe('detached');
+    expect(job.load('b.nc', PLATE_WITH_HOLE)).toBe(false);
+    expect(job.name).toBe('a.nc');
+    job.setRotation(2);
+    expect(job.rotation).toBe(0);
+  });
+
   it('remembers its controller, so the simulator neither ends it nor may be connected', async () => {
     const { machine, job } = await fresh();
     const controller = { kind: 'controller', url: 'ws://192.168.0.190/' } as const;

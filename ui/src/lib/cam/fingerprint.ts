@@ -2,11 +2,10 @@
  * A short, stable key for the state of the sheet a job is made from. A job remembers it, so Kerf
  * can tell when the sheet changed after the job went to the machine.
  */
-import type { CamOptions, CutParams, Sheet, Template } from './types';
+import type { CamOptions, CutParams, Template } from './types';
 
 export interface SheetState {
   parts: { name: string; template: Template; x: number; y: number; rot: number }[];
-  sheet: Pick<Sheet, 'w' | 'h'>;
   torch: string;
   material: string;
   thickness: number;
@@ -15,8 +14,15 @@ export interface SheetState {
   cut: CutParams | null;
 }
 
-/** JSON with object keys sorted: equal content gives equal text, whatever order keys came in. */
+/** Numbers closer than this count as equal: float noise from a drag or a conversion is no change. */
+const STEP = 1e-6;
+
+/**
+ * JSON with object keys sorted and numbers counted in STEPs: equal content gives equal text,
+ * whatever order keys came in.
+ */
 export function stableText(v: unknown): string {
+  if (typeof v === 'number' && Number.isFinite(v)) return String(Math.round(v / STEP));
   if (Array.isArray(v)) return `[${v.map(stableText).join(',')}]`;
   if (v && typeof v === 'object') {
     const o = v as Record<string, unknown>;
@@ -43,14 +49,14 @@ export function hashText(s: string): string {
 }
 
 /**
- * Key of everything that goes into the job. Part ids are left out (they are renumbered on every
- * start), and so are margin and gap: they only steer the layout checks, not the program.
+ * Key of everything that goes into the job (what `cam.plan` gets). Part ids are left out (they
+ * are renumbered on every start), and so is the sheet: its size, margin and gap only steer the
+ * layout checks, not the program.
  */
 export function sheetFingerprint(s: SheetState): string {
   return hashText(
     stableText({
       parts: s.parts.map((p) => ({ name: p.name, template: p.template, x: p.x, y: p.y, rot: p.rot })),
-      sheet: { w: s.sheet.w, h: s.sheet.h },
       torch: s.torch,
       material: s.material,
       thickness: s.thickness,

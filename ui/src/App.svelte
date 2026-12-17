@@ -26,7 +26,7 @@
   const params = new URLSearchParams(location.search);
   const startView = params.get('view');
   let view = $state<View>(!isTauri && startView && startView in TITLES ? (startView as View) : 'machine');
-  const connected = !isTauri && params.has('connect') ? machine.connect({ kind: 'simulator' }) : Promise.resolve();
+  if (!isTauri && params.has('connect')) void machine.connect({ kind: 'simulator' });
   // The app connects once to the last target at start. `?start` plays that in the browser against
   // the mock: a controller at the default address that does not answer (`?start=wait`: the attempt
   // never ends, `?start=sim`: the simulator). Without a param the start card waits for a choice.
@@ -45,15 +45,16 @@
     if (params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
     if (params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
     if (params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
-    if (params.has('ready')) {
-      void connected.then(() => {
-        machine.homed = true;
-        machine.zero = { x: Date.now(), y: Date.now() };
-        job.markPreviewSeen();
-        job.stamps = { ...job.stamps, framedAt: Date.now() };
-      });
-    }
   }
+  // `?ready` waits for the job and the first report with a work offset.
+  let prepared = isTauri || !params.has('ready');
+  $effect(() => {
+    if (prepared || job.name === null || !machine.status?.wco) return;
+    prepared = true;
+    machine.previewPrepared();
+    job.markPreviewSeen();
+    job.stamps = { ...job.stamps, framedAt: Date.now() };
+  });
 
   // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
   const drawMode = params.get('draw');
@@ -156,6 +157,10 @@
     {:else if view === 'cut'}
       <CutView
         ondraw={() => (view = 'draw')}
+        onmachine={() => {
+          view = 'machine';
+          simulating = false;
+        }}
         onsimulate={() => {
           view = 'machine';
           simFrom = 'cut';

@@ -9,7 +9,7 @@
   let holding = $state(false);
   let pressed = $state<string | null>(null);
   /** The queued continuous jog line; a release may come before it has left. */
-  let holdSent: Promise<void> = Promise.resolve();
+  let holdSent: Promise<unknown> = Promise.resolve();
 
   /**
    * Stops a continuous jog. The cancel byte goes out ahead of queued lines, so it could overtake

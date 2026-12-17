@@ -45,6 +45,11 @@ export function homingReply(h: Homing, reply: 'ok' | 'error' | 'alarm'): Homing 
   return h.homed ? { ...h, sent: false } : { homed: false, running: true, sent: false };
 }
 
+/** FluidNC's greeting after a (re)start, e.g. `Grbl 3.9 [FluidNC v4.0.3 …]`: the position is lost. */
+export function isStartupBanner(text: string): boolean {
+  return /^Grbl\s/i.test(text.trim());
+}
+
 /** Axes a "zero here" line sets: `G10 L20 P1 X0 Y0` → x, y. */
 export function zeroAxes(line: string): Axis[] {
   const m = /^\s*G10\s*L20\s*P1\b(.*)$/i.exec(line);
@@ -58,7 +63,26 @@ export interface ZeroTimes {
   y: number | null;
 }
 
-export const NO_ZERO: ZeroTimes = { x: null, y: null };
+/** The zero times together with the work offset (X/Y) the controller reported when it took them. */
+export interface ZeroStamp extends ZeroTimes {
+  wco: { x: number; y: number } | null;
+}
+
+export const NO_ZERO: ZeroStamp = { x: null, y: null, wco: null };
+
+/** Within this (mm), the reported work offset is still the stamped one. */
+const SAME_WCO = 1e-3;
+
+/**
+ * The zero times while the controller still has the zero Kerf stamped. A zero changed elsewhere
+ * (G10 or G92 typed in the console, another program) is not known to be for this sheet. With no
+ * report at hand the stamp stands.
+ */
+export function zeroNow(z: ZeroStamp, wco: { x: number; y: number } | null | undefined): ZeroTimes {
+  if (!z.wco) return { x: null, y: null };
+  if (wco && (Math.abs(wco.x - z.wco.x) > SAME_WCO || Math.abs(wco.y - z.wco.y) > SAME_WCO)) return { x: null, y: null };
+  return { x: z.x, y: z.y };
+}
 
 export type PreflightId = 'home' | 'zero' | 'preview' | 'frame' | 'thc';
 
@@ -83,6 +107,8 @@ export interface PreflightItem {
   state: string;
   /** For the start confirmation, when the point is open. */
   open: string;
+  /** Open and worth a warning (amber): a zero from before, a THC set point that differs. */
+  warn: boolean;
 }
 
 /** Wall-clock time as `10:42`. */
@@ -116,6 +142,7 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       ok: f.homed,
       state: f.homed ? 'erledigt' : 'noch nicht seit dem Verbinden',
       open: 'keine Referenzfahrt seit dem Verbinden',
+      warn: false,
     },
     {
       id: 'zero',
@@ -123,6 +150,7 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       ok: zeroOk,
       state: zeroOk && zeroAt !== null ? `gesetzt ${clockTime(zeroAt)}` : f.wcoKnown ? 'von früher, prüfen' : 'unbekannt',
       open: 'Nullpunkt von früher',
+      warn: !zeroOk && f.wcoKnown,
     },
     {
       id: 'preview',
@@ -130,6 +158,7 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       ok: f.previewSeen,
       state: f.previewSeen ? 'ja' : 'noch nicht',
       open: 'Vorschau nicht angesehen',
+      warn: false,
     },
     {
       id: 'frame',
@@ -137,6 +166,7 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       ok: framedOk,
       state: framedOk && f.framedAt !== null ? `um ${clockTime(f.framedAt)}` : f.framedAt !== null && f.framedAt >= f.loadedAt ? 'vor dem neuen Nullpunkt' : 'noch nicht',
       open: 'Umriss nicht abgefahren',
+      warn: false,
     },
   ];
   if (f.thc) {
@@ -147,9 +177,35 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       ok,
       state: ok ? volts(f.thc.set) : `Job ${volts(f.thc.job)}, THC ${volts(f.thc.set)}`,
       open: 'THC-Soll weicht ab',
+      warn: !ok,
     });
   }
   return items;
+}
+
+/** The folded line for the points done: "3 von 5 erledigt". */
+export function doneText(items: PreflightItem[]): string {
+  return `${items.filter((i) => i.ok).length} von ${items.length} erledigt`;
+}
+
+export interface FrameFacts {
+  connected: boolean;
+  /** Connected, status fresh and idle. */
+  idle: boolean;
+  running: boolean;
+  /** The job stays inside the machine travel. */
+  travelOk: boolean;
+  offsetPending: boolean;
+}
+
+/** Why "Umriss abfahren" is not possible now, or null. */
+export function frameBlock(f: FrameFacts): string | null {
+  if (!f.connected) return 'Nicht verbunden';
+  if (f.running) return 'Ein Job läuft';
+  if (f.offsetPending) return 'Neuer Nullpunkt wird übernommen …';
+  if (!f.idle) return 'Maschine nicht bereit';
+  if (!f.travelOk) return 'Der Job verlässt den Verfahrweg: erst Nullpunkt prüfen';
+  return null;
 }
 
 export interface ConfirmFacts {
@@ -174,6 +230,14 @@ export interface ConfirmText {
   facts: string[];
   /** Points of the list still open, or null. The THC has its own lines in the confirmation. */
   open: string | null;
+  /** The start button: in the simulator it says so. */
+  start: string;
+}
+
+/** The two start buttons when the THC set point differs from the job's (volts already formatted). */
+export function thcStartLabels(simulated: boolean, jobVolts: string, thcVolts: string): { set: string; keep: string } {
+  const where = simulated ? 'im Simulator starten' : 'starten';
+  return { set: `Auf ${jobVolts} V setzen und ${where}`, keep: `Mit ${thcVolts} V ${where}` };
 }
 
 /** `m:ss` */
@@ -199,5 +263,6 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
       f.wco ? `Nullpunkt X ${mm1(f.wco[0])} · Y ${mm1(f.wco[1])}, ${zeroWhen}` : 'Nullpunkt unbekannt',
     ],
     open: open.length ? `Offen: ${open.join(', ')}.` : null,
+    start: f.simulated ? 'Im Simulator starten' : 'Starten',
   };
 }

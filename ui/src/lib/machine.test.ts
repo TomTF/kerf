@@ -8,6 +8,8 @@ const fake = vi.hoisted(() => {
     handler: null as ((ev: SessionEvent) => void) | null,
     /** What the next connect does; 'hold' waits for `release`. */
     answer: 'ok' as 'ok' | 'fail' | 'hold',
+    /** Sending a line fails. */
+    sendFails: false,
     /** Settles the held connects, oldest first. */
     held: [] as ((ok: boolean) => void)[],
     connects: [] as unknown[],
@@ -36,6 +38,7 @@ vi.mock('./backend', () => {
       fake.sent.push('disconnect');
     },
     async send(line) {
+      if (fake.sendFails) throw new Error('nicht verbunden');
       fake.sent.push(line);
     },
     async realtime(command) {
@@ -64,12 +67,17 @@ vi.mock('./backend', () => {
 
 const CONTROLLER: Target = { kind: 'controller', url: 'ws://192.168.0.190/' };
 
-function report(machine: { session: number }, kind: 'idle' | 'run' | 'home' | 'alarm' | 'hold' | 'door', sd: MachineStatus['sd'] = null) {
+function report(
+  machine: { session: number },
+  kind: 'idle' | 'run' | 'home' | 'alarm' | 'hold' | 'door',
+  sd: MachineStatus['sd'] = null,
+  wco: MachineStatus['wco'] = null,
+) {
   const value: MachineStatus = {
     state: kind === 'hold' || kind === 'door' ? { kind, code: 0 } : { kind },
     mpos: { x: 0, y: 0, z: 0 },
     wpos: { x: 0, y: 0, z: 0 },
-    wco: null,
+    wco,
     feed: 0,
     spindle: 0,
     pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
@@ -91,6 +99,7 @@ beforeEach(() => {
   fake.held = [];
   fake.connects = [];
   fake.sent = [];
+  fake.sendFails = false;
   fake.sdChecks = 0;
   vi.useFakeTimers();
 });
@@ -238,21 +247,84 @@ describe('homing', () => {
 });
 
 describe('work zero time', () => {
-  it('records when X and Y were set, and forgets it on another target', async () => {
+  const OLD = { x: 100, y: 50, z: -10 };
+  const NEW = { x: 210, y: 80, z: -10 };
+
+  it('is stamped once the controller shows the new offset, with that offset', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
     vi.setSystemTime(new Date(2026, 11, 17, 10, 42));
     await machine.setOffset('G10 L20 P1 X0 Y0');
+    expect(machine.zero).toEqual({ x: null, y: null, wco: null }); // not taken yet
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 43));
+    report(machine, 'idle', null, NEW);
     const t = Date.now();
-    expect(machine.zero).toEqual({ x: t, y: t });
-    vi.setSystemTime(new Date(2026, 11, 17, 10, 50));
+    expect(machine.zero).toEqual({ x: t, y: t, wco: { x: 210, y: 80 } });
+    expect(machine.zeroTimes).toEqual({ x: t, y: t });
+    // Z alone leaves the X/Y stamp.
     await machine.setOffset('G10 L20 P1 Z0');
-    expect(machine.zero).toEqual({ x: t, y: t });
+    report(machine, 'idle', null, { ...NEW, z: -12 });
+    expect(machine.zero.x).toBe(t);
+  });
+
+  it('the same zero again is stamped after the wait', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero.wco).toEqual({ x: 100, y: 50 });
+  });
+
+  it('is not stamped when the line did not get out', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    fake.sendFails = true;
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    fake.sendFails = false;
+    expect(machine.offsetPending).toBe(false);
+    report(machine, 'idle', null, NEW);
+    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+  });
+
+  it('no longer counts once the offset changed elsewhere (console)', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, NEW);
+    expect(machine.zeroTimes.x).not.toBeNull();
+    report(machine, 'idle', null, { x: 300, y: 80, z: -10 }); // G92 or G10 typed in the console
+    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+  });
+
+  it('is kept over a reconnect to the same target and forgotten on another', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, NEW);
+    const stamp = machine.zero;
     await machine.disconnect();
     await machine.connect({ kind: 'simulator' });
-    expect(machine.zero).toEqual({ x: t, y: t });
+    expect(machine.zero).toEqual(stamp);
     await machine.switchTo(CONTROLLER, false);
-    expect(machine.zero).toEqual({ x: null, y: null });
+    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+  });
+});
+
+describe('controller restart', () => {
+  it('loses the homing when the startup banner arrives', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'home');
+    report(machine, 'idle');
+    expect(machine.homed).toBe(true);
+    fake.handler?.({ session: machine.session, event: { type: 'message', value: { type: 'other', value: "Grbl 3.9 [FluidNC v4.0.3 (wifi) '$' for help]" } } });
+    expect(machine.homed).toBe(false);
   });
 });
 

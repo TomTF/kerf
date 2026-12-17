@@ -212,7 +212,6 @@ class Plate {
   fingerprint = $derived(
     sheetFingerprint({
       parts: this.parts,
-      sheet: this.sheet,
       torch: this.torch,
       material: this.material,
       thickness: this.thickness,

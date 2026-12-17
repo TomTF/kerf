@@ -130,7 +130,7 @@
       </div>
     </label>
   {:else}
-    <p class="hint">Simulierter THC, kein echtes Gerät angeschlossen.</p>
+    <p class="hint">THC im Simulator, kein echtes Gerät angeschlossen.</p>
   {/if}
 </div>
 

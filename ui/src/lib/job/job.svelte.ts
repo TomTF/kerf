@@ -78,7 +78,7 @@ class JobStore {
   fullProgram = $derived<Program | null>(
     this.full ? readProgram(rotateProgram(this.full.text, this.rotation).text, { wco: this.wco ?? undefined }) : null,
   );
-  #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line })));
+  #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line, fix: 'zero' })));
   /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
   findings = $derived(
     [...this.#rotationFindings, ...(this.checks?.findings ?? [])].map((f) => (f.line ? { ...f, line: this.fileLine(f.line) || undefined } : f)),
@@ -208,9 +208,11 @@ class JobStore {
     this.#loadWhole(name, text);
   }
 
+  /** A new angle turns the program: a preview or outline run of the old one no longer counts. */
   setRotation(deg: number) {
-    if (this.busy) return;
+    if (this.busy || deg === this.rotation) return;
     this.rotation = deg;
+    this.stamps = { ...this.stamps, previewSeen: false, framedAt: null };
   }
 
   clear() {
@@ -236,7 +238,6 @@ class JobStore {
       lines.push(raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim());
       sourceLine.push(i + 1);
     });
-    this.stamps = { ...this.stamps, started: true };
     await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
   }
 
@@ -286,6 +287,8 @@ class JobStore {
       });
       await this.#listening;
       await backend.jobStart(lines, via === 'sd');
+      // Only a job the controller took counts as started (the next load is for a new plate).
+      if (kind === 'job') this.stamps = { ...this.stamps, started: true };
     } catch (e) {
       this.run = 'failed';
       this.result = String(e);

@@ -3,7 +3,10 @@
   import JobPreview from '../lib/components/JobPreview.svelte';
   import { headAt, moveAt } from '../lib/job/draw';
   import { job } from '../lib/job/job.svelte';
+  import { minutesText } from '../lib/job/preflight';
+  import { errorLine, previewNext, reachedEnd } from '../lib/job/preview';
   import { formatMm } from '../lib/machine-format';
+  import { ring } from '../lib/spot.svelte';
 
   /**
    * `from`: where the preview was opened; from Schneiden the way back leads to the sheet.
@@ -50,19 +53,19 @@
 
   const fmtZ = (z: number | undefined) => (z === undefined ? '' : (Math.round(z * 10) / 10).toLocaleString('de-AT'));
 
-  function clock(s: number): string {
-    const m = Math.floor(s / 60);
-    return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-  }
-
   // Seen once the playhead reached the end, played or dragged there (list "Vor dem Start").
   $effect(() => {
-    if (p && p.duration > 0 && t >= p.duration) job.markPreviewSeen();
+    if (p && reachedEnd(t, p.duration)) job.markPreviewSeen();
   });
 
-  /** Errors in a job from the sheet are fixed there: the way back becomes the main step. */
-  const blocked = $derived(job.errors.length > 0);
-  const fromSheet = $derived(job.origin?.kind === 'sheet');
+  /** Errors decide the main step: a new zero at the machine, or a change on the sheet. */
+  const next = $derived(previewNext(job.errors, job.origin?.kind === 'sheet'));
+
+  /** To the machine, with the zero button ringed. */
+  function toZero() {
+    ring('zero');
+    onmachine();
+  }
 
   $effect(() => {
     if (!playing || !p) return;
@@ -149,6 +152,7 @@
       </div>
 
       <aside>
+        <div class="scroll">
         <section class="now" aria-label="Jetzt">
           <span class="label">Jetzt</span>
           <strong>{contour ? `Kontur ${contour.index + 1} / ${p.contours.length}` : 'Vor der ersten Kontur'}</strong>
@@ -182,13 +186,18 @@
             </button>
           {/each}
         </section>
+        </div>
         <section class="next" aria-label="Nächster Schritt">
-          {#if blocked}
-            <p class="small err">{job.errors.length} Fehler: so lässt sich der Job nicht starten.</p>
-            {#if fromSheet}<Button variant="primary" size="l" onclick={onsheet}>Zurück zur Tafel</Button>{/if}
-            <Button size="l" disabled onclick={onmachine}>Weiter zur Maschine</Button>
-          {:else}
+          {#if next === 'go'}
             <Button variant="primary" size="l" onclick={onmachine}>Weiter zur Maschine</Button>
+          {:else}
+            <p class="small err">{errorLine(job.errors)}</p>
+            {#if next === 'zero'}
+              <Button variant="primary" size="l" onclick={toZero}>Zur Maschine, Nullpunkt setzen</Button>
+            {:else}
+              {#if next === 'sheet'}<Button variant="primary" size="l" onclick={onsheet}>Zurück zur Tafel</Button>{/if}
+              <Button size="l" disabled onclick={onmachine}>Weiter zur Maschine</Button>
+            {/if}
           {/if}
         </section>
       </aside>
@@ -222,7 +231,7 @@
           {#each p.contours as c (c.index)}<span style:left="{(100 * c.t0) / Math.max(p.duration, 1e-9)}%"></span>{/each}
         </div>
       </div>
-      <span class="mono time">{clock(t)} / {clock(p.duration)}</span>
+      <span class="mono time">{minutesText(t)} / {minutesText(p.duration)}</span>
       <div class="speeds" role="radiogroup" aria-label="Tempo">
         {#each SPEEDS as s (s)}
           <button type="button" role="radio" aria-checked={s === speed} class:sel={s === speed} onclick={() => (speed = s)}>{s}×</button>
@@ -350,22 +359,20 @@
     border-radius: 50%;
     background: var(--arc);
   }
+  /* The checks scroll; the next step stays below them, always in view. */
   aside {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  aside .scroll {
+    flex: 1;
     min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-  }
-  /* The next step stays at the bottom of the column, below the checks. */
-  aside section.next {
-    position: sticky;
-    bottom: 0;
-    margin-top: auto;
-    padding: var(--space-2) 0 0;
-    border: none;
-    border-radius: 0;
-    background: var(--bg);
   }
   aside section {
     background: var(--surface);
@@ -375,6 +382,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+  aside section.next {
+    flex-shrink: 0;
+    padding: var(--space-3);
   }
   .label {
     font-size: 13px;

@@ -2,6 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   clockTime,
   confirmText,
+  doneText,
+  frameBlock,
+  isStartupBanner,
+  thcStartLabels,
+  zeroNow,
   homingReply,
   homingSent,
   homingStep,
@@ -157,6 +162,7 @@ describe('confirmText', () => {
     expect(c.title).toBe('Job starten?');
     expect(c.facts).toEqual(['Kerf Baustahl 3 mm.nc', '7 Zündungen · ca. 2:05 min', 'Nullpunkt X 107,9 · Y 85,8, gesetzt 10:42']);
     expect(c.open).toBe('Offen: Vorschau nicht angesehen, Umriss nicht abgefahren.');
+    expect(c.start).toBe('Starten');
   });
 
   it('says when the zero is from before and leaves the THC to its own lines', () => {
@@ -172,11 +178,87 @@ describe('confirmText', () => {
     expect(c.open).toBeNull();
     expect(c.title).toBe('Im Simulator starten?');
     expect(c.facts[1]).toBe('1 Zündung · ca. 2:05 min');
+    expect(c.start).toBe('Im Simulator starten');
   });
 
   it('names a rest job and an unknown zero', () => {
     const c = confirmText({ ...base, resumedAt: 3, wco: null, items: [] });
     expect(c.title).toBe('Ab Kontur 3 starten?');
     expect(c.facts[2]).toBe('Nullpunkt unbekannt');
+  });
+});
+
+describe('preflight edges', () => {
+  it('an outline run in the same moment as the load counts, one before it does not', () => {
+    expect(byId(facts({ framedAt: at(10, 30) })).frame!.ok).toBe(true);
+    expect(byId(facts({ framedAt: at(10, 29) })).frame).toMatchObject({ ok: false, state: 'noch nicht' });
+  });
+
+  it('a THC set point 0.05 V off still counts as the same', () => {
+    expect(byId(facts({ thc: { job: 127, set: 127.05 } })).thc!.ok).toBe(true);
+    expect(byId(facts({ thc: { job: 127, set: 127.06 } })).thc!.ok).toBe(false);
+  });
+
+  it('warns (amber) only for a zero from before and a THC set point that differs', () => {
+    const warned = preflight(facts({ thc: { job: 127, set: 120 } }))
+      .filter((i) => i.warn)
+      .map((i) => i.id);
+    expect(warned).toEqual(['zero', 'thc']);
+    // An unknown zero is open, but not "from before".
+    expect(byId(facts({ wcoKnown: false })).zero!.warn).toBe(false);
+  });
+
+  it('folds the points done into one line', () => {
+    const items = preflight(facts({ homed: true, previewSeen: true, thc: { job: 127, set: 127 } }));
+    expect(doneText(items)).toBe('3 von 5 erledigt');
+  });
+});
+
+describe('zeroNow', () => {
+  const stamp = { x: at(10, 40), y: at(10, 42), wco: { x: 107.853, y: 85.802 } };
+
+  it('keeps the times while the controller reports the stamped offset', () => {
+    expect(zeroNow(stamp, { x: 107.853, y: 85.8025 })).toEqual({ x: at(10, 40), y: at(10, 42) });
+    // No report at hand (between polls, reconnecting): the stamp stands.
+    expect(zeroNow(stamp, null)).toEqual({ x: at(10, 40), y: at(10, 42) });
+  });
+
+  it('drops them when the offset changed elsewhere (console G10 or G92)', () => {
+    expect(zeroNow(stamp, { x: 100, y: 85.802 })).toEqual({ x: null, y: null });
+    expect(zeroNow(stamp, { x: 107.853, y: 90 })).toEqual({ x: null, y: null });
+  });
+
+  it('has none without a stamp', () => {
+    expect(zeroNow(NO_ZERO, { x: 0, y: 0 })).toEqual({ x: null, y: null });
+  });
+});
+
+describe('isStartupBanner', () => {
+  it('knows the FluidNC greeting after a restart', () => {
+    expect(isStartupBanner("Grbl 3.9 [FluidNC v4.0.3 (wifi) '$' for help]")).toBe(true);
+    expect(isStartupBanner('[MSG:INFO: Caution: Unlocked]')).toBe(false);
+    expect(isStartupBanner('ok')).toBe(false);
+  });
+});
+
+describe('frameBlock', () => {
+  const ok = { connected: true, idle: true, running: false, travelOk: true, offsetPending: false };
+  it('names the first reason the outline run is locked', () => {
+    expect(frameBlock(ok)).toBeNull();
+    expect(frameBlock({ ...ok, connected: false, idle: false })).toBe('Nicht verbunden');
+    expect(frameBlock({ ...ok, running: true, idle: false })).toBe('Ein Job läuft');
+    expect(frameBlock({ ...ok, offsetPending: true })).toBe('Neuer Nullpunkt wird übernommen …');
+    expect(frameBlock({ ...ok, idle: false })).toBe('Maschine nicht bereit');
+    expect(frameBlock({ ...ok, travelOk: false })).toBe('Der Job verlässt den Verfahrweg: erst Nullpunkt prüfen');
+  });
+});
+
+describe('thcStartLabels', () => {
+  it('says "im Simulator" in the simulator', () => {
+    expect(thcStartLabels(true, '127,0', '120,0')).toEqual({
+      set: 'Auf 127,0 V setzen und im Simulator starten',
+      keep: 'Mit 120,0 V im Simulator starten',
+    });
+    expect(thcStartLabels(false, '127,0', '120,0')).toEqual({ set: 'Auf 127,0 V setzen und starten', keep: 'Mit 120,0 V starten' });
   });
 });

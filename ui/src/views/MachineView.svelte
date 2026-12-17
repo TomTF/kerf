@@ -14,7 +14,7 @@
   import { machine } from '../lib/machine.svelte';
   import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
-  import type { PreflightId } from '../lib/job/preflight';
+  import SpotTarget from '../lib/components/SpotTarget.svelte';
   import { formatMm } from '../lib/machine-format';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
@@ -61,24 +61,6 @@
 
   /** Height of the banners above the cards: the sticky job panel (narrow screens) leaves room for them. */
   let bannersHeight = $state(0);
-
-  /** Card a line of "Vor dem Start" pointed to; ringed for a moment. */
-  let spot = $state<'home' | 'zero' | null>(null);
-  let spotTimer: ReturnType<typeof setTimeout> | undefined;
-
-  /** Shows where an open point of "Vor dem Start" is resolved. Never moves the machine. */
-  function go(id: PreflightId) {
-    if (id === 'preview') return onsimulate();
-    if (id === 'thc') {
-      tab = 'thc';
-      return;
-    }
-    if (id !== 'home' && id !== 'zero') return;
-    spot = id;
-    document.getElementById(`card-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    clearTimeout(spotTimer);
-    spotTimer = setTimeout(() => (spot = null), 2500);
-  }
 
   /** The sheet-edge flow is open: other zero buttons stay locked. */
   let aligning = $state(false);
@@ -153,7 +135,7 @@
 </div>
 <div class="grid" style:--banners="{bannersHeight}px">
   <div class="col">
-    <Card title="Position" anchor="card-zero" spot={spot === 'zero'}>
+    <Card title="Position">
       <!-- One grid for heading and rows, so the columns line up. -->
       <div class="dro">
         <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">Werkstück</span><span class="head" aria-hidden="true">Maschine</span><span class="head" aria-hidden="true"></span>
@@ -182,10 +164,12 @@
     <Card title="Fahren">
       <JogPad enabled={ready} reason={jogReason} />
     </Card>
-    <Card title="Maschine" anchor="card-home" spot={spot === 'home'}>
+    <Card title="Maschine">
       <div class="pair">
         <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked || busy} onclick={() => machine.send('$X')}>Entsperren</Button>
-        <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
+        <SpotTarget id="home">
+          <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
+        </SpotTarget>
       </div>
       <Button disabled={!ready} onclick={() => job.sequence(PROBE_TEST)}><span class="moves-dot"></span>Antasten testen</Button>
       <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
@@ -200,7 +184,7 @@
     </div>
     <div class="panel" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
       {#if tab === 'job'}
-        <JobPanel {onsimulate} {onsheet} ongo={go} />
+        <JobPanel {onsimulate} {onsheet} onthc={() => (tab = 'thc')} />
       {:else if tab === 'thc'}
         <ThcPanel />
       {:else if tab === 'console'}

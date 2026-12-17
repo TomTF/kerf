@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import SpotTarget from './SpotTarget.svelte';
   import { isTauri } from '../backend';
   import { job } from '../job/job.svelte';
   import { edgeAngle, MIN_EDGE_DISTANCE } from '../job/transform';
@@ -63,7 +64,7 @@
 
 {#if step === 0}
   <div class="pair">
-    <Button disabled={!ready} onclick={onzero}>Nullpunkt X/Y</Button>
+    <SpotTarget id="zero"><Button disabled={!ready} onclick={onzero}>Nullpunkt X/Y</Button></SpotTarget>
     <Button disabled={!ready} onclick={open}>Blech ausrichten</Button>
   </div>
   {#if job.rotation}
@@ -135,7 +136,7 @@
   .note {
     color: var(--text-muted);
   }
-  .pair > :global(button) {
+  .pair :global(button) {
     padding-inline: 10px;
     white-space: nowrap;
   }

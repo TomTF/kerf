@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { nextStamps, planSummary, replaceNeedsConfirm, sheetMatch, sheetSubtitle, takeReason, type JobStamps, type LoadedJob } from './sheet-job';
+import { PLATE_WITH_HOLE } from './fixtures';
+import { readProgram } from './program';
+import { nextStamps, planSummary, sheetMatch, sheetSubtitle, takeReason, takeStep, type JobStamps, type LoadedJob, type TakeState } from './sheet-job';
 
 const SHEET = { kind: 'sheet', key: 'abc' } as const;
 const FILE = { kind: 'file' } as const;
@@ -13,11 +15,31 @@ describe('sheetMatch', () => {
   });
 });
 
-describe('replaceNeedsConfirm', () => {
-  it('asks only before replacing a job from a file', () => {
-    expect(replaceNeedsConfirm(null)).toBe(false);
-    expect(replaceNeedsConfirm(SHEET)).toBe(false);
-    expect(replaceNeedsConfirm(FILE)).toBe(true);
+describe('takeStep', () => {
+  const none: TakeState = { origin: null, name: null, text: '', resumedAt: 0 };
+  const current: TakeState = { origin: SHEET, name: 'Kerf.nc', text: 'G0 X1', resumedAt: 0 };
+
+  it('only goes to the machine when this sheet state is the job already', () => {
+    expect(takeStep(current, 'abc', 'G0 X1')).toEqual({ kind: 'open' });
+    // A rest job of this sheet stays too.
+    expect(takeStep({ ...current, resumedAt: 3 }, 'abc', 'G0 X1')).toEqual({ kind: 'open' });
+  });
+
+  it('loads without asking over nothing or an older state of the sheet', () => {
+    expect(takeStep(none, 'abc', 'G0 X1')).toEqual({ kind: 'load' });
+    expect(takeStep(current, 'xyz', 'G0 X2')).toEqual({ kind: 'load' });
+    expect(takeStep(current, 'abc', 'G0 X2')).toEqual({ kind: 'load' });
+  });
+
+  it('asks before a rest job or a job from a file goes', () => {
+    expect(takeStep({ ...current, resumedAt: 3 }, 'xyz', 'G0 X2')).toEqual({
+      kind: 'ask',
+      question: 'Die Fortsetzung ab Kontur 3 verwerfen und die Tafel laden?',
+    });
+    expect(takeStep({ origin: FILE, name: 'Fusion.nc', text: 'G0 X1', resumedAt: 0 }, 'abc', 'G0 X1')).toEqual({
+      kind: 'ask',
+      question: 'An der Maschine liegt „Fusion.nc“ aus einer Datei. Durch die Tafel ersetzen?',
+    });
   });
 });
 
@@ -52,16 +74,19 @@ describe('nextStamps', () => {
 });
 
 describe('planSummary', () => {
-  it('reads the head line of a Kerf program', () => {
-    const g = '%\n(Kerf Baustahl 3 mm)\n(Zündungen: 7, Schnittlänge: 1234.5 mm, Zeit ca. 2:05)\nG90\n';
-    expect(planSummary(g)).toEqual({ pierces: 7, length: '1,23', time: '2:05' });
-    expect(planSummary('G90\nG0 X0\n')).toBeNull();
+  it('reads pierces, length and time the way the job tab and the preview do', () => {
+    const p = readProgram(PLATE_WITH_HOLE);
+    const s = planSummary(PLATE_WITH_HOLE);
+    expect(s.pierces).toBe(2);
+    expect(s.duration).toBe(p.duration);
+    // A 50 mm square and a hole of 5 mm radius.
+    expect(s.length).toBe(((200 + 2 * Math.PI * 5 + 2) / 1000).toFixed(2).replace('.', ','));
   });
 });
 
 describe('sheetSubtitle', () => {
   it('names material, parts and time', () => {
-    expect(sheetSubtitle('Baustahl', 3, 8, { pierces: 30, length: '4,10', time: '3:12' })).toBe('Baustahl 3 mm · 8 Teile · ca. 3:12 min');
+    expect(sheetSubtitle('Baustahl', 3, 8, { pierces: 30, length: '4,10', duration: 192 })).toBe('Baustahl 3 mm · 8 Teile · ca. 3:12 min');
     expect(sheetSubtitle('Edelstahl', 1.5, 1, null)).toBe('Edelstahl 1,5 mm · 1 Teil');
   });
 });

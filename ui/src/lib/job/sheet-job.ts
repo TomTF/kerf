@@ -2,6 +2,8 @@
  * Where the loaded job came from, and whether it still matches the sheet in Schneiden.
  * Texts are German because they go straight to the operator.
  */
+import { minutesText } from './preflight';
+import { readProgram } from './program';
 
 /** A job from the sheet remembers the sheet state it was made from (see cam/fingerprint). */
 export type JobOrigin = { kind: 'sheet'; key: string } | { kind: 'file' };
@@ -18,9 +20,27 @@ export function sheetMatch(origin: JobOrigin | null, sheetKey: string): SheetMat
   return origin.key === sheetKey ? 'current' : 'stale';
 }
 
-/** A job opened from a file (from Fusion, for example) is not replaced by the sheet without asking. */
-export function replaceNeedsConfirm(origin: JobOrigin | null): boolean {
-  return origin?.kind === 'file';
+/** The loaded job, as far as taking the sheet cares. */
+export interface TakeState {
+  origin: JobOrigin | null;
+  name: string | null;
+  /** The whole program (for a rest job: the job it continues). */
+  text: string;
+  /** Contour a rest job starts with (0: the whole job). */
+  resumedAt: number;
+}
+
+/**
+ * What taking the sheet does: `open` the job at the machine is this sheet already (only go
+ * there, a rest job stays), `ask` first before a rest job or a job from a file goes, `load`.
+ */
+export type TakeStep = { kind: 'open' } | { kind: 'ask'; question: string } | { kind: 'load' };
+
+export function takeStep(cur: TakeState, sheetKey: string, planText: string): TakeStep {
+  if (cur.origin?.kind === 'sheet' && cur.origin.key === sheetKey && cur.text === planText) return { kind: 'open' };
+  if (cur.resumedAt > 0) return { kind: 'ask', question: `Die Fortsetzung ab Kontur ${cur.resumedAt} verwerfen und die Tafel laden?` };
+  if (cur.origin?.kind === 'file') return { kind: 'ask', question: `An der Maschine liegt „${cur.name ?? ''}“ aus einer Datei. Durch die Tafel ersetzen?` };
+  return { kind: 'load' };
 }
 
 /** What happened with the loaded job before the start, for the list "Vor dem Start". */
@@ -61,15 +81,15 @@ export interface PlanSummary {
   pierces: number;
   /** Cut length in metres, German decimal comma. */
   length: string;
-  /** Estimated time as `m:ss`. */
-  time: string;
+  /** Estimated time (s), the same estimate as in the job tab and the preview. */
+  duration: number;
 }
 
-/** Reads `(Zündungen: 7, Schnittlänge: 1234 mm, Zeit ca. 2:05)` from the head of a Kerf program. */
-export function planSummary(gcode: string): PlanSummary | null {
-  const m = /\(Zündungen: (\d+), Schnittlänge: ([\d.]+) mm, Zeit ca\. ([\d:]+)\)/.exec(gcode.slice(0, 2000));
-  if (!m) return null;
-  return { pierces: Number(m[1]), length: (Number(m[2]) / 1000).toFixed(2).replace('.', ','), time: m[3]! };
+/** Pierces, cut length and time of a program, read the way the job tab and the preview read it. */
+export function planSummary(gcode: string): PlanSummary {
+  const p = readProgram(gcode);
+  const length = p.contours.reduce((sum, c) => sum + c.length, 0);
+  return { pierces: p.contours.length, length: (length / 1000).toFixed(2).replace('.', ','), duration: p.duration };
 }
 
 /** "Baustahl 3 mm · 8 Teile · ca. 2:05 min", under "Von der Tafel holen". */
@@ -77,7 +97,7 @@ export function sheetSubtitle(material: string, thickness: number, parts: number
   return [
     `${material} ${String(thickness).replace('.', ',')} mm`,
     parts === 1 ? '1 Teil' : `${parts} Teile`,
-    summary ? `ca. ${summary.time} min` : '',
+    summary ? `ca. ${minutesText(summary.duration)} min` : '',
   ]
     .filter(Boolean)
     .join(' · ');

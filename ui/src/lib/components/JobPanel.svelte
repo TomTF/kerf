@@ -2,18 +2,21 @@
   import { thc } from '../thc.svelte';
   import { formatVolts, jobThcTarget, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
+  import ConfirmBox from './ConfirmBox.svelte';
   import Icon from './Icon.svelte';
   import JobPreview from './JobPreview.svelte';
+  import SpotTarget from './SpotTarget.svelte';
   import { isTauri } from '../backend';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
-  import { confirmText, minutesText, preflight, type PreflightId } from '../job/preflight';
+  import { confirmText, doneText, frameBlock, minutesText, preflight, thcStartLabels, type PreflightId, type PreflightItem } from '../job/preflight';
   import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
-  import { sheetPlan, sheetReason, takeSheet } from '../job/take-sheet';
+  import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
   import { machine } from '../machine.svelte';
+  import { ring } from '../spot.svelte';
 
-  /** `onsheet` opens Schneiden; `ongo` shows where an open point of "Vor dem Start" is resolved. */
-  let { onsimulate, onsheet, ongo }: { onsimulate: () => void; onsheet: () => void; ongo: (id: PreflightId) => void } = $props();
+  /** `onsheet` opens Schneiden, `onthc` the THC tab (both from open points of "Vor dem Start"). */
+  let { onsimulate, onsheet, onthc }: { onsimulate: () => void; onsheet: () => void; onthc: () => void } = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
@@ -77,6 +80,12 @@
               ? 'Neuer Nullpunkt wird übernommen …'
               : '',
   );
+  /** Why "Umriss abfahren" is locked; without a connection the start hint says it already. */
+  const frameReason = $derived(
+    machine.link === 'connected'
+      ? frameBlock({ connected: true, idle, running, travelOk, offsetPending: machine.offsetPending })
+      : null,
+  );
 
   /** The sheet in Schneiden, offered when no job is loaded and checked against a sheet job. */
   const sheetSummary = $derived.by(() => {
@@ -85,9 +94,21 @@
   });
   const takeBlock = $derived(sheetReason());
   const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale');
+  /** The question before a rest job is dropped for the new state of the sheet. */
+  let question = $state<string | null>(null);
 
-  /** Loads the sheet as the job and opens its preview. */
+  /** Loads the sheet as the job (asking first before a rest job goes) and opens its preview. */
   function fromSheet() {
+    const step = sheetStep();
+    if (step?.kind === 'ask') {
+      question = step.question;
+      return;
+    }
+    take();
+  }
+
+  function take() {
+    question = null;
     if (takeSheet()) onsimulate();
   }
 
@@ -100,13 +121,17 @@
     preflight({
       homed: machine.homed,
       wcoKnown: job.wco !== null,
-      zero: machine.zero,
+      zero: machine.zeroTimes,
       loadedAt: job.stamps.loadedAt,
       previewSeen: job.stamps.previewSeen,
       framedAt: job.stamps.framedAt,
       thc: thcFacts,
     }),
   );
+  const openItems = $derived(items.filter((i) => !i.ok));
+  const doneItems = $derived(items.filter((i) => i.ok));
+  /** The points done are folded into one line; a tap shows them. */
+  let showDone = $state(false);
   const confirmation = $derived(
     p
       ? confirmText({
@@ -115,23 +140,22 @@
           pierces: p.contours.length,
           duration: p.duration,
           wco: job.wco,
-          zero: machine.zero,
+          zero: machine.zeroTimes,
           loadedAt: job.stamps.loadedAt,
           resumedAt: job.resumedAt,
           items,
         })
       : null,
   );
+  const thcLabels = $derived(
+    jobTarget !== null && thc.status ? thcStartLabels(simulated, formatVolts(jobTarget), formatVolts(thc.status.target)) : null,
+  );
 
-  /** The outline button rings for a moment when its line is tapped. */
-  let frameSpot = $state(false);
-  let frameTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Shows where an open point is resolved. Never moves the machine. */
   function go(id: PreflightId) {
-    if (id !== 'frame') return ongo(id);
-    frameSpot = true;
-    document.getElementById('frame-action')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    clearTimeout(frameTimer);
-    frameTimer = setTimeout(() => (frameSpot = false), 2500);
+    if (id === 'preview') onsimulate();
+    else if (id === 'thc') onthc();
+    else ring(id);
   }
 
   async function onfile(e: Event) {
@@ -139,11 +163,6 @@
     if (file) await job.loadFile(file);
     (e.currentTarget as HTMLInputElement).value = '';
     confirming = false;
-  }
-
-  /** Scrolls the confirmation into view: it opens at the bottom of the panel. */
-  function reveal(node: HTMLElement) {
-    node.scrollIntoView({ block: 'nearest' });
   }
 
   function start() {
@@ -163,12 +182,22 @@
   {/if}
 {/snippet}
 
+{#snippet row(it: PreflightItem)}
+  {#if it.ok}
+    <div class="row ok"><span class="mark" aria-hidden="true">✓</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span></div>
+  {:else}
+    <button type="button" class="row open" class:warned={it.warn} onclick={() => go(it.id)}>
+      <span class="mark" aria-hidden="true">○</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span><span class="chev" aria-hidden="true">›</span>
+    </button>
+  {/if}
+{/snippet}
+
 {#if !p}
   <div class="empty">
     <p>Noch kein Job geladen.</p>
     {#if plate.parts.length}
       <div class="offer">
-        <Button variant="primary" size="l" disabled={!!takeBlock} onclick={fromSheet}>Von der Tafel holen</Button>
+        <Button variant="primary" size="l" disabled={!!takeBlock} onclick={take}>Von der Tafel holen</Button>
         <span class="sub">{sheetSummary}</span>
         {#if takeBlock}<span class="muted">{takeBlock}</span>{/if}
         {@render ack()}
@@ -181,157 +210,173 @@
   </div>
 {:else}
   <div class="job">
-    <div class="head">
-      <span class="name" title={job.name}>{job.name}</span>
-      <Button disabled={job.busy} onclick={() => fileInput?.click()}>Anderer Job</Button>
-    </div>
-    {#if stale}
-      <div class="strip">
-        <div>
-          <strong>Tafel wurde geändert</strong>
-          <span>{takeBlock ?? 'Hier liegt noch der Stand von vorher.'}</span>
-        </div>
-        <Button disabled={!!takeBlock} onclick={fromSheet}>Neuen Stand übernehmen</Button>
-      </div>
-      {@render ack()}
-    {/if}
-    {#if job.resumedAt}
-      <div class="resumed">
-        <div>
-          <strong>Fortsetzung ab Kontur {job.resumedAt}</strong>
-          <span>Nullpunkt und Drehung nicht ändern, sonst landet der Rest an der falschen Stelle.</span>
-        </div>
-        <Button disabled={job.busy} onclick={() => job.restoreFull()}>Ganzen Job laden</Button>
-      </div>
-    {/if}
-    <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} /></div>
-    <dl class="facts">
-      <div>
-        <dt>Konturen</dt>
-        <dd class="mono">{job.fullProgram ? `${p.contours.length} von ${job.fullProgram.contours.length}` : p.contours.length}</dd>
-      </div>
-      <div><dt>Dauer ca.</dt><dd class="mono">{minutesText(p.duration)}</dd></div>
-      {#if p.bounds}
-        {@const b = job.fullProgram?.bounds ?? p.bounds}
-        <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
-      {/if}
-      {#if machine.link === 'connected' && machine.sd !== 'unknown'}
-        <div class="wide"><dt>Übertragung</dt><dd>{simulated ? 'Simulator (kein WLAN)' : machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
-      {/if}
-      {#if job.rotation}
-        <div><dt>Gedreht</dt><dd>{rotationText(job.rotation)}</dd></div>
-      {/if}
-      <div>
-        <dt>Prüfung</dt>
-        <dd class:bad={job.errors.length} class:warn={!job.errors.length && job.hints.length}>
-          {job.errors.length ? `${job.errors.length} Fehler` : job.hints.length ? `${job.hints.length} Hinweis${job.hints.length > 1 ? 'e' : ''}` : 'in Ordnung'}
-        </dd>
-      </div>
-    </dl>
-
-    {#if running || job.result}
-      <div class="run" role="status">
-        <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
-        <span>
-          {#if running}
-            Läuft {job.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile {job.currentFileLine || '–'}
-          {:else}
-            {job.result}{#if detachedPct !== null} · {Math.round(detachedPct)} % der Datei gelesen{/if}
-          {/if}
-        </span>
-      </div>
-      {#if job.run === 'failed' && p.contours.length > 1}
-        <p class="muted">Weiter nach einem Abbruch: In der Vorschau zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
-      {/if}
-    {/if}
-    {#if running || (job.run === 'detached' && machine.link === 'connected')}
-      <div class="override" role="group" aria-label="Vorschub">
-        <span>Vorschub</span>
-        <Button label="Vorschub minus 10 Prozent" disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
-        <strong class="mono" class:changed={machine.feedOverride !== 100}>{machine.feedOverride} %</strong>
-        <Button label="Vorschub plus 10 Prozent" disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
-        <Button disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
-      </div>
-    {/if}
-
+    <!-- The confirmation names the job itself and needs the room on small screens. -->
     {#if !confirming}
-      <div class="actions">
-        <Button onclick={onsimulate}>Vorschau ansehen</Button>
-        <span id="frame-action" class="spot-wrap" class:spot={frameSpot}>
-          <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
-        </span>
+      <div class="head">
+        <span class="name" title={job.name}>{job.name}</span>
+        <Button disabled={job.busy} onclick={() => fileInput?.click()}>Anderer Job</Button>
       </div>
-      {#if showList}
-        <section class="before" aria-label="Vor dem Start">
-          <h3>Vor dem Start</h3>
-          <ul>
-            {#each items as it (it.id)}
-              <li>
-                {#if it.ok}
-                  <div class="row ok"><span class="mark" aria-hidden="true">✓</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span></div>
-                {:else}
-                  <button type="button" class="row open" onclick={() => go(it.id)}>
-                    <span class="mark" aria-hidden="true">○</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span><span class="chev" aria-hidden="true">›</span>
-                  </button>
-                {/if}
-              </li>
-            {/each}
-          </ul>
-        </section>
-      {/if}
-    {/if}
-    {#if confirming && confirmation}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div class="confirm" class:sim={simulated} use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
-        <p><strong>{confirmation.title}</strong> {confirmation.note}</p>
-        <ul class="values">
-          {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
-        </ul>
-        {#if confirmation.open}<p class="openline">{confirmation.open}</p>{/if}
-        {#if usesThc}
-          {#if thc.link !== 'connected' || thc.stale || !thc.status}
-            <p class="thcline warn">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.</p>
-          {:else if thcFaultList.length || (thc.status.code === 0 && thc.status.enable)}
-            <p class="thcline warn">THC meldet: {thcFaultList.join(' ') || thcPhase(thc.status)}</p>
-          {:else if thc.status.code !== 0}
-            <p class="thcline warn">THC ist nicht aus ({thcPhase(thc.status)}). Freigabe vom letzten Job noch an?</p>
-          {:else if offerSet && jobTarget !== null}
-            <p class="thcline warn">Job erwartet {formatVolts(jobTarget)} V, THC steht auf {formatVolts(thc.status.target)} V.</p>
-            {#if !thc.editable}<p class="muted">Sollwert lässt sich gerade nicht setzen: Maschine muss stehen und der THC aus sein.</p>{/if}
-            {#if targetError}<p class="muted">Nicht gesetzt: {targetError}</p>{/if}
-          {:else}
-            <p class="thcline">
-              THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
-                <span class="mono">{thc.settings.pierceDelayMs} ms</span>{/if}.
-            </p>
+      <div class="body">
+        {#if stale}
+          <div class="strip">
+            <div>
+              <strong>Tafel wurde geändert</strong>
+              <span>{takeBlock ?? 'Hier liegt noch der Stand von vorher.'}</span>
+            </div>
+            <Button disabled={!!takeBlock} onclick={fromSheet}>Neu holen</Button>
+          </div>
+          {@render ack()}
+          {#if question}
+            <ConfirmBox label="Job ersetzen" oncancel={() => (question = null)}>
+              <p>{question}</p>
+              <div class="pair">
+                <Button autofocus onclick={() => (question = null)}>Abbrechen</Button>
+                <Button variant="primary" disabled={!!takeBlock} onclick={take}>Verwerfen und holen</Button>
+              </div>
+            </ConfirmBox>
           {/if}
         {/if}
-        {#if offerSet && jobTarget !== null && thc.status}
-          <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
-            {targetBusy ? 'Sollwert wird gesetzt …' : `Auf ${formatVolts(jobTarget)} V setzen und starten`}
-          </Button>
-          <div class="pair apart">
-            <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-            <Button onclick={start}>Mit {formatVolts(thc.status.target)} V starten</Button>
-          </div>
-        {:else}
-          <div class="pair">
-            <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-            <Button variant={simulated ? 'sim' : 'ok'} onclick={start}>{simulated ? 'Im Simulator starten' : 'Starten'}</Button>
+        {#if job.resumedAt}
+          <div class="resumed">
+            <div>
+              <strong>Fortsetzung ab Kontur {job.resumedAt}</strong>
+              <span>Nullpunkt und Drehung nicht ändern, sonst landet der Rest an der falschen Stelle.</span>
+            </div>
+            <Button disabled={job.busy} onclick={() => job.restoreFull()}>Ganzen Job laden</Button>
           </div>
         {/if}
+        <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} /></div>
+        <dl class="facts">
+          <div>
+            <dt>Konturen</dt>
+            <dd class="mono">{job.fullProgram ? `${p.contours.length} von ${job.fullProgram.contours.length}` : p.contours.length}</dd>
+          </div>
+          <div><dt>Dauer ca.</dt><dd class="mono">{minutesText(p.duration)}</dd></div>
+          {#if p.bounds}
+            {@const b = job.fullProgram?.bounds ?? p.bounds}
+            <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
+          {/if}
+          {#if machine.link === 'connected' && machine.sd !== 'unknown'}
+            <div class="wide"><dt>Übertragung</dt><dd>{simulated ? 'Simulator (kein WLAN)' : machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
+          {/if}
+          {#if job.rotation}
+            <div><dt>Gedreht</dt><dd>{rotationText(job.rotation)}</dd></div>
+          {/if}
+          <div>
+            <dt>Prüfung</dt>
+            <dd class:bad={job.errors.length} class:warn={!job.errors.length && job.hints.length}>
+              {job.errors.length ? `${job.errors.length} Fehler` : job.hints.length ? `${job.hints.length} Hinweis${job.hints.length > 1 ? 'e' : ''}` : 'in Ordnung'}
+            </dd>
+          </div>
+        </dl>
+
+        {#if running || job.result}
+          <div class="run" role="status">
+            <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
+            <span>
+              {#if running}
+                Läuft {job.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile {job.currentFileLine || '–'}
+              {:else}
+                {job.result}{#if detachedPct !== null} · {Math.round(detachedPct)} % der Datei gelesen{/if}
+              {/if}
+            </span>
+          </div>
+          {#if job.run === 'failed' && p.contours.length > 1}
+            <p class="muted">Weiter nach einem Abbruch: In der Vorschau zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
+          {/if}
+        {/if}
+        {#if running || (job.run === 'detached' && machine.link === 'connected')}
+          <div class="override" role="group" aria-label="Vorschub">
+            <span>Vorschub</span>
+            <Button label="Vorschub minus 10 Prozent" disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
+            <strong class="mono" class:changed={machine.feedOverride !== 100}>{machine.feedOverride} %</strong>
+            <Button label="Vorschub plus 10 Prozent" disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
+            <Button disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
+          </div>
+        {/if}
+
+        <div class="actions">
+          <Button onclick={onsimulate}>Vorschau ansehen</Button>
+          <SpotTarget id="frame">
+            <Button disabled={!!frameReason} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
+          </SpotTarget>
+        </div>
+        {#if frameReason && !running}<p class="muted">Umriss abfahren: {frameReason}</p>{/if}
+        {#if showList}
+          <section class="before" aria-label="Vor dem Start">
+            <h3>Vor dem Start</h3>
+            <ul>
+              {#each openItems as it (it.id)}<li>{@render row(it)}</li>{/each}
+              {#if doneItems.length}
+                <li>
+                  <button type="button" class="row fold" aria-expanded={showDone} onclick={() => (showDone = !showDone)}>
+                    <span class="mark" aria-hidden="true">✓</span><span class="lbl">{doneText(items)}</span><span class="chev" aria-hidden="true">{showDone ? '▴' : '▾'}</span>
+                  </button>
+                </li>
+                {#if showDone}
+                  {#each doneItems as it (it.id)}<li>{@render row(it)}</li>{/each}
+                {/if}
+              {/if}
+            </ul>
+          </section>
+        {/if}
       </div>
-    {:else}
-      <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
-          confirming = true;
-          targetError = null;
-          if (thc.link === 'connected') void thc.loadSettings();
-        }}>
-        {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
-      </Button>
-      {#if startHint}<p class="muted">{startHint}</p>{/if}
-      {#if p && !job.wco && machine.link === 'connected'}<p class="muted">Werkstück-Nullpunkt der Maschine noch unbekannt.</p>{/if}
     {/if}
+
+    <div class="foot">
+      {#if confirming && confirmation}
+        <ConfirmBox label="Start bestätigen" tone={simulated ? 'sim' : 'ok'} oncancel={() => (confirming = false)}>
+          <p class="ctitle">{confirmation.title}</p>
+          <p>{confirmation.note}</p>
+          <ul class="values">
+            {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
+          </ul>
+          {#if confirmation.open}<p class="openline">{confirmation.open}</p>{/if}
+          {#if usesThc}
+            {#if thc.link !== 'connected' || thc.stale || !thc.status}
+              <p class="thcline warn">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.</p>
+            {:else if thcFaultList.length || (thc.status.code === 0 && thc.status.enable)}
+              <p class="thcline warn">THC meldet: {thcFaultList.join(' ') || thcPhase(thc.status)}</p>
+            {:else if thc.status.code !== 0}
+              <p class="thcline warn">THC ist nicht aus ({thcPhase(thc.status)}). Freigabe vom letzten Job noch an?</p>
+            {:else if offerSet && jobTarget !== null}
+              <p class="thcline warn">Job erwartet {formatVolts(jobTarget)} V, THC steht auf {formatVolts(thc.status.target)} V.</p>
+              {#if !thc.editable}<p class="muted">Sollwert lässt sich gerade nicht setzen: Maschine muss stehen und der THC aus sein.</p>{/if}
+              {#if targetError}<p class="muted">Nicht gesetzt: {targetError}</p>{/if}
+            {:else}
+              <p class="thcline">
+                THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
+                  <span class="mono">{thc.settings.pierceDelayMs} ms</span>{/if}.
+              </p>
+            {/if}
+          {/if}
+          {#if offerSet && thcLabels}
+            <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
+              {targetBusy ? 'Sollwert wird gesetzt …' : thcLabels.set}
+            </Button>
+            <div class="pair apart">
+              <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
+              <Button onclick={start}>{thcLabels.keep}</Button>
+            </div>
+          {:else}
+            <div class="pair">
+              <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
+              <Button variant={simulated ? 'sim' : 'ok'} onclick={start}>{confirmation.start}</Button>
+            </div>
+          {/if}
+        </ConfirmBox>
+      {:else}
+        <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
+            confirming = true;
+            targetError = null;
+            if (thc.link === 'connected') void thc.loadSettings();
+          }}>
+          {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
+        </Button>
+        {#if startHint}<p class="muted">{startHint}</p>{/if}
+        {#if !job.wco && machine.link === 'connected'}<p class="muted">Werkstück-Nullpunkt der Maschine noch unbekannt.</p>{/if}
+      {/if}
+    </div>
   </div>
 {/if}
 
@@ -375,6 +420,7 @@
   /* A sheet job whose sheet changed since: same strip as the rest job, amber. */
   .strip {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-3);
@@ -448,21 +494,25 @@
     text-align: left;
     cursor: pointer;
   }
-  .row.open .mark,
-  .row.open .st {
+  .row.open .mark {
+    color: var(--text-2);
+  }
+  /* Amber only where it matters: a zero from before, a THC set point that differs. */
+  .row.open.warned .mark,
+  .row.open.warned .st {
     color: var(--warn);
+  }
+  .row.fold {
+    min-height: var(--touch);
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-s);
+    text-align: left;
+    cursor: pointer;
   }
   .chev {
     color: var(--text-muted);
     font-size: 18px;
-  }
-  .spot-wrap {
-    display: grid;
-    border-radius: var(--radius-m);
-    transition: box-shadow 0.3s;
-  }
-  .spot-wrap.spot {
-    box-shadow: 0 0 0 2px var(--accent);
   }
   .values {
     margin: 0;
@@ -504,13 +554,36 @@
     font-size: 13px;
     color: var(--text-2);
   }
+  /* Name on top and Start (or its confirmation) at the bottom stay in view; the body between
+     them scrolls, and gives way completely to a long confirmation. */
   .job {
     flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .body {
+    flex: 1 1 0;
     min-height: 0;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  .foot {
+    flex: 0 1 auto;
+    margin-top: auto;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .foot .ctitle {
+    font-size: 18px;
+    font-weight: 600;
+    color: var(--text);
   }
   .head {
     display: flex;
@@ -527,8 +600,8 @@
     text-overflow: ellipsis;
   }
   .preview {
-    flex: 1;
-    min-height: 120px;
+    flex: 1 1 140px;
+    min-height: 110px;
   }
   .facts {
     margin: 0;
@@ -607,24 +680,5 @@
   }
   .thcline.warn {
     color: var(--warn);
-  }
-  .confirm {
-    padding: var(--space-3);
-    border-radius: var(--radius-m);
-    border: 1px solid var(--border-strong);
-    border-left: 4px solid var(--ok);
-    background: var(--surface-2);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-  }
-  /* In the simulator the confirmation is violet: nothing there looks like a real start. */
-  .confirm.sim {
-    border-left-color: var(--sim);
-  }
-  .confirm p {
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
   }
 </style>

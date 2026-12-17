@@ -5,11 +5,19 @@
 import { TRAVEL } from '../machine-limits';
 import { arcPoints, type Box, type Contour, type Program, type Vec3 } from './program';
 
+/**
+ * Who can fix an error: `zero` at the machine (work zero, sheet rotation), `sheet` only a changed
+ * program (for a Kerf job: the sheet in Schneiden; for a file: another file).
+ */
+export type Fix = 'zero' | 'sheet';
+
 export interface Finding {
   level: 'error' | 'hint';
   text: string;
   line?: number;
   contour?: number;
+  /** Set for errors. */
+  fix?: Fix;
 }
 
 export interface CheckResult {
@@ -21,8 +29,8 @@ export interface CheckResult {
 export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   const findings: Finding[] = [];
 
-  for (const pr of p.problems) findings.push({ level: 'error', text: pr.text, line: pr.line });
-  if (!p.moves.length) findings.push({ level: 'error', text: 'Der Job enthält keine Bewegungen.' });
+  for (const pr of p.problems) findings.push({ level: 'error', text: pr.text, line: pr.line, fix: 'sheet' });
+  if (!p.moves.length) findings.push({ level: 'error', text: 'Der Job enthält keine Bewegungen.', fix: 'sheet' });
 
   // 1. Inside the machine travel.
   const travel = checkTravel(p, wco);
@@ -30,10 +38,10 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
 
   // 2. Every pierce probed first, THC off before torch off, torch off at the end.
   for (const c of p.contours) {
-    if (!c.probed) findings.push({ level: 'error', text: `Kontur ${c.index + 1}: Zündung ohne vorheriges Antasten.`, line: c.firstLine, contour: c.index });
+    if (!c.probed) findings.push({ level: 'error', text: `Kontur ${c.index + 1}: Zündung ohne vorheriges Antasten.`, line: c.firstLine, contour: c.index, fix: 'sheet' });
   }
-  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: `Kontur ${c + 1}: THC ist beim Abschalten des Brenners noch an.`, contour: c });
-  if (p.torchOnAtEnd) findings.push({ level: 'error', text: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).' });
+  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: `Kontur ${c + 1}: THC ist beim Abschalten des Brenners noch an.`, contour: c, fix: 'sheet' });
+  if (p.torchOnAtEnd) findings.push({ level: 'error', text: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).', fix: 'sheet' });
 
   // 3. Inner contours before the outer contour around them.
   const order = checkOrder(p);
@@ -58,21 +66,21 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
 function checkTravel(p: Program, wco: Vec3 | null): Finding[] {
   if (!p.bounds) return [];
   const b = p.bounds;
-  if (!wco) {
-    const w = b.maxX - b.minX;
-    const h = b.maxY - b.minY;
-    const fits = w <= TRAVEL.x[1] - TRAVEL.x[0] && h <= TRAVEL.y[1] - TRAVEL.y[0];
-    return fits ? [] : [{ level: 'error', text: `Der Job ist ${fmt(w)} × ${fmt(h)} mm groß und passt nicht auf den Tisch.` }];
-  }
+  const w = b.maxX - b.minX;
+  const h = b.maxY - b.minY;
+  // A job larger than the table needs another program; one that fits needs another zero.
+  const fits = w <= TRAVEL.x[1] - TRAVEL.x[0] && h <= TRAVEL.y[1] - TRAVEL.y[0];
+  if (!wco) return fits ? [] : [{ level: 'error', text: `Der Job ist ${fmt(w)} × ${fmt(h)} mm groß und passt nicht auf den Tisch.`, fix: 'sheet' }];
   const out: Finding[] = [];
-  const axis = (name: string, lo: number, hi: number, [min, max]: readonly [number, number]) => {
+  const axis = (name: string, lo: number, hi: number, [min, max]: readonly [number, number], fix: Fix) => {
     if (lo < min - 1e-6 || hi > max + 1e-6) {
-      out.push({ level: 'error', text: `${name} verlässt den Verfahrweg (${fmt(lo)} … ${fmt(hi)} mm, erlaubt ${min} … ${max}). Nullpunkt prüfen.` });
+      out.push({ level: 'error', text: `${name} verlässt den Verfahrweg (${fmt(lo)} … ${fmt(hi)} mm, erlaubt ${min} … ${max}). Nullpunkt prüfen.`, fix });
     }
   };
-  axis('X', b.minX + wco[0], b.maxX + wco[0], TRAVEL.x);
-  axis('Y', b.minY + wco[1], b.maxY + wco[1], TRAVEL.y);
-  if (p.zRange) axis('Z', p.zRange[0] + wco[2], p.zRange[1] + wco[2], TRAVEL.z);
+  const xy = fits ? 'zero' : 'sheet';
+  axis('X', b.minX + wco[0], b.maxX + wco[0], TRAVEL.x, xy);
+  axis('Y', b.minY + wco[1], b.maxY + wco[1], TRAVEL.y, xy);
+  if (p.zRange) axis('Z', p.zRange[0] + wco[2], p.zRange[1] + wco[2], TRAVEL.z, 'zero');
   return out;
 }
 
@@ -188,5 +196,5 @@ function segmentCrossesBox(a: Vec3, b: Vec3, box: Box): boolean {
 }
 
 function fmt(v: number): string {
-  return (Math.round(v * 10) / 10).toString().replace('-', '−');
+  return (Math.round(v * 10) / 10).toString().replace('-', '−').replace('.', ',');
 }

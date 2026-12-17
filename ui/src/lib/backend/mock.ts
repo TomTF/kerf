@@ -22,8 +22,9 @@ export function createMockBackend(
   const status = (): MachineStatus => ({
     state: { kind: opts.alarm ? 'alarm' : 'idle' },
     mpos: { x: 452, y: 233.5, z: -12 },
-    wpos: { x: 344.147, y: 147.698, z: 3.8 },
-    wco: { x: 107.853, y: 85.802, z: -15.8 },
+    // A zero near the table corner, so the demo sheet (`?demo`) fits the travel.
+    wpos: { x: 446.147, y: 207.698, z: 3.8 },
+    wco: { x: 5.853, y: 25.802, z: -15.8 },
     feed: 0,
     spindle: 0,
     pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
