@@ -3,6 +3,7 @@
  * "checked after a test cut", per torch, material and thickness. They go into the job exactly
  * like the table values (`applyOverride`), so they also change the sheet fingerprint.
  */
+import { MAX_XY_RATE } from '../machine-limits';
 import type { CutParams } from './types';
 
 /** The values the operator may change. Current stays as the table says: it is set on the Powermax. */
@@ -24,7 +25,7 @@ export type CutOverrides = Record<string, CutOverride>;
  * of 15 mm; the fields keep the two apart (see `fieldRange`).
  */
 export const CUT_LIMITS: Record<CutField, { min: number; max: number }> = {
-  feed: { min: 50, max: 15000 },
+  feed: { min: 50, max: MAX_XY_RATE },
   volts: { min: 60, max: 200 },
   kerf: { min: 0.3, max: 5 },
   pierceDelay: { min: 0, max: 5 },
@@ -39,10 +40,14 @@ export function cutKey(c: { torch: string; material: string; thickness: number }
   return `${c.torch}|${c.material}|${c.thickness}`;
 }
 
-/** The table entry with the operator's values and mark; the table entry itself if there are none. */
+/**
+ * The table entry with the operator's values and mark; the table entry itself if there are none.
+ * Own values count as checked only when they were marked themselves, whatever the table says.
+ */
 export function applyOverride(base: CutParams, o: CutOverride | undefined): CutParams {
   if (!o) return base;
-  const c = { ...base, ...o.values, checked: base.checked || !!o.checkedAt };
+  const own = Object.keys(o.values).length > 0;
+  const c = { ...base, ...o.values, checked: !!o.checkedAt || (!own && base.checked) };
   // Never pierce at or below the cut height: then the table's pair holds.
   return c.pierceHeight > c.cutHeight ? c : { ...c, pierceHeight: base.pierceHeight, cutHeight: base.cutHeight };
 }

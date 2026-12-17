@@ -280,7 +280,7 @@
               >
                 <span class="ptext">
                   <span class="pname">{g.name}</span>
-                  <span class="psize">{broken ? 'nicht berechenbar' : templateSize(g.template)}</span>
+                  <span class="psize">{g.variant ? `Variante ${g.variant} · ` : ''}{broken ? 'nicht berechenbar' : templateSize(g.template)}</span>
                 </span>
                 <span class="pcount">×{g.ids.length}</span>
               </button>

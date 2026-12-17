@@ -3,6 +3,7 @@ import { applyOverride, checkedText, cutKey, fieldRange, markChecked, readOverri
 import { sheetFingerprint, type SheetState } from './fingerprint';
 import type { CamOptions, CutParams } from './types';
 import { cam, loadCamSync } from './wasm';
+import { MAX_XY_RATE } from '../machine-limits';
 
 const base: CutParams = {
   torch: 'Maschinenbrenner',
@@ -19,6 +20,13 @@ const base: CutParams = {
 };
 
 const day = new Date(2026, 11, 12, 9, 30);
+
+beforeAll(async () => {
+  // Tests run in Node; the UI's tsconfig has no Node types, so the module name stays a value.
+  const fs = 'node:fs';
+  const { readFileSync } = (await import(/* @vite-ignore */ fs)) as { readFileSync: (u: URL) => Uint8Array<ArrayBuffer> };
+  loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
+});
 
 const OPTIONS: CamOptions = { leadIn: 4, leadOut: 2, holeFactor: 2.5, holeFeedPct: 60, overburn: 1.5, probeOffset: 1.5, safeZ: 15, plungeFeed: 500, probeFeed: 1000 };
 
@@ -63,10 +71,27 @@ describe('cut overrides', () => {
     expect(setValue(base, o, 'feed', 3800)).toEqual(o);
   });
 
+  it('counts own values as checked only when they were marked themselves', () => {
+    const tableChecked = { ...base, checked: true };
+    const own = setValue(tableChecked, undefined, 'feed', 3500);
+    expect(applyOverride(tableChecked, own).checked).toBe(false);
+    expect(applyOverride(tableChecked, markChecked(own, day)).checked).toBe(true);
+    // Without own values the table's mark holds.
+    expect(applyOverride(tableChecked, { values: {} }).checked).toBe(true);
+  });
+
+  it('never lets the feed go above what the machine can drive', () => {
+    expect(fieldRange('feed', base).max).toBe(MAX_XY_RATE);
+    expect(readOverrides({ a: { values: { feed: MAX_XY_RATE + 1 } } })).toEqual({});
+    expect(readOverrides({ a: { values: { feed: MAX_XY_RATE } } })).toEqual({ a: { values: { feed: MAX_XY_RATE } } });
+    // Every table entry is within it.
+    expect(cam.cutTable().every((c) => c.feed <= MAX_XY_RATE)).toBe(true);
+  });
+
   it('keeps the pierce height above the cut height', () => {
     expect(fieldRange('pierceHeight', base)).toEqual({ min: 1.6, max: 10 });
     expect(fieldRange('cutHeight', base)).toEqual({ min: 0.3, max: 3.7 });
-    expect(fieldRange('feed', base)).toEqual({ min: 50, max: 15000 });
+    expect(fieldRange('feed', base)).toEqual({ min: 50, max: MAX_XY_RATE });
     // A stored pair that crossed over falls back to the table's pair.
     const c = applyOverride(base, { values: { pierceHeight: 1.2 } });
     expect([c.pierceHeight, c.cutHeight]).toEqual([3.8, 1.5]);
@@ -106,12 +131,6 @@ describe('own cut values in the job', () => {
   });
 
   describe('G-code', () => {
-    beforeAll(async () => {
-      const fs = 'node:fs';
-      const { readFileSync } = (await import(/* @vite-ignore */ fs)) as { readFileSync: (u: URL) => Uint8Array<ArrayBuffer> };
-      loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
-    });
-
     const plan = (cut: CutParams) =>
       cam.plan({
         name: 'Test',

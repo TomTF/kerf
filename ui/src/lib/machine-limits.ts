@@ -5,5 +5,11 @@ export const TRAVEL = {
   z: [-100, 0],
 } as const;
 
+/**
+ * Highest XY rate (mm/min): Y, the slower axis, in Corgi/config.yaml (X 10000, Y 8000). FluidNC
+ * caps every move at it, so a higher cut feed would only be a number on paper.
+ */
+export const MAX_XY_RATE = 8000;
+
 /** Rapid rate used for time estimates (mm/min); acceleration is ignored. */
-export const RAPID_RATE = 8000;
+export const RAPID_RATE = MAX_XY_RATE;

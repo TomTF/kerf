@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * The notice line above the status bar. It takes its own row instead of floating, so it never
-   * covers Stopp or the buttons at the bottom of a view.
+   * The notice line above the status bar. It lies over the bottom edge of the view, in room App
+   * keeps free for it, so it never covers Stopp or a view's buttons and nothing moves under the
+   * finger when it comes or goes.
    */
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -20,8 +21,15 @@
 </div>
 
 <style>
+  .slot {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 8;
+  }
   .notice {
-    min-height: 60px;
+    height: var(--notice-h);
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -39,6 +47,11 @@
     font-size: 15px;
     line-height: 1.35;
     color: var(--text);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .close {
     flex: none;

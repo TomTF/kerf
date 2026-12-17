@@ -185,8 +185,8 @@
     {:else}
       <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}
-    </main>
     <NoticeBar />
+    </main>
     <StatusBar />
   </div>
 </div>
@@ -203,6 +203,15 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  /*
+   * The notice line lies over the bottom of the view. The room it needs stays free all the time,
+   * so nothing moves when a notice comes or goes: main keeps all but --space-2 of it free, and
+   * every view has at least --space-4 of padding at its bottom, so a gap stays above the line.
+   */
+  main {
+    position: relative;
+    padding-bottom: calc(var(--notice-h) - var(--space-2));
   }
   header {
     min-height: 64px;

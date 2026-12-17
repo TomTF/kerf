@@ -53,6 +53,8 @@
   /* Touch: nothing smaller than 44 px, machine controls larger. */
   --touch: 48px;
   --touch-l: 56px;
+  /* Height of the notice line above the status bar (a button and a thin margin). */
+  --notice-h: 56px;
 }
 
 *,

@@ -42,6 +42,24 @@ describe('groupParts', () => {
     expect(g.map((x) => x.ids)).toEqual([[1, 2], [3]]);
   });
 
+  it('numbers kinds that share a name but not the geometry, and only those', () => {
+    const tri = (b: number): Template => ({
+      kind: 'custom',
+      shape: { outer: { verts: [{ x: 0, y: 0, b: 0 }, { x: 40, y: 0, b }, { x: 0, y: 30, b: 0 }] }, holes: [] },
+    });
+    const g = groupParts([
+      { id: 1, name: 'Halter', template: tri(0) },
+      { id: 2, name: 'Ring', template: ring },
+      { id: 3, name: 'Halter', template: tri(0.2) },
+      { id: 4, name: 'Halter', template: tri(0) },
+    ]);
+    expect(g.map((x) => [x.name, x.ids, x.variant])).toEqual([
+      ['Halter', [1, 4], 1],
+      ['Ring', [2], undefined],
+      ['Halter', [3], 2],
+    ]);
+  });
+
   it('orders the pieces by when they were placed, also after an undo put one back', () => {
     const g = groupParts([
       { id: 5, name: 'Ring', template: ring },
