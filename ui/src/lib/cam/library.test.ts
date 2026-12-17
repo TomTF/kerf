@@ -143,6 +143,35 @@ describe('library round trip', () => {
     }
   });
 
+  it('saving several as new is all or nothing when storage runs full', async () => {
+    const { library } = await load();
+    const { keepParts } = await import('./keep');
+    const piece = (name: string) => ({ name, template: { kind: 'custom' as const, shape } });
+    library.save('Halter', { kind: 'custom', shape });
+    // Room for one more entry, not two.
+    library.save('Platz 1', { kind: 'custom', shape });
+    const limit = stored.get('kerf.library')!.length;
+    library.remove(library.taken('Platz 1')!.id);
+    const set = localStorage.setItem;
+    localStorage.setItem = (k: string, v: string) => {
+      if (v.length > limit) throw new Error('QuotaExceededError');
+      stored.set(k, v);
+    };
+    try {
+      // One fits: the first one went in before the second failed.
+      expect(library.add('Teil 0', { kind: 'custom', shape })).not.toBeNull();
+      library.remove(library.taken('Teil 0')!.id);
+      expect(keepParts([piece('Teil 1'), piece('Teil 2')], null, 'new')).toEqual({ ok: false, text: 'Nicht gespeichert: Speicher voll.' });
+      expect(library.items.map((i) => i.name)).toEqual(['Halter']);
+      expect(stored.get('kerf.library')).not.toContain('Teil 1');
+      // Saved by name, a part that got in is said, and a second try overwrites it.
+      expect(keepParts([piece('Teil 1'), piece('Teil 2')], null, 'replace')).toEqual({ ok: false, text: 'Speicher voll: nur 1 von 2 Teilen gespeichert.' });
+      expect(library.items.map((i) => i.name)).toEqual(['Halter', 'Teil 1']);
+    } finally {
+      localStorage.setItem = set;
+    }
+  });
+
   it('undo after opening a sketch goes back to the sketch, name and entry before', async () => {
     const m = await load();
     m.library.save('Halter', { kind: 'custom', shape }, { kind: 'sketch', sketch: plateSketch() });

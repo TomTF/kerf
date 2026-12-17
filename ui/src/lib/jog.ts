@@ -2,7 +2,8 @@
  * Jog commands. Tap = one step, hold = move until released (then jog cancel).
  * Continuous jogs aim at the soft limit, so a lost "release" can never drive past the travel.
  */
-import type { Position } from './backend/types';
+import type { MachineState, Position } from './backend/types';
+import type { RunState } from './job/job.svelte';
 import { TRAVEL } from './machine-limits';
 
 export type Axis = 'x' | 'y' | 'z';
@@ -42,6 +43,26 @@ export function holdJog(axis: Axis, dir: Dir, mpos: Position | null | undefined)
 /** Sets the work zero (G54) of the given axes at the current position. */
 export function zeroHere(axes: Axis[]): string {
   return `G10 L20 P1 ${axes.map((a) => `${a.toUpperCase()}0`).join(' ')}`;
+}
+
+/** What decides whether the machine may be jogged, zeroed or probed now. */
+export interface JogFacts {
+  connected: boolean;
+  /** No status for a while: the shown position is old. */
+  stale: boolean;
+  /** The job store's run. A detached SD job still runs on the controller, also after a reconnect. */
+  run: RunState;
+  state: MachineState['kind'] | undefined;
+}
+
+/** Why the jog pad (and zero and probe test) is locked; null when the machine is ready. */
+export function jogBlock(f: JogFacts): string | null {
+  if (!f.connected) return 'Nicht verbunden';
+  if (f.run === 'running' || f.run === 'detached') return 'Ein Job läuft';
+  if (f.state === 'alarm') return 'Erst entsperren oder Referenzfahrt';
+  if (f.stale) return 'Keine Daten von der Steuerung';
+  if (f.state !== 'idle' && f.state !== 'jog') return 'Maschine ist nicht bereit';
+  return null;
 }
 
 /** Test probe: down until the float switch triggers (max. 100 mm), then 5 mm back up. */

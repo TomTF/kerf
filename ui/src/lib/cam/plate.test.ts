@@ -1,0 +1,246 @@
+// The sheet store against a fake CAM core: parts too close, a damaged stored layout, and the
+// cut data picked for a thickness.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CutParams, Placement, Shape, Template } from './types';
+
+/** localStorage for the store, kept across module reloads like the real one. */
+const stored = new Map<string, string>();
+vi.stubGlobal('localStorage', {
+  getItem: (k: string) => stored.get(k) ?? null,
+  setItem: (k: string, v: string) => void stored.set(k, v),
+  removeItem: (k: string) => void stored.delete(k),
+});
+
+const entry = (material: string, thickness: number): CutParams => ({
+  torch: 'Maschinenbrenner',
+  material,
+  thickness,
+  current: 45,
+  feed: 2500,
+  pierceHeight: 3.8,
+  pierceDelay: 0.5,
+  cutHeight: 1.5,
+  kerf: 1.5,
+  volts: 120,
+  checked: false,
+});
+
+const fake = vi.hoisted(() => ({ table: [] as CutParams[] }));
+
+vi.mock('./wasm', () => {
+  class CamError extends Error {}
+  /** A rectangle w × h from (0, 0); a negative size cannot be made. */
+  const shape = (t: Template): Shape => {
+    if (t.kind !== 'rect' || t.w <= 0 || t.h <= 0) throw new CamError('Maße ungültig');
+    return {
+      outer: {
+        verts: [
+          { x: 0, y: 0, b: 0 },
+          { x: t.w, y: 0, b: 0 },
+          { x: t.w, y: t.h, b: 0 },
+          { x: 0, y: t.h, b: 0 },
+        ],
+      },
+      holes: [],
+    };
+  };
+  const cam = {
+    cutTable: () => fake.table,
+    shape,
+    placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
+    plan: () => ({ gcode: '', warnings: [], toolpaths: [] }),
+    nest: () => ({ placements: [], left: [] }),
+  };
+  return { cam, CamError, loadCam: async () => {} };
+});
+
+async function fresh() {
+  vi.resetModules();
+  const { plate } = await import('./plate.svelte');
+  return plate;
+}
+
+/** The store with the cut table loaded. */
+async function loaded() {
+  const plate = await fresh();
+  await plate.load();
+  return plate;
+}
+
+const square = (w = 50): Template => ({ kind: 'rect', w, h: w, r: 0 });
+
+beforeEach(() => {
+  stored.clear();
+  fake.table = [entry('Baustahl', 2), entry('Baustahl', 3), entry('Baustahl', 5), entry('Edelstahl', 2)];
+});
+
+describe('parts too close', () => {
+  /** Two 50 mm squares, the second at `x`, both at y 20. */
+  async function two(x: number) {
+    const plate = await loaded();
+    plate.add(square(), 'A', 1);
+    plate.add(square(), 'B', 1);
+    const [a, b] = plate.parts;
+    plate.move(a!.id, 10, 20);
+    plate.move(b!.id, x, 20);
+    return { plate, a: a!.id, b: b!.id };
+  }
+
+  it('needs lead-in, kerf and pierce crater between parts: 7 mm here', async () => {
+    const plate = await loaded();
+    // Lead-in 4 + kerf 1,5 + crater 1,5.
+    expect(plate.clearance).toBe(7);
+  });
+
+  it('marks both parts closer than that and holds back the job', async () => {
+    const { plate, a, b } = await two(62);
+    expect([...plate.clashes].sort()).toEqual([a, b].sort());
+    expect(plate.blocker).toBe('Teile zu nah beieinander oder am Rand (mindestens 7 mm)');
+    expect(plate.planned).toBeNull();
+  });
+
+  it('takes exactly the clearance', async () => {
+    const { plate } = await two(67);
+    expect(plate.clashes.size).toBe(0);
+    expect(plate.blocker).toBeNull();
+  });
+
+  it('marks a part closer to the sheet edge than the margin', async () => {
+    const { plate, a } = await two(200);
+    plate.move(a, 5, 20);
+    expect([...plate.clashes]).toEqual([a]);
+    // The margin is at least the clearance, even when set smaller.
+    plate.setSheet({ margin: 2 });
+    expect([...plate.clashes]).toEqual([a]);
+    plate.move(a, 7, 20);
+    expect(plate.clashes.size).toBe(0);
+    // And at the far edge.
+    plate.move(a, 1000 - 7 - 49, 20);
+    expect([...plate.clashes]).toEqual([a]);
+  });
+
+  it('grows with a wider lead-in', async () => {
+    const { plate, a, b } = await two(67);
+    plate.setOptions({ leadIn: 6 });
+    expect(plate.clearance).toBe(9);
+    expect([...plate.clashes].sort()).toEqual([a, b].sort());
+    expect(plate.blocker).toContain('mindestens 9 mm');
+  });
+});
+
+describe('the stored layout', () => {
+  it('keeps the parts that are complete and drops the rest', async () => {
+    stored.set(
+      'kerf.plate',
+      JSON.stringify({
+        parts: [{ template: square(10), x: 1, y: 2 }, { x: 'a' }, null, { template: 'rect', x: 1, y: 1 }, { template: square(20), x: 30, y: 40, rot: 90, name: 'B' }],
+        sheet: { w: NaN, h: 1200 },
+        thickness: 'dick',
+        options: { leadIn: 'x' },
+      }),
+    );
+    const plate = await fresh();
+    expect(plate.parts.map((p) => ({ id: p.id, x: p.x, y: p.y, rot: p.rot, name: p.name }))).toEqual([
+      { id: 1, x: 1, y: 2, rot: 0, name: '' },
+      { id: 2, x: 30, y: 40, rot: 90, name: 'B' },
+    ]);
+    // A sheet or options with one bad value fall back as a whole.
+    expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+    expect(plate.options.leadIn).toBe(4);
+    expect(plate.thickness).toBe(3);
+    // New parts get fresh ids.
+    await plate.load();
+    plate.add(square(), 'C', 1);
+    expect(plate.parts.at(-1)!.id).toBe(3);
+  });
+
+  it('starts empty from unreadable data, and keeps a good layout as it was', async () => {
+    stored.set('kerf.plate', '{kaputt');
+    expect((await fresh()).parts).toEqual([]);
+    stored.set('kerf.plate', JSON.stringify({ parts: 'x' }));
+    expect((await fresh()).parts).toEqual([]);
+
+    const plate = await loaded();
+    plate.add(square(), 'A', 2);
+    plate.setSheet({ w: 1200 });
+    const again = await fresh();
+    expect(again.parts.map((p) => p.name)).toEqual(['A', 'A']);
+    expect(again.sheet.w).toBe(1200);
+  });
+
+  it('a part that no longer makes a shape is named, not dropped', async () => {
+    stored.set('kerf.plate', JSON.stringify({ parts: [{ template: square(10), x: 20, y: 20 }, { template: square(-1), x: 100, y: 20 }] }));
+    const plate = await loaded();
+    expect(plate.parts).toHaveLength(2);
+    expect([...plate.broken]).toEqual([2]);
+    expect(plate.blocker).toBe('Ein Teil lässt sich nicht mehr berechnen, bitte entfernen');
+  });
+});
+
+describe('cut data for a thickness', () => {
+  it('keeps a thickness the table has', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 5);
+    expect(plate.thickness).toBe(5);
+    expect(plate.cut?.thickness).toBe(5);
+  });
+
+  it('takes the nearest one, the thinner of two as near', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 6);
+    expect(plate.thickness).toBe(5);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 2.4);
+    expect(plate.thickness).toBe(2);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 4);
+    expect(plate.thickness).toBe(3);
+    expect(plate.thicknesses).toEqual([2, 3, 5]);
+  });
+
+  it('falls back to the first material for one the table does not have', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Kupfer', 3);
+    expect(plate.material).toBe('Baustahl');
+    expect(plate.thickness).toBe(3);
+    // A material with one thickness only.
+    plate.setCut('Maschinenbrenner', 'Edelstahl', 3);
+    expect(plate.thickness).toBe(2);
+  });
+
+  it('a stored thickness the table no longer has is moved to the nearest on load', async () => {
+    stored.set('kerf.plate', JSON.stringify({ material: 'Baustahl', thickness: 4.5 }));
+    const plate = await loaded();
+    expect(plate.thickness).toBe(5);
+    expect(plate.cut).not.toBeNull();
+  });
+});
+
+describe('remove and restore', () => {
+  async function abc() {
+    const plate = await loaded();
+    for (const name of ['A', 'B', 'C']) plate.add(square(20), name, 1);
+    return plate;
+  }
+  const names = (plate: { parts: { name: string }[] }) => plate.parts.map((p) => p.name);
+
+  it('puts a removed part back in its place', async () => {
+    const plate = await abc();
+    const r = plate.remove(plate.parts[1]!.id)!;
+    expect(names(plate)).toEqual(['A', 'C']);
+    plate.restore(r);
+    expect(names(plate)).toEqual(['A', 'B', 'C']);
+    expect(plate.selected).toBe(r.part.id);
+    expect(plate.remove(999)).toBeNull();
+  });
+
+  it('puts cleared parts back in their order, given in any order, each once', async () => {
+    const plate = await abc();
+    const all = plate.clear();
+    expect(names(plate)).toEqual([]);
+    plate.restore([all[2]!, all[0]!]);
+    expect(names(plate)).toEqual(['A', 'C']);
+    plate.restore(all);
+    expect(names(plate)).toEqual(['A', 'B', 'C']);
+    plate.restore(all);
+    expect(names(plate)).toEqual(['A', 'B', 'C']);
+  });
+});

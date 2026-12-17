@@ -11,7 +11,7 @@
   import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
-  import { PROBE_TEST, type Axis } from '../lib/jog';
+  import { jogBlock, PROBE_TEST, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
@@ -77,21 +77,12 @@
   const st = $derived(machine.status);
   const connected = $derived(machine.link === 'connected');
   const locked = $derived(st?.state.kind === 'alarm');
-  const busy = $derived(job.run === 'running');
-  const ready = $derived(connected && !machine.stale && !busy && (st?.state.kind === 'idle' || st?.state.kind === 'jog'));
+  /** A job may run on the controller; a detached SD job goes on after a reconnect, too. */
+  const busy = $derived(job.busy);
+  const jogReason = $derived(jogBlock({ connected, stale: machine.stale, run: job.run, state: st?.state.kind }));
+  const ready = $derived(jogReason === null);
   /** A loaded rest job relies on the zero and rotation of the cut it continues. */
   const zeroOk = $derived(ready && !job.resumedAt);
-  const jogReason = $derived(
-    !connected
-      ? 'Nicht verbunden'
-      : busy
-        ? 'Ein Job läuft'
-        : locked
-          ? 'Erst entsperren oder Referenzfahrt'
-          : machine.stale
-            ? 'Keine Daten von der Steuerung'
-            : 'Maschine ist nicht bereit',
-  );
   const limitsActive = $derived(
     [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
   );
@@ -170,7 +161,7 @@
 
   <div class="col">
     <Card title="Fahren">
-      <JogPad enabled={ready} reason={jogReason} />
+      <JogPad enabled={ready} reason={jogReason ?? ''} />
     </Card>
     <Card title="Maschine">
       <div class="pair">

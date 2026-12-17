@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
-import { barText, contourText, endWord, openContour, remainingSeconds, runOutcome, runProgress, SD_PERCENT_STEP, sdLinesDone, timeAtLine, type OutcomeFacts } from './run';
+import {
+  barText,
+  contourText,
+  endWord,
+  lineEnds,
+  openContour,
+  rejectedText,
+  remainingSeconds,
+  runOutcome,
+  runProgress,
+  SD_PERCENT_STEP,
+  sdLinesDone,
+  timeAtLine,
+  type OutcomeFacts,
+} from './run';
 import { sendableLines } from './program';
 import { restFrom } from './transform';
 
@@ -24,6 +38,13 @@ describe('openContour', () => {
     expect(openContour(p, 31)).toBe(1);
     expect(openContour(p, 32)).toBe(2);
     expect(openContour(p, 35)).toBe(2);
+  });
+
+  it('closes a contour at a motion line that carries the M5', () => {
+    // The torch goes off before the motion of the same block.
+    const q = readProgram('G0 X0 Y0\nG38.2 Z-5 F500\nM3\nG1 X10 F1000\nG1 X20 M5\nG0 X30\nG38.2 Z-5 F500\nM3\nG1 X40\nM5');
+    expect(openContour(q, 4)).toBe(0);
+    expect(openContour(q, 5)).toBe(1);
   });
 
   it('keeps a contour open whose torch never goes off', () => {
@@ -142,6 +163,99 @@ describe('runOutcome', () => {
 
   it('has one word for the status bar', () => {
     expect(['done', 'stopped', 'aborted'].map((k) => endWord(k as 'done'))).toEqual(['Fertig', 'Gestoppt', 'Abgebrochen']);
+  });
+});
+
+describe('rejectedText', () => {
+  it('names the line of the opened file for a streamed job', () => {
+    expect(rejectedText({ line: 27, code: 20, exact: true })).toBe('Abgebrochen: Zeile 27 abgelehnt (error:20 – G-Code wird nicht unterstützt)');
+  });
+
+  it('says so when the line was one Kerf put before the job', () => {
+    expect(rejectedText({ line: 0, code: 22, exact: true })).toBe('Abgebrochen: Vorbereitung vor dem Job abgelehnt (error:22 – Vorschub fehlt (F-Wert angeben))');
+  });
+
+  it('does not claim a line for an SD job, which only knows the lines done before', () => {
+    expect(rejectedText({ line: 12, code: 22, exact: false })).toBe('Abgebrochen: Zeile 12 oder eine spätere abgelehnt (error:22 – Vorschub fehlt (F-Wert angeben))');
+    expect(rejectedText({ line: 0, code: 9, exact: false })).toBe('Abgebrochen: Job gleich am Anfang abgelehnt (error:9 – Gesperrt – erst entsperren oder Referenzfahrt)');
+  });
+
+  it('counts the commands of an outline run or probe test', () => {
+    expect(rejectedText({ line: 0, code: 15, exact: true, step: 3 })).toBe('Abgebrochen: Befehl 3 abgelehnt (error:15 – Ziel liegt außerhalb des Verfahrwegs)');
+  });
+});
+
+describe('lineEnds', () => {
+  it('counts UTF-8 bytes like the controller reading the file, plus the line break', () => {
+    expect(lineEnds(['G0 X1', 'M5'])).toEqual([6, 9]);
+    // "ü" is two bytes on the SD card.
+    expect(lineEnds(['G0 X1 (ü)', 'M5'])).toEqual([11, 14]);
+    expect(lineEnds([])).toEqual([]);
+  });
+});
+
+/**
+ * The same table as kerf-fluidnc `job.rs` (tests `HOLE`, `sd_lines_done`): both sides turn the SD
+ * percentage into lines and must agree, or a resume after a dropped link starts elsewhere.
+ */
+describe('sdLinesDone like kerf-fluidnc', () => {
+  const HOLE = [
+    'G90 G21 G17 G94 G54',
+    'G0 X25 Y20',
+    'M3 S1000',
+    'G4 P0.5',
+    'G1 Z1.5 F500',
+    'G2 X25 Y20 I0 J5 F2500',
+    'M5',
+    'G0 Z15',
+    'G0 X-2 Y0',
+    'M3 S1000',
+    'G1 X50 Y0 F2500',
+    'M5',
+  ];
+  const M5 = 6;
+  const ends = lineEnds(HOLE);
+  const size = ends.at(-1)!;
+  const reported = (bytes: number) => Math.ceil((bytes / size) * 10_000) / 100;
+
+  it('the M5 counts only once the next line was read', () => {
+    expect(sdLinesDone(ends, reported(ends[M5]!))).toBeLessThanOrEqual(M5);
+    expect(sdLinesDone(ends, reported(ends[M5]! + 2))).toBeLessThanOrEqual(M5);
+    expect(sdLinesDone(ends, reported(ends[M5 + 1]!) + SD_PERCENT_STEP)).toBe(M5 + 1);
+  });
+
+  it('never counts more than was read; at 100 % and beyond the last two lines may still run', () => {
+    for (let bytes = 0; bytes <= size; bytes++) {
+      const read = ends.filter((e) => e <= bytes).length;
+      expect(sdLinesDone(ends, reported(bytes))).toBeLessThan(Math.max(read, 1));
+    }
+    expect(sdLinesDone(ends, 0)).toBe(0);
+    expect(sdLinesDone(ends, 100)).toBe(HOLE.length - 2);
+    expect(sdLinesDone(ends, 150)).toBe(HOLE.length - 2);
+    expect(sdLinesDone(ends, -5)).toBe(0);
+  });
+
+  it('gives these counts (the same in job.rs)', () => {
+    // Percent → lines surely done, for the 132-byte file above; pairs sit on both sides of a line end.
+    const table: [number, number][] = [
+      [0, 0],
+      [10, 0],
+      [23.49, 0],
+      [23.5, 1],
+      [30.31, 1],
+      [30.32, 2],
+      [50, 4],
+      [63.64, 4],
+      [63.65, 5],
+      [65.91, 5],
+      [65.92, 6],
+      [75, 7],
+      [97.73, 9],
+      [97.74, 10],
+      [100, 10],
+    ];
+    expect(size).toBe(132);
+    expect(table.map(([pct]) => [pct, sdLinesDone(ends, pct)])).toEqual(table);
   });
 });
 

@@ -11,6 +11,10 @@ const fake = vi.hoisted(() => ({
   started: [] as string[][],
   /** The next jobStart fails (the controller did not take the job). */
   failStart: false,
+  /** How each job was to go out. */
+  viaSd: [] as boolean[],
+  /** The controller has a usable SD card. */
+  sd: false,
 }));
 
 vi.mock('../backend', () => {
@@ -27,12 +31,13 @@ vi.mock('../backend', () => {
       fake.handler = handler;
       return () => {};
     },
-    async jobStart(lines) {
+    async jobStart(lines, viaSd) {
       if (fake.failStart) throw new Error('SD-Karte nicht beschreibbar');
       fake.started.push(lines);
+      fake.viaSd.push(viaSd);
     },
     async sdReady() {
-      return false;
+      return fake.sd;
     },
     async scan() {
       return [];
@@ -52,19 +57,24 @@ async function fresh() {
   return { machine, job };
 }
 
-function report(session: number, kind: 'idle' | 'run' = 'idle') {
+function report(session: number, kind: 'idle' | 'run' | 'alarm' = 'idle', wco: MachineStatus['wco'] = { x: 100, y: 100, z: -15 }, sd: MachineStatus['sd'] = null) {
   const value: MachineStatus = {
     state: { kind },
     mpos: { x: 100, y: 100, z: -10 },
     wpos: { x: 0, y: 0, z: 5 },
-    wco: { x: 100, y: 100, z: -15 },
+    wco,
     feed: 0,
     spindle: 0,
     pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: null,
-    sd: null,
+    sd,
   };
   fake.handler?.({ session, event: { type: 'message', value: { type: 'status', value } } });
+}
+
+/** Lets pending promises (the SD card question after the first report) settle. */
+async function settle() {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
 beforeEach(() => {
@@ -72,6 +82,8 @@ beforeEach(() => {
   fake.jobHandler = null;
   fake.started = [];
   fake.failStart = false;
+  fake.viaSd = [];
+  fake.sd = false;
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 11, 17, 10, 30));
 });
@@ -411,5 +423,303 @@ describe('restoreRotation', () => {
     job.restoreRotation(1.5, before);
     expect(job.rotation).toBe(1.5);
     expect(job.stamps.previewSeen).toBe(false);
+  });
+});
+
+describe('what start sends', () => {
+  /** A job with a header, a line number, comments of both kinds and blank lines. */
+  const FILE = '%\n(Kopf)\nN10 G0 X10 (a) Y5 ; rest\nG38.2 Z-5 F500\n\nM3\nG1 X20 F1000\nM5\n%';
+
+  it('the preamble, then each line without comments, blanks and %', async () => {
+    const { machine, job } = await fresh();
+    const { JOB_PREAMBLE } = await import('./job.svelte');
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', FILE);
+    expect(job.errors).toEqual([]);
+    await job.start();
+    expect(fake.started).toEqual([[JOB_PREAMBLE, 'N10 G0 X10 Y5', 'G38.2 Z-5 F500', 'M3', 'G1 X20 F1000', 'M5']]);
+    expect(JOB_PREAMBLE).toBe('G90 G21 G17 G94 G54');
+    expect(fake.viaSd).toEqual([false]);
+  });
+
+  it('the program turned to the sheet, not the file as opened', async () => {
+    const { machine, job } = await fresh();
+    const { JOB_PREAMBLE } = await import('./job.svelte');
+    const { sendableLines } = await import('./program');
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', FILE);
+    job.setRotation(90);
+    await job.start();
+    const sent = fake.started[0]!;
+    expect(sent).toEqual([JOB_PREAMBLE, ...sendableLines(job.effectiveText)]);
+    expect(sent[1]).not.toBe('N10 G0 X10 Y5');
+    expect(sent).toHaveLength(6);
+  });
+
+  it('goes by SD card when the controller has a usable one', async () => {
+    const { machine, job } = await fresh();
+    fake.sd = true;
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    await settle();
+    expect(machine.sd).toBe('ready');
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    expect(fake.viaSd).toEqual([true]);
+    expect(job.via).toBe('sd');
+  });
+});
+
+describe('start refuses', () => {
+  async function ready() {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    return { machine, job };
+  }
+
+  it('a job with an error', async () => {
+    const { job } = await ready();
+    // X −150 in work coordinates is X −50 on the machine: outside the travel.
+    job.load('a.nc', PLATE_WITH_HOLE.replace('G0 X-2 Y0', 'G0 X-150 Y0'));
+    expect(job.errors.length).toBeGreaterThan(0);
+    await job.start();
+    expect(fake.started).toEqual([]);
+    expect(job.run).toBe('idle');
+    expect(job.stamps.started).toBe(false);
+  });
+
+  it('while a new zero is still on its way', async () => {
+    const { machine, job } = await ready();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    expect(machine.offsetPending).toBe(true);
+    await job.start();
+    await job.frame();
+    expect(fake.started).toEqual([]);
+    expect(job.run).toBe('idle');
+  });
+
+  it('while the work offset is not known', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session, 'idle', null);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.wco).toBeNull();
+    await job.start();
+    await job.frame();
+    expect(fake.started).toEqual([]);
+    expect(job.run).toBe('idle');
+  });
+});
+
+describe('frame', () => {
+  /** Safe height 3 mm only, so the outline's own height decides. */
+  const LOW = 'G90 G21\nG0 Z3\nG0 X10 Y10\nG38.2 Z-50 F1000\nG10 L20 P1 Z-1.5\nG0 Z3\nM3\nG1 Z1.5 F500\nG1 X40 F1000\nG1 Y30\nM5\nG0 Z3';
+
+  it('goes round the bounds at 15 mm, lower where the top of travel is closer', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session, 'idle', { x: 100, y: 100, z: -40 });
+    job.load('a.nc', LOW);
+    expect(job.program!.bounds).toEqual({ minX: 0, minY: 0, maxX: 40, maxY: 30 });
+    await job.frame();
+    expect(fake.started[0]).toEqual(['G90 G21 G54', 'G0 Z15', 'G0 X0 Y0', 'G0 X40', 'G0 Y30', 'G0 X0', 'G0 Y0']);
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+
+    // Work zero 5 mm below the top: 1 mm below the top of travel is Z 4.
+    report(machine.session, 'idle', { x: 100, y: 100, z: -5 });
+    expect(job.checks!.summary[0]!.ok).toBe(true);
+    await job.frame();
+    expect(fake.started[1]![1]).toBe('G0 Z4');
+    expect(fake.started[1]!.slice(2)).toEqual(fake.started[0]!.slice(2));
+  });
+
+  it('is refused when the job leaves the travel', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    // The reference job goes up to Z 15: with the zero 5 mm below the top that is beyond it.
+    report(machine.session, 'idle', { x: 100, y: 100, z: -5 });
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.checks!.summary[0]!.ok).toBe(false);
+    await job.frame();
+    expect(fake.started).toEqual([]);
+    expect(job.run).toBe('idle');
+  });
+});
+
+describe('connection lost during a run', () => {
+  it('ends a streamed job', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    job.connectionLost(true);
+    expect(job.run).toBe('failed');
+    expect(job.result).toBe('Abgebrochen: Verbindung getrennt');
+    expect(job.outcome).toMatchObject({ kind: 'aborted', reason: 'Verbindung getrennt' });
+  });
+
+  it('an SD job goes on when the link dropped, not when Kerf disconnected', async () => {
+    const { machine, job } = await fresh();
+    fake.sd = true;
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    await settle();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    job.connectionLost(true);
+    expect(job.run).toBe('detached');
+    expect(job.busy).toBe(true);
+    job.connectionLost(true); // only a running job is affected
+    expect(job.run).toBe('detached');
+
+    // Disconnecting on purpose resets the controller: the job is over.
+    job.detachedEnded(false);
+    await job.start();
+    expect(job.run).toBe('running');
+    job.connectionLost(false);
+    expect(job.run).toBe('failed');
+  });
+
+  it('a detached SD job keeps the machine controls locked after the reconnect', async () => {
+    const { machine, job } = await fresh();
+    const { jogBlock } = await import('../jog');
+    fake.sd = true;
+    const controller = { kind: 'controller', url: 'ws://192.168.0.190/' } as const;
+    await machine.connect(controller);
+    report(machine.session);
+    await settle();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    job.connectionLost(true);
+    await machine.connect(controller);
+    report(machine.session, 'run', undefined, { percent: 40, file: 'kerf-job.nc' });
+    expect(machine.link).toBe('connected');
+    expect(job.run).toBe('detached');
+    expect(job.busy).toBe(true);
+    const facts = { connected: true, stale: false, run: job.run, state: machine.status?.state.kind };
+    expect(jogBlock(facts)).toBe('Ein Job läuft');
+    // Even a controller that looks idle in between does not unlock a job Kerf did not see end.
+    expect(jogBlock({ ...facts, state: 'idle' })).toBe('Ein Job läuft');
+  });
+});
+
+describe('a rejected line', () => {
+  const end = (session: number, value: JobEnd) => fake.jobHandler?.({ session, event: { type: 'end', value } });
+  /** Index of the sent line that starts with `start`. */
+  const sentIndex = (start: string) => fake.started.at(-1)!.findIndex((l) => l.startsWith(start));
+
+  it('is named by its line in the opened file, the preamble as such', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    end(machine.session, { kind: 'rejected', index: sentIndex('G1 X50 Y0'), code: 20 });
+    expect(job.result).toBe('Abgebrochen: Zeile 27 abgelehnt (error:20 – G-Code wird nicht unterstützt)');
+    await job.start();
+    end(machine.session, { kind: 'rejected', index: 0, code: 20 });
+    expect(job.result).toBe('Abgebrochen: Vorbereitung vor dem Job abgelehnt (error:20 – G-Code wird nicht unterstützt)');
+  });
+
+  it('in a rest job, still by its line in the opened file', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.resumeFrom(1)).toBeNull();
+    await job.start();
+    const i = sentIndex('G1 X50 Y0');
+    expect(i).toBeGreaterThan(0);
+    end(machine.session, { kind: 'rejected', index: i, code: 20 });
+    expect(job.result).toBe('Abgebrochen: Zeile 27 abgelehnt (error:20 – G-Code wird nicht unterstützt)');
+  });
+
+  it('of an SD job, as that line or a later one', async () => {
+    const { machine, job } = await fresh();
+    fake.sd = true;
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    await settle();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    end(machine.session, { kind: 'rejected', index: sentIndex('G1 X50 Y0'), code: 22 });
+    expect(job.result).toBe('Abgebrochen: Zeile 27 oder eine spätere abgelehnt (error:22 – Vorschub fehlt (F-Wert angeben))');
+  });
+
+  it('of an outline run, by its command', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.frame();
+    end(machine.session, { kind: 'rejected', index: 2, code: 15 });
+    expect(job.result).toBe('Abgebrochen: Befehl 3 abgelehnt (error:15 – Ziel liegt außerhalb des Verfahrwegs)');
+  });
+});
+
+describe('the end of a detached SD job', () => {
+  async function detached() {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
+    expect(job.run).toBe('detached');
+    return job;
+  }
+
+  it('a file not read to its end is no finished job', async () => {
+    const job = await detached();
+    job.sdPercent = 60;
+    job.detachedEnded(false);
+    expect(job.run).toBe('failed');
+    expect(job.result).toBe('Job während der Unterbrechung beendet oder abgebrochen (zuletzt 60 % gelesen). Werkstück prüfen.');
+    expect(job.outcome).toMatchObject({ kind: 'aborted' });
+  });
+
+  it('an alarm says the job was cut short', async () => {
+    const job = await detached();
+    job.sdPercent = 100;
+    job.detachedEnded(true);
+    expect(job.run).toBe('failed');
+    expect(job.result).toBe('Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.');
+  });
+
+  it('counts as done from 99.5 % read', async () => {
+    const short = await detached();
+    short.sdPercent = 99.4;
+    short.detachedEnded(false);
+    expect(short.run).toBe('failed');
+    const full = await detached();
+    full.sdPercent = 99.5;
+    full.detachedEnded(false);
+    expect(full.run).toBe('done');
+    expect(full.outcome).toMatchObject({ kind: 'done', title: 'Fertig' });
+  });
+
+  it('only a detached job can end that way', async () => {
+    const { job } = await fresh();
+    job.detachedEnded(false);
+    expect(job.run).toBe('idle');
+  });
+});
+
+describe('job events', () => {
+  it('from an earlier connection are ignored', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    fake.jobHandler?.({ session: machine.session - 1, event: { type: 'progress', value: { acked: 9, total: 30 } } });
+    fake.jobHandler?.({ session: machine.session - 1, event: { type: 'end', value: { kind: 'done' } } });
+    expect(job.acked).toBe(0);
+    expect(job.run).toBe('running');
   });
 });

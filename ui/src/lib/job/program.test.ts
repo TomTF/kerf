@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkProgram } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
-import { parseLine, positionAt, readProgram, sendableLines } from './program';
+import { arcExtremes, arcTolerance, parseLine, positionAt, readProgram, sendableLine, sendableLines, type Vec3 } from './program';
 
 describe('readProgram', () => {
   const p = readProgram(PLATE_WITH_HOLE);
@@ -53,6 +53,103 @@ describe('readProgram', () => {
   it('drops comments, blanks and % for sending', () => {
     expect(sendableLines('%\n(a)\nG0 X1 ; b\n\nM5')).toEqual(['G0 X1', 'M5']);
   });
+
+  it('sends what the reader reads: a bare line number or an unreadable line goes nowhere', () => {
+    expect(sendableLine('N10')).toBeNull();
+    expect(sendableLine('G1 X=2')).toBeNull();
+    expect(sendableLine('  %  ')).toBeNull();
+    expect(sendableLine('N10 G0 X10 (a) Y5 ; rest')).toBe('N10 G0 X10 Y5');
+    expect(sendableLine('G1\tX5  Y6')).toBe('G1 X5 Y6');
+  });
+});
+
+describe('parseLine', () => {
+  const w = (l: string, v: number) => ({ l, v });
+
+  it('reads words in any case and spacing, after a line number', () => {
+    expect(parseLine('N10 G1 X5')).toEqual([w('G', 1), w('X', 5)]);
+    expect(parseLine('g1x-.5')).toEqual([w('G', 1), w('X', -0.5)]);
+    expect(parseLine('G1 X+2. Y.25')).toEqual([w('G', 1), w('X', 2), w('Y', 0.25)]);
+  });
+
+  it('drops comments and %, also a comment holding a semicolon', () => {
+    expect(parseLine('  %  ')).toEqual([]);
+    expect(parseLine('G1 X5;(c)')).toEqual([w('G', 1), w('X', 5)]);
+    expect(parseLine('(a;b) G0 X1')).toEqual([w('G', 0), w('X', 1)]);
+    expect(parseLine('(nur Kommentar)')).toEqual([]);
+  });
+
+  it('refuses what the controller would not read', () => {
+    expect(parseLine('G1 X5 (open')).toBeNull();
+    expect(parseLine('X1.2.3')).toBeNull();
+    expect(parseLine('G1 X--1')).toBeNull();
+    expect(parseLine('G1 X')).toBeNull();
+  });
+});
+
+describe('arcs', () => {
+  /** Point on the circle of radius r around the origin at `deg` degrees. */
+  const on = (r: number, deg: number): [number, number] => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
+  const f = (v: number) => v.toFixed(6);
+
+  it('bounds a large circle by its real extremes, not by samples', () => {
+    // Starting 2.5° above the X axis: samples every 5° never hit 0°.
+    const [x, y] = on(400, 2.5);
+    for (const g of ['G2', 'G3']) {
+      const p = readProgram(`G0 X${f(x)} Y${f(y)}\n${g} X${f(x)} Y${f(y)} I${f(-x)} J${f(-y)} F1000`);
+      expect(p.problems).toEqual([]);
+      expect(p.bounds!.maxX).toBeCloseTo(400, 6);
+      expect(p.bounds!.minX).toBeCloseTo(-400, 6);
+      expect(p.bounds!.maxY).toBeCloseTo(400, 6);
+      expect(p.bounds!.minY).toBeCloseTo(-400, 6);
+    }
+  });
+
+  it('adds only the extremes the arc passes', () => {
+    const c = { cx: 0, cy: 0, ccw: true };
+    const from: Vec3 = [...on(10, 10), 0];
+    // 10° → 100°, counter-clockwise: passes 90° only.
+    const up = arcExtremes(from, [...on(10, 100), 2], c);
+    expect(up).toHaveLength(1);
+    expect(up[0]![0]).toBeCloseTo(0, 9);
+    expect(up[0]![1]).toBeCloseTo(10, 9);
+    expect(up[0]![2]).toBeCloseTo((2 * 80) / 90, 9); // 80° of the 90° turn
+    // The same ends clockwise: the long way round, past 0°, 270° and 180°.
+    expect(arcExtremes(from, [...on(10, 100), 0], { ...c, ccw: false }).map((p) => [Math.round(p[0]), Math.round(p[1])])).toEqual([
+      [10, 0],
+      [-10, 0],
+      [-0, -10],
+    ]);
+    // An arc that ends on an axis does not list it again (the end is in the bounds anyway).
+    expect(arcExtremes([10, 0, 0], [0, 10, 0], c)).toEqual([]);
+  });
+
+  it('a contour box holds the arc’s extremes', () => {
+    const [x, y] = on(200, 2.5);
+    const p = readProgram(`G0 X${f(x)} Y${f(y)}\nG38.2 Z-5 F500\nM3\nG3 X${f(x)} Y${f(y)} I${f(-x)} J${f(-y)} F1000\nM5`);
+    expect(p.contours[0]!.bbox.maxX).toBeCloseTo(200, 6);
+    expect(p.contours[0]!.bbox.minY).toBeCloseTo(-200, 6);
+  });
+
+  it('flags an arc whose end is not on its circle, as FluidNC does (error:33)', () => {
+    const p = readProgram('G0 X0 Y0\nM3\nG2 X10 Y0 I4 J0 F1000\nM5');
+    expect(p.problems).toHaveLength(1);
+    expect(p.problems[0]).toMatchObject({ line: 3 });
+    expect(p.problems[0]!.text).toContain('Bogen endet nicht auf dem Kreis (2,000 mm daneben)');
+    // Within 0.005 mm on a small arc: fine; beyond: flagged.
+    expect(readProgram('G0 X0 Y0\nG2 X10.004 Y0 I5 J0 F1000').problems).toEqual([]);
+    expect(readProgram('G0 X0 Y0\nG2 X10.006 Y0 I5 J0 F1000').problems).toHaveLength(1);
+    // On a large arc 0.1 % of the radius: 0.4 mm at r = 400.
+    expect(readProgram('G0 X0 Y0\nG2 X800.39 Y0 I400 J0 F1000').problems).toEqual([]);
+    expect(readProgram('G0 X0 Y0\nG2 X800.41 Y0 I400 J0 F1000').problems).toHaveLength(1);
+    expect(arcTolerance(1)).toBe(0.005);
+    expect(arcTolerance(400)).toBeCloseTo(0.4, 9);
+  });
+
+  it('accepts the arcs of the reference job and R arcs', () => {
+    expect(readProgram(PLATE_WITH_HOLE).problems).toEqual([]);
+    expect(readProgram('G0 X0 Y0\nG2 X10 Y0 R5 F100').problems).toEqual([]);
+  });
 });
 
 describe('checkProgram', () => {
@@ -69,6 +166,49 @@ describe('checkProgram', () => {
     expect(texts.filter((t) => t.includes('ohne vorheriges Antasten'))).toHaveLength(2);
     expect(texts.some((t) => t.includes('THC ist beim Abschalten'))).toBe(true);
     expect(texts.some((t) => t.includes('Brenner noch an'))).toBe(true);
+  });
+
+  describe('travel', () => {
+    const travel = (gcode: string, wco: Vec3 | null) =>
+      checkProgram(readProgram(gcode), wco)
+        .findings.filter((f) => f.text.includes('Verfahrweg') || f.text.includes('Tisch'))
+        .map((f) => f.text);
+
+    it('takes the travel edges themselves', () => {
+      expect(travel('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100', [0, 0, 0])).toEqual([]);
+      const r = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100'), [0, 0, 0]);
+      expect(r.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg', ok: true, level: 'error' });
+    });
+
+    it('names each axis that leaves it, a thousandth beyond the edge', () => {
+      expect(travel('G0 X1000.001', [0, 0, 0])).toEqual(['X verlässt den Verfahrweg (0 … 1000 mm, erlaubt 0 … 1000). Nullpunkt prüfen.']);
+      expect(travel('G0 Y1500.01', [0, 0, 0])).toEqual(['Y verlässt den Verfahrweg (0 … 1500 mm, erlaubt 0 … 1500). Nullpunkt prüfen.']);
+      expect(travel('G0 X10 Y10 Z0.5', [0, 0, 0])).toEqual(['Z verlässt den Verfahrweg (0 … 0,5 mm, erlaubt -100 … 0). Nullpunkt prüfen.']);
+      // In work coordinates: the work offset moves the job on the table.
+      expect(travel('G0 X10 Y10', [-20, 0, 0])).toEqual(['X verlässt den Verfahrweg (−20 … −10 mm, erlaubt 0 … 1000). Nullpunkt prüfen.']);
+      expect(travel('G0 X10 Y10 Z-50', [0, 0, -60])).toEqual(['Z verlässt den Verfahrweg (−110 … −60 mm, erlaubt -100 … 0). Nullpunkt prüfen.']);
+      const r = checkProgram(readProgram('G0 X1000.001'), [0, 0, 0]);
+      expect(r.summary[0]!.ok).toBe(false);
+      // Wider than the table: only another program helps.
+      expect(r.findings[0]!.fix).toBe('sheet');
+      // A job that fits the table needs another zero.
+      expect(checkProgram(readProgram('G0 X500'), [600, 0, 0]).findings[0]!.fix).toBe('zero');
+    });
+
+    it('without a zero only asks whether the job fits on the table', () => {
+      expect(travel('G0 X-500 Y0\nG0 X501 Y10', null)).toEqual(['Der Job ist 1001 × 10 mm groß und passt nicht auf den Tisch.']);
+      expect(travel('G0 X-500 Y0\nG0 X400 Y1500', null)).toEqual([]);
+      const r = checkProgram(readProgram('G0 X-500 Y0\nG0 X501 Y10'), null);
+      expect(r.summary[0]).toMatchObject({ label: 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)', ok: false });
+      expect(r.findings[0]!.fix).toBe('sheet');
+    });
+
+    it('counts an arc’s bulge, not only its ends', () => {
+      // Ends at Y 1495, the arc reaches Y 1505 at its top.
+      expect(travel('G0 X500 Y1495\nG2 X520 Y1495 I10 J0 F3000', [0, 0, 0])).toEqual([
+        'Y verlässt den Verfahrweg (0 … 1505 mm, erlaubt 0 … 1500). Nullpunkt prüfen.',
+      ]);
+    });
   });
 
   it('hints outer-before-inner and rapids over cut parts', () => {

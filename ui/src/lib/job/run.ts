@@ -7,6 +7,7 @@
  * by the moves in the planner; they are estimates ("noch ca.").
  */
 import type { JobEnd } from '../backend/types';
+import { errorText } from '../machine-format';
 import { minutesText } from './preflight';
 import type { Program } from './program';
 
@@ -44,6 +45,33 @@ export function sdLinesDone(ends: readonly number[], percent: number): number {
   let n = 0;
   while (n < ends.length && ends[n]! <= read) n++;
   return Math.max(0, n - 1);
+}
+
+const utf8 = new TextEncoder();
+
+/**
+ * Byte offset at the end of each line of the SD file (lines joined by `\n`), as the controller
+ * counts the percentage read: in UTF-8 bytes, not string length.
+ */
+export function lineEnds(lines: readonly string[]): number[] {
+  let at = 0;
+  return lines.map((l) => (at += utf8.encode(l).length + 1));
+}
+
+/**
+ * The end text for a line the controller rejected. `line`: that line in the opened file (0: a
+ * line Kerf put before the job). A streamed job knows the line exactly; an SD job only knows the
+ * lines surely done before it, so the rejected one is that line or a later one. `step`: the
+ * command (1-based) of an outline run or probe test instead, which come from no file.
+ */
+export function rejectedText(f: { line: number; code: number; exact: boolean; step?: number }): string {
+  return `Abgebrochen: ${rejectedWhat(f)} (error:${f.code} – ${errorText(f.code)})`;
+}
+
+function rejectedWhat(f: { line: number; exact: boolean; step?: number }): string {
+  if (f.step !== undefined) return `Befehl ${f.step} abgelehnt`;
+  if (f.exact) return f.line > 0 ? `Zeile ${f.line} abgelehnt` : 'Vorbereitung vor dem Job abgelehnt';
+  return f.line > 0 ? `Zeile ${f.line} oder eine spätere abgelehnt` : 'Job gleich am Anfang abgelehnt';
 }
 
 /** Program time (s) at the end of the last move up to line `line`. */

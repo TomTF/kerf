@@ -47,7 +47,11 @@ export function keepParts(pieces: Piece[], q: Question | null, how: 'replace' | 
     const items: LibraryItem[] = [];
     for (const p of pieces) {
       const it = library.add(p.name, p.template, p.source);
-      if (!it) return { ok: false, text: FULL };
+      if (!it) {
+        // All or none: a second try must not save the first ones again as "Halter 2".
+        for (const done of items) library.remove(done.id);
+        return { ok: false, text: FULL };
+      }
       items.push(it);
     }
     const it = items[0];
@@ -59,10 +63,13 @@ export function keepParts(pieces: Piece[], q: Question | null, how: 'replace' | 
     return { ok: true, text: `„${one.name}“ in der Bibliothek überschrieben.`, item: library.get(q.item.id) ?? library.taken(one.name) };
   }
   let replaced = false;
+  let done = 0;
   for (const p of pieces) {
     const r = library.save(p.name, p.template, p.source);
-    if (r === 'failed') return { ok: false, text: FULL };
+    // Saved by name: a second try overwrites what got in, so saying how much is enough.
+    if (r === 'failed') return { ok: false, text: done ? `Speicher voll: nur ${done} von ${pieces.length} Teilen gespeichert.` : FULL };
     replaced ||= r === 'replaced';
+    done++;
   }
   if (!one) return { ok: true, text: `${pieces.length} Teile in der Bibliothek gespeichert.` };
   return { ok: true, text: `„${one.name}“ in der Bibliothek ${replaced ? 'überschrieben' : 'gespeichert'}.`, item: library.taken(one.name) };

@@ -188,6 +188,7 @@
         spacing: laid,
         kerf,
         thickness: plate.thickness,
+        bridge: options.mode === 'plate' ? options.bridge : undefined,
         layout: (s) => (s === laid && options.mode === 'letters' ? result.parts : lettersAt(f, s)),
         holesOf: (ch) => {
           try {

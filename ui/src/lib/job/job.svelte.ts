@@ -1,12 +1,12 @@
 import { untrack } from 'svelte';
 import { backend } from '../backend';
 import type { JobEnd, SessionJobEvent, Target } from '../backend/types';
-import { errorText, alarmText } from '../machine-format';
+import { alarmText } from '../machine-format';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { checkProgram, type Finding } from './checks';
-import { parseLine, readProgram, type Program, type Vec3 } from './program';
-import { runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
+import { readProgram, sendableLine, type Program, type Vec3 } from './program';
+import { lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
 
@@ -325,9 +325,9 @@ class JobStore {
     const lines: string[] = [JOB_PREAMBLE];
     const sourceLine = [0];
     this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
-      const words = parseLine(raw);
-      if (!words?.length) return;
-      lines.push(raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim());
+      const line = sendableLine(raw);
+      if (line === null) return;
+      lines.push(line);
       sourceLine.push(i + 1);
     });
     await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
@@ -373,8 +373,7 @@ class JobStore {
     this.via = via;
     this.#sdPercent = 0;
     this.#sourceLine = sourceLine;
-    let at = 0;
-    this.#lineEnds = lines.map((l) => (at += l.length + 1));
+    this.#lineEnds = lineEnds(lines);
     this.#runSession = machine.session;
     this.ranOn = machine.target;
     this.acked = 0;
@@ -414,10 +413,14 @@ class JobStore {
     switch (end.kind) {
       case 'done':
         return 'Fertig';
-      case 'rejected': {
-        const line = this.#sourceLine[end.index];
-        return `Abgebrochen: Zeile ${line || end.index + 1} abgelehnt (error:${end.code} – ${errorText(end.code)})`;
-      }
+      case 'rejected':
+        // An SD job reports the lines surely done before the error, not the line itself.
+        return rejectedText({
+          line: this.fileLine(this.#sourceLine[end.index] ?? 0),
+          code: end.code,
+          exact: this.via !== 'sd',
+          step: this.kind === 'job' ? undefined : end.index + 1,
+        });
       case 'alarm':
         return `Abgebrochen: ${alarmText(end.code)}`;
       case 'cancelled':

@@ -16,6 +16,14 @@ describe('thc format', () => {
   it('names phases and hold reasons', () => {
     expect(thcPhase(base)).toBe('Bereit, kein Schnitt');
     expect(thcPhase({ ...base, code: 4, hold: 'ECKE' })).toBe('Hält Höhe (Ecke)');
+    expect(thcPhase({ ...base, enable: true })).toBe('Aus wegen Störung');
+    expect(thcPhase({ ...base, code: 1 })).toBe('Wartet auf Lichtbogen');
+    expect(thcPhase({ ...base, code: 2 })).toBe('Einstechen');
+    expect(thcPhase({ ...base, code: 3 })).toBe('Regelt');
+    expect(thcPhase({ ...base, code: 5 })).toBe('Fährt zurück');
+    // An unknown hold reason or phase: the THC's own words.
+    expect(thcPhase({ ...base, code: 4, hold: 'NEU' })).toBe('Hält Höhe');
+    expect(thcPhase({ ...base, code: 9, state: 'TEST' })).toBe('TEST');
   });
 
   it('lists faults', () => {
@@ -23,6 +31,10 @@ describe('thc format', () => {
     expect(thcFaults({ ...base, adcOk: false, lost: 1.25 })).toHaveLength(2);
     // The THC had lowered the torch: the nozzle is lower than Kerf believes.
     expect(thcFaults({ ...base, lost: -0.4 })[0]).toContain('0,40 mm');
+    // Below half a hundredth nothing worth a new probe was lost.
+    expect(thcFaults({ ...base, lost: 0.004 })).toEqual([]);
+    expect(thcFaults({ ...base, lost: 0.005 })).toHaveLength(1);
+    expect(thcFaults({ ...base, muxFault: true })).toEqual(['Z-Umschaltung gestört: der THC bleibt aus. Am THC quittieren.']);
     expect(signalText(-80)).toBe('schwach');
   });
 });
@@ -32,6 +44,8 @@ describe('jobThcTarget', () => {
     expect(jobThcTarget('%\n(Kerf: x)\n(THC-Soll: 127 V)\nG90')).toBe(127);
     expect(jobThcTarget('(THC-Soll: 126,5 V)')).toBe(126.5);
     expect(jobThcTarget('G0 X0\n(THC Soll 120)')).toBeNull();
+    // Only the head counts, not a comment far down in the program.
+    expect(jobThcTarget(`${'G0 X0\n'.repeat(400)}(THC-Soll: 127 V)`)).toBeNull();
   });
 });
 

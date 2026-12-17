@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { checkText, holeFault, holeSize, letterGaps, polygon, quoted, segmentGap, smallCounters, spacingFor } from './textcheck';
+import { checkText, holeFault, holeSize, letterGaps, minBridge, polygon, quoted, segmentGap, smallCounters, spacingFor } from './textcheck';
 import type { Contour, ImportedPart, TextOptions } from './types';
 import { cam, loadCamSync } from './wasm';
 
@@ -130,6 +130,30 @@ describe('hints for the panel', () => {
 
   it('says nothing when all is well', () => {
     expect(checkText({ ...base, text: 'o', layout: () => [square(0, 0), square(12, 0)] })).toEqual({ widen: false, hints: [] });
+  });
+
+  it('asks for wider bridges on a sign when the kerf would burn them away', () => {
+    const sign = { ...base, text: 'o', layout: () => [square(0, 0), square(12, 0)] };
+    // Kerf 1,4 mm: a bridge needs 2,8 mm.
+    expect(minBridge(1.4)).toBe(2.8);
+    expect(checkText({ ...sign, bridge: 1.4 }).hints).toEqual(['Stege zu schmal für den Schnittspalt, mindestens 2,8 mm.']);
+    expect(checkText({ ...sign, bridge: 2.7 }).hints).toEqual(['Stege zu schmal für den Schnittspalt, mindestens 2,8 mm.']);
+    expect(checkText({ ...sign, bridge: 2.8 }).hints).toEqual([]);
+    expect(checkText({ ...sign, bridge: 4 }).hints).toEqual([]);
+    // Single letters have no bridges.
+    expect(checkText(sign).hints).toEqual([]);
+  });
+
+  it('keeps the spacing hint first, so its button stays beside it', () => {
+    const r = checkText({ ...base, bridge: 1, layout: (s) => [square(0, 0), square(10.5 + s, 0)] });
+    expect(r.widen).toBe(true);
+    expect(r.hints[0]).toContain('Abstand erhöhen');
+    expect(r.hints[1]).toBe('Stege zu schmal für den Schnittspalt, mindestens 2,8 mm.');
+  });
+
+  it('rounds the narrowest bridge up to a tenth', () => {
+    expect(minBridge(1.5)).toBe(3);
+    expect(minBridge(1.73)).toBe(3.5);
   });
 });
 

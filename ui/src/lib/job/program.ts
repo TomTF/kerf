@@ -234,7 +234,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       if (c && kind === 'cut' && !zOnly) {
         c.length += length;
         grow(c.bbox, to);
-        if (arc) for (const pt of arcPoints(pos, to, arc)) grow(c.bbox, pt);
+        if (arc) for (const pt of arcExtremes(pos, to, arc)) grow(c.bbox, pt);
       }
       t += dt;
       pos = to;
@@ -260,12 +260,16 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       const arc = { cx, cy, ccw };
       const sweep = arcSweep(pos, to, arc);
       const radius = Math.hypot(pos[0] - cx, pos[1] - cy);
+      const off = Math.abs(Math.hypot(to[0] - cx, to[1] - cy) - radius);
+      if (off > arcTolerance(radius)) {
+        problems.push({ line, text: `Bogen endet nicht auf dem Kreis (${off.toFixed(3).replace('.', ',')} mm daneben); die Steuerung lehnt ihn ab (error:33)` });
+      }
       const length = Math.hypot(radius * sweep, to[2] - pos[2]);
       push(torch ? 'cut' : 'travel', to, feed, arc, length);
     }
   });
 
-  const pts = moves.flatMap((mv) => [mv.from, mv.to, ...(mv.arc ? arcPoints(mv.from, mv.to, mv.arc) : [])]);
+  const pts = moves.flatMap((mv) => [mv.from, mv.to, ...(mv.arc ? arcExtremes(mv.from, mv.to, mv.arc) : [])]);
   const bounds = pts.length ? pts.reduce<Box>((b, p) => (grow(b, p), b), box(pts[0]!)) : null;
   const zs = moves.flatMap((mv) => [mv.from[2], mv.to[2]]);
   return {
@@ -292,6 +296,36 @@ export function arcPoints(from: Vec3, to: Vec3, arc: NonNullable<Move['arc']>): 
   for (let k = 1; k <= n; k++) {
     const f = k / n;
     const a = a0 + (arc.ccw ? 1 : -1) * sweep * f;
+    out.push([arc.cx + r * Math.cos(a), arc.cy + r * Math.sin(a), from[2] + (to[2] - from[2]) * f]);
+  }
+  return out;
+}
+
+/**
+ * How far an arc's end may lie off its circle, as FluidNC checks it (error:33, Grbl `gc_execute_block`):
+ * 0.005 mm, or 0.1 % of the radius on large arcs. Kept in step with kerf-sim.
+ */
+export function arcTolerance(radius: number): number {
+  return Math.max(0.005, 0.001 * radius);
+}
+
+/**
+ * The points where an arc reaches furthest left, right, down or up (where it crosses an axis
+ * through its centre), for exact bounds. Arc ends are not included.
+ */
+export function arcExtremes(from: Vec3, to: Vec3, arc: NonNullable<Move['arc']>): Vec3[] {
+  const sweep = arcSweep(from, to, arc);
+  const r = Math.hypot(from[0] - arc.cx, from[1] - arc.cy);
+  const a0 = Math.atan2(from[1] - arc.cy, from[0] - arc.cx);
+  const out: Vec3[] = [];
+  for (let k = 0; k < 4; k++) {
+    const a = (k * Math.PI) / 2;
+    // Angle from the start to this axis in the direction of travel, in (0, 2π].
+    let d = arc.ccw ? a - a0 : a0 - a;
+    d -= Math.floor(d / (2 * Math.PI)) * 2 * Math.PI;
+    if (d < 1e-12) d += 2 * Math.PI;
+    if (d >= sweep) continue;
+    const f = d / sweep;
     out.push([arc.cx + r * Math.cos(a), arc.cy + r * Math.sin(a), from[2] + (to[2] - from[2]) * f]);
   }
   return out;
@@ -370,10 +404,16 @@ export function parseLine(raw: string): Word[] | null {
   return words;
 }
 
-/** Lines to send to the controller: comments, blanks and `%` removed. */
+/**
+ * The line as it goes to the controller: comments removed, spaces collapsed; null for lines
+ * without a word (blank, comment, `%`, a bare line number) and for lines that cannot be read.
+ */
+export function sendableLine(raw: string): string | null {
+  if (!parseLine(raw)?.length) return null;
+  return raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').replace(/\s+/g, ' ').trim();
+}
+
+/** Lines to send to the controller (see sendableLine). */
 export function sendableLines(text: string): string[] {
-  return text
-    .split(/\r?\n/)
-    .map((l) => l.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim())
-    .filter((l) => l && l !== '%');
+  return text.split(/\r?\n/).flatMap((l) => sendableLine(l) ?? []);
 }

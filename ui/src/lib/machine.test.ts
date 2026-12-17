@@ -16,12 +16,13 @@ const fake = vi.hoisted(() => {
     /** Everything that would reach the controller apart from connecting. */
     sent: [] as string[],
     sdChecks: 0,
+    /** Id of the last session the backend opened. */
+    session: 0,
   };
   return state;
 });
 
 vi.mock('./backend', () => {
-  let session = 0;
   const backend: MachineBackend = {
     async connect(target: Target): Promise<Connected> {
       fake.connects.push(target);
@@ -31,8 +32,8 @@ vi.mock('./backend', () => {
       } else if (fake.answer === 'fail') {
         throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
       }
-      session += 1;
-      return { session, url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/', name: target.kind === 'controller' ? 'plasma' : null };
+      fake.session += 1;
+      return { session: fake.session, url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/', name: target.kind === 'controller' ? 'plasma' : null };
     },
     async disconnect() {
       fake.sent.push('disconnect');
@@ -480,5 +481,99 @@ describe('homing by its answer', () => {
     answer(machine, 'ok');
     report(machine, 'idle');
     expect(machine.homed).toBe(false);
+  });
+});
+
+describe('stale watchdog', () => {
+  it('marks the values old once reports stop, and fresh with the next one', async () => {
+    const machine = await freshMachine();
+    const { jogBlock } = await import('./jog');
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    const facts = () => ({ connected: machine.link === 'connected', stale: machine.stale, run: 'idle' as const, state: machine.status?.state.kind });
+    expect(jogBlock(facts())).toBeNull();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(machine.stale).toBe(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(machine.stale).toBe(true);
+    // The last report still says idle, but nothing may move on old values.
+    expect(machine.status?.state.kind).toBe('idle');
+    expect(jogBlock(facts())).toBe('Keine Daten von der Steuerung');
+    report(machine, 'idle');
+    expect(machine.stale).toBe(false);
+    expect(jogBlock(facts())).toBeNull();
+  });
+
+  it('stops with the connection', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(machine.stale).toBe(true);
+    await machine.disconnect();
+    expect(machine.stale).toBe(false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(machine.stale).toBe(false);
+  });
+});
+
+describe('alarm text', () => {
+  it('comes with ALARM:n and stays until the machine is idle again', async () => {
+    const machine = await freshMachine();
+    const { alarmText } = await import('./machine-format');
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    fake.handler?.({ session: machine.session, event: { type: 'message', value: { type: 'alarm', value: 2 } } });
+    expect(machine.alarm).toBe(alarmText(2));
+    report(machine, 'alarm');
+    expect(machine.alarm).toBe(alarmText(2));
+    report(machine, 'home');
+    expect(machine.alarm).toBe(alarmText(2));
+    report(machine, 'idle');
+    expect(machine.alarm).toBeNull();
+  });
+});
+
+describe('events', () => {
+  it('of an earlier connection change nothing', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    const old = machine.session;
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    fake.handler?.({ session: old, event: { type: 'message', value: { type: 'alarm', value: 1 } } });
+    fake.handler?.({ session: old, event: { type: 'disconnected', value: 'alt' } });
+    expect(machine.alarm).toBeNull();
+    expect(machine.link).toBe('connected');
+    expect(machine.status?.state.kind).toBe('idle');
+  });
+
+  it('that arrive while connecting count once the connection is there, if they are its own', async () => {
+    const machine = await freshMachine();
+    fake.answer = 'hold';
+    const connecting = machine.connect(CONTROLLER);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.link).toBe('connecting');
+    const status = (kind: 'alarm' | 'idle'): MachineStatus => ({
+      state: { kind },
+      mpos: null,
+      wpos: null,
+      wco: null,
+      feed: 0,
+      spindle: 0,
+      pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+      overrides: { feed: 120, rapid: 100, spindle: 100 },
+      sd: null,
+    });
+    const coming = fake.session + 1;
+    fake.handler?.({ session: coming - 1, event: { type: 'message', value: { type: 'status', value: status('idle') } } });
+    fake.handler?.({ session: coming, event: { type: 'message', value: { type: 'status', value: status('alarm') } } });
+    expect(machine.status).toBeNull();
+    fake.held.shift()!(true);
+    await connecting;
+    expect(machine.session).toBe(coming);
+    // Only the report of this connection counts.
+    expect(machine.status?.state.kind).toBe('alarm');
+    expect(machine.feedOverride).toBe(120);
   });
 });

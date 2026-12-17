@@ -174,6 +174,15 @@ export function quoted(chars: string[]): string {
 
 const mm = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
 
+/**
+ * Narrowest bridge of a sign that holds (mm): the cuts on both sides of it bring their heat and
+ * their spread, so a bridge not clearly wider than the kerf burns through and the inner form
+ * falls out. Two kerfs, rounded up to 0.1 mm.
+ */
+export function minBridge(kerf: number): number {
+  return Math.ceil(2 * kerf * 10 - 1e-9) / 10;
+}
+
 export interface TextCheck {
   /** Hints in plain words, for the panel. */
   hints: string[];
@@ -191,6 +200,8 @@ export function checkText(t: {
   spacing: number;
   kerf: number;
   thickness: number;
+  /** A sign's bridge width; absent for single letters. */
+  bridge?: number;
   layout: (spacing: number) => ImportedPart[];
   holesOf: (ch: string) => Contour[];
 }): TextCheck {
@@ -199,6 +210,7 @@ export function checkText(t: {
   const widen = gaps.side < t.kerf;
   if (widen) hints.push(`Buchstaben liegen zu eng für den Schnittspalt (${mm(t.kerf)} mm). Abstand erhöhen oder größer schreiben.`);
   else if (gaps.other < t.kerf) hints.push(`Teile der Buchstaben liegen zu eng für den Schnittspalt (${mm(t.kerf)} mm), etwa der Punkt auf dem i. Größer schreiben.`);
+  if (t.bridge !== undefined && t.bridge < minBridge(t.kerf)) hints.push(`Stege zu schmal für den Schnittspalt, mindestens ${mm(minBridge(t.kerf))} mm.`);
   const small = smallCounters(t.text, t.holesOf, t.kerf, t.thickness);
   if (small.lost.length) hints.push(`Innenformen von ${quoted(small.lost)} kleiner als der Schnittspalt, werden nicht ausgeschnitten.`);
   if (small.rough.length) hints.push(`Innenformen von ${quoted(small.rough)} zu klein, werden nicht sauber.`);

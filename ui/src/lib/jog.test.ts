@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdJog, stepJog, zeroHere } from './jog';
+import { holdJog, jogBlock, stepJog, zeroHere, type JogFacts } from './jog';
 
 describe('jog', () => {
   it('builds step jogs with axis feed', () => {
@@ -16,5 +16,30 @@ describe('jog', () => {
 
   it('sets work zero on the chosen axes', () => {
     expect(zeroHere(['x', 'y'])).toBe('G10 L20 P1 X0 Y0');
+  });
+});
+
+describe('jogBlock', () => {
+  const ready: JogFacts = { connected: true, stale: false, run: 'idle', state: 'idle' };
+
+  it('lets an idle or jogging machine move', () => {
+    expect(jogBlock(ready)).toBeNull();
+    expect(jogBlock({ ...ready, state: 'jog' })).toBeNull();
+    // A finished or failed job leaves the machine free.
+    expect(jogBlock({ ...ready, run: 'done' })).toBeNull();
+    expect(jogBlock({ ...ready, run: 'failed' })).toBeNull();
+  });
+
+  it('locks while a job runs, also an SD job that went on without Kerf', () => {
+    expect(jogBlock({ ...ready, run: 'running' })).toBe('Ein Job läuft');
+    expect(jogBlock({ ...ready, run: 'detached', state: 'run' })).toBe('Ein Job läuft');
+  });
+
+  it('says why otherwise, the most basic reason first', () => {
+    expect(jogBlock({ ...ready, connected: false, run: 'running' })).toBe('Nicht verbunden');
+    expect(jogBlock({ ...ready, state: 'alarm', stale: true })).toBe('Erst entsperren oder Referenzfahrt');
+    expect(jogBlock({ ...ready, stale: true })).toBe('Keine Daten von der Steuerung');
+    expect(jogBlock({ ...ready, state: 'hold' })).toBe('Maschine ist nicht bereit');
+    expect(jogBlock({ ...ready, state: undefined })).toBe('Maschine ist nicht bereit');
   });
 });
