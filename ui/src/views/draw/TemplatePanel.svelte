@@ -3,11 +3,13 @@
   import Button from '../../lib/components/Button.svelte';
   import Card from '../../lib/components/Card.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
+  import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import TextField from '../../lib/components/TextField.svelte';
   import { TEMPLATES, templateInfo, templateSize } from '../../lib/cam/catalog';
-  import { current, drafts, placedNote } from '../../lib/cam/draw.svelte';
+  import { current, drafts, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { notice } from '../../lib/notice.svelte';
   import { shapeView } from '../../lib/cam/layout';
-  import { library } from '../../lib/cam/library.svelte';
+  import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
   import type { Template, TemplateKind } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
@@ -18,8 +20,6 @@
   const template = $derived(drafts[current.kind] ?? info.start);
   const problem = $derived(plate.ready ? plate.check(template) : null);
   const shape = $derived(plate.ready && !problem ? cam.shape(template) : null);
-  let added = $state<string | null>(null);
-  let kept = $state<string | null>(null);
   const preview = $derived(shape ? view(template) : null);
   /** The last drawable state of this template, shown dimmed while the numbers do not make a part. */
   let lastGood = $state<{ d: string; box: string } | null>(null);
@@ -32,22 +32,17 @@
 
   function set(key: string, v: number) {
     drafts[current.kind] = { ...template, [key]: v } as Template;
-    added = null;
-    kept = null;
   }
 
   function pick(kind: TemplateKind) {
     current.kind = kind;
     current.name = '';
-    added = null;
-    kept = null;
   }
 
   function add() {
     if (!shape) return;
     const missing = plate.add(template, current.name || info.name, current.count);
-    kept = null;
-    added = placedNote(current.count - missing, current.count);
+    showPlaced(placedNote(current.count - missing, current.count), missing === 0, onopensheet);
   }
 
   /** Outline for an SVG with Y up; null while the numbers do not make a part. */
@@ -55,11 +50,26 @@
     return plate.check(t) ? null : shapeView(cam.shape(t));
   }
 
+  /** Saving asks first when an entry with this name exists. */
+  let asking = $state<Question | null>(null);
+  const pieces = (): Piece[] => [{ name: (current.name || info.name).trim(), template: $state.snapshot(template) }];
+  $effect(() => {
+    void template;
+    void current.name;
+    asking = null;
+  });
+
   function keep() {
     if (!shape) return;
-    const name = (current.name || info.name).trim();
-    added = null;
-    kept = library.save(name, $state.snapshot(template)) ? `„${name}“ in der Bibliothek ersetzt.` : `„${name}“ in der Bibliothek gespeichert.`;
+    asking = question(pieces(), null);
+    if (!asking) save('replace');
+  }
+
+  function save(how: 'replace' | 'new') {
+    const r = keepParts(pieces(), asking, how);
+    asking = null;
+    notice.show(r.text, null, r.ok ? 'info' : 'warn');
+    if (r.item) current.name = r.item.name;
   }
 </script>
 
@@ -108,12 +118,16 @@
         />
       {/each}
     </div>
-    <AddBar {added} {kept} {onopensheet}>
+    <AddBar>
       <TextField label="Name" bind:value={current.name} placeholder={info.name} />
       <NumberField label="Anzahl" value={current.count} unit="" min={1} max={200} int onchange={(v) => (current.count = v)} />
       {#if problem}<p class="draw-why">{problem}</p>{/if}
       <Button variant="primary" size="l" disabled={!shape} onclick={add}>Auf die Tafel</Button>
-      <Button disabled={!shape} onclick={keep}>In Bibliothek speichern</Button>
+      {#if asking}
+        <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
+      {:else}
+        <Button disabled={!shape} onclick={keep}>In Bibliothek speichern</Button>
+      {/if}
     </AddBar>
   </Card>
 </div>

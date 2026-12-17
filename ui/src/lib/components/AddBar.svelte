@@ -1,22 +1,15 @@
 <script lang="ts">
-  /** The bottom of a drawing card (sticky unless `sticky` is false): count, "Auf die Tafel", notes. */
+  /**
+   * The bottom of a drawing card (sticky unless `sticky` is false): name, count, "Auf die Tafel".
+   * What happened after a tap shows in the notice line above the status bar.
+   */
   import type { Snippet } from 'svelte';
 
-  let {
-    added = null,
-    kept = null,
-    sticky = true,
-    onopensheet,
-    children,
-  }: { added?: string | null; kept?: string | null; sticky?: boolean; onopensheet: () => void; children: Snippet } = $props();
+  let { sticky = true, children }: { sticky?: boolean; children: Snippet } = $props();
 </script>
 
 <div class="add" class:sticky>
   {@render children()}
-  {#if added}
-    <p class="note" role="status">{added} <button type="button" class="link" onclick={onopensheet}>Zur Tafel</button></p>
-  {/if}
-  {#if kept}<p class="note" role="status">{kept}</p>{/if}
 </div>
 
 <style>
@@ -33,20 +26,5 @@
     background: var(--surface);
     border-top: 1px solid var(--border);
     border-radius: 0 0 var(--radius-l) var(--radius-l);
-  }
-  .note {
-    margin: 0;
-    color: var(--text-2);
-    font-size: 14px;
-  }
-  .link {
-    min-height: var(--touch);
-    background: none;
-    border: none;
-    padding: 0 var(--space-2);
-    color: var(--accent);
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
   }
 </style>

@@ -1,20 +1,20 @@
 <script lang="ts">
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
+  import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
   import { templateInfo, templateSize } from '../lib/cam/catalog';
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
   import { cam } from '../lib/cam/wasm';
-  import { editItem } from '../lib/cam/draw.svelte';
+  import { editItem, placedNote, replacesWork } from '../lib/cam/draw.svelte';
+  import { notice } from '../lib/notice.svelte';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
 
   let selectedId = $state<number | null>(null);
   let count = $state(1);
-  let note = $state<string | null>(null);
-  let removed = $state<{ item: LibraryItem; index: number } | null>(null);
 
   const sel = $derived(library.items.find((i) => i.id === selectedId) ?? library.items[0] ?? null);
 
@@ -32,27 +32,29 @@
   }
   const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString('de-AT') : '');
 
+  /** Asked before "Bearbeiten" replaces work in "Zeichnen". */
+  let replacing = $state<string | null>(null);
+
   function pick(i: LibraryItem) {
     selectedId = i.id;
     count = 1;
-    note = null;
-    removed = null;
+    replacing = null;
   }
 
   function add() {
     if (!sel) return;
     const missing = plate.add($state.snapshot(sel.template), sel.name, count);
-    const placed = count - missing;
-    removed = null;
-    note =
-      missing === 0
-        ? `${placed === 1 ? '1 Teil' : `${placed} Teile`} auf der Tafel.`
-        : placed === 0
-          ? 'Auf der Tafel ist kein Platz mehr frei.'
-          : `${placed} von ${count} Teilen auf der Tafel, für ${missing} ist kein Platz.`;
+    notice.show(placedNote(count - missing, count), { label: 'Zur Tafel', run: onopensheet }, missing ? 'warn' : 'info');
   }
 
   function edit() {
+    if (!sel) return;
+    replacing = replacesWork(sel);
+    if (!replacing) open();
+  }
+
+  function open() {
+    replacing = null;
     if (sel && editItem($state.snapshot(sel))) ondraw();
   }
 
@@ -62,17 +64,13 @@
     if (!r) return;
     // The neighbour gets the selection, so the card does not jump to the top of the list.
     selectedId = (library.items[r.index] ?? library.items[r.index - 1])?.id ?? null;
-    removed = r;
-    note = `„${r.item.name}“ gelöscht.`;
-  }
-
-  function undo() {
-    if (removed) {
-      library.restore(removed);
-      selectedId = removed.item.id;
-    }
-    removed = null;
-    note = null;
+    notice.show(`„${r.item.name}“ gelöscht.`, {
+      label: 'Rückgängig',
+      run: () => {
+        library.restore(r);
+        selectedId = r.item.id;
+      },
+    });
   }
 </script>
 
@@ -123,21 +121,24 @@
       </dl>
       <NumberField label="Anzahl" value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
       <Button variant="primary" size="l" disabled={!v} onclick={add}>Auf die Tafel</Button>
-      <div class="pair">
-        <Button disabled={!editable(sel)} onclick={edit}>Bearbeiten</Button>
-        <Button onclick={remove}>Löschen</Button>
-      </div>
+      {#if replacing}
+        <ConfirmBox label={replacing} oncancel={() => (replacing = null)}>
+          <p>{replacing} Was in „Zeichnen“ offen ist, wird durch „{sel.name}“ ersetzt.</p>
+          <div class="pair">
+            <Button onclick={() => (replacing = null)}>Abbrechen</Button>
+            <Button variant="primary" onclick={open}>Ersetzen</Button>
+          </div>
+        </ConfirmBox>
+      {:else}
+        <div class="pair">
+          <Button disabled={!editable(sel)} onclick={edit}>Bearbeiten</Button>
+          <Button onclick={remove}>Löschen</Button>
+        </div>
+      {/if}
       {#if sel.source?.kind === 'dxf'}
         <p class="muted">Teile aus einer DXF-Datei lassen sich hier nicht ändern: in „Zeichnen“ die Datei{sel.source.file ? ` „${sel.source.file}“` : ''} neu öffnen.</p>
       {:else if !editable(sel)}
         <p class="muted">Ohne Skizze oder Text gespeichert, daher hier nicht änderbar: neu zeichnen und wieder speichern.</p>
-      {/if}
-      {#if note}
-        <p class="note" role="status">
-          {note}
-          {#if removed}<button type="button" class="link" onclick={undo}>Rückgängig</button>
-          {:else}<button type="button" class="link" onclick={onopensheet}>Zur Tafel</button>{/if}
-        </p>
       {/if}
     </Card>
   {/if}
@@ -273,20 +274,5 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
-  }
-  .note {
-    margin: 0;
-    color: var(--text-2);
-    font-size: 14px;
-  }
-  .link {
-    min-height: var(--touch);
-    background: none;
-    border: none;
-    padding: 0 var(--space-2);
-    color: var(--accent);
-    font: inherit;
-    text-decoration: underline;
-    cursor: pointer;
   }
 </style>

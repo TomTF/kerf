@@ -5,6 +5,7 @@
 import { contourBox, freeSpot, inside, overlap, type Box } from './layout';
 import { templateInfo } from './catalog';
 import { sheetFingerprint } from './fingerprint';
+import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
 
@@ -15,6 +16,18 @@ export interface Part {
   x: number;
   y: number;
   rot: number;
+}
+
+/** The own values of one cut table entry before a change, for "Rückgängig". */
+export interface CutBefore {
+  key: string;
+  override: CutOverride | undefined;
+}
+
+/** A part taken off the sheet, with its place in the list, for "Rückgängig". */
+export interface Removed {
+  part: Part;
+  index: number;
 }
 
 export const DEFAULT_OPTIONS: CamOptions = {
@@ -30,6 +43,8 @@ export const DEFAULT_OPTIONS: CamOptions = {
 };
 
 const KEY = 'kerf.plate';
+/** The operator's own cut values, apart from the sheet: they hold for every sheet. */
+const CUTS_KEY = 'kerf.cuts';
 const DEFAULT_SHEET: Sheet = { w: 1000, h: 1500, margin: 10, gap: 10 };
 /** Pierce crater allowance beyond the lead-in and kerf (mm). */
 const CRATER = 1.5;
@@ -53,6 +68,14 @@ function read(): Partial<Saved> {
   }
 }
 
+function readCuts(): CutOverrides {
+  try {
+    return readOverrides(JSON.parse(localStorage.getItem(CUTS_KEY) ?? '{}'));
+  } catch {
+    return {};
+  }
+}
+
 class Plate {
   /** The WASM core is loaded. */
   ready = $state(false);
@@ -66,6 +89,8 @@ class Plate {
   thickness = $state(3);
   options = $state<CamOptions>({ ...DEFAULT_OPTIONS });
   selected = $state<number | null>(null);
+  /** Own cut values and "checked" marks, by `cutKey`. */
+  overrides = $state<CutOverrides>(readCuts());
 
   #nextId = 1;
 
@@ -123,7 +148,12 @@ class Plate {
 
   materials = $derived([...new Set(this.table.filter((c) => c.torch === this.torch).map((c) => c.material))]);
   thicknesses = $derived(this.table.filter((c) => c.torch === this.torch && c.material === this.material).map((c) => c.thickness));
-  cut = $derived(this.table.find((c) => c.torch === this.torch && c.material === this.material && c.thickness === this.thickness) ?? null);
+  /** The cut table entry (guide values) for torch, material and thickness. */
+  tableCut = $derived(this.table.find((c) => c.torch === this.torch && c.material === this.material && c.thickness === this.thickness) ?? null);
+  /** The operator's changes to it, if any. */
+  cutOverride = $derived(this.tableCut ? this.overrides[cutKey(this.tableCut)] : undefined);
+  /** The cut data the job is planned with: the table entry with the operator's values. */
+  cut = $derived(this.tableCut ? applyOverride(this.tableCut, this.cutOverride) : null);
 
   /** Part shapes on the sheet, by id. */
   placed = $derived.by(() => {
@@ -323,7 +353,7 @@ class Plate {
   }
 
   /** Removes the part; returns it with its place in the list, for undo. */
-  remove(id: number): { part: Part; index: number } | null {
+  remove(id: number): Removed | null {
     const index = this.parts.findIndex((p) => p.id === id);
     if (index < 0) return null;
     const part = $state.snapshot(this.parts[index]!);
@@ -333,18 +363,26 @@ class Plate {
     return { part, index };
   }
 
-  /** Puts a removed part back where it was. */
-  restore(r: { part: Part; index: number }) {
-    if (this.parts.some((p) => p.id === r.part.id)) return;
-    this.parts.splice(Math.min(r.index, this.parts.length), 0, r.part);
-    this.selected = r.part.id;
+  /** Puts removed parts back where they were (in list order); parts already there stay once. */
+  restore(removed: Removed | Removed[]) {
+    const list = (Array.isArray(removed) ? removed : [removed]).toSorted((a, b) => a.index - b.index);
+    let last: number | null = null;
+    for (const r of list) {
+      if (this.parts.some((p) => p.id === r.part.id)) continue;
+      this.parts.splice(Math.min(r.index, this.parts.length), 0, r.part);
+      last = r.part.id;
+    }
+    if (last !== null) this.selected = last;
     this.save();
   }
 
-  clear() {
+  /** Takes every part off the sheet; returns them for undo. */
+  clear(): Removed[] {
+    const removed = $state.snapshot(this.parts).map((part, index) => ({ part, index }));
     this.parts = [];
     this.selected = null;
     this.save();
+    return removed;
   }
 
   /** Re-arranges all parts in rows, turning long ones flat. Returns how many did not fit. */
@@ -376,6 +414,47 @@ class Plate {
     // Keep the thickness if it exists, else the nearest one.
     this.thickness = ts.length ? ts.reduce((a, b) => (Math.abs(b - thickness) < Math.abs(a - thickness) ? b : a)) : thickness;
     this.save();
+  }
+
+  /** Changes one cut value of the current entry; a change takes away the "checked" mark. */
+  setCutValue(field: CutField, v: number) {
+    if (this.tableCut) this.#setOverride(cutKey(this.tableCut), setValue(this.tableCut, this.cutOverride, field, v));
+  }
+
+  /** Marks the current values as checked after a test cut today; returns the state before, for undo. */
+  markCutChecked(date = new Date()): CutBefore | null {
+    const before = this.#before();
+    if (before) this.#setOverride(before.key, markChecked(this.cutOverride, date));
+    return before;
+  }
+
+  /** Back to the guide values of the table; returns the state before, for undo. */
+  resetCut(): CutBefore | null {
+    const before = this.cutOverride ? this.#before() : null;
+    if (before) this.#setOverride(before.key, undefined);
+    return before;
+  }
+
+  /** Undo: the entry gets its earlier values back, whichever entry is chosen now. */
+  restoreCut(r: CutBefore) {
+    this.#setOverride(r.key, r.override);
+  }
+
+  #before(): CutBefore | null {
+    if (!this.tableCut) return null;
+    return { key: cutKey(this.tableCut), override: this.cutOverride && $state.snapshot(this.cutOverride) };
+  }
+
+  #setOverride(key: string, o: CutOverride | undefined) {
+    const next = { ...this.overrides };
+    if (o) next[key] = o;
+    else delete next[key];
+    this.overrides = next;
+    try {
+      localStorage.setItem(CUTS_KEY, JSON.stringify(next));
+    } catch {
+      // Private mode: the own values are just not remembered.
+    }
   }
 
   setSheet(s: Partial<Sheet>) {

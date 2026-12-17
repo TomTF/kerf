@@ -2,13 +2,13 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, between, emptySketch, entity, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
+import { addCon, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
 import { freedom, solve } from './solve';
 
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
 
 /** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
-export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between';
+export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance';
 export interface SizeTap {
   ids: number[];
   field: SizeField;
@@ -75,8 +75,13 @@ class SketchStore {
   }
 
   #push(before: Sketch) {
+    // Undone past a sketch opened from the library and then changed: it cannot come back.
+    if (this.#mark?.out) this.#mark = null;
     this.#undo.push(before);
-    if (this.#undo.length > 100) this.#undo.shift();
+    if (this.#undo.length > 100) {
+      this.#undo.shift();
+      if (this.#mark) this.#mark.depth--;
+    }
     this.#redo = [];
     this.canUndo = true;
     this.canRedo = false;
@@ -146,6 +151,11 @@ class SketchStore {
     if (!prev) return;
     this.#redo.push(this.#snapshot());
     this.s = prev;
+    const m = this.#mark;
+    if (m && !m.out && this.#undo.length < m.depth) {
+      m.out = true;
+      m.back();
+    }
     this.#after();
   }
 
@@ -155,6 +165,11 @@ class SketchStore {
     if (!next) return;
     this.#undo.push(this.#snapshot());
     this.s = next;
+    const m = this.#mark;
+    if (m?.out && this.#undo.length >= m.depth) {
+      m.out = false;
+      m.again();
+    }
     this.#after();
   }
 
@@ -168,10 +183,17 @@ class SketchStore {
     this.#store();
   }
 
+  /**
+   * A sketch opened from outside (the library), with what goes with it (name, entry): `back`
+   * when undo goes past it, `again` when redo brings it back.
+   */
+  #mark: { depth: number; out: boolean; back: () => void; again: () => void } | null = null;
+
   /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
-  load(next: Sketch) {
+  load(next: Sketch, jump?: { back: () => void; again: () => void }) {
     const copy = repair(clone(next));
     this.change((s) => Object.assign(s, copy), true);
+    this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
     this.sel = [];
     this.jumps++;
   }
@@ -236,6 +258,18 @@ class SketchStore {
         s.cons = s.cons.filter((c) => !(c.e === e && c.kind === 'angle'));
         addCon(s, { kind: 'angle', e, value, side: 1 });
       }
+    });
+  }
+
+  /** Distance between two elements (see `gap`), replacing an earlier one between them. */
+  setDistance(e: number, f: number, value: number): boolean {
+    return this.change((s) => {
+      const E = entity(s, e);
+      const F = entity(s, f);
+      const g = E && F ? gap(s, E, F) : null;
+      if (!g) return;
+      s.cons = s.cons.filter((c) => !(c.kind === 'distance' && ((c.e === e && c.f === f) || (c.e === f && c.f === e))));
+      addCon(s, { kind: 'distance', e, f, value, side: g.side });
     });
   }
 

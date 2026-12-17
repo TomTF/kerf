@@ -15,12 +15,13 @@
   import PartsView from '../../lib/components/PartsView.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import TextField from '../../lib/components/TextField.svelte';
-  import { fmt, fontWanted, lettering, origin, placedNote } from '../../lib/cam/draw.svelte';
+  import { fmt, fontWanted, lettering, origin, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { notice } from '../../lib/notice.svelte';
   import { findFont, isOpenedFont, readSystemFont, systemFonts } from '../../lib/cam/fonts';
   import { contourBox } from '../../lib/cam/layout';
-  import { library, type PartSource } from '../../lib/cam/library.svelte';
+  import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
-  import type { ImportedPart, Template } from '../../lib/cam/types';
+  import type { ImportedPart } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
@@ -31,10 +32,10 @@
   let font = $state<Uint8Array | null>(null);
   let fontError = $state<string | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
-  let added = $state<string | null>(null);
-  let kept = $state<string | null>(null);
-  /** Saving asks whether to overwrite the library entry the text came from. */
-  let asking = $state(false);
+  /** Saving asks first when it would overwrite a library entry. */
+  let asking = $state<Question | null>(null);
+  /** A text from the library got another font than it was saved with. */
+  let fontNote = $state<string | null>(null);
 
   $effect(() => {
     void systemFonts().then((list) => {
@@ -52,14 +53,17 @@
     if (!fontWanted.font) return;
     const hit = findFont(fontWanted, [...opened, ...fonts]);
     if (hit) {
+      const was = fontWanted.name;
       lettering.font = hit.file;
       forget();
+      if (was && was.toLowerCase() !== hit.name.toLowerCase()) fontNote = `Statt „${was}“ wird „${hit.name}“ verwendet.`;
     }
   });
   /** The saved font is not looked for any more (found, or another one chosen). */
   function forget() {
     fontWanted.font = null;
     fontWanted.name = '';
+    fontNote = null;
   }
   const missing = $derived(fontsRead && !!fontWanted.font && !lettering.font);
   const missingName = $derived(fontWanted.name || (fontWanted.font ?? '').replace(/^datei:/, ''));
@@ -179,9 +183,7 @@
 
   $effect(() => {
     void options;
-    added = null;
-    kept = null;
-    asking = false;
+    asking = null;
   });
 
   function add() {
@@ -193,52 +195,41 @@
             result.parts.map((p, i) => ({ template: { kind: 'custom', shape: p.shape }, name: `${name} ${i + 1}`, x: p.x, y: p.y })),
             lettering.count,
           );
-    added =
+    const text =
       lettering.mode === 'plate'
         ? placedNote(lettering.count - missing, lettering.count, 'Schild', 'Schilder', 'Schildern')
         : placedNote(lettering.count - missing, lettering.count, 'Schriftzug', 'Schriftzüge', 'Schriftzügen');
-    kept = null;
+    showPlaced(text, missing === 0, onopensheet);
   }
 
   /** The plate with the text, font and sizes it was made from. */
-  function part(): { template: Template; source: PartSource } | null {
+  function piece(): Piece | null {
     if (!result || lettering.mode !== 'plate') return null;
     const fontName = [...opened, ...fonts].find((f) => f.file === lettering.font)?.name;
     return {
+      name,
       template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) },
       source: { kind: 'text', text: { ...$state.snapshot(options), font: lettering.font, fontName } },
     };
   }
 
   function keep() {
-    const p = part();
+    const p = piece();
     if (!p) return;
-    added = null;
-    if (origin.text && library.get(origin.text.id)) {
-      asking = true;
-      kept = null;
-      return;
-    }
-    kept = library.save(name, p.template, p.source) ? `„${name}“ in der Bibliothek ersetzt.` : `„${name}“ in der Bibliothek gespeichert.`;
+    asking = question([p], origin.text?.id ?? null);
+    if (!asking) save('replace');
   }
 
-  function overwrite() {
-    const p = part();
-    if (!p || !origin.text) return;
-    library.replace(origin.text.id, name, p.template, p.source);
-    origin.text.name = name;
-    asking = false;
-    kept = `„${name}“ in der Bibliothek überschrieben.`;
-  }
-
-  function keepNew() {
-    const p = part();
+  /** Saves after the answer: overwrite what was asked about, or save a new part. */
+  function save(how: 'replace' | 'new') {
+    const p = piece();
     if (!p) return;
-    const it = library.add(name, p.template, p.source);
-    origin.text = { id: it.id, name: it.name };
-    lettering.name = it.name;
-    asking = false;
-    kept = `„${it.name}“ als neues Teil gespeichert.`;
+    const r = keepParts([p], asking, how);
+    asking = null;
+    notice.show(r.text, null, r.ok ? 'info' : 'warn');
+    if (!r.item) return;
+    origin.text = { id: r.item.id, name: r.item.name };
+    lettering.name = r.item.name;
   }
 </script>
 
@@ -267,6 +258,7 @@
         {missing && isOpenedFont(fontWanted.font ?? '') ? 'Schrift-Datei erneut öffnen' : 'Schrift-Datei öffnen'}
       </Button>
       {#if fontError}<p class="draw-why">{fontError}</p>{/if}
+      {#if fontNote}<p class="hint">{fontNote}</p>{/if}
     </div>
     <div class="draw-stack">
       <span class="label">Form</span>
@@ -315,13 +307,13 @@
         </ul>
       {/if}
     </div>
-    <AddBar {added} {kept} {onopensheet}>
+    <AddBar>
       <TextField label="Name" bind:value={lettering.name} placeholder={name} />
       <NumberField label="Anzahl" value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
       <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
       {#if lettering.mode === 'plate'}
-        {#if asking && origin.text}
-          <SaveChoice name={origin.text.name} onreplace={overwrite} onnew={keepNew} />
+        {#if asking}
+          <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
         {:else}
           <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
         {/if}

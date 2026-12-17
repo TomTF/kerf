@@ -1,6 +1,8 @@
 <script lang="ts">
   import NavRail, { type View } from './lib/components/NavRail.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
+  import NoticeBar from './lib/components/NoticeBar.svelte';
+  import { notice } from './lib/notice.svelte';
   import { isTauri } from './lib/backend';
   import { PLATE_WITH_HOLE } from './lib/job/fixtures';
   import { job } from './lib/job/job.svelte';
@@ -19,6 +21,7 @@
   import { nav } from './lib/nav.svelte';
   import { chipLabel, DEFAULT_URL, detachedEnd } from './lib/connection';
   import { takeSheet } from './lib/job/take-sheet';
+  import { previewRun } from './lib/job/run-preview.svelte';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -40,6 +43,7 @@
   // - `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2.
   // - `?ready` ticks off the list "Vor dem Start" (homing, zero, preview, outline); `?confirm`
   //   opens the start confirmation (see JobPanel).
+  // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
   const jobParam = isTauri ? null : params.get('job');
   function previewJob() {
     if (params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
@@ -88,6 +92,15 @@
   let simulating = $state(!isTauri && params.has('sim'));
   let simFrom = $state<'cut' | 'machine'>(!isTauri && params.get('from') === 'cut' ? 'cut' : 'machine');
 
+  // Browser preview only: `?run=…` starts a job against the mock (screenshots, see run-preview).
+  previewRun();
+
+  $effect(() => {
+    // The job line in the status bar asks for Maschine › Job; MachineView opens the tab and clears the request.
+    if (!nav.jobTab) return;
+    view = 'machine';
+    simulating = false;
+  });
   $effect(() => {
     // A dropped link starts a reconnect; one closed on purpose does not.
     if (machine.link === 'disconnected') job.connectionLost(machine.reconnect !== null);
@@ -112,6 +125,8 @@
   <NavRail
     current={view}
     onselect={(v) => {
+      // A notice belongs to the view it came from ("Zur Tafel" from Zeichnen).
+      if (v !== view) notice.dismiss();
       view = v;
       simulating = false;
     }}
@@ -171,6 +186,7 @@
       <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}
     </main>
+    <NoticeBar />
     <StatusBar />
   </div>
 </div>

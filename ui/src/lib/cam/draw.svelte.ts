@@ -6,6 +6,7 @@ import type { Sketch } from '../sketch/model';
 import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
 import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
+import { notice } from '../notice.svelte';
 
 export type DrawMode = 'template' | 'sketch' | 'text' | 'dxf';
 
@@ -23,19 +24,11 @@ export const drawing = $state<{ file: string | null; result: DxfImport | null; o
   count: 1,
 });
 
+/** The text the text panel starts with. */
+const TEXT_START: TextOptions & { name: string } = { text: 'KERF', height: 50, spacing: 0, mode: 'letters', margin: 15, radius: 5, bridge: 4, name: '' };
+
 /** Text being cut; `font` is the file name of the chosen font. */
-export const lettering = $state<TextOptions & { font: string | null; name: string; count: number }>({
-  text: 'KERF',
-  height: 50,
-  spacing: 0,
-  mode: 'letters',
-  margin: 15,
-  radius: 5,
-  bridge: 4,
-  font: null,
-  name: '',
-  count: 1,
-});
+export const lettering = $state<TextOptions & { font: string | null; name: string; count: number }>({ ...TEXT_START, font: null, count: 1 });
 
 /**
  * The font a text from the library was saved with (`font` null: none wanted), until it is found
@@ -53,14 +46,35 @@ export interface Origin {
   name: string;
 }
 
-/** Opens a saved sketch for editing (from the library). */
+/**
+ * Opens a saved sketch for editing (from the library). Undo goes back to the sketch before,
+ * and with it to its name and entry.
+ */
 export function editSketch(s: Sketch, item: Origin) {
-  sketch.load(s);
+  const before = { origin: origin.sketch, name: sketchOut.name, count: sketchOut.count };
+  const after = { origin: { id: item.id, name: item.name }, name: item.name, count: 1 };
+  const apply = (x: typeof before) => {
+    origin.sketch = x.origin;
+    sketchOut.name = x.name;
+    sketchOut.count = x.count;
+  };
+  sketch.load(s, { back: () => apply(before), again: () => apply(after) });
+  apply(after);
   sketch.tool = 'select';
-  sketchOut.name = item.name;
-  sketchOut.count = 1;
-  origin.sketch = { id: item.id, name: item.name };
   draw.mode = 'sketch';
+}
+
+/**
+ * The question before opening `i` would replace work in "Zeichnen" (a sketch with something
+ * in it, a text other than the start), or null.
+ */
+export function replacesWork(i: LibraryItem): string | null {
+  if (i.template.kind !== 'custom') return null;
+  if (i.source?.kind === 'sketch' && sketch.s.ents.length > 0) return 'Aktuelle Skizze ersetzen?';
+  if (i.source?.kind === 'text' && (Object.keys(TEXT_START) as (keyof typeof TEXT_START)[]).some((k) => lettering[k] !== TEXT_START[k])) {
+    return 'Aktuellen Text ersetzen?';
+  }
+  return null;
 }
 
 /** Opens a saved text for editing (from the library); its font is looked up by the text panel. */
@@ -96,6 +110,11 @@ export function placedNote(placed: number, wanted: number, one = 'Teil', many = 
   if (placed === wanted) return `${placed === 1 ? `1 ${one}` : `${placed} ${many}`} auf der Tafel.`;
   if (placed === 0) return 'Auf der Tafel ist kein Platz mehr frei. Tafel vergrößern oder Teile entfernen.';
   return `${placed} von ${wanted} ${of} auf der Tafel, für ${wanted - placed} ist kein Platz.`;
+}
+
+/** Tells what went on the sheet, with "Zur Tafel"; amber when not everything fitted. */
+export function showPlaced(text: string, all: boolean, onopensheet: () => void) {
+  notice.show(text, { label: 'Zur Tafel', run: onopensheet }, all ? 'info' : 'warn');
 }
 
 export const fmt = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');

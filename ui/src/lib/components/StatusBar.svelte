@@ -1,6 +1,9 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import { job } from '../job/job.svelte';
+  import { barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
+  import { nav } from '../nav.svelte';
   import { describeState, formatMm } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
@@ -24,12 +27,33 @@
   const alarmed = $derived(machine.alarm !== null || machine.stale);
   /** Every state reads "Simulator · …" there, so the simulator is never taken for the machine. */
   const simulated = $derived(machine.targetKind === 'simulator');
+
+  /**
+   * The job in every view: its progress while it runs, then how it ended until that is tapped.
+   * A tap opens Maschine › Job.
+   */
+  const jobNote = $derived(
+    job.progress
+      ? { text: barText(job.progress), tone: 'run' }
+      : job.outcome && !job.endSeen
+        ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }
+        : null,
+  );
+  function openJob() {
+    if (!job.busy) job.markEndSeen();
+    nav.jobTab = true;
+  }
 </script>
 
-<footer class:alarmed class:sim={simulated}>
+<footer class:alarmed class:sim={simulated} class:withjob={!!jobNote}>
   <span class="state {state.tone}" role="status">
     <span class="dot"></span>{#if simulated}<span class="simtag">Simulator ·</span>{/if}{state.label}
   </span>
+  {#if jobNote}
+    <button type="button" class="job {jobNote.tone}" onclick={openJob}>
+      {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}{jobNote.text}
+    </button>
+  {/if}
   {#if st?.wpos && !machine.stale}
     <span class="mono pos">
       X {formatMm(st.wpos.x)} &nbsp; Y {formatMm(st.wpos.y)} &nbsp; Z {formatMm(st.wpos.z)}
@@ -53,6 +77,36 @@
 </footer>
 
 <style>
+  /* Tappable, so it needs the full touch height; the line under it fills with the progress. */
+  .job {
+    position: relative;
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .job .bar {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: var(--pct);
+    background: var(--accent);
+  }
+  .job.ok {
+    color: var(--ok);
+  }
+  .job.warn {
+    color: var(--warn);
+    border-color: color-mix(in srgb, var(--warn) 55%, transparent);
+  }
   footer {
     min-height: 76px;
     padding: 10px var(--space-6);
@@ -145,5 +199,22 @@
   }
   .spacer {
     flex: 1;
+  }
+  /* While a job runs, its line matters more than the coordinates; they give way below 1500 px. */
+  @media (max-width: 1500px) {
+    footer.withjob .pos {
+      display: none;
+    }
+  }
+  /* 1024 px: everything in one line, Pause and Stopp included. */
+  @media (max-width: 1180px) {
+    footer.withjob {
+      padding-left: var(--space-4);
+      padding-right: var(--space-4);
+      gap: var(--space-3);
+    }
+    footer.withjob .job {
+      padding: 0 var(--space-3);
+    }
   }
 </style>

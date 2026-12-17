@@ -1,35 +1,28 @@
 <script lang="ts">
-  /** Saving a part that was opened from the library: overwrite that entry, or keep it and save a new one. */
+  /**
+   * Before saving over a library entry: overwrite it, keep it and save a new one, or cancel.
+   * `many`: several parts are being saved.
+   */
+  import type { Question } from '../cam/keep';
   import Button from './Button.svelte';
+  import ConfirmBox from './ConfirmBox.svelte';
 
-  let { name, onreplace, onnew }: { name: string; onreplace: () => void; onnew: () => void } = $props();
+  let {
+    question,
+    many = false,
+    onreplace,
+    onnew,
+    oncancel,
+  }: { question: Question; many?: boolean; onreplace: () => void; onnew: () => void; oncancel: () => void } = $props();
 
-  /** The question appears where the button was, maybe below a scrolled column: bring it into view. */
-  function show(node: HTMLElement) {
-    node.scrollIntoView({ block: 'nearest' });
-  }
+  const text = $derived(
+    question.kind === 'from' ? `„${question.item.name}“ in der Bibliothek überschreiben?` : `„${question.item.name}“ gibt es schon in der Bibliothek.`,
+  );
 </script>
 
-<div class="choice" role="group" aria-label="In Bibliothek speichern" use:show>
-  <p>Geöffnet aus der Bibliothek: „{name}“</p>
-  <Button onclick={onreplace}>Überschreiben</Button>
-  <Button onclick={onnew}>Als neues Teil speichern</Button>
-</div>
-
-<style>
-  .choice {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-    padding: var(--space-3);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-  }
-  p {
-    margin: 0;
-    color: var(--text-2);
-    font-size: 14px;
-    overflow-wrap: anywhere;
-  }
-</style>
+<ConfirmBox label={text} {oncancel}>
+  <p>{text}</p>
+  <Button variant="primary" onclick={onreplace}>Überschreiben</Button>
+  <Button onclick={onnew}>{many ? 'Als neue Teile speichern' : 'Als neues Teil speichern'}</Button>
+  <Button onclick={oncancel}>Abbrechen</Button>
+</ConfirmBox>

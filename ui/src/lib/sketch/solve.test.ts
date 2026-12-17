@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { addCon, addEnt, addPoint, between, emptySketch, entity, length, slope, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
-import { freedom, solve } from './solve';
+import { addCon, addEnt, addPoint, between, emptySketch, gap, entity, length, slope, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
+import { freedom, pieces, solve } from './solve';
 
 /** A rough rectangle from four lines sharing their corners. */
 function rough(): { s: Sketch; lines: number[] } {
@@ -201,5 +201,164 @@ describe('freedom', () => {
     addCon(s, { kind: 'radius', e: c, value: 6 });
     solve(s);
     expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+});
+
+describe('distance', () => {
+  /** A 120 × 60 rectangle, fully sized, from (0, 0). */
+  function plate() {
+    const s = emptySketch();
+    const p = [addPoint(s, 0, 0), addPoint(s, 120, 0), addPoint(s, 120, 60), addPoint(s, 0, 60)];
+    const [bottom, right, top, left] = p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! })) as [number, number, number, number];
+    addCon(s, { kind: 'horizontal', e: bottom });
+    addCon(s, { kind: 'horizontal', e: top });
+    addCon(s, { kind: 'vertical', e: right });
+    addCon(s, { kind: 'vertical', e: left });
+    addCon(s, { kind: 'length', e: bottom, value: 120 });
+    addCon(s, { kind: 'length', e: left, value: 60 });
+    return { s, bottom, right, top, left };
+  }
+  const ent = (s: Sketch, id: number) => entity(s, id)!;
+
+  it('places a hole by its distances from two sides: the plate is then fully defined', () => {
+    const { s, bottom, left } = plate();
+    const hole = addEnt(s, { kind: 'circle', c: addPoint(s, 33, 21), r: 7 });
+    addCon(s, { kind: 'radius', e: hole, value: 8 });
+    expect(gap(s, ent(s, bottom), ent(s, hole))).toMatchObject({ kind: 'centre-line', value: 21, side: 1 });
+    addCon(s, { kind: 'distance', e: bottom, f: hole, value: 25, side: 1 });
+    // The left side runs downwards: the inside is on its left too.
+    addCon(s, { kind: 'distance', e: hole, f: left, value: 40, side: gap(s, ent(s, hole), ent(s, left))!.side });
+    expect(solve(s).ok).toBe(true);
+    const c = point(s, (ent(s, hole) as { c: number }).c);
+    const corner = point(s, (ent(s, bottom) as { a: number }).a);
+    expect(c.x - corner.x).toBeCloseTo(40, 6);
+    expect(c.y - corner.y).toBeCloseTo(25, 6);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('keeps the centres of two rounds apart', () => {
+    const s = emptySketch();
+    const a = addEnt(s, { kind: 'circle', c: addPoint(s, 0, 0), r: 5 });
+    const b = addEnt(s, { kind: 'circle', c: addPoint(s, 30, 10), r: 5 });
+    expect(gap(s, ent(s, a), ent(s, b))!.kind).toBe('centres');
+    addCon(s, { kind: 'distance', e: a, f: b, value: 50, side: 1 });
+    expect(solve(s).ok).toBe(true);
+    expect(gap(s, ent(s, a), ent(s, b))!.value).toBeCloseTo(50, 6);
+  });
+
+  it('sets the distance between parallel lines, and offers none for lines that are not', () => {
+    const { s, bottom, top, left } = plate();
+    s.cons = s.cons.filter((c) => !(c.kind === 'length' && c.e === left));
+    expect(gap(s, ent(s, bottom), ent(s, left))).toBeNull();
+    const g = gap(s, ent(s, bottom), ent(s, top))!;
+    expect(g).toMatchObject({ kind: 'lines', value: 60 });
+    addCon(s, { kind: 'distance', e: bottom, f: top, value: 45, side: g.side });
+    expect(solve(s).ok).toBe(true);
+    expect(gap(s, ent(s, bottom), ent(s, top))!.value).toBeCloseTo(45, 6);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('keeps the side: the centre does not jump across the line', () => {
+    const { s, bottom } = plate();
+    const hole = addEnt(s, { kind: 'circle', c: addPoint(s, 60, 2), r: 1 });
+    addCon(s, { kind: 'distance', e: bottom, f: hole, value: 10, side: 1 });
+    expect(solve(s).ok).toBe(true);
+    const y0 = point(s, (ent(s, bottom) as { a: number }).a).y;
+    expect(point(s, (ent(s, hole) as { c: number }).c).y - y0).toBeCloseTo(10, 6);
+  });
+});
+
+describe('separate pieces', () => {
+  it('holds each piece on its own: a sized rectangle and a sized circle beside it are fully defined', () => {
+    const s = emptySketch();
+    const p = [addPoint(s, 0, 0), addPoint(s, 50, 0), addPoint(s, 50, 30), addPoint(s, 0, 30)];
+    const l = p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! }));
+    addCon(s, { kind: 'horizontal', e: l[0]! });
+    addCon(s, { kind: 'horizontal', e: l[2]! });
+    addCon(s, { kind: 'vertical', e: l[1]! });
+    addCon(s, { kind: 'vertical', e: l[3]! });
+    addCon(s, { kind: 'length', e: l[0]!, value: 50 });
+    addCon(s, { kind: 'length', e: l[1]!, value: 30 });
+    const c = addEnt(s, { kind: 'circle', c: addPoint(s, 90, 15), r: 10 });
+    addCon(s, { kind: 'radius', e: c, value: 10 });
+    expect(pieces(s)).toHaveLength(2);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    // A line beside them turns on its own: its length is all it needs.
+    const k = addEnt(s, { kind: 'line', a: addPoint(s, 0, 60), b: addPoint(s, 40, 80) });
+    expect(freedom(s)).toEqual({ open: 1, free: [k] });
+    addCon(s, { kind: 'length', e: k, value: 40 });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('ties a hole to the outline around it', () => {
+    const s = emptySketch();
+    const p = [addPoint(s, 0, 0), addPoint(s, 50, 0), addPoint(s, 50, 30), addPoint(s, 0, 30)];
+    p.forEach((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! }));
+    addEnt(s, { kind: 'circle', c: addPoint(s, 20, 15), r: 5 });
+    expect(pieces(s)).toHaveLength(1);
+  });
+});
+
+describe('freedom, numbers', () => {
+  it('stays right far from the origin with a short line', () => {
+    const s = emptySketch();
+    const x = 3000;
+    const p = [addPoint(s, x, x), addPoint(s, x + 400, x), addPoint(s, x + 400, x + 2), addPoint(s, x, x + 2)];
+    const l = p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! }));
+    addCon(s, { kind: 'horizontal', e: l[0]! });
+    addCon(s, { kind: 'horizontal', e: l[2]! });
+    addCon(s, { kind: 'vertical', e: l[1]! });
+    addCon(s, { kind: 'vertical', e: l[3]! });
+    expect(freedom(s)).toEqual({ open: 2, free: l });
+    addCon(s, { kind: 'length', e: l[0]!, value: 400 });
+    expect(freedom(s)).toEqual({ open: 1, free: [l[1], l[2], l[3]] });
+    addCon(s, { kind: 'length', e: l[1]!, value: 2 });
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('stays right for a turned part far from the origin', () => {
+    const s = emptySketch();
+    const [c, d] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
+    const at = (u: number, v: number) => addPoint(s, 3000 + u * c - v * d, 2900 + u * d + v * c);
+    const p = [at(0, 0), at(400, 0), at(400, 2), at(0, 2)];
+    const l = p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! }));
+    addCon(s, { kind: 'length', e: l[0]!, value: 400 });
+    addCon(s, { kind: 'length', e: l[1]!, value: 2 });
+    addCon(s, { kind: 'perpendicular', e: l[0]!, f: l[1]! });
+    addCon(s, { kind: 'perpendicular', e: l[1]!, f: l[2]! });
+    addCon(s, { kind: 'perpendicular', e: l[2]!, f: l[3]! });
+    // Free to turn as a whole: nothing open.
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    // Held by its angle instead, still nothing open; without the short side's length, that is open.
+    addCon(s, { kind: 'angle', e: l[0]!, value: 30, side: 1 });
+    expect(solve(s).ok).toBe(true);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    s.cons = s.cons.filter((k) => !(k.kind === 'length' && k.e === l[1]));
+    expect(freedom(s)).toEqual({ open: 1, free: [l[1], l[2], l[3]] });
+  });
+
+  it('is quick for 200 entities', () => {
+    const s = emptySketch();
+    for (let k = 0; k < 50; k++) {
+      const x = (k % 10) * 120;
+      const y = Math.floor(k / 10) * 80;
+      const p = [addPoint(s, x, y), addPoint(s, x + 100, y), addPoint(s, x + 100, y + 60), addPoint(s, x, y + 60)];
+      const l = p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % 4]! }));
+      addCon(s, { kind: 'horizontal', e: l[0]! });
+      addCon(s, { kind: 'horizontal', e: l[2]! });
+      addCon(s, { kind: 'vertical', e: l[1]! });
+      addCon(s, { kind: 'vertical', e: l[3]! });
+      addCon(s, { kind: 'length', e: l[0]!, value: 100 });
+      addCon(s, { kind: 'length', e: l[1]!, value: 60 });
+    }
+    expect(s.ents).toHaveLength(200);
+    let best = Infinity;
+    for (let run = 0; run < 3; run++) {
+      const t = performance.now();
+      expect(freedom(s)).toEqual({ open: 0, free: [] });
+      best = Math.min(best, performance.now() - t);
+    }
+    expect(best).toBeLessThan(50);
   });
 });

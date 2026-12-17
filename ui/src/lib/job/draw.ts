@@ -16,6 +16,13 @@ export interface DrawOptions {
   head?: boolean;
   /** The whole job behind a rest job: its cuts are drawn faintly, as already cut. */
   ghost?: Program | null;
+  /**
+   * A job on the machine: the contour under the torch (or where it stopped) stands out in the
+   * torch colour, what is cut before `t` is dimmed.
+   */
+  current?: number | null;
+  /** Where the machine reports the torch (work coordinates). */
+  torch?: Vec3 | null;
 }
 
 interface Palette {
@@ -146,6 +153,16 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       ctx.setLineDash([]);
       continue;
     }
+    if (o.current != null) {
+      const cur = mv.contour === o.current;
+      const cut = mv.t1 <= o.t && !cur;
+      ctx.globalAlpha = cut ? 0.3 : 1;
+      ctx.strokeStyle = cur ? c.arc : cut ? c.rapid : c.open;
+      ctx.lineWidth = cur ? 3.5 : cut ? 4 : 2;
+      path(mv);
+      ctx.globalAlpha = 1;
+      continue;
+    }
     const lit = o.highlight != null && mv.contour === o.highlight;
     ctx.lineWidth = lit ? 3.5 : 2;
     ctx.strokeStyle = lit ? c.highlight : c.open;
@@ -159,14 +176,18 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   // Pierce points.
   for (const ct of p.contours) {
-    ctx.fillStyle = ct.t0 <= o.t ? c.arc : c.open;
+    const run = o.current != null;
+    // On the machine only the current contour's pierce is lit; those before it are done.
+    ctx.fillStyle = run ? (ct.index === o.current ? c.arc : ct.index < o.current! ? c.rapid : c.open) : ct.t0 <= o.t ? c.arc : c.open;
+    ctx.globalAlpha = run && ct.index < o.current! ? 0.4 : 1;
     ctx.beginPath();
     ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 3.5, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.globalAlpha = 1;
 
-  if (o.head) {
-    const at = headAt(p, o.t);
+  const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
+  if (at) {
     ctx.strokeStyle = c.head;
     ctx.lineWidth = 2;
     ctx.beginPath();

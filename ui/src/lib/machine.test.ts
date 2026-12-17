@@ -316,6 +316,49 @@ describe('work zero time', () => {
   });
 });
 
+describe('undo of a zero', () => {
+  const OLD = { x: 100, y: 50, z: -10 };
+  const NEW = { x: 210, y: 80, z: -10 };
+
+  it('sends the old offset, holds the checks until it shows, and puts the old stamp back', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 30));
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, { x: 101, y: 51, z: -10 });
+    const first = { ...machine.zero };
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 42));
+    await machine.setOffset('G10 L20 P1 X0');
+    report(machine, 'idle', null, { ...NEW, y: 51 });
+    expect(machine.zero.x).toBe(Date.now());
+
+    fake.sent = [];
+    await machine.restoreOffset('G10 L2 P1 X101', first);
+    expect(fake.sent).toEqual(['G10 L2 P1 X101']);
+    expect(machine.offsetPending).toBe(true);
+    // Until the controller shows the old offset, the stamp does not count.
+    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+    report(machine, 'idle', null, { x: 101, y: 51, z: -10 });
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero).toEqual(first);
+    expect(machine.zeroTimes).toEqual({ x: first.x, y: first.y });
+  });
+
+  it('keeps the new zero when the undo did not get out', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, NEW);
+    const stamp = { ...machine.zero };
+    fake.sendFails = true;
+    await machine.restoreOffset('G10 L2 P1 X100 Y50', { x: null, y: null, wco: null });
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero).toEqual(stamp);
+  });
+});
+
 describe('controller restart', () => {
   it('loses the homing when the startup banner arrives', async () => {
     const machine = await freshMachine();

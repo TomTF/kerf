@@ -80,24 +80,98 @@ describe('library round trip', () => {
   });
 
   it('drops a damaged source but keeps the part', async () => {
-    stored.set('kerf.library', JSON.stringify([{ name: 'X', template: { kind: 'custom', shape }, saved: '', source: { kind: 'sketch', sketch: { pts: 3 } } }]));
+    const bad = [
+      { kind: 'sketch', sketch: { pts: 3 } },
+      { kind: 'sketch', sketch: { ...plateSketch(), pts: [{ id: 1, x: 'a', y: 0 }] } },
+      { kind: 'sketch', sketch: { ...plateSketch(), ents: [{ id: 9, kind: 'spline' }] } },
+      { kind: 'text', text: { ...text, height: 'hoch' } },
+    ];
+    stored.set('kerf.library', JSON.stringify(bad.map((source, i) => ({ name: `X${i}`, template: { kind: 'custom', shape }, saved: '', source }))));
     const r = await load();
-    expect(r.library.items).toHaveLength(1);
-    expect(r.library.items[0]!.source).toBeUndefined();
+    expect(r.library.items).toHaveLength(4);
+    expect(r.library.items.map((i) => i.source)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
-  it('overwrites the entry it came from, or saves a new one under a free name', async () => {
+  it('numbers new names and never removes another entry when overwriting', async () => {
+    const m = await load();
+    expect(m.library.save('Halter', { kind: 'custom', shape }, { kind: 'sketch', sketch: plateSketch() })).toBe('saved');
+    const id = m.library.items[0]!.id;
+    expect(m.library.add('Halter', { kind: 'custom', shape })!.name).toBe('Halter 2');
+    expect(m.library.add('Halter 2', { kind: 'rect', w: 1, h: 1, r: 0 })!.name).toBe('Halter 3');
+    expect(m.library.freeName('Neu')).toBe('Neu');
+    // Renaming onto another entry's name is refused.
+    expect(m.library.replace(id, 'halter 3', { kind: 'rect', w: 5, h: 5, r: 0 })).toBe('taken');
+    expect(m.library.items.map((i) => i.name)).toEqual(['Halter', 'Halter 2', 'Halter 3']);
+    expect(m.library.replace(id, 'Halter neu', { kind: 'rect', w: 5, h: 5, r: 0 })).toBe('replaced');
+    expect(m.library.get(id)).toMatchObject({ name: 'Halter neu', template: { kind: 'rect', w: 5 } });
+    expect(m.library.get(id)!.source).toBeUndefined();
+  });
+
+  it('asks before overwriting: the entry it came from, or another one with the name', async () => {
+    const { library } = await load();
+    const { question, keepParts } = await import('./keep');
+    library.save('Halter', { kind: 'custom', shape });
+    library.save('Winkel', { kind: 'custom', shape });
+    const halter = library.taken('Halter')!;
+    const piece = (name: string) => ({ name, template: { kind: 'custom' as const, shape } });
+    expect(question([piece('Neu')], null)).toBeNull();
+    expect(question([piece('Halter')], halter.id)).toMatchObject({ kind: 'from', item: { id: halter.id } });
+    expect(question([piece('winkel')], halter.id)).toMatchObject({ kind: 'taken', item: { name: 'Winkel' } });
+    expect(question([piece('Teil 1'), piece('Winkel')], null)).toMatchObject({ kind: 'taken' });
+    // Keeping a new one leaves both.
+    const q = question([piece('Halter')], halter.id);
+    expect(keepParts([piece('Halter')], q, 'new')).toMatchObject({ ok: true, item: { name: 'Halter 2' } });
+    expect(keepParts([piece('Halter 1')], q, 'replace')).toMatchObject({ ok: true, item: { id: halter.id, name: 'Halter 1' } });
+    expect(library.items.map((i) => i.name)).toEqual(['Halter 1', 'Halter 2', 'Winkel']);
+  });
+
+  it('says so when storage is full, and changes nothing', async () => {
+    const { library } = await load();
+    const { keepParts } = await import('./keep');
+    library.save('Halter', { kind: 'custom', shape });
+    const before = JSON.stringify(library.items);
+    const set = localStorage.setItem;
+    localStorage.setItem = () => {
+      throw new Error('QuotaExceededError');
+    };
+    try {
+      expect(library.save('Neu', { kind: 'custom', shape })).toBe('failed');
+      expect(keepParts([{ name: 'Halter', template: { kind: 'rect', w: 1, h: 1, r: 0 } }], null, 'replace')).toEqual({ ok: false, text: 'Nicht gespeichert: Speicher voll.' });
+      expect(JSON.stringify(library.items)).toBe(before);
+    } finally {
+      localStorage.setItem = set;
+    }
+  });
+
+  it('undo after opening a sketch goes back to the sketch, name and entry before', async () => {
     const m = await load();
     m.library.save('Halter', { kind: 'custom', shape }, { kind: 'sketch', sketch: plateSketch() });
-    const id = m.library.items[0]!.id;
-    const added = m.library.add('Halter', { kind: 'custom', shape }, { kind: 'sketch', sketch: emptySketch() });
-    expect(added.name).toBe('Halter 2');
-    expect(m.library.add('Halter', { kind: 'rect', w: 1, h: 1, r: 0 }).name).toBe('Halter 3');
-    // Overwriting under a new name that another entry has: that one goes.
-    m.library.replace(id, 'Halter 3', { kind: 'rect', w: 5, h: 5, r: 0 });
-    expect(m.library.items.map((i) => i.name)).toEqual(['Halter 2', 'Halter 3']);
-    expect(m.library.get(id)).toMatchObject({ name: 'Halter 3', template: { kind: 'rect', w: 5 } });
-    expect(m.library.get(id)!.source).toBeUndefined();
+    m.sketch.change((s) => void addEnt(s, { kind: 'circle', c: addPoint(s, 0, 0), r: 5 }), true);
+    m.sketchOut.name = 'Mein Entwurf';
+    expect(m.replacesWork(m.library.items[0]!)).toBe('Aktuelle Skizze ersetzen?');
+    m.editItem(m.library.items[0]!);
+    expect(m.sketch.s.ents).toHaveLength(4);
+    m.sketch.undo();
+    expect(m.sketch.s.ents).toHaveLength(1);
+    expect(m.origin.sketch).toBeNull();
+    expect(m.sketchOut.name).toBe('Mein Entwurf');
+    m.sketch.redo();
+    expect(m.origin.sketch?.name).toBe('Halter');
+    expect(m.sketchOut.name).toBe('Halter');
+    // Undone, then drawn on: the opened sketch is gone for good.
+    m.sketch.undo();
+    m.sketch.change((s) => void addEnt(s, { kind: 'circle', c: addPoint(s, 50, 0), r: 5 }), true);
+    m.sketch.undo();
+    expect(m.origin.sketch).toBeNull();
+  });
+
+  it('asks before replacing a text that was changed', async () => {
+    const m = await load();
+    m.library.save('Schild', { kind: 'custom', shape }, { kind: 'text', text });
+    const item = m.library.items[0]!;
+    expect(m.replacesWork(item)).toBeNull();
+    m.lettering.text = 'HALLO';
+    expect(m.replacesWork(item)).toBe('Aktuellen Text ersetzen?');
   });
 });
 

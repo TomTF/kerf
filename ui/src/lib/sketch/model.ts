@@ -30,7 +30,9 @@ export type Con =
    */
   | { id: number; kind: 'angle'; e: number; value: number; side: 1 | -1 }
   /** Degrees between two lines (0 … 180), at their corner when they meet; `side`: which way round. */
-  | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1 };
+  | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1 }
+  /** mm, as `gap` measures it; `side`: which side of the line the other element stays on. */
+  | { id: number; kind: 'distance'; e: number; f: number; value: number; side: 1 | -1 };
 
 export type ConKind = Con['kind'];
 
@@ -147,6 +149,64 @@ export function legs(e: Line, f: Line): [number, number, number, number] {
   const shared = [e.a, e.b].find((p) => p === f.a || p === f.b);
   if (shared === undefined) return [e.a, e.b, f.a, f.b];
   return [shared, shared === e.a ? e.b : e.a, shared, shared === f.a ? f.b : f.a];
+}
+
+export type GapKind = 'centres' | 'centre-line' | 'lines';
+
+/**
+ * Signed distance between two elements: between the centres of two rounds, from a round's
+ * centre to a line, or from the middle of line `f` to line `e` (for parallel lines, the distance
+ * between them). For a line it is positive on the left of its direction. Shared by the solver
+ * and the panel, so both measure the same.
+ */
+export function gapValue(P: (id: number) => { x: number; y: number }, e: Ent, f: Ent): { kind: GapKind; d: number } {
+  if (e.kind !== 'line' && f.kind !== 'line') {
+    const m = P(e.c);
+    const q = P(f.c);
+    return { kind: 'centres', d: Math.hypot(m.x - q.x, m.y - q.y) };
+  }
+  const line = e.kind === 'line' ? e : (f as Line);
+  const other = line === e ? f : e;
+  const a = P(line.a);
+  const b = P(line.b);
+  const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  let q: { x: number; y: number };
+  if (other.kind === 'line') {
+    const p = P(other.a);
+    const r = P(other.b);
+    q = { x: (p.x + r.x) / 2, y: (p.y + r.y) / 2 };
+  } else q = P(other.c);
+  return { kind: other.kind === 'line' ? 'lines' : 'centre-line', d: ((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / l };
+}
+
+/**
+ * The distance the panel offers between two elements, or null: two lines only when they are
+ * parallel and do not meet.
+ */
+export function gap(s: Sketch, e: Ent, f: Ent): { kind: GapKind; value: number; side: 1 | -1 } | null {
+  if (e.id === f.id) return null;
+  if (e.kind === 'line' && f.kind === 'line') {
+    if ([e.a, e.b].some((p) => p === f.a || p === f.b)) return null;
+    const [p, q, r, t] = [e.a, e.b, f.a, f.b].map((id) => point(s, id)) as [Pt, Pt, Pt, Pt];
+    const cross = (q.x - p.x) * (t.y - r.y) - (q.y - p.y) * (t.x - r.x);
+    if (Math.abs(cross) > 1e-6 * Math.hypot(q.x - p.x, q.y - p.y) * Math.hypot(t.x - r.x, t.y - r.y)) return null;
+  }
+  const g = gapValue((id) => point(s, id), e, f);
+  return { kind: g.kind, value: Math.abs(g.d), side: g.d < 0 ? -1 : 1 };
+}
+
+/** Where a distance is drawn: from the middle of `f` (or a centre) square onto the line, or centre to centre. */
+export function gapEnds(s: Sketch, e: Ent, f: Ent): { from: { x: number; y: number }; to: { x: number; y: number }; foot?: { a: Pt; b: Pt } } {
+  if (e.kind !== 'line' && f.kind !== 'line') return { from: point(s, e.c), to: point(s, f.c) };
+  const line = e.kind === 'line' ? e : (f as Line);
+  const other = line === e ? f : e;
+  const from = other.kind === 'line' ? middle(s, other) : point(s, other.c);
+  const a = point(s, line.a);
+  const b = point(s, line.b);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = ((from.x - a.x) * dx + (from.y - a.y) * dy) / (dx * dx + dy * dy || 1);
+  return { from, to: { x: a.x + dx * t, y: a.y + dy * t }, foot: { a, b } };
 }
 
 /** A line's angle against the horizontal, 0 … 90°, and which way it rises (1: to the right). */

@@ -1,0 +1,89 @@
+<script lang="ts">
+  import Button from './Button.svelte';
+  import { job } from '../job/job.svelte';
+  import type { Outcome } from '../job/run';
+  import { ring } from '../spot.svelte';
+
+  /**
+   * How the last job run ended and, after a stop or abort, the way on: from the contour it hit, or
+   * another one picked in the preview (`onpick`). Going on only loads the rest job; the start
+   * still goes through the normal confirmation.
+   */
+  let { outcome, onpick }: { outcome: Outcome; onpick: () => void } = $props();
+
+  let error = $state<string | null>(null);
+
+  function resume() {
+    if (!outcome.resume) return;
+    error = job.resumeFrom(outcome.resume.index);
+    if (!error) ring('start');
+  }
+
+  /** The preview, at the contour the stop hit. */
+  function pick() {
+    const c = outcome.resume ? job.program?.contours[outcome.resume.index] : undefined;
+    if (c) job.playhead = c.t0;
+    onpick();
+  }
+</script>
+
+<div class="result {outcome.kind}" role="status">
+  <strong>{outcome.title}</strong>
+  {#if outcome.reason}<span class="reason">{outcome.reason}</span>{/if}
+  {#if outcome.alarmSteps}
+    <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
+    <p class="steps">Referenzfahrt nötig&nbsp;· Nullpunkt bleibt&nbsp;· Blech nicht verschieben</p>
+  {/if}
+  {#if outcome.resume}
+    <div class="pair">
+      <Button variant="primary" onclick={resume}>Ab Kontur {outcome.resume.number} fortsetzen</Button>
+      <Button onclick={pick}>Andere Kontur wählen</Button>
+    </div>
+  {/if}
+  {#if error}<span class="reason err">{error}</span>{/if}
+</div>
+
+<style>
+  .result {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: 10px 12px;
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-s);
+    font-size: 14px;
+  }
+  .result strong {
+    font-size: 17px;
+    color: var(--warn);
+  }
+  .result.done {
+    border-color: var(--border-strong);
+  }
+  .result.done strong {
+    color: var(--ok);
+  }
+  .reason {
+    color: var(--text-2);
+    line-height: 1.4;
+  }
+  .reason.err {
+    color: var(--danger);
+  }
+  .steps {
+    margin: 0;
+    line-height: 1.4;
+    color: var(--text);
+    font-weight: 600;
+  }
+  /* Side by side where both labels fit in one line, else one below the other. */
+  .pair {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .pair > :global(.btn) {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+</style>

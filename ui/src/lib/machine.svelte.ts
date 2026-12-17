@@ -287,15 +287,31 @@ class MachineStore {
 
   /** Sends a line that changes the work offset (zero here) and holds checks until it shows. */
   async setOffset(line: string) {
-    this.#zeroAxes = zeroAxes(line);
-    this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
-    this.offsetPending = true;
-    clearTimeout(this.#offsetTimer);
-    this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
+    this.#holdChecks(zeroAxes(line));
     if (!(await this.send(line))) {
       this.#zeroAxes = [];
       this.#offsetSettled();
     }
+  }
+
+  /**
+   * Undo of a zero: sends `line` (G10 L2 with the old offset) and puts back the zero times from
+   * before. They count only while the controller reports that old offset (see zeroNow), so an
+   * undo the controller did not take leaves the zero "von früher".
+   */
+  async restoreOffset(line: string, stamp: ZeroStamp) {
+    this.#holdChecks([]);
+    if (await this.send(line)) this.zero = stamp;
+    else this.#offsetSettled();
+  }
+
+  /** Checks wait for the new offset; `axes` are stamped once it shows. */
+  #holdChecks(axes: Axis[]) {
+    this.#zeroAxes = axes;
+    this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
+    this.offsetPending = true;
+    clearTimeout(this.#offsetTimer);
+    this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
   }
 
   /**

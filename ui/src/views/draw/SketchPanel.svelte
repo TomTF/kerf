@@ -8,22 +8,20 @@
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
   import TextField from '../../lib/components/TextField.svelte';
-  import { fmt, origin, placedNote, sketchOut } from '../../lib/cam/draw.svelte';
-  import { library, type PartSource } from '../../lib/cam/library.svelte';
+  import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
+  import { notice } from '../../lib/notice.svelte';
+  import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
-  import type { Template } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { between, entity, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent, type Sketch } from '../../lib/sketch/model';
+  import { between, entity, gap, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent, type GapKind, type Sketch } from '../../lib/sketch/model';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   let canvas: SketchCanvas | undefined = $state();
-  let added = $state<string | null>(null);
-  let kept = $state<string | null>(null);
-  /** Saving asks whether to overwrite the library entry the sketch came from. */
-  let asking = $state(false);
+  /** Saving asks first when it would overwrite a library entry. */
+  let asking = $state<Question | null>(null);
   /** The size fields, to open one when its size is tapped on the canvas. */
   const fields = $state<Partial<Record<SizeField, NumberField>>>({});
 
@@ -46,6 +44,7 @@
     const at = sketch.sel.length === 1 ? sketch.free.indexOf(sketch.sel[0]!) : -1;
     const next = sketch.free[(at + 1) % sketch.free.length];
     if (next === undefined) return;
+    sketch.tool = 'select';
     sketch.pick([next]);
     side?.scrollTo({ top: 0 });
   }
@@ -72,9 +71,7 @@
 
   $effect(() => {
     void sketch.s;
-    added = null;
-    kept = null;
-    asking = false;
+    asking = null;
   });
 
   const sel = $derived(sketch.sel.map((id) => entity(sketch.s, id)).filter((e): e is Ent => !!e));
@@ -86,6 +83,20 @@
     const [p, , r] = legs(e, f);
     return { e, f, corner: p === r, ...between(sketch.s, e, f) };
   });
+  /** Two elements: the distance between them, where there is one. */
+  const dist = $derived.by(() => {
+    const [e, f] = sel;
+    const g = sel.length === 2 && e && f ? gap(sketch.s, e, f) : null;
+    return g && e && f ? { e, f, ...g } : null;
+  });
+  const GAP_NAME: Record<GapKind, string> = { centres: 'Abstand der Mitten', 'centre-line': 'Abstand Mitte–Linie', lines: 'Abstand' };
+  /** What a distance condition measures, by the kinds of its elements. */
+  function gapName(c: Con): string {
+    const e = entity(sketch.s, c.e);
+    const f = 'f' in c ? entity(sketch.s, c.f) : undefined;
+    const lines = (e?.kind === 'line' ? 1 : 0) + (f?.kind === 'line' ? 1 : 0);
+    return GAP_NAME[lines === 0 ? 'centres' : lines === 1 ? 'centre-line' : 'lines'];
+  }
   const deg = (v: number) => `${fmt(v)}°`;
   /** Two lines meeting at a corner can only be parallel by folding onto each other: not offered. */
   const can = $derived(possible(sketch.s, sketch.sel).filter((k) => !(k === 'parallel' && pair?.corner)));
@@ -103,13 +114,14 @@
       parallel: 'Parallel',
       perpendicular: 'Rechtwinklig',
       tangent: 'Berührend',
+      distance: 'Abstand',
     })[k];
 
   /** Conditions on the selected elements. */
   const onSel = $derived(sketch.s.cons.filter((c) => sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f))));
   /** Those not already shown as a pressed button. */
   /** With two elements chosen, only what is between them; the single-line ones show when one is chosen. */
-  const listed = $derived(onSel.filter((c) => !(can.includes(c.kind) && covered(c)) && (sel.length < 2 || covered(c))));
+  const listed = $derived(onSel.filter((c) => !(can.includes(c.kind) && covered(c)) && (sel.length < 2 || ('f' in c && covered(c)))));
   const covered = (c: Con) => sketch.sel.includes(c.e) && (!('f' in c) || sketch.sel.includes(c.f));
 
   function describe(c: Con): string {
@@ -120,6 +132,7 @@
     }
     if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? `Öffnungswinkel ${deg(c.value)}` : `Winkel ${deg(c.value)} zur Waagrechten`;
     if (c.kind === 'between') return `Winkel ${deg(c.value)}`;
+    if (c.kind === 'distance') return `${gapName(c)} ${fmt(c.value)} mm`;
     return conName(c.kind);
   }
 
@@ -133,8 +146,8 @@
     if (apart) {
       let placed = 0;
       parts.forEach((p, i) => (placed += sketchOut.count - plate.add({ kind: 'custom', shape: p.shape }, `${name} ${i + 1}`, sketchOut.count)));
-      added = `${placedNote(placed, parts.length * sketchOut.count)} Einzeln angeordnet: in der Skizze liegen sie enger als ${fmt(plate.clearance)} mm.`;
-      kept = null;
+      const wanted = parts.length * sketchOut.count;
+      showPlaced(`${placedNote(placed, wanted)} Einzeln angeordnet: in der Skizze liegen sie enger als ${fmt(plate.clearance)} mm.`, placed === wanted, onopensheet);
       return;
     }
     const missing =
@@ -144,57 +157,38 @@
             parts.map((p, i) => ({ template: { kind: 'custom', shape: p.shape }, name: `${name} ${i + 1}`, x: p.x, y: p.y })),
             sketchOut.count,
           );
-    added =
+    const text =
       parts.length === 1
         ? placedNote(sketchOut.count - missing, sketchOut.count)
         : placedNote(sketchOut.count - missing, sketchOut.count, 'Satz', 'Sätze', 'Sätzen');
-    kept = null;
+    showPlaced(text, missing === 0, onopensheet);
   }
 
-  /** The single part with the sketch it was made from; null when the sketch makes several. */
-  function part(): { template: Template; source: PartSource } | null {
-    if (!result || result.parts.length !== 1) return null;
-    return {
-      template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) },
-      source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch },
-    };
+  /**
+   * What goes to the library: one part with the sketch it was made from, or several parts
+   * without it (one sketch cannot be split between them).
+   */
+  function pieces(): Piece[] {
+    if (!result) return [];
+    if (result.parts.length !== 1) return result.parts.map((p, i) => ({ name: `${name} ${i + 1}`, template: { kind: 'custom', shape: $state.snapshot(p.shape) } }));
+    return [{ name, template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
   }
 
   function keep() {
-    if (!result) return;
-    added = null;
-    const one = part();
-    if (!one) {
-      // Several parts: saved one by one, without the sketch (one sketch cannot be split between them).
-      result.parts.forEach((p, i) => library.save(`${name} ${i + 1}`, { kind: 'custom', shape: $state.snapshot(p.shape) }));
-      kept = `${result.parts.length} Teile in der Bibliothek gespeichert.`;
-      return;
-    }
-    if (origin.sketch && library.get(origin.sketch.id)) {
-      asking = true;
-      kept = null;
-      return;
-    }
-    kept = library.save(name, one.template, one.source) ? `„${name}“ in der Bibliothek ersetzt.` : `„${name}“ in der Bibliothek gespeichert.`;
+    const ps = pieces();
+    if (!ps.length) return;
+    asking = question(ps, origin.sketch?.id ?? null);
+    if (!asking) save('replace');
   }
 
-  function overwrite() {
-    const one = part();
-    if (!one || !origin.sketch) return;
-    library.replace(origin.sketch.id, name, one.template, one.source);
-    origin.sketch.name = name;
-    asking = false;
-    kept = `„${name}“ in der Bibliothek überschrieben.`;
-  }
-
-  function keepNew() {
-    const one = part();
-    if (!one) return;
-    const it = library.add(name, one.template, one.source);
-    origin.sketch = { id: it.id, name: it.name };
-    sketchOut.name = it.name;
-    asking = false;
-    kept = `„${it.name}“ als neues Teil gespeichert.`;
+  /** Saves after the answer: overwrite what was asked about, or save a new part. */
+  function save(how: 'replace' | 'new') {
+    const r = keepParts(pieces(), asking, how);
+    asking = null;
+    notice.show(r.text, null, r.ok ? 'info' : 'warn');
+    if (!r.item) return;
+    origin.sketch = { id: r.item.id, name: r.item.name };
+    sketchOut.name = r.item.name;
   }
 
   function key(e: KeyboardEvent) {
@@ -238,7 +232,7 @@
   <Card title={sel.length === 0 ? 'Längen und Bedingungen' : sel.length === 1 ? 'Ein Element gewählt' : 'Zwei Elemente gewählt'}>
     {#if sel.length === 0}
       <p class="hint">
-        Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Linien antippen für den Winkel dazwischen.
+        Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Elemente antippen für Winkel oder Abstand dazwischen.
       </p>
       {#if sketch.s.ents.length}<Button onclick={clear}>Alles löschen</Button>{/if}
     {:else}
@@ -260,6 +254,16 @@
             min={0}
             max={180}
             onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
+          />
+        {/if}
+        {#if dist}
+          <NumberField
+            bind:this={fields.distance}
+            label={GAP_NAME[dist.kind]}
+            value={dist.value}
+            min={dist.kind === 'centre-line' ? 0 : 0.1}
+            max={5000}
+            onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
           />
         {/if}
         {#if can.length}
@@ -296,7 +300,7 @@
   </Card>
   </div>
   <Card title={result && result.parts.length > 1 ? `${result.parts.length} Teile aus der Skizze` : 'Teil aus der Skizze'}>
-    <AddBar sticky={false} {added} {kept} {onopensheet}>
+    <AddBar sticky={false}>
       {#if result}
         {#if result.warnings.length}
           <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
@@ -307,8 +311,8 @@
       <TextField label="Name" bind:value={sketchOut.name} placeholder="Skizze" />
       <NumberField label="Anzahl" value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
       <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
-      {#if asking && origin.sketch}
-        <SaveChoice name={origin.sketch.name} onreplace={overwrite} onnew={keepNew} />
+      {#if asking}
+        <SaveChoice question={asking} many={(result?.parts.length ?? 0) > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
       {:else}
         <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
       {/if}

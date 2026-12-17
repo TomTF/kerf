@@ -1,0 +1,144 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import { applyOverride, checkedText, cutKey, fieldRange, markChecked, readOverrides, setValue } from './cut-overrides';
+import { sheetFingerprint, type SheetState } from './fingerprint';
+import type { CamOptions, CutParams } from './types';
+import { cam, loadCamSync } from './wasm';
+
+const base: CutParams = {
+  torch: 'Maschinenbrenner',
+  material: 'Baustahl',
+  thickness: 3,
+  current: 45,
+  feed: 3800,
+  volts: 127,
+  kerf: 1.4,
+  pierceHeight: 3.8,
+  cutHeight: 1.5,
+  pierceDelay: 0.4,
+  checked: false,
+};
+
+const day = new Date(2026, 11, 12, 9, 30);
+
+const OPTIONS: CamOptions = { leadIn: 4, leadOut: 2, holeFactor: 2.5, holeFeedPct: 60, overburn: 1.5, probeOffset: 1.5, safeZ: 15, plungeFeed: 500, probeFeed: 1000 };
+
+describe('cut overrides', () => {
+  it('keys by torch, material and thickness', () => {
+    expect(cutKey(base)).toBe('Maschinenbrenner|Baustahl|3');
+    expect(cutKey({ ...base, thickness: 1.5 })).not.toBe(cutKey(base));
+    expect(cutKey({ ...base, torch: 'Handbrenner' })).not.toBe(cutKey(base));
+  });
+
+  it('leaves the table entry alone without an override', () => {
+    expect(applyOverride(base, undefined)).toBe(base);
+  });
+
+  it('puts the own values over the table values', () => {
+    const o = setValue(base, undefined, 'feed', 3500);
+    expect(o).toEqual({ values: { feed: 3500 } });
+    const c = applyOverride(base, setValue(base, o, 'kerf', 1.6));
+    expect(c).toEqual({ ...base, feed: 3500, kerf: 1.6 });
+  });
+
+  it('drops a value set back to the table value, and an empty override', () => {
+    const o = setValue(base, undefined, 'feed', 3500);
+    expect(setValue(base, o, 'feed', 3800)).toBeUndefined();
+  });
+
+  it('marks as checked, and any later change takes the mark away', () => {
+    const o = markChecked(setValue(base, undefined, 'volts', 125), day);
+    expect(applyOverride(base, o).checked).toBe(true);
+    expect(checkedText(o.checkedAt!)).toBe('Geprüft am 12.12.2026');
+    // The same value again is no change.
+    expect(setValue(base, o, 'volts', 125)?.checkedAt).toBe(o.checkedAt);
+    const changed = setValue(base, o, 'volts', 126);
+    expect(changed?.checkedAt).toBeUndefined();
+    expect(applyOverride(base, changed).checked).toBe(false);
+  });
+
+  it('can mark the table values themselves as checked', () => {
+    const o = markChecked(undefined, day);
+    expect(applyOverride(base, o)).toEqual({ ...base, checked: true });
+    // Setting a value back to the table's leaves the mark: those values were checked.
+    expect(setValue(base, o, 'feed', 3800)).toEqual(o);
+  });
+
+  it('keeps the pierce height above the cut height', () => {
+    expect(fieldRange('pierceHeight', base)).toEqual({ min: 1.6, max: 10 });
+    expect(fieldRange('cutHeight', base)).toEqual({ min: 0.3, max: 3.7 });
+    expect(fieldRange('feed', base)).toEqual({ min: 50, max: 15000 });
+    // A stored pair that crossed over falls back to the table's pair.
+    const c = applyOverride(base, { values: { pierceHeight: 1.2 } });
+    expect([c.pierceHeight, c.cutHeight]).toEqual([3.8, 1.5]);
+  });
+
+  it('reads stored overrides, keeping only what is valid', () => {
+    const read = readOverrides({
+      a: { values: { feed: 3000, volts: 'x', kerf: -1, current: 60 }, checkedAt: day.toISOString() },
+      b: { values: { pierceHeight: 1, cutHeight: 2 } },
+      c: { values: {}, checkedAt: 'gestern' },
+      d: null,
+      e: { values: { pierceDelay: 0 } },
+    });
+    expect(read).toEqual({ a: { values: { feed: 3000 }, checkedAt: day.toISOString() }, e: { values: { pierceDelay: 0 } } });
+    expect(readOverrides(null)).toEqual({});
+    expect(readOverrides([1, 2])).toEqual({});
+  });
+});
+
+describe('own cut values in the job', () => {
+  const state = (cut: CutParams): SheetState => ({
+    parts: [{ name: 'Ring', template: { kind: 'ring', d: 120, dIn: 60 }, x: 10, y: 10, rot: 0 }],
+    torch: cut.torch,
+    material: cut.material,
+    thickness: cut.thickness,
+    options: { ...OPTIONS },
+    cut,
+  });
+
+  it('change the sheet fingerprint, so a loaded job turns stale', () => {
+    const before = sheetFingerprint(state(base));
+    const fed = applyOverride(base, setValue(base, undefined, 'feed', 3500));
+    const checked = applyOverride(base, markChecked(undefined, day));
+    expect(sheetFingerprint(state(fed))).not.toBe(before);
+    expect(sheetFingerprint(state(checked))).not.toBe(before);
+    expect(sheetFingerprint(state(applyOverride(base, undefined)))).toBe(before);
+  });
+
+  describe('G-code', () => {
+    beforeAll(async () => {
+      const fs = 'node:fs';
+      const { readFileSync } = (await import(/* @vite-ignore */ fs)) as { readFileSync: (u: URL) => Uint8Array<ArrayBuffer> };
+      loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
+    });
+
+    const plan = (cut: CutParams) =>
+      cam.plan({
+        name: 'Test',
+        parts: [{ shape: cam.shape({ kind: 'ring', d: 120, dIn: 60 }), x: 20, y: 20, rot: 0, name: 'Ring' }],
+        cut,
+        options: OPTIONS,
+      }).gcode;
+
+    it('cuts with the own values, like with table values', () => {
+      const table = cam.cutTable().find((c) => cutKey(c) === cutKey(base))!;
+      let o = setValue(table, undefined, 'feed', 3456);
+      o = setValue(table, o, 'pierceDelay', 0.7);
+      o = setValue(table, o, 'pierceHeight', 4.2);
+      o = setValue(table, o, 'cutHeight', 1.2);
+      const g = plan(applyOverride(table, o));
+      expect(g).toContain('F3456');
+      expect(g).toContain('G4 P0.7');
+      expect(g).toContain('G0 Z4.2');
+      expect(g).toContain('Schnitthöhe 1,2 mm');
+      expect(g).toContain(', Richtwerte)');
+      expect(plan(table)).not.toContain('F3456');
+    });
+
+    it('drops the guide-value note once checked', () => {
+      const table = cam.cutTable().find((c) => cutKey(c) === cutKey(base))!;
+      const g = plan(applyOverride(table, markChecked(undefined, day)));
+      expect(g).not.toContain('Richtwerte');
+    });
+  });
+});

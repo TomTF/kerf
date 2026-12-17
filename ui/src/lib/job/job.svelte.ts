@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { backend } from '../backend';
 import type { JobEnd, SessionJobEvent, Target } from '../backend/types';
 import { errorText, alarmText } from '../machine-format';
@@ -5,6 +6,7 @@ import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { checkProgram, type Finding } from './checks';
 import { parseLine, readProgram, type Program, type Vec3 } from './program';
+import { runOutcome, runProgress, timeAtLine, type EndKind } from './run';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
 
@@ -12,7 +14,7 @@ import { restFrom, rotateProgram } from './transform';
 export type RunState = 'idle' | 'running' | 'detached' | 'done' | 'failed';
 export type Via = 'sd' | 'stream';
 /** What a run sends: the job itself, the outline, or a short sequence (probe test). */
-type RunKind = 'job' | 'frame' | 'sequence';
+export type RunKind = 'job' | 'frame' | 'sequence';
 
 /** Safe height for framing (mm above work zero). */
 const FRAME_Z = 15;
@@ -44,8 +46,21 @@ class JobStore {
   resumedAt = $state(0);
   /** Line mapping of the loaded rest job back to the opened file. */
   #rest = $state<{ head: number; fromLine: number } | null>(null);
+  #sdPercent = $state(0);
   /** Last SD progress seen from the controller (percent of the file read). */
-  sdPercent = $state(0);
+  get sdPercent() {
+    return this.#sdPercent;
+  }
+  /** While detached no line counts arrive: the percentage read moves the progress on. */
+  set sdPercent(pct: number) {
+    this.#sdPercent = pct;
+    if (this.run !== 'detached') return;
+    const read = this.#linesRead(pct);
+    // Set from an effect (App): reading `acked` there must not make it depend on its own write.
+    untrack(() => {
+      if (read > this.acked) this.acked = read;
+    });
+  }
 
   run = $state<RunState>('idle');
   /** How the current or last job reached the controller. */
@@ -58,7 +73,14 @@ class JobStore {
 
   /** Source line (1-based) for each line sent to the controller. */
   #sourceLine: number[] = [];
-  #runKind: RunKind = 'job';
+  /** Byte offset at the end of each line sent, to turn the SD percentage into lines. */
+  #lineEnds: number[] = [];
+  /** What the current or last run sends. */
+  kind = $state<RunKind>('job');
+  /** How the last run ended; null while it runs or before the first. */
+  end = $state<EndKind | null>(null);
+  /** The end of the last job run was taken note of (the status bar keeps it until then). */
+  endSeen = $state(true);
   #listening: Promise<unknown> | null = null;
   /** Session of the running job; events from another one are late leftovers. */
   #runSession = 0;
@@ -101,18 +123,52 @@ class JobStore {
   get busy() {
     return this.run === 'running' || this.run === 'detached';
   }
-  /** Program time up to the last accepted line, for drawing progress. */
+  /** Program time up to the last accepted line, for drawing progress (also where a run ended). */
   sentT = $derived.by(() => {
     if (this.run === 'done') return Infinity;
-    if (!this.busy || !this.program) return 0;
-    const line = this.currentLine;
-    let t = 0;
-    for (const mv of this.program.moves) {
-      if (mv.line > line) break;
-      t = mv.t1;
-    }
-    return t;
+    if ((!this.busy && this.run !== 'failed') || !this.program) return 0;
+    return timeAtLine(this.program, this.currentLine);
   });
+
+  /** The running job in numbers (contour, share, time left); null unless a job runs. */
+  progress = $derived(
+    this.kind === 'job' && this.busy && this.program
+      ? runProgress({ program: this.program, full: this.fullProgram, resumedAt: this.resumedAt, line: this.currentLine, feedPct: machine.feedOverride })
+      : null,
+  );
+
+  /** A job runs where Kerf can follow it: the machine view shows the run display. */
+  runDisplay = $derived(this.kind === 'job' && (this.run === 'running' || (this.run === 'detached' && machine.link === 'connected')));
+
+  /** How the last job run ended and where it can go on; null while it runs or after other runs. */
+  outcome = $derived(
+    this.kind === 'job' && this.end && (this.run === 'done' || this.run === 'failed') && this.program
+      ? runOutcome({
+          end: this.end,
+          result: this.result,
+          program: this.program,
+          full: this.fullProgram,
+          resumedAt: this.resumedAt,
+          line: this.currentLine,
+          alarm: machine.alarm !== null || machine.status?.state.kind === 'alarm',
+          homed: machine.homed,
+        })
+      : null,
+  );
+
+  /** The status bar showed the end of the job run; it can go. */
+  markEndSeen() {
+    this.endSeen = true;
+  }
+
+  /** Lines read once the controller reports `pct` percent of the SD file (as kerf-fluidnc counts). */
+  #linesRead(pct: number): number {
+    const size = this.#lineEnds.at(-1) ?? 0;
+    const read = (Math.min(100, Math.max(0, pct)) / 100) * size;
+    let n = 0;
+    while (n < this.#lineEnds.length && this.#lineEnds[n]! <= read) n++;
+    return n;
+  }
 
   /** Loads a job; refused (false) while one runs. A job from a file is the default. */
   load(name: string, text: string, origin: JobOrigin = { kind: 'file' }): boolean {
@@ -140,6 +196,7 @@ class JobStore {
     this.name = name;
     this.text = text;
     this.run = 'idle';
+    this.end = null;
     this.acked = 0;
     this.total = 0;
     this.result = null;
@@ -159,8 +216,7 @@ class JobStore {
       this.result = 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.';
       return;
     }
-    this.run = 'failed';
-    this.result = 'Abgebrochen: Verbindung getrennt';
+    this.#ended('failed', 'lost', 'Abgebrochen: Verbindung getrennt');
   }
 
   /** After reconnecting, the controller no longer runs the SD job it ran when the link dropped. */
@@ -169,12 +225,22 @@ class JobStore {
     // Idle without the SD field also follows a controller restart (e.g. plasma noise): only a
     // file read to its end counts as done.
     const complete = !alarm && this.sdPercent >= 99.5;
-    this.run = complete ? 'done' : 'failed';
-    this.result = alarm
-      ? 'Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.'
-      : complete
-        ? 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.'
-        : `Job während der Unterbrechung beendet oder abgebrochen (zuletzt ${Math.round(this.sdPercent)} % gelesen). Werkstück prüfen.`;
+    this.#ended(
+      complete ? 'done' : 'failed',
+      alarm ? 'alarm' : complete ? 'done' : 'lost',
+      alarm
+        ? 'Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.'
+        : complete
+          ? 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.'
+          : `Job während der Unterbrechung beendet oder abgebrochen (zuletzt ${Math.round(this.sdPercent)} % gelesen). Werkstück prüfen.`,
+    );
+  }
+
+  #ended(run: 'done' | 'failed', end: EndKind, result: string) {
+    this.run = run;
+    this.end = end;
+    this.result = result;
+    if (this.kind === 'job') this.endSeen = false;
   }
 
   /**
@@ -188,7 +254,9 @@ class JobStore {
     // `index` counts in the loaded program; a rest job starts at contour resumedAt of the whole.
     const at = this.full ? index + this.resumedAt - 1 : index;
     if (at === 0) {
-      this.restoreFull();
+      // From the first contour: the whole job again, ready for a new start.
+      if (this.full) this.restoreFull();
+      else this.#load(this.name, this.text);
       return null;
     }
     const prog = readProgram(base.text, { wco: this.wco ?? undefined });
@@ -215,6 +283,16 @@ class JobStore {
     this.stamps = { ...this.stamps, previewSeen: false, framedAt: null };
   }
 
+  /**
+   * Undo of a new sheet corner: the old angle, and with it the preview and outline run that were
+   * done for it, as long as the same job is loaded.
+   */
+  restoreRotation(deg: number, before: JobStamps) {
+    if (this.busy) return;
+    this.setRotation(deg);
+    if (this.stamps.loadedAt === before.loadedAt) this.stamps = { ...this.stamps, previewSeen: before.previewSeen, framedAt: before.framedAt };
+  }
+
   clear() {
     if (this.busy) return;
     this.full = null;
@@ -224,6 +302,7 @@ class JobStore {
     this.text = '';
     this.origin = null;
     this.run = 'idle';
+    this.end = null;
     this.result = null;
   }
 
@@ -271,10 +350,14 @@ class JobStore {
     // Claimed before the first await, so a double tap cannot start a second run.
     if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
-    this.#runKind = kind;
+    this.kind = kind;
+    this.end = null;
+    if (kind === 'job') this.endSeen = true;
     this.via = via;
-    this.sdPercent = 0;
+    this.#sdPercent = 0;
     this.#sourceLine = sourceLine;
+    let at = 0;
+    this.#lineEnds = lines.map((l) => (at += l.length + 1));
     this.#runSession = machine.session;
     this.ranOn = machine.target;
     this.acked = 0;
@@ -290,8 +373,7 @@ class JobStore {
       // Only a job the controller took counts as started (the next load is for a new plate).
       if (kind === 'job') this.stamps = { ...this.stamps, started: true };
     } catch (e) {
-      this.run = 'failed';
-      this.result = String(e);
+      this.#ended('failed', 'refused', String(e));
     }
   }
 
@@ -302,9 +384,13 @@ class JobStore {
       return;
     }
     const end = event.value;
-    if (end.kind === 'done' && this.#runKind === 'frame') this.stamps = { ...this.stamps, framedAt: Date.now() };
-    this.run = end.kind === 'done' ? 'done' : end.kind === 'detached' ? 'detached' : 'failed';
-    this.result = this.#endText(end);
+    if (end.kind === 'done' && this.kind === 'frame') this.stamps = { ...this.stamps, framedAt: Date.now() };
+    if (end.kind === 'detached') {
+      this.run = 'detached';
+      this.result = this.#endText(end);
+      return;
+    }
+    this.#ended(end.kind === 'done' ? 'done' : 'failed', end.kind, this.#endText(end));
   }
 
   #endText(end: JobEnd): string {

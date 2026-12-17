@@ -9,6 +9,8 @@
     head = false,
     highlight = null,
     ghost = null,
+    current = null,
+    torch = null,
     label = 'Vorschau des Jobs',
   }: {
     program: Program;
@@ -17,6 +19,9 @@
     head?: boolean;
     highlight?: number | null;
     ghost?: Program | null;
+    /** Run display: the contour under the torch, see DrawOptions. */
+    current?: number | null;
+    torch?: Vec3 | null;
     label?: string;
   } = $props();
 
@@ -32,7 +37,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch });
   });
 </script>
 

@@ -1,9 +1,9 @@
 /**
  * Moves points (and circle radii) until every condition of the sketch holds, changing as
- * little as possible. Sketches have tens of values, so a numeric Jacobian and a dense solve
- * are fast enough.
+ * little as possible, and tells which values are still open. The Jacobian is numeric (central
+ * differences) but sparse: a change of one value only re-evaluates the conditions on it.
  */
-import { DEG, legs, point, pointsOf, sweep, turn, type Con, type Ent, type Sketch } from './model';
+import { DEG, gapValue, legs, pointsOf, turn, type Con, type Ent, type Pt, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -12,34 +12,86 @@ export interface Solved {
   free: number;
 }
 
-interface Vars {
-  get: () => number[];
-  set: (v: number[]) => void;
+/** One residual (0 when its condition holds) and the values it depends on. */
+interface Row {
+  f: () => number;
+  vars: number[];
 }
 
-function variables(s: Sketch, fixed: Set<number>): Vars {
-  const pts = s.pts.filter((p) => !fixed.has(p.id));
-  const circles = s.ents.filter((e): e is Extract<Ent, { kind: 'circle' }> => e.kind === 'circle');
-  return {
-    get: () => [...pts.flatMap((p) => [p.x, p.y]), ...circles.map((c) => c.r)],
-    set: (v) => {
-      pts.forEach((p, i) => {
-        p.x = v[2 * i]!;
-        p.y = v[2 * i + 1]!;
-      });
+/**
+ * The sketch as numbers: point coordinates (x, y; the first `coords` values) and then circle
+ * radii, and one row per condition.
+ */
+interface System {
+  n: number;
+  coords: number;
+  get: () => number[];
+  set: (v: number[]) => void;
+  /** Sets one value. */
+  put: (j: number, x: number) => void;
+  rows: Row[];
+  /** Index of a point's x (its y follows), by point id; fixed points have none. */
+  at: Map<number, number>;
+  /** Value indices of an entity. */
+  varsOf: (e: Ent | undefined) => number[];
+}
+
+type Circle = Extract<Ent, { kind: 'circle' }>;
+
+function system(s: Sketch, fixed: Set<number>): System {
+  const movable = s.pts.filter((p) => !fixed.has(p.id));
+  const circles = s.ents.filter((e): e is Circle => e.kind === 'circle');
+  const coords = 2 * movable.length;
+  const at = new Map(movable.map((p, i) => [p.id, 2 * i]));
+  const rad = new Map(circles.map((c, i) => [c.id, coords + i]));
+  const put = (j: number, x: number) => {
+    if (j < coords) {
+      const p = movable[j >> 1]!;
+      if (j % 2) p.y = x;
+      else p.x = x;
+    } else {
       // A radius below 0 would turn the circle inside out.
-      circles.forEach((c, i) => (c.r = Math.abs(v[2 * pts.length + i]!)));
-    },
+      circles[j - coords]!.r = Math.abs(x);
+    }
+  };
+  const varsOf = (e: Ent | undefined): number[] => {
+    if (!e) return [];
+    const out = pointsOf(e).flatMap((id) => {
+      const j = at.get(id);
+      return j === undefined ? [] : [j, j + 1];
+    });
+    const r = rad.get(e.id);
+    return r === undefined ? out : [...out, r];
+  };
+  const ents = new Map(s.ents.map((e) => [e.id, e]));
+  const res = residuals(s);
+  const rows: Row[] = [];
+  for (const e of s.ents) if (e.kind === 'arc') rows.push({ f: () => res.arc(e), vars: varsOf(e) });
+  for (const c of s.cons) {
+    const vars = [...new Set([...varsOf(ents.get(c.e)), ...('f' in c ? varsOf(ents.get(c.f)) : [])])];
+    rows.push({ f: () => res.con(c), vars });
+  }
+  return {
+    n: coords + circles.length,
+    coords,
+    get: () => [...movable.flatMap((p) => [p.x, p.y]), ...circles.map((c) => c.r)],
+    set: (v) => v.forEach((x, j) => put(j, x)),
+    put,
+    rows,
+    at,
+    varsOf,
   };
 }
 
-/** The residuals of all conditions (0 when they hold), arcs keeping both ends on one radius. */
-function residuals(s: Sketch): number[] {
-  const out: number[] = [];
+/** Residuals of the conditions; arcs keep both ends on one radius. */
+function residuals(s: Sketch) {
   const pts = new Map(s.pts.map((p) => [p.id, p]));
   const ents = new Map(s.ents.map((e) => [e.id, e]));
-  const P = (id: number) => pts.get(id) ?? point(s, id);
-  const ent = (id: number) => ents.get(id);
+  const P = (id: number): Pt => {
+    const p = pts.get(id);
+    if (!p) throw new Error(`Punkt ${id} fehlt`);
+    return p;
+  };
   const rad = (e: Ent) => (e.kind === 'circle' ? e.r : e.kind === 'arc' ? Math.hypot(P(e.a).x - P(e.c).x, P(e.a).y - P(e.c).y) : 0);
   const dir = (e: Ent) => {
     if (e.kind !== 'line') return [0, 0] as const;
@@ -49,18 +101,22 @@ function residuals(s: Sketch): number[] {
     return [dx / l, dy / l] as const;
   };
   const len = (e: Ent) => (e.kind === 'line' ? Math.hypot(P(e.b).x - P(e.a).x, P(e.b).y - P(e.a).y) : 0);
-  for (const e of s.ents) {
-    if (e.kind === 'arc') {
-      const c = P(e.c);
-      out.push(Math.hypot(P(e.a).x - c.x, P(e.a).y - c.y) - Math.hypot(P(e.b).x - c.x, P(e.b).y - c.y));
-    }
-  }
-  for (const c of s.cons) out.push(residual(c));
-  return out;
+  const sweep = (e: Extract<Ent, { kind: 'arc' }>) => {
+    const c = P(e.c);
+    let d = Math.atan2(P(e.b).y - c.y, P(e.b).x - c.x) - Math.atan2(P(e.a).y - c.y, P(e.a).x - c.x);
+    while (d <= 1e-9) d += 2 * Math.PI;
+    while (d > 2 * Math.PI) d -= 2 * Math.PI;
+    return d;
+  };
 
-  function residual(c: Con): number {
-    const e = ent(c.e);
-    const f = 'f' in c ? ent(c.f) : undefined;
+  function arc(e: Extract<Ent, { kind: 'arc' }>): number {
+    const c = P(e.c);
+    return Math.hypot(P(e.a).x - c.x, P(e.a).y - c.y) - Math.hypot(P(e.b).x - c.x, P(e.b).y - c.y);
+  }
+
+  function con(c: Con): number {
+    const e = ents.get(c.e);
+    const f = 'f' in c ? ents.get(c.f) : undefined;
     if (!e) return 0;
     switch (c.kind) {
       case 'horizontal':
@@ -98,9 +154,14 @@ function residuals(s: Sketch): number[] {
         const d = Math.hypot(m.x - n.x, m.y - n.y);
         return c.inside ? d - Math.abs(rad(round) - rad(other)) : d - (rad(round) + rad(other));
       }
+      case 'distance': {
+        if (!f) return 0;
+        const g = gapValue(P, e, f);
+        return g.kind === 'centres' ? g.d - c.value : c.side * g.d - c.value;
+      }
       // Angles in radians, like the unit directions of parallel and perpendicular.
       case 'angle': {
-        if (e.kind === 'arc') return sweep(s, e) - c.value * DEG;
+        if (e.kind === 'arc') return sweep(e) - c.value * DEG;
         if (e.kind !== 'line') return 0;
         const a = P(e.a);
         const b = P(e.b);
@@ -117,22 +178,98 @@ function residuals(s: Sketch): number[] {
       }
     }
   }
+
+  return { arc, con };
 }
 
-function jacobian(s: Sketch, vars: Vars, v: number[], r0: number[]): number[][] {
-  const cols: number[][] = [];
-  for (let j = 0; j < v.length; j++) {
-    // Step relative to the value, so large coordinates do not drown in rounding.
-    const h = 1e-7 * Math.max(1, Math.abs(v[j]!));
-    const w = v.slice();
-    w[j]! += h;
-    vars.set(w);
-    const r = residuals(s);
-    cols.push(r.map((x, i) => (x - r0[i]!) / h));
+/** Shortest line or radius in the sketch (mm), the scale of the difference step. */
+function shortest(s: Sketch): number {
+  const pts = new Map(s.pts.map((p) => [p.id, p]));
+  let l = Infinity;
+  for (const e of s.ents) {
+    if (e.kind === 'circle') l = Math.min(l, e.r);
+    else {
+      const a = pts.get(e.a);
+      const b = pts.get(e.kind === 'line' ? e.b : e.c);
+      if (a && b) l = Math.min(l, Math.hypot(a.x - b.x, a.y - b.y));
+    }
   }
-  vars.set(v);
-  // Rows: residuals; columns: values.
-  return r0.map((_, i) => cols.map((col) => col[i]!));
+  return Math.min(1000, Math.max(0.01, Number.isFinite(l) ? l : 1));
+}
+
+/**
+ * Step of the central differences and the noise it leaves in the Jacobian, relative to its
+ * entries: the cut-off error (h/L)² and the rounding of coordinates of size M, ε·M/h.
+ */
+function differences(s: Sketch): { h: number; noise: number } {
+  const L = shortest(s);
+  const h = 1e-4 * L;
+  let M = 1;
+  for (const p of s.pts) M = Math.max(M, Math.abs(p.x), Math.abs(p.y));
+  return { h, noise: (h / L) ** 2 + (Number.EPSILON * M) / h };
+}
+
+/** Threshold for "zero" in the scaled Jacobian: well above its noise. */
+const threshold = (noise: number) => Math.min(1e-4, Math.max(1e-10, 1e3 * noise));
+
+/** Jacobian rows (one per residual, dense over the values), by central differences. */
+function jacobian(sys: System, v: number[], h: number): Float64Array[] {
+  const J = sys.rows.map(() => new Float64Array(sys.n));
+  const on: number[][] = Array.from({ length: sys.n }, () => []);
+  sys.rows.forEach((r, i) => r.vars.forEach((j) => on[j]!.push(i)));
+  for (let j = 0; j < sys.n; j++) {
+    const rows = on[j]!;
+    if (!rows.length) continue;
+    const x = v[j]!;
+    sys.put(j, x + h);
+    const up = rows.map((i) => sys.rows[i]!.f());
+    sys.put(j, x - h);
+    rows.forEach((i, k) => (J[i]![j] = (up[k]! - sys.rows[i]!.f()) / (2 * h)));
+    sys.put(j, x);
+  }
+  return J;
+}
+
+/**
+ * Reduced row echelon form, in place, rows scaled to 1 first; entries up to `tol` count as
+ * zero. Returns the pivot rows and their pivot columns.
+ */
+function echelon(A: Float64Array[], n: number, tol: number): { rows: Float64Array[]; piv: number[] } {
+  const rows = A.filter((row) => {
+    let m = 0;
+    for (let k = 0; k < n; k++) m = Math.max(m, Math.abs(row[k]!));
+    if (m <= tol) return false;
+    for (let k = 0; k < n; k++) row[k] = row[k]! / m;
+    return true;
+  });
+  const piv: number[] = [];
+  let r = 0;
+  for (let c = 0; c < n && r < rows.length; c++) {
+    let p = -1;
+    let best = tol;
+    for (let i = r; i < rows.length; i++) {
+      const x = Math.abs(rows[i]![c]!);
+      if (x > best) {
+        best = x;
+        p = i;
+      }
+    }
+    if (p < 0) continue;
+    [rows[r], rows[p]] = [rows[p]!, rows[r]!];
+    const R = rows[r]!;
+    const inv = 1 / R[c]!;
+    for (let k = c; k < n; k++) R[k] = R[k]! * inv;
+    for (let i = 0; i < rows.length; i++) {
+      const Ri = rows[i]!;
+      const f = Ri[c]!;
+      if (i === r || f === 0) continue;
+      for (let k = c; k < n; k++) Ri[k] = Ri[k]! - f * R[k]!;
+      Ri[c] = 0;
+    }
+    piv.push(c);
+    r++;
+  }
+  return { rows: rows.slice(0, r), piv };
 }
 
 /** Solves A x = b (A square) by elimination with pivoting; null if singular. */
@@ -159,59 +296,45 @@ function linear(A: number[][], b: number[]): number[] | null {
   return x;
 }
 
-/** Rank of a matrix (rows × cols). */
-function rank(J: number[][]): number {
-  const M = J.map((r) => r.slice());
-  const rows = M.length;
-  const cols = rows ? M[0]!.length : 0;
-  const tol = 1e-6 * Math.max(1, ...M.flatMap((row) => row.map(Math.abs)));
-  let r = 0;
-  for (let c = 0; c < cols && r < rows; c++) {
-    let p = r;
-    for (let i = r + 1; i < rows; i++) if (Math.abs(M[i]![c]!) > Math.abs(M[p]![c]!)) p = i;
-    if (Math.abs(M[p]![c]!) < tol) continue;
-    [M[r], M[p]] = [M[p]!, M[r]!];
-    for (let i = r + 1; i < rows; i++) {
-      const f = M[i]![c]! / M[r]![c]!;
-      for (let j = c; j < cols; j++) M[i]![j]! -= f * M[r]![j]!;
-    }
-    r++;
-  }
-  return r;
+function dot(a: Float64Array, b: Float64Array): number {
+  let t = 0;
+  for (let i = 0; i < a.length; i++) t += a[i]! * b[i]!;
+  return t;
 }
 
 /**
  * Brings the sketch in line with its conditions, in place. Points in `fixed` do not move (the
- * point being dragged); `count` false skips counting the open values. Each step is the smallest change that removes the residuals to first
- * order (minimum-norm Gauss-Newton, damped where conditions repeat each other), so parts the
- * conditions do not reach stay where they are.
+ * point being dragged); `count` false skips counting the open values. Each step is the smallest
+ * change that removes the residuals to first order (minimum-norm Gauss-Newton, damped where
+ * conditions repeat each other), so parts the conditions do not reach stay where they are.
  */
 export function solve(s: Sketch, fixed: Set<number> = new Set(), count = true): Solved {
-  const vars = variables(s, fixed);
-  let v = vars.get();
+  const sys = system(s, fixed);
+  const residual = () => sys.rows.map((row) => row.f());
+  let v = sys.get();
   const n = v.length;
-  if (n === 0) return { ok: residuals(s).every((x) => Math.abs(x) < 1e-6), free: 0 };
+  if (n === 0) return { ok: residual().every((x) => Math.abs(x) < 1e-6), free: 0 };
+  const { h, noise } = differences(s);
   const norm = (r: number[]) => r.reduce((a, x) => a + x * x, 0);
-  let r = residuals(s);
+  let r = residual();
   let mu = 1e-10;
   for (let it = 0; it < 60 && r.some((x) => Math.abs(x) > 1e-10); it++) {
-    const J = jacobian(s, vars, v, r);
+    const J = jacobian(sys, v, h);
     const m = r.length;
-    const A = Array.from({ length: m }, (_, i) =>
-      Array.from({ length: m }, (_, j) => J[i]!.reduce((a, x, k) => a + x * J[j]![k]!, 0) + (i === j ? mu : 0)),
-    );
+    const A = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => dot(J[i]!, J[j]!) + (i === j ? mu : 0)));
     const y = linear(A, r);
     if (!y) {
       mu = Math.max(mu * 100, 1e-8);
       continue;
     }
-    const step = Array.from({ length: n }, (_, k) => -J.reduce((a, row, i) => a + row[k]! * y[i]!, 0));
+    const step = new Array<number>(n).fill(0);
+    J.forEach((row, i) => row.forEach((x, k) => (step[k]! -= x * y[i]!)));
     let alpha = 1;
     let moved = false;
     for (let tries = 0; tries < 12; tries++) {
       const w = v.map((x, k) => x + alpha * step[k]!);
-      vars.set(w);
-      const rw = residuals(s);
+      sys.set(w);
+      const rw = residual();
       if (norm(rw) < norm(r)) {
         v = w;
         r = rw;
@@ -220,7 +343,7 @@ export function solve(s: Sketch, fixed: Set<number> = new Set(), count = true): 
       }
       alpha /= 2;
     }
-    vars.set(v);
+    sys.set(v);
     if (!moved) {
       // No progress: the conditions contradict each other, or the damping is too weak.
       if (mu > 1) break;
@@ -230,87 +353,154 @@ export function solve(s: Sketch, fixed: Set<number> = new Set(), count = true): 
   const ok = r.every((x) => Math.abs(x) < 1e-6);
   // Counting the open values is the slow part: skipped while dragging.
   if (!count) return { ok, free: 0 };
-  const J = jacobian(s, vars, v, r);
-  return { ok, free: n - rank(J) };
+  return { ok, free: n - echelon(jacobian(sys, v, h), n, threshold(noise)).piv.length };
 }
 
 export interface Freedom {
-  /** Sizes still open, not counting where the whole sketch lies and how it is turned. */
+  /** Sizes still open, not counting where each separate piece lies and how it is turned. */
   open: number;
   /** Entities that can still change, in drawing order. */
   free: number[];
 }
 
 /**
- * Which entities are not fully defined yet. Like the origin of a CAD sketch, the first point of
- * the first entity holds the sketch in place, and while no condition fixes the turn, the
- * direction to the point farthest from it holds the turn. A value is free when it has a share in
- * the null space of the Jacobian that is left then; an entity is free when one of its point
- * coordinates or its radius is.
+ * Separate pieces of the sketch: entities joined by a shared point or a condition. A piece that
+ * lies inside another one's box is a hole in it and belongs to it.
  */
-export function freedom(s: Sketch): Freedom {
-  const first = s.ents[0];
-  if (!first) return { open: 0, free: [] };
-  const vars = variables(s, new Set());
-  const v = vars.get();
-  const n = v.length;
-  const r = residuals(s);
-  const J = r.length ? jacobian(s, vars, v, r) : [];
-  const at = new Map(s.pts.map((p, i) => [p.id, i]));
-  const circles = s.ents.filter((e) => e.kind === 'circle').map((e) => e.id);
-  const i0 = at.get(pointsOf(first)[0]!)!;
-  const p0 = s.pts[i0]!;
-  const unit = (k: number): number[] => Array.from({ length: n }, (_, j) => (j === k ? 1 : 0));
-  const pins = [unit(2 * i0), unit(2 * i0 + 1)];
-  // Turning about the anchor: does any condition notice?
-  const g = Array.from({ length: n }, (_, j) => {
-    const p = s.pts[j >> 1];
-    if (!p || j >= 2 * s.pts.length) return 0;
-    return j % 2 ? p.x - p0.x : -(p.y - p0.y);
-  });
-  const gn = Math.hypot(...g);
-  const turns = gn > 1e-9 && J.every((row) => Math.abs(dot(row, g)) <= 1e-4 * (Math.hypot(...row) * gn || 1));
-  if (turns) {
-    let far = i0;
-    s.pts.forEach((p, i) => {
-      if (Math.hypot(p.x - p0.x, p.y - p0.y) > Math.hypot(s.pts[far]!.x - p0.x, s.pts[far]!.y - p0.y)) far = i;
-    });
-    const q = s.pts[far]!;
-    const d = Math.hypot(q.x - p0.x, q.y - p0.y);
-    const row = new Array<number>(n).fill(0);
-    row[2 * far] = -(q.y - p0.y) / d;
-    row[2 * far + 1] = (q.x - p0.x) / d;
-    pins.push(row);
+export function pieces(s: Sketch): Ent[][] {
+  const up = new Map(s.ents.map((e) => [e.id, e.id]));
+  const root = (id: number): number => {
+    let r = id;
+    while (up.get(r) !== r) r = up.get(r)!;
+    up.set(id, r);
+    return r;
+  };
+  const join = (a: number, b: number) => {
+    if (up.has(a) && up.has(b)) up.set(root(a), root(b));
+  };
+  const byPoint = new Map<number, number>();
+  for (const e of s.ents) {
+    for (const p of pointsOf(e)) {
+      const other = byPoint.get(p);
+      if (other === undefined) byPoint.set(p, e.id);
+      else join(e.id, other);
+    }
   }
-  const basis = orthonormal([...pins, ...J]);
-  const loose = (j: number) => 1 - basis.reduce((a, q) => a + q[j]! * q[j]!, 0) > 1e-6;
-  const free = s.ents
-    .filter((e) => {
-      const ids = pointsOf(e).map((id) => at.get(id)!);
-      if (ids.some((i) => loose(2 * i) || loose(2 * i + 1))) return true;
-      return e.kind === 'circle' && loose(2 * s.pts.length + circles.indexOf(e.id));
-    })
-    .map((e) => e.id);
-  return { open: Math.max(0, n - basis.length), free };
-}
-
-const dot = (a: number[], b: number[]) => a.reduce((t, x, i) => t + x * b[i]!, 0);
-
-/** Orthonormal basis of the rows' span (Gram-Schmidt, twice for accuracy); rows within 1e-5 of the span so far are dropped. */
-function orthonormal(rows: number[][]): number[][] {
-  const out: number[][] = [];
-  for (const row of rows) {
-    const len = Math.hypot(...row);
-    if (len < 1e-12) continue;
-    let u = row.map((x) => x / len);
-    for (let pass = 0; pass < 2; pass++) {
-      for (const q of out) {
-        const d = dot(u, q);
-        u = u.map((x, i) => x - d * q[i]!);
+  for (const c of s.cons) if ('f' in c) join(c.e, c.f);
+  const groups = (): Ent[][] => {
+    const g = new Map<number, Ent[]>();
+    for (const e of s.ents) {
+      const r = root(e.id);
+      const list = g.get(r);
+      if (list) list.push(e);
+      else g.set(r, [e]);
+    }
+    return [...g.values()];
+  };
+  const pts = new Map(s.pts.map((p) => [p.id, p]));
+  const box = (es: Ent[]) => {
+    const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    for (const e of es) {
+      const c = e.kind === 'line' ? null : pts.get(e.c)!;
+      const r = e.kind === 'circle' ? e.r : e.kind === 'arc' ? Math.hypot(pts.get(e.a)!.x - c!.x, pts.get(e.a)!.y - c!.y) : 0;
+      for (const id of pointsOf(e)) {
+        const p = pts.get(id)!;
+        b.minX = Math.min(b.minX, p.x - r);
+        b.minY = Math.min(b.minY, p.y - r);
+        b.maxX = Math.max(b.maxX, p.x + r);
+        b.maxY = Math.max(b.maxY, p.y + r);
       }
     }
-    const rest = Math.hypot(...u);
-    if (rest > 1e-5) out.push(u.map((x) => x / rest));
+    return { ...b, area: (b.maxX - b.minX) * (b.maxY - b.minY) };
+  };
+  const all = groups().map((es) => ({ es, b: box(es) }));
+  for (const g of all) {
+    // The smallest larger piece around it.
+    const around = all
+      .filter((o) => o !== g && o.b.area > g.b.area && o.b.minX <= g.b.minX && o.b.minY <= g.b.minY && o.b.maxX >= g.b.maxX && o.b.maxY >= g.b.maxY)
+      .sort((a, b) => a.b.area - b.b.area)[0];
+    if (around) join(g.es[0]!.id, around.es[0]!.id);
   }
-  return out;
+  return groups();
+}
+
+/**
+ * Which entities are not fully defined yet. Like the origin of a CAD sketch, the first point of
+ * each separate piece holds it in place, and while no condition fixes its turn, the direction
+ * to its farthest point holds the turn. A value is free when it has a share in the null space
+ * of the Jacobian that is left then; an entity is free when one of its point coordinates or its
+ * radius is. The reduced row echelon form shows that directly: a value is held only if it has a
+ * pivot and its pivot row is empty in all columns without one.
+ */
+export function freedom(s: Sketch): Freedom {
+  if (!s.ents.length) return { open: 0, free: [] };
+  const sys = system(s, new Set());
+  const n = sys.n;
+  const v = sys.get();
+  const { h, noise } = differences(s);
+  const tol = threshold(noise);
+  const J = jacobian(sys, v, h);
+  const pts = new Map(s.pts.map((p) => [p.id, p]));
+  const pins: Float64Array[] = [];
+  const unit = (j: number) => {
+    const row = new Float64Array(n);
+    row[j] = 1;
+    return row;
+  };
+  for (const piece of pieces(s)) {
+    const anchor = pointsOf(piece[0]!)[0]!;
+    const i0 = sys.at.get(anchor)!;
+    pins.push(unit(i0), unit(i0 + 1));
+    const own = new Set(piece.flatMap((e) => sys.varsOf(e)));
+    if (!turns(sys, J, v, own, tol)) continue;
+    const p0 = pts.get(anchor)!;
+    let far = p0;
+    for (const id of new Set(piece.flatMap(pointsOf))) {
+      const p = pts.get(id)!;
+      if (Math.hypot(p.x - p0.x, p.y - p0.y) > Math.hypot(far.x - p0.x, far.y - p0.y)) far = p;
+    }
+    const d = Math.hypot(far.x - p0.x, far.y - p0.y);
+    // A lone circle turns onto itself: nothing to hold.
+    if (d < 1e-9) continue;
+    const row = new Float64Array(n);
+    const j = sys.at.get(far.id)!;
+    row[j] = -(far.y - p0.y) / d;
+    row[j + 1] = (far.x - p0.x) / d;
+    pins.push(row);
+  }
+  const { rows, piv } = echelon([...pins, ...J], n, tol);
+  const pivot = new Uint8Array(n);
+  for (const c of piv) pivot[c] = 1;
+  const held = new Uint8Array(n);
+  rows.forEach((row, i) => {
+    for (let k = 0; k < n; k++) if (!pivot[k] && Math.abs(row[k]!) > tol) return;
+    held[piv[i]!] = 1;
+  });
+  const free = s.ents.filter((e) => sys.varsOf(e).some((j) => !held[j])).map((e) => e.id);
+  return { open: n - piv.length, free };
+}
+
+/**
+ * Whether turning a piece changes none of its conditions. Each row is tested on its own points,
+ * turned about their middle, so far-away coordinates do not drown a small part.
+ */
+function turns(sys: System, J: Float64Array[], v: number[], own: Set<number>, tol: number): boolean {
+  return sys.rows.every((row, i) => {
+    const xs = row.vars.filter((j) => j < sys.coords && j % 2 === 0 && own.has(j));
+    if (xs.length < 2) return true;
+    const cx = xs.reduce((a, j) => a + v[j]!, 0) / xs.length;
+    const cy = xs.reduce((a, j) => a + v[j + 1]!, 0) / xs.length;
+    const Ji = J[i]!;
+    let d = 0;
+    let gg = 0;
+    let jj = 0;
+    for (const j of xs) {
+      const gx = -(v[j + 1]! - cy);
+      const gy = v[j]! - cx;
+      d += Ji[j]! * gx + Ji[j + 1]! * gy;
+      gg += gx * gx + gy * gy;
+    }
+    for (const j of row.vars) jj += Ji[j]! ** 2;
+    return Math.abs(d) <= tol * Math.sqrt(jj * gg);
+  });
 }

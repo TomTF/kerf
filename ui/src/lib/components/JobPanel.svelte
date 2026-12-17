@@ -5,6 +5,7 @@
   import ConfirmBox from './ConfirmBox.svelte';
   import Icon from './Icon.svelte';
   import JobPreview from './JobPreview.svelte';
+  import RunResult from './RunResult.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import { isTauri } from '../backend';
   import { plate } from '../cam/plate.svelte';
@@ -68,7 +69,7 @@
   const travelOk = $derived(job.checks?.summary[0]?.ok ?? false);
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   const startHint = $derived(
-    !p
+    !p || job.busy
       ? ''
       : job.errors.length
         ? `${job.errors.length} Fehler – erst in der Vorschau ansehen`
@@ -245,7 +246,10 @@
             <Button disabled={job.busy} onclick={() => job.restoreFull()}>Ganzen Job laden</Button>
           </div>
         {/if}
-        <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} /></div>
+        <!-- While the job runs, the run display beside the panel shows it large. -->
+        {#if !job.runDisplay}
+          <div class="preview"><JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} current={job.outcome?.resume?.index ?? null} /></div>
+        {/if}
         <dl class="facts">
           <div>
             <dt>Konturen</dt>
@@ -270,7 +274,7 @@
           </div>
         </dl>
 
-        {#if running || job.result}
+        {#if !job.outcome && ((running && !job.runDisplay) || job.result)}
           <div class="run" role="status">
             <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
             <span>
@@ -280,18 +284,6 @@
                 {job.result}{#if detachedPct !== null} · {Math.round(detachedPct)} % der Datei gelesen{/if}
               {/if}
             </span>
-          </div>
-          {#if job.run === 'failed' && p.contours.length > 1}
-            <p class="muted">Weiter nach einem Abbruch: In der Vorschau zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
-          {/if}
-        {/if}
-        {#if running || (job.run === 'detached' && machine.link === 'connected')}
-          <div class="override" role="group" aria-label="Vorschub">
-            <span>Vorschub</span>
-            <Button label="Vorschub minus 10 Prozent" disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
-            <strong class="mono" class:changed={machine.feedOverride !== 100}>{machine.feedOverride} %</strong>
-            <Button label="Vorschub plus 10 Prozent" disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
-            <Button disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
           </div>
         {/if}
 
@@ -366,13 +358,17 @@
           {/if}
         </ConfirmBox>
       {:else}
-        <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
-            confirming = true;
-            targetError = null;
-            if (thc.link === 'connected') void thc.loadSettings();
-          }}>
-          {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
-        </Button>
+        <!-- How the last run ended stays in view next to Start: going on is the next step. -->
+        {#if job.outcome}<RunResult outcome={job.outcome} onpick={onsimulate} />{/if}
+        <SpotTarget id="start">
+          <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
+              confirming = true;
+              targetError = null;
+              if (thc.link === 'connected') void thc.loadSettings();
+            }}>
+            {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : (job.outcome?.resume?.number ?? 1) > 1 ? 'Von vorn starten' : 'Start'}
+          </Button>
+        </SpotTarget>
         {#if startHint}<p class="muted">{startHint}</p>{/if}
         {#if !job.wco && machine.link === 'connected'}<p class="muted">Werkstück-Nullpunkt der Maschine noch unbekannt.</p>{/if}
       {/if}
@@ -651,25 +647,6 @@
     display: block;
     height: 100%;
     background: var(--accent);
-  }
-  .override {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    font-size: 14px;
-    color: var(--text-2);
-  }
-  .override > span {
-    flex: 1;
-  }
-  .override strong {
-    min-width: 64px;
-    text-align: center;
-    font-size: 17px;
-    color: var(--text);
-  }
-  .override strong.changed {
-    color: var(--warn);
   }
   .actions,
   .pair {

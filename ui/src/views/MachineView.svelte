@@ -7,6 +7,7 @@
   import JobPanel from '../lib/components/JobPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
+  import RunView from '../lib/components/RunView.svelte';
   import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
@@ -16,6 +17,7 @@
   import { nav } from '../lib/nav.svelte';
   import SpotTarget from '../lib/components/SpotTarget.svelte';
   import { formatMm } from '../lib/machine-format';
+  import { settle, takeUndo, UNDO_MS, undoFits, undoLine, undoText, type ZeroUndo } from '../lib/zero-undo';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -58,18 +60,19 @@
     nav.connectionTab = false;
     askAddress();
   });
+  // The job progress in the status bar was tapped.
+  $effect(() => {
+    if (!nav.jobTab) return;
+    nav.jobTab = false;
+    manual = true;
+    tab = 'job';
+  });
 
   /** Height of the banners above the cards: the sticky job panel (narrow screens) leaves room for them. */
   let bannersHeight = $state(0);
 
   /** The sheet-edge flow is open: other zero buttons stay locked. */
   let aligning = $state(false);
-
-  /** A new sheet corner: the zero moves, and the rotation of the old sheet no longer applies. */
-  function zeroXY() {
-    job.setRotation(0);
-    machine.setOffset(zeroHere(['x', 'y']));
-  }
 
   const st = $derived(machine.status);
   const connected = $derived(machine.link === 'connected');
@@ -102,6 +105,41 @@
     { label: 'Höhenfühler (Schwimmer)', on: st?.pins.probe },
     { label: 'Feed-Hold-Taster', on: st?.pins.hold },
   ]);
+
+  /** The last zero, for "Rückgängig" (see zero-undo.ts); gone after UNDO_MS. */
+  let undo = $state<ZeroUndo | null>(null);
+  let undoTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * Sets the work zero of `which` axes here, with an undo. X and Y together are a new sheet
+   * corner: the rotation of the old sheet no longer applies.
+   */
+  function zero(which: Axis[]) {
+    const wco = st?.wco;
+    const corner = which.includes('x') && which.includes('y');
+    const sheet = corner ? { rotation: job.rotation, stamps: $state.snapshot(job.stamps) } : null;
+    undo = wco ? takeUndo(which, wco, $state.snapshot(machine.zero), sheet) : null;
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => (undo = null), UNDO_MS);
+    if (corner) job.setRotation(0);
+    void machine.setOffset(zeroHere(which));
+  }
+  $effect(() => {
+    // The offset the zero left, once the controller shows it.
+    const wco = st?.wco;
+    if (undo && !undo.after && !machine.offsetPending && wco) undo = settle(undo, wco);
+  });
+  const undoReady = $derived(!!undo && undoFits(undo, st?.wco) && !machine.offsetPending);
+
+  /** Puts the old zero (and sheet rotation) back. Sends G10 L2 only: nothing moves. */
+  function undoZero() {
+    const u = undo;
+    if (!u || !undoReady) return;
+    undo = null;
+    clearTimeout(undoTimer);
+    if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
+    void machine.restoreOffset(undoLine(u), u.stamp);
+  }
 </script>
 
 {#if startCard}
@@ -133,7 +171,11 @@
   </div>
 {/if}
 </div>
-<div class="grid" style:--banners="{bannersHeight}px">
+<div class="grid" class:running={job.runDisplay} style:--banners="{bannersHeight}px">
+  {#if job.runDisplay}
+    <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
+    <div class="runarea"><RunView /></div>
+  {:else}
   <div class="col">
     <Card title="Position">
       <!-- One grid for heading and rows, so the columns line up. -->
@@ -143,10 +185,17 @@
           <span class="name">{ax.name}</span>
           <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
           <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => machine.setOffset(zeroHere([ax.id]))}>Null</Button>
+          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => zero([ax.id])}>Null</Button>
         {/each}
       </div>
-      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={zeroXY} />
+      <!-- A wrong tap on "Null" loses the sheet's zero: it can be taken back for a few seconds. -->
+      {#if undo && zeroOk && (!undo.after || undoReady)}
+        <div class="undo" role="status">
+          <span>{undoText(undo.axes)}</span>
+          <Button disabled={!undoReady} onclick={undoZero}>Rückgängig</Button>
+        </div>
+      {/if}
+      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={() => zero(['x', 'y'])} />
       {#if ready && job.resumedAt}
         <p class="lock">Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.</p>
       {/if}
@@ -175,6 +224,7 @@
       <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
     </Card>
   </div>
+  {/if}
 
   <section class="side" aria-label="Job, THC, Konsole und Verbindung">
     <div class="tabs" role="tablist">
@@ -376,6 +426,22 @@
     min-width: 84px;
     text-align: right;
   }
+  .runarea {
+    grid-column: 1 / span 2;
+    align-self: stretch;
+    min-height: 0;
+  }
+  .undo {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 4px 4px 4px 12px;
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+    font-size: 15px;
+    color: var(--text-2);
+  }
   .lock {
     margin: 0;
     font-size: 13px;
@@ -448,6 +514,15 @@
       align-self: start;
       position: sticky;
       top: 0;
+      height: calc(100dvh - 174px - var(--banners, 0px));
+    }
+    /* The run display needs the room more than the job panel beside it. */
+    .grid.running {
+      grid-template-columns: minmax(380px, 1.4fr) minmax(340px, 1fr);
+    }
+    .runarea {
+      grid-column: 1;
+      grid-row: 1;
       height: calc(100dvh - 174px - var(--banners, 0px));
     }
   }

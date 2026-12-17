@@ -1,6 +1,28 @@
 import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent, Target } from './types';
 
 /**
+ * A job held in contour `contour` (1-based) for screenshots, then ended as `end` says:
+ * 'run' keeps it running, 'stop' as after Stopp, 'alarm' by a limit switch alarm, 'done' to the end.
+ *
+ * Browser preview URL params (parsed in backend/index.ts, started by job/run-preview.svelte.ts):
+ * - `?job=sheet&demo&run=7`: the demo sheet (27 contours) running in contour 7, THC cutting;
+ *   `?job&run=2` the small test plate (2 contours).
+ * - `&end=stop`: stopped there ("Gestoppt in Kontur 7"); `&end=alarm`: aborted by an alarm
+ *   (with the list after an alarm); `&end=done`: finished.
+ * - Add `&ready` for a ticked list "Vor dem Start", `&view=draw|cut|library` for the status bar
+ *   in another view, `&tab=thc` for another tab beside the run display.
+ */
+export interface MockRun {
+  contour: number;
+  end: 'run' | 'stop' | 'alarm' | 'done';
+}
+
+/** Lines a held job is acked past the pierce of its contour (inside the cut). */
+const HOLD_INSIDE = 4;
+/** Hard limit alarm: what `end: 'alarm'` reports. */
+const LIMIT_ALARM = 1;
+
+/**
  * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
  * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
  */
@@ -10,7 +32,7 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
  * the attempt never ends; both only away from `foundAt`, where the network search finds it.
  */
 export function createMockBackend(
-  opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean; controller?: 'fail' | 'hang'; foundAt?: string } = {},
+  opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean; controller?: 'fail' | 'hang'; foundAt?: string; run?: MockRun } = {},
 ): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
@@ -19,12 +41,16 @@ export function createMockBackend(
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
   let timer: ReturnType<typeof setInterval> | undefined;
   let dropped = false;
+  /** State of a held job (`opts.run`); null: as `opts.alarm` says. */
+  let held: 'run' | 'idle' | 'alarm' | null = null;
+  const mpos = { x: 452, y: 233.5, z: -12 };
+  // A zero near the table corner, so the demo sheet (`?demo`) fits the travel. "Null" moves it.
+  const wco = { x: 5.853, y: 25.802, z: -15.8 };
   const status = (): MachineStatus => ({
-    state: { kind: opts.alarm ? 'alarm' : 'idle' },
-    mpos: { x: 452, y: 233.5, z: -12 },
-    // A zero near the table corner, so the demo sheet (`?demo`) fits the travel.
-    wpos: { x: 446.147, y: 207.698, z: 3.8 },
-    wco: { x: 5.853, y: 25.802, z: -15.8 },
+    state: { kind: held ?? (opts.alarm ? 'alarm' : 'idle') },
+    mpos: { ...mpos },
+    wpos: { x: mpos.x - wco.x, y: mpos.y - wco.y, z: mpos.z - wco.z },
+    wco: { ...wco },
     feed: 0,
     spindle: 0,
     pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
@@ -59,7 +85,8 @@ export function createMockBackend(
       clearInterval(timer);
       emit({ type: 'disconnected', value: 'getrennt' });
     },
-    async send() {
+    async send(line) {
+      setOffset(line);
       emit({ type: 'message', value: { type: 'ok' } });
     },
     async realtime() {},
@@ -68,6 +95,11 @@ export function createMockBackend(
       return () => handlers.delete(handler);
     },
     async jobStart(lines) {
+      const pierces = lines.flatMap((l, i) => (/^M0*[34]\b/i.test(l) ? [i] : []));
+      if (opts.run && pierces.length) {
+        holdJob(lines.length, pierces, opts.run);
+        return;
+      }
       // Pretends the controller accepts one line every 50 ms.
       let acked = 0;
       const tick = setInterval(() => {
@@ -91,4 +123,28 @@ export function createMockBackend(
       return () => jobHandlers.delete(handler);
     },
   };
+
+  /** `G10 L20 P1 X0` (zero here) and `G10 L2 P1 X5.8` (offset back) change the work offset. */
+  function setOffset(line: string) {
+    const m = /^G10\s*L(2|20)\s*P1\s*(.*)$/i.exec(line.trim());
+    if (!m) return;
+    for (const [, axis, value] of m[2]!.matchAll(/([XYZ])\s*([-+]?[\d.]+)/gi)) {
+      const a = axis!.toLowerCase() as 'x' | 'y' | 'z';
+      wco[a] = m[1] === '2' ? Number(value) : mpos[a] - Number(value);
+    }
+  }
+
+  /** Acks the job into contour `run.contour` at once and holds or ends it there. */
+  function holdJob(total: number, pierces: number[], run: MockRun) {
+    const pierce = pierces[Math.min(Math.max(run.contour, 1), pierces.length) - 1]!;
+    const acked = run.end === 'done' ? total : Math.min(pierce + HOLD_INSIDE, total - 1);
+    held = 'run';
+    setTimeout(() => {
+      emitJob({ type: 'progress', value: { acked, total } });
+      if (run.end === 'run') return;
+      held = run.end === 'alarm' ? 'alarm' : 'idle';
+      if (run.end === 'alarm') emit({ type: 'message', value: { type: 'alarm', value: LIMIT_ALARM } });
+      emitJob({ type: 'end', value: run.end === 'done' ? { kind: 'done' } : run.end === 'alarm' ? { kind: 'alarm', code: LIMIT_ALARM } : { kind: 'cancelled' } });
+    }, 300);
+  }
 }

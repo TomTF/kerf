@@ -3,10 +3,12 @@
   import Button from '../../lib/components/Button.svelte';
   import Card from '../../lib/components/Card.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
+  import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import PartsView from '../../lib/components/PartsView.svelte';
-  import { drawing, fmt, placedNote } from '../../lib/cam/draw.svelte';
+  import { drawing, fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
-  import { library } from '../../lib/cam/library.svelte';
+  import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
 
@@ -14,8 +16,6 @@
 
   let fileInput: HTMLInputElement | undefined = $state();
   let error = $state<string | null>(null);
-  let added = $state<string | null>(null);
-  let kept = $state<string | null>(null);
 
   async function open(e: Event) {
     const input = e.currentTarget as HTMLInputElement;
@@ -23,8 +23,6 @@
     input.value = '';
     if (!file) return;
     error = null;
-    added = null;
-    kept = null;
     try {
       const result = cam.dxf(await file.text());
       drawing.file = file.name.replace(/\.dxf$/i, '');
@@ -62,21 +60,38 @@
       wanted += drawing.count;
       placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count);
     });
-    kept = null;
-    added = placedNote(placed, wanted);
+    showPlaced(placedNote(placed, wanted), placed === wanted, onopensheet);
+  }
+
+  /** Saving asks first when a part's name is taken in the library. */
+  let asking = $state<Question | null>(null);
+  $effect(() => {
+    void drawing.result;
+    void [...drawing.on];
+    asking = null;
+  });
+
+  /** The chosen parts, each with the file it came from. */
+  function pieces(): Piece[] {
+    const r = drawing.result;
+    if (!r) return [];
+    const file = drawing.file ?? undefined;
+    return r.parts.flatMap((p, i) =>
+      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: { kind: 'dxf', file } }] : [],
+    );
   }
 
   function keep() {
-    const r = drawing.result;
-    if (!r) return;
-    let n = 0;
-    r.parts.forEach((p, i) => {
-      if (!drawing.on[i]) return;
-      library.save(partName(i), { kind: 'custom', shape: p.shape }, { kind: 'dxf', file: drawing.file ?? undefined });
-      n++;
-    });
-    added = null;
-    kept = `${n === 1 ? '1 Teil' : `${n} Teile`} in der Bibliothek gespeichert.`;
+    const ps = pieces();
+    if (!ps.length) return;
+    asking = question(ps, null);
+    if (!asking) save('replace');
+  }
+
+  function save(how: 'replace' | 'new') {
+    const r = keepParts(pieces(), asking, how);
+    asking = null;
+    notice.show(r.text, null, r.ok ? 'info' : 'warn');
   }
 </script>
 
@@ -108,10 +123,14 @@
       </ul>
       <Button onclick={() => fileInput?.click()}>Andere Datei öffnen</Button>
       {#if error}<p class="draw-why">{error}</p>{/if}
-      <AddBar {added} {kept} {onopensheet}>
+      <AddBar>
         <NumberField label="Anzahl je Teil" value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
         <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>Auf die Tafel</Button>
-        <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>In Bibliothek speichern</Button>
+        {#if asking}
+          <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
+        {:else}
+          <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>In Bibliothek speichern</Button>
+        {/if}
       </AddBar>
     </Card>
   </div>

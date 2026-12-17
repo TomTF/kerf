@@ -1,7 +1,7 @@
 <script lang="ts">
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { addCon, addEnt, addPoint, bounds, distance, legs, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
+  import { addCon, addEnt, addPoint, bounds, distance, gapEnds, legs, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
   import { sketch, type SizeTap } from '../sketch/sketch.svelte';
   import Button from './Button.svelte';
 
@@ -220,18 +220,16 @@
     return best;
   }
 
-  function hitEnt(p: { x: number; y: number }): number | null {
-    let best: number | null = null;
-    let d = 18 / view.k;
+  /** The entity within 18 px, and how far (px). */
+  function nearEnt(p: { x: number; y: number }): { id: number; px: number } | null {
+    let best: { id: number; px: number } | null = null;
     for (const e of sketch.s.ents) {
-      const de = distance(sketch.s, e, p.x, p.y);
-      if (de < d) {
-        d = de;
-        best = e.id;
-      }
+      const px = distance(sketch.s, e, p.x, p.y) * view.k;
+      if (px < (best?.px ?? 18)) best = { id: e.id, px };
     }
     return best;
   }
+  const hitEnt = (p: { x: number; y: number }) => nearEnt(p)?.id ?? null;
 
   function down(e: PointerEvent) {
     el?.setPointerCapture(e.pointerId);
@@ -244,12 +242,21 @@
     }
     const at = world(e);
     let pt = sketch.tool === 'select' ? hitPoint(at) : null;
-    const label = (e.target as Element | null)?.closest?.('[data-tap]');
-    const tap = label ? taps[Number(label.getAttribute('data-tap'))]?.tap : undefined;
-    // A label wins over a point, unless the finger is right on the point.
-    if (tap && pt !== null) {
-      const p = point(sketch.s, pt);
-      if (Math.hypot(p.x - at.x, p.y - at.y) * view.k > 12) pt = null;
+    // Sizes are tapped with "Auswählen" only; the drawing tools put points there.
+    const label = sketch.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-tap]') : null;
+    const hit = label ? taps[Number(label.getAttribute('data-tap'))] : undefined;
+    let tap = hit?.tap;
+    if (hit && tap) {
+      const r = el!.getBoundingClientRect();
+      const toLabel = Math.hypot(e.clientX - r.left - (hit.x + hit.w / 2), e.clientY - r.top - (hit.y + 24));
+      const near = nearEnt(at);
+      // Closer to a line than to the label's text: the line is meant.
+      if (near && near.px < toLabel) tap = undefined;
+      // A label wins over a point, unless the finger is right on the point.
+      if (tap && pt !== null) {
+        const p = point(sketch.s, pt);
+        if (Math.hypot(p.x - at.x, p.y - at.y) * view.k > 12) pt = null;
+      }
     }
     const kind = pt !== null ? 'point' : tap ? 'label' : 'pan';
     gesture = { kind, id: pt ?? undefined, tap: kind === 'label' ? tap : undefined, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
@@ -300,12 +307,23 @@
     }
     if (g.moved || g.kind === 'pinch') return;
     if (g.kind === 'label' && g.tap) {
-      onsize?.(g.tap);
+      sizeTapped(g.tap);
       return;
     }
     const at = world(e);
     if (sketch.tool === 'select') sketch.select(hitEnt(at));
     else tap(snap(at));
+  }
+
+  /**
+   * A size of one element is tapped like the element: with another one chosen, both are chosen
+   * (for an angle or distance between them). Its keypad opens when it alone is chosen.
+   */
+  function sizeTapped(t: SizeTap) {
+    const [id] = t.ids;
+    if (t.ids.length !== 1 || id === undefined) return onsize?.(t);
+    if (!(sketch.sel.length === 1 && sketch.sel[0] === id)) sketch.select(id);
+    if (sketch.sel.length === 1 && sketch.sel[0] === id) onsize?.(t);
   }
 
   function wheel(e: WheelEvent) {
@@ -361,7 +379,7 @@
     for (const c of s.cons) {
       const e = s.ents.find((x) => x.id === c.e);
       if (!e) continue;
-      if (c.kind === 'angle' || c.kind === 'between') continue;
+      if (c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance') continue;
       if (c.kind === 'length' || c.kind === 'radius') {
         // Lines: beside the middle, outwards; arcs and circles: above the top.
         let m = middle(s, e);
@@ -458,9 +476,46 @@
     return out;
   });
 
+  /**
+   * Distances: a thin line from the centre (or the middle of the other line) square onto the
+   * line, or centre to centre, with the value in its middle. Where the foot lies beyond the
+   * line's ends, a dashed extension of the line leads to it.
+   */
+  const dims = $derived.by(() => {
+    const s = sketch.s;
+    const out: { key: number; d: string; ext: string; x: number; y: number; text: string; sel: boolean; tap: SizeTap }[] = [];
+    for (const c of s.cons) {
+      if (c.kind !== 'distance') continue;
+      const e = s.ents.find((x) => x.id === c.e);
+      const f = s.ents.find((x) => x.id === c.f);
+      if (!e || !f) continue;
+      const { from, to, foot } = gapEnds(s, e, f);
+      let ext = '';
+      if (foot) {
+        const ends = [foot.a, foot.b];
+        const dx = foot.b.x - foot.a.x;
+        const dy = foot.b.y - foot.a.y;
+        const t = ((to.x - foot.a.x) * dx + (to.y - foot.a.y) * dy) / (dx * dx + dy * dy || 1);
+        const end = t < 0 ? ends[0] : t > 1 ? ends[1] : null;
+        if (end) ext = `M${sx(end.x)} ${sy(end.y)}L${sx(to.x)} ${sy(to.y)}`;
+      }
+      out.push({
+        key: c.id,
+        d: `M${sx(from.x)} ${sy(from.y)}L${sx(to.x)} ${sy(to.y)}`,
+        ext,
+        x: (sx(from.x) + sx(to.x)) / 2,
+        y: (sy(from.y) + sy(to.y)) / 2,
+        text: n(c.value),
+        sel: sketch.sel.includes(c.e) && sketch.sel.includes(c.f),
+        tap: { ids: [c.e, c.f], field: 'distance' },
+      });
+    }
+    return out;
+  });
+
   /** Tappable sizes, each with a hit box of at least 48 × 48 px around its text. */
   const taps = $derived(
-    [...angleMarks, ...labels].flatMap((l) => {
+    [...angleMarks, ...dims, ...labels].flatMap((l) => {
       if (!l.tap) return [];
       const bw = Math.max(48, l.text.length * 9 + 16);
       return [{ key: l.key, x: l.x - bw / 2, y: l.y - 24, w: bw, tap: l.tap }];
@@ -489,7 +544,7 @@
 
   const hint = $derived(
     {
-      select: 'Element antippen zum Auswählen, Punkt ziehen zum Verschieben',
+      select: 'Element antippen zum Auswählen, Punkt ziehen zum Verschieben, Maß antippen zum Ändern',
       line: pending.length ? 'Nächsten Punkt antippen · am Startpunkt schließen' : 'Startpunkt antippen',
       rect: pending.length ? 'Gegenüberliegende Ecke antippen' : 'Erste Ecke antippen',
       circle: pending.length ? 'Punkt auf dem Kreis antippen' : 'Mittelpunkt antippen',
@@ -541,6 +596,11 @@
     {#if hover && sketch.tool !== 'select'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
+    {#each dims as m (m.key)}
+      {#if m.ext}<path class="angle ref" class:on={m.sel} d={m.ext} />{/if}
+      <path class="dim" class:on={m.sel} d={m.d} />
+      <text class="size" class:on={m.sel} x={m.x} y={m.y}>{m.text}</text>
+    {/each}
     {#each angleMarks as m (m.key)}
       {#if m.ref}<path class="angle ref" class:on={m.sel} d={m.ref} />{/if}
       {#if m.d}<path class="angle" class:on={m.sel} d={m.d} />{/if}
@@ -550,7 +610,7 @@
       <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
     {/each}
     {#each taps as t, i (t.key)}
-      <rect class="hit" data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
+      <rect class="hit" class:live={sketch.tool === 'select'} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
     {/each}
   </svg>
   <p class="hint">{hint} · Raster {n(grid)} mm</p>
@@ -609,8 +669,12 @@
     stroke: var(--accent);
     stroke-width: 3.5;
   }
+  /* Sizes take taps only with "Auswählen"; the drawing tools put points there. */
   .hit {
     fill: none;
+    pointer-events: none;
+  }
+  .hit.live {
     pointer-events: all;
     cursor: pointer;
   }
@@ -653,6 +717,14 @@
     fill: none;
     stroke: var(--text-2);
     stroke-width: 1.5;
+  }
+  .dim {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1;
+  }
+  .dim.on {
+    stroke: var(--accent);
   }
   .angle.on {
     stroke: var(--accent);

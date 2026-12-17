@@ -1,7 +1,7 @@
 // The job store against a fake backend: where a job came from, and what happened with it before
 // the start (list "Vor dem Start").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MachineBackend, MachineStatus, SessionEvent, SessionJobEvent } from '../backend/types';
+import type { JobEnd, MachineBackend, MachineStatus, SessionEvent, SessionJobEvent } from '../backend/types';
 import { connectBlock, DETACHED_BLOCK, detachedEnd } from '../connection';
 import { PLATE_WITH_HOLE } from './fixtures';
 
@@ -222,5 +222,148 @@ describe('detached SD job', () => {
     // An idle simulator says nothing about the job on the controller.
     expect(detachedEnd(job.ranOn, { kind: 'simulator' }, machine.status)).toBeNull();
     expect(detachedEnd(job.ranOn, controller, machine.status)).toEqual({ alarm: false });
+  });
+});
+
+describe('job run', () => {
+  /** Acks the started job up to `n` lines past the pierce of contour `c` (0-based). */
+  function ackInto(session: number, c: number, n = 2) {
+    const lines = fake.started.at(-1)!;
+    const pierce = lines.flatMap((l, i) => (l.startsWith('M3') ? [i] : []))[c]!;
+    fake.jobHandler?.({ session, event: { type: 'progress', value: { acked: pierce + n, total: lines.length } } });
+  }
+  const end = (session: number, value: JobEnd) => fake.jobHandler?.({ session, event: { type: 'end', value } });
+
+  it('counts contour, share and time while it runs, also with the feed override', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    expect(job.runDisplay).toBe(true);
+    expect(job.progress).toMatchObject({ contour: 1, total: 2, percent: 0 });
+    ackInto(machine.session, 1);
+    const at100 = job.progress!;
+    expect(at100.contour).toBe(2);
+    expect(at100.percent).toBeGreaterThan(0);
+    machine.feedOverride = 50;
+    expect(job.progress!.remaining).toBeGreaterThan(at100.remaining);
+  });
+
+  it('a stop keeps where it ended and offers that contour, until the status bar was tapped', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    ackInto(machine.session, 1);
+    end(machine.session, { kind: 'cancelled' });
+    expect(job.run).toBe('failed');
+    expect(job.runDisplay).toBe(false);
+    expect(job.outcome).toMatchObject({ kind: 'stopped', title: 'Gestoppt in Kontur 2 von 2', resume: { index: 1, number: 2 } });
+    // The preview shows what was cut up to the stop.
+    expect(job.sentT).toBeGreaterThan(0);
+    expect(job.endSeen).toBe(false);
+    job.markEndSeen();
+    expect(job.endSeen).toBe(true);
+    // Going on loads the rest job; the start is still the operator's.
+    expect(job.resumeFrom(job.outcome!.resume!.index)).toBeNull();
+    expect(job.resumedAt).toBe(2);
+    expect(job.run).toBe('idle');
+    expect(job.outcome).toBeNull();
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it('after an alarm in the first contour, goes on from the start of the whole job', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    ackInto(machine.session, 0);
+    end(machine.session, { kind: 'alarm', code: 1 });
+    expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Abgebrochen in Kontur 1 von 2', alarmSteps: true, resume: { index: 0, number: 1 } });
+    expect(job.resumeFrom(0)).toBeNull();
+    expect(job.run).toBe('idle');
+    expect(job.resumedAt).toBe(0);
+    expect(job.outcome).toBeNull();
+  });
+
+  it('a job the controller did not take has nothing to resume', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    fake.failStart = true;
+    await job.start();
+    expect(job.outcome).toMatchObject({ title: 'Nicht gestartet', reason: 'Error: SD-Karte nicht beschreibbar', resume: null });
+  });
+
+  it('an outline run is no job run: no progress, no end to note', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.frame();
+    expect(job.runDisplay).toBe(false);
+    expect(job.progress).toBeNull();
+    end(machine.session, { kind: 'cancelled' });
+    expect(job.outcome).toBeNull();
+    expect(job.endSeen).toBe(true);
+  });
+
+  it('a done job says so until noted, and the next start clears it', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    end(machine.session, { kind: 'done' });
+    expect(job.outcome).toMatchObject({ kind: 'done', title: 'Fertig' });
+    expect(job.endSeen).toBe(false);
+    await job.start();
+    expect(job.endSeen).toBe(true);
+    expect(job.outcome).toBeNull();
+  });
+
+  it('a detached SD job moves on with the percentage the controller reports', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    end(machine.session, { kind: 'detached', reason: 'keine Antwort seit 2 s' });
+    expect(job.progress?.contour).toBe(1);
+    job.sdPercent = 80;
+    expect(job.progress?.contour).toBe(2);
+    // Never back.
+    job.sdPercent = 10;
+    expect(job.progress?.contour).toBe(2);
+    job.detachedEnded(false);
+    expect(job.outcome).toMatchObject({ kind: 'aborted', resume: { index: 1, number: 2 } });
+  });
+});
+
+describe('restoreRotation', () => {
+  it('brings back the angle and what was done for it, for the same job only', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    job.setRotation(1.5);
+    job.markPreviewSeen();
+    const before = { ...job.stamps };
+    job.setRotation(0);
+    expect(job.stamps.previewSeen).toBe(false);
+    job.restoreRotation(1.5, before);
+    expect(job.rotation).toBe(1.5);
+    expect(job.stamps.previewSeen).toBe(true);
+
+    job.setRotation(0);
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 40));
+    job.load('b.nc', PLATE_WITH_HOLE.replace('X50 Y50', 'X50 Y60'));
+    job.restoreRotation(1.5, before);
+    expect(job.rotation).toBe(1.5);
+    expect(job.stamps.previewSeen).toBe(false);
   });
 });
