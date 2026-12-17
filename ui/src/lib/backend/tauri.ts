@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { Connected, Device, MachineBackend, SessionEvent, SessionJobEvent } from './types';
+import type { Connected, Device, MachineBackend, SessionEvent, SessionJobEvent, ThcBackend, ThcEvent, ThcSettings } from './types';
 
 /** Must match `EVENT` in src-tauri/src/machine.rs. */
 const EVENT = 'machine://event';
@@ -16,4 +16,15 @@ export const tauriBackend: MachineBackend = {
   sdReady: () => invoke<boolean>('machine_sd_ready'),
   scan: () => invoke<Device[]>('machine_scan'),
   onJobEvent: (handler) => listen<SessionJobEvent>(JOB_EVENT, (e) => handler(e.payload)),
+};
+
+/** Must match `EVENT` in src-tauri/src/thc.rs. */
+const THC_EVENT = 'thc://event';
+
+export const tauriThc: ThcBackend = {
+  connect: (target) => invoke<{ session: number; url: string }>('thc_connect', { target }),
+  disconnect: () => invoke('thc_disconnect'),
+  settings: () => invoke<ThcSettings>('thc_settings'),
+  set: (values) => invoke<ThcSettings>('thc_set', { values }),
+  onEvent: (handler) => listen<ThcEvent>(THC_EVENT, (e) => handler(e.payload)),
 };

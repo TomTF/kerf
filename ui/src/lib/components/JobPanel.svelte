@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { thc } from '../thc.svelte';
+  import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import JobPreview from './JobPreview.svelte';
@@ -13,6 +15,9 @@
   const p = $derived(job.program);
   const idle = $derived(machine.link === 'connected' && machine.status?.state.kind === 'idle' && !machine.stale);
   const running = $derived(job.run === 'running');
+  /** The job switches the THC on (M62/M64 P0). */
+  const usesThc = $derived(!!job.program?.moves.some((m) => m.thc));
+  const thcFaultList = $derived(thc.status && !thc.stale ? thcFaults(thc.status) : []);
   const rotationText = (deg: number) =>
     `${Math.abs(deg).toLocaleString('de-AT', { maximumFractionDigits: 2 })}° ${deg > 0 ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`;
   /** SD job after a reconnect: progress straight from the controller's report. */
@@ -132,13 +137,30 @@
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="confirm" role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
         <p><strong>Job starten?</strong> Der Brenner zündet. Blech aufgelegt, Nullpunkt gesetzt, Schutzausrüstung an?</p>
+        {#if usesThc}
+          {#if thc.link !== 'connected' || thc.stale || !thc.status}
+            <p class="thcline warn">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.</p>
+          {:else if thcFaultList.length || (thc.status.code === 0 && thc.status.enable)}
+            <p class="thcline warn">THC meldet: {thcFaultList.join(' ') || thcPhase(thc.status)}</p>
+          {:else if thc.status.code !== 0}
+            <p class="thcline warn">THC ist nicht aus ({thcPhase(thc.status)}). Freigabe vom letzten Job noch an?</p>
+          {:else}
+            <p class="thcline">
+              THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
+                <span class="mono">{thc.settings.pierceDelayMs} ms</span>{/if}.
+            </p>
+          {/if}
+        {/if}
         <div class="pair">
           <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
           <Button variant="ok" onclick={start}>Starten</Button>
         </div>
       </div>
     {:else}
-      <Button variant="ok" size="l" disabled={!canStart} onclick={() => (confirming = true)}>
+      <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
+          confirming = true;
+          if (thc.link === 'connected') void thc.loadSettings();
+        }}>
         {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
       </Button>
       {#if startHint}<p class="muted">{startHint}</p>{/if}
@@ -278,6 +300,13 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
+  }
+  .thcline {
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .thcline.warn {
+    color: var(--warn);
   }
   .confirm {
     padding: var(--space-3);

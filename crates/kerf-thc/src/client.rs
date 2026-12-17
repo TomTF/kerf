@@ -2,7 +2,6 @@
 
 use crate::protocol::{self, Incoming, Settings, ThcStatus};
 use futures_util::{SinkExt, StreamExt};
-use std::collections::HashMap;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -40,15 +39,17 @@ impl ThcClient {
     pub async fn connect(url: &str) -> Result<Self, ThcError> {
         let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
             .await
-            .map_err(|_| ThcError::Timeout)?
+            .map_err(|_| ThcError::Connect("keine Antwort".into()))?
             .map_err(|e| ThcError::Connect(e.to_string()))?;
         let (requests, requests_rx) = mpsc::channel(4);
         let (status_tx, status) = watch::channel(None);
         let (closed_tx, closed) = watch::channel(None);
         let task = tokio::spawn(async move {
-            let reason = pump(ws, requests_rx, status_tx).await;
+            let reason = pump(ws, requests_rx, &status_tx).await;
             tracing::info!(%reason, "thc connection ended");
+            // `closed` first: a listener that sees the status channel end must find the reason.
             let _ = closed_tx.send(Some(reason));
+            drop(status_tx);
         });
         Ok(Self { requests, status, closed, task })
     }
@@ -92,13 +93,15 @@ impl Drop for ThcClient {
 
 type Ws = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
+/// The firmware queues one request at a time (busy answers have id −1), so requests go out one
+/// by one: the next only after the answer to the previous one, or after it timed out.
 async fn pump(
     ws: Ws,
     mut requests: mpsc::Receiver<(Option<Settings>, Reply)>,
-    status: watch::Sender<Option<ThcStatus>>,
+    status: &watch::Sender<Option<ThcStatus>>,
 ) -> String {
     let (mut sink, mut stream) = ws.split();
-    let mut waiting: HashMap<i64, Reply> = HashMap::new();
+    let mut waiting: Option<(i64, Reply, Instant)> = None;
     let mut next_id = 1i64;
     let mut last_frame = Instant::now();
     let mut check = tokio::time::interval(Duration::from_millis(500));
@@ -110,7 +113,8 @@ async fn pump(
                     Some(Ok(Message::Text(t))) => match protocol::parse(&t) {
                         Some(Incoming::Status(s)) => { let _ = status.send(Some(s)); }
                         Some(Incoming::Settings { id, result }) => {
-                            if let Some(reply) = waiting.remove(&id) {
+                            // −1: the THC could not tell which request (busy, unreadable).
+                            if let Some((_, reply, _)) = waiting.take_if(|(w, _, _)| *w == id || id == -1) {
                                 let _ = reply.send(result);
                             }
                         }
@@ -121,20 +125,22 @@ async fn pump(
                     Some(Err(e)) => return e.to_string(),
                 }
             }
-            req = requests.recv() => {
+            req = requests.recv(), if waiting.is_none() => {
                 let Some((values, reply)) = req else { return "beendet".into() };
                 let id = next_id;
                 next_id += 1;
                 if let Err(e) = sink.send(Message::Text(protocol::request(id, values.as_ref()).into())).await {
                     return e.to_string();
                 }
-                // Answers to requests the caller gave up on are dropped above.
-                waiting.retain(|_, r| !r.is_closed());
-                waiting.insert(id, reply);
+                waiting = Some((id, reply, Instant::now()));
             }
             _ = check.tick() => {
                 if last_frame.elapsed() > SILENCE {
                     return "THC sendet nichts mehr".into();
+                }
+                // The caller has given up after ANSWER_TIMEOUT; free the slot for the next one.
+                if waiting.as_ref().is_some_and(|(_, r, t)| r.is_closed() || t.elapsed() > ANSWER_TIMEOUT) {
+                    waiting = None;
                 }
             }
         }

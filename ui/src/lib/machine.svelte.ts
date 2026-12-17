@@ -72,6 +72,8 @@ class MachineStore {
   #lastStatus = 0;
   #watchdog: ReturnType<typeof setInterval> | undefined;
   #target: Target | null = null;
+  /** What the open (or last wanted) connection goes to; the THC follows it. */
+  targetKind = $state<Target['kind'] | null>(null);
   #retryTimer: ReturnType<typeof setInterval> | undefined;
   /** Bumped per reconnect loop, so a loop that was replaced cannot clear the newer one. */
   #retryLoop = 0;
@@ -103,6 +105,7 @@ class MachineStore {
       this.url = c.url;
       this.link = 'connected';
       this.#target = target;
+      this.targetKind = target.kind;
       if (target.kind === 'controller') {
         this.savedUrl = target.url;
         saveUrl(target.url);
@@ -175,6 +178,7 @@ class MachineStore {
   async disconnect() {
     this.#stopReconnect();
     this.#target = null;
+    this.targetKind = null;
     this.#attempt++;
     try {
       await backend.disconnect();

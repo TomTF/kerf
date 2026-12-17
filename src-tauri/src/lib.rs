@@ -2,8 +2,10 @@
 //!
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
+//! The THC has its own connection and `thc://event` (see `thc.rs`).
 
 mod machine;
+mod thc;
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -14,6 +16,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .manage(machine::MachineState::default())
+        .manage(thc::ThcState::default())
         .invoke_handler(tauri::generate_handler![
             machine::machine_connect,
             machine::machine_disconnect,
@@ -22,6 +25,10 @@ pub fn run() {
             machine::machine_realtime,
             machine::machine_sd_ready,
             machine::machine_scan,
+            thc::thc_connect,
+            thc::thc_disconnect,
+            thc::thc_settings,
+            thc::thc_set,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

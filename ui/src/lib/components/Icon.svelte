@@ -10,6 +10,9 @@
     send: 'M5 12h14M13 6l6 6-6 6',
     list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
     close: 'M6 6l12 12M18 6 6 18',
+    lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+    minus: 'M5 12h14',
+    plus: 'M12 5v14M5 12h14',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>

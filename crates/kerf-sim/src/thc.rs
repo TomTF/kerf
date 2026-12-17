@@ -3,7 +3,9 @@
 //!
 //! The model is deliberately simple: the arc lights 0.3 s after the torch output switches on
 //! with the head near the sheet, the voltage grows with the arc length, and while active the
-//! THC moves its own correction toward the set point. It does not move the machine's Z.
+//! THC moves its own correction toward the set point (+ = up). It does not move the machine's Z.
+//! States follow `thc_controller.cpp`: without enable the THC stays off (passthrough); HOLD
+//! only comes from ACTIVE; at the end of the cut it drives the correction back (RETRACT).
 
 use crate::machine::SHEET_Z;
 use serde_json::{Map, Value, json};
@@ -36,6 +38,7 @@ enum Phase {
     Pierce,
     Active,
     Hold,
+    Retract,
 }
 
 impl Phase {
@@ -46,6 +49,7 @@ impl Phase {
             Phase::Pierce => 2,
             Phase::Active => 3,
             Phase::Hold => 4,
+            Phase::Retract => 5,
         }
     }
 }
@@ -77,7 +81,7 @@ impl Default for Thc {
             ("cornerPct", 60.0),
             // Calibration is read-only over the network.
             ("stepsPerMm", 800.0),
-            ("voltsDivider", 50.0),
+            ("voltScale", 50.0),
         ];
         Self {
             settings: defaults.iter().map(|&(k, v)| (k.to_owned(), json!(v))).collect(),
@@ -103,26 +107,28 @@ impl Thc {
         self.up += dt;
         self.enable = enable;
         self.torch_on_for = if torch { self.torch_on_for + dt } else { 0.0 };
-        let gap = (mz - SHEET_Z - self.offset).max(0.0);
+        // The correction lifts the torch (+ = up) on top of the machine's Z.
+        let gap = (mz - SHEET_Z + self.offset).max(0.0);
         self.arc = self.torch_on_for >= ARC_DELAY && gap <= ARC_REACH;
         // A little ripple, so the display moves like a real arc.
         let ripple = (self.up * 37.0).sin() * 0.3;
         self.volts = if self.arc { VOLTS_BASE + VOLTS_PER_MM * gap + ripple } else { 0.0 };
 
         let was = self.phase;
-        self.phase = match (self.arc, enable) {
-            (false, true) => Phase::WaitArc,
-            (false, false) => Phase::Off,
-            (true, false) => Phase::Hold,
-            (true, true) => match was {
-                Phase::Active => Phase::Active,
-                Phase::Pierce if self.pierce_left <= 0.0 => Phase::Active,
-                Phase::Pierce => Phase::Pierce,
-                _ => {
-                    self.pierce_left = self.setting("pierceDelayMs") / 1000.0;
-                    Phase::Pierce
-                }
-            },
+        self.phase = match (self.arc, enable, was) {
+            // End of cut while regulating: drive the correction back first.
+            (false, _, Phase::Active | Phase::Hold | Phase::Retract) if self.offset.abs() > 1e-3 => Phase::Retract,
+            (false, true, _) => Phase::WaitArc,
+            (false, false, _) => Phase::Off,
+            (true, false, Phase::Active | Phase::Hold) => Phase::Hold,
+            (true, false, _) => Phase::Off, // cut without THC: passthrough
+            (true, true, Phase::Active | Phase::Hold) => Phase::Active,
+            (true, true, Phase::Pierce) if self.pierce_left <= 0.0 => Phase::Active,
+            (true, true, Phase::Pierce) => Phase::Pierce,
+            (true, true, _) => {
+                self.pierce_left = self.setting("pierceDelayMs") / 1000.0;
+                Phase::Pierce
+            }
         };
         self.pierce_left -= dt;
         if self.phase == Phase::Active {
@@ -131,22 +137,24 @@ impl Thc {
                 // Volts too low → arc too short → up (+). Speed limited like the stepper.
                 let v = (err / VOLTS_PER_MM * self.setting("gain") * 10.0)
                     .clamp(-self.setting("maxSpeed"), self.setting("maxSpeed"));
-                self.offset = (self.offset - v * dt)
+                self.offset = (self.offset + v * dt)
                     .clamp(-self.setting("maxDownMm"), self.setting("maxOffsetMm"));
             }
         }
-        if self.phase == Phase::Off {
-            self.offset = 0.0; // the firmware drives the correction back when the cut ends
+        if self.phase == Phase::Retract {
+            let step = self.setting("maxSpeed") * dt;
+            self.offset -= self.offset.clamp(-step, step);
         }
     }
 
     pub fn status(&self) -> String {
         let (state, hold) = match self.phase {
             Phase::Off => ("AUS", ""),
-            Phase::WaitArc => ("WARTE LB", ""),
-            Phase::Pierce => ("EINSTECH", ""),
+            Phase::WaitArc => ("WARTE ARC", ""),
+            Phase::Pierce => ("PIERCE", ""),
             Phase::Active => ("AKTIV", ""),
             Phase::Hold => ("HOLD EN", "EN"),
+            Phase::Retract => ("RUECKZUG", ""),
         };
         json!({
             "type": "status",
@@ -201,7 +209,10 @@ impl Thc {
                         return Some(answer(Err(format!("{k} nicht einstellbar"))));
                     };
                     match v.as_f64() {
-                        Some(x) if (lo..=hi).contains(&x) => changes.push((k.clone(), x)),
+                        // Like the firmware: the pierce delay is whole milliseconds.
+                        Some(x) if (lo..=hi).contains(&x) => {
+                            changes.push((k.clone(), if k == "pierceDelayMs" { x.round() } else { x }));
+                        }
                         _ => return Some(answer(Err(format!("{k} außerhalb {lo} … {hi}")))),
                     }
                 }
@@ -234,14 +245,29 @@ mod tests {
             t.tick(0.1, true, true, cut_z);
         }
         assert_eq!(t.phase, Phase::Active);
-        // 120 V wants about 2.8 mm of arc: the correction lifts the torch.
-        assert!(t.offset < -0.5 || t.offset > 0.5, "offset {}", t.offset);
+        // 120 V wants about 2.8 mm of arc at 1.5 mm cut height: the correction lifts (+).
+        assert!(t.offset > 0.5, "offset {}", t.offset);
         assert!((t.volts - 120.0).abs() < 2.0, "volts {}", t.volts);
         t.tick(0.1, true, false, cut_z);
         assert_eq!(t.phase, Phase::Hold);
+        t.tick(0.1, true, true, cut_z);
+        assert_eq!(t.phase, Phase::Active, "back from hold without a new pierce");
         t.tick(0.1, false, false, cut_z);
+        assert_eq!(t.phase, Phase::Retract);
+        for _ in 0..50 {
+            t.tick(0.1, false, false, cut_z);
+        }
         assert_eq!(t.phase, Phase::Off);
-        assert_eq!(t.offset, 0.0);
+        assert!(t.offset.abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_cut_without_enable_stays_off() {
+        let mut t = Thc::default();
+        for _ in 0..10 {
+            t.tick(0.1, true, false, SHEET_Z + 1.5);
+        }
+        assert_eq!(t.phase, Phase::Off);
     }
 
     #[test]

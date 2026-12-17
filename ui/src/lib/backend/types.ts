@@ -111,3 +111,43 @@ export interface MachineBackend {
   scan(): Promise<Device[]>;
   onJobEvent(handler: (ev: SessionJobEvent) => void): Promise<() => void>;
 }
+
+/** THC status as Kerf passes it on (see crates/kerf-thc `ThcStatus`). */
+export interface ThcStatus {
+  /** Display name from the firmware, e.g. `AKTIV` or `HOLD EN`. */
+  state: string;
+  /** 0 off, 1 waiting for the arc, 2 pierce, 3 active, 4 hold, 5 retract. */
+  code: number;
+  hold: string;
+  volts: number;
+  target: number;
+  /** THC correction in mm, + = up. */
+  offset: number;
+  enable: boolean;
+  arcOk: boolean;
+  adcOk: boolean;
+  muxFault: boolean;
+  /** Correction lost after a fault (mm). */
+  lost: number;
+  rssi: number;
+}
+
+export interface ThcEvent {
+  session: number;
+  status: ThcStatus | null;
+  /** Reason once the connection ended. */
+  closed: string | null;
+}
+
+export type ThcTarget = { kind: 'simulator' } | { kind: 'url'; url: string };
+export type ThcSettings = Record<string, number>;
+
+/** The THC over Wi-Fi; separate from the machine connection. */
+export interface ThcBackend {
+  connect(target: ThcTarget): Promise<{ session: number; url: string }>;
+  disconnect(): Promise<void>;
+  settings(): Promise<ThcSettings>;
+  /** Accepted only while the THC is off; all values or none. */
+  set(values: ThcSettings): Promise<ThcSettings>;
+  onEvent(handler: (ev: ThcEvent) => void): Promise<() => void>;
+}

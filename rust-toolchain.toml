@@ -1,3 +1,5 @@
 [toolchain]
 channel = "stable"
 components = ["clippy", "rustfmt"]
+# kerf-wasm: the CAM core for the web view.
+targets = ["wasm32-unknown-unknown"]

@@ -5,6 +5,7 @@
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import EdgeAlign from '../lib/components/EdgeAlign.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
+  import ThcPanel from '../lib/components/ThcPanel.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
@@ -14,9 +15,10 @@
 
   let { onsimulate }: { onsimulate: () => void } = $props();
 
-  type Tab = 'job' | 'console' | 'conn';
+  type Tab = 'job' | 'thc' | 'console' | 'conn';
   const TABS: { id: Tab; label: string }[] = [
     { id: 'job', label: 'Job' },
+    { id: 'thc', label: 'THC' },
     { id: 'console', label: 'Konsole' },
     { id: 'conn', label: 'Verbindung' },
   ];
@@ -129,7 +131,7 @@
     </Card>
   </div>
 
-  <section class="side" aria-label="Job, Konsole und Verbindung">
+  <section class="side" aria-label="Job, THC, Konsole und Verbindung">
     <div class="tabs" role="tablist">
       {#each TABS as t (t.id)}
         <button type="button" role="tab" aria-selected={tab === t.id} class:sel={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
@@ -138,6 +140,8 @@
     <div class="panel" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
       {#if tab === 'job'}
         <JobPanel {onsimulate} />
+      {:else if tab === 'thc'}
+        <ThcPanel />
       {:else if tab === 'console'}
         <ConsolePanel locked={busy} />
       {:else}

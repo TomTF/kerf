@@ -2,6 +2,8 @@
   import Button from './Button.svelte';
   import { machine } from '../machine.svelte';
   import { describeState, formatMm } from '../machine-format';
+  import { thc } from '../thc.svelte';
+  import { formatVolts, thcFaults, thcPhase } from '../thc-format';
 
   const st = $derived(machine.status);
   const state = $derived(
@@ -29,6 +31,14 @@
       X {formatMm(st.wpos.x)} &nbsp; Y {formatMm(st.wpos.y)} &nbsp; Z {formatMm(st.wpos.z)}
     </span>
   {/if}
+  {#if thc.link === 'connected' && thc.status && !thc.stale}
+    <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
+      THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}bereit{:else}{thcPhase(thc.status)}{/if}
+      <span class="soll">· Soll <span class="mono">{formatVolts(thc.status.target)} V</span></span>
+    </span>
+  {:else if machine.link === 'connected'}
+    <span class="thc lost"><span class="tdot"></span>THC nicht verbunden</span>
+  {/if}
   <span class="spacer"></span>
   {#if held}
     <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>Weiter</Button>
@@ -52,6 +62,36 @@
   footer.alarmed {
     background: var(--danger-bg);
     border-top: 3px solid var(--danger);
+  }
+  .thc {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 15px;
+    font-weight: 600;
+    padding-left: var(--space-4);
+    border-left: 1px solid var(--border);
+  }
+  .thc .mono {
+    font-size: 16px;
+  }
+  .soll {
+    font-weight: 400;
+    color: var(--text-2);
+  }
+  .thc.lost {
+    align-items: center;
+    font-weight: 400;
+    color: var(--warn);
+  }
+  .tdot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warn);
+  }
+  .thc.warn {
+    color: var(--warn);
   }
   .state {
     display: inline-flex;

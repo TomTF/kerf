@@ -61,6 +61,13 @@ impl MachineState {
         f(session)
     }
 
+    /// URL of the THC simulator that belongs to the machine simulator, if one runs.
+    pub fn sim_thc_url(&self) -> Option<String> {
+        self.with_session(|s| Ok(s._sim.as_ref().map(Simulator::thc_url)))
+            .ok()
+            .flatten()
+    }
+
     /// Swaps the session and returns the old one, which the caller closes with [`close`].
     fn replace(&self, session: Option<Session>) -> Option<Session> {
         match self.slot.lock() {
