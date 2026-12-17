@@ -4,10 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev:ui": "vite",
-    "build:ui": "vite build",
-    "check": "svelte-check --tsconfig ./tsconfig.json",
-    "test": "vitest run",
+    "build:wasm": "cargo build -p kerf-wasm --target wasm32-unknown-unknown --release && wasm-bindgen --target web --out-dir ui/src/lib/wasm/pkg target/wasm32-unknown-unknown/release/kerf_wasm.wasm",
+    "dev:ui": "npm run build:wasm && vite",
+    "build:ui": "npm run build:wasm && vite build",
+    "check": "npm run build:wasm && svelte-check --tsconfig ./tsconfig.json",
+    "test": "npm run build:wasm && vitest run",
     "tauri": "tauri",
     "sim": "cargo run -p kerf-sim"
   },

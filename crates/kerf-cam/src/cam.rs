@@ -1,0 +1,737 @@
+//! Toolpaths: kerf compensation, cut direction, lead-ins and -outs, small holes, cut order.
+//!
+//! Directions follow the usual plasma rule (good side on the right of the travel): outer
+//! contours clockwise, holes counter-clockwise. The scrap is then always on the left, so lead-ins
+//! and -outs curve to the left.
+
+use crate::geom::{BBox, Contour, QUARTER, Vertex, arc_center, end_tangent, start_tangent};
+use crate::table::CutParams;
+use crate::{Placement, Shape};
+use serde::{Deserialize, Serialize};
+
+/// Pierce points stay this far from the part edge (mm): the pierce crater is about 3 mm wide.
+const PIERCE_CLEAR: f64 = 2.5;
+/// A start split inside a segment keeps at least this much of it on both sides (mm).
+const MIN_PIECE: f64 = 0.05;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CamOptions {
+    /// Radius of the lead-in arc (mm).
+    pub lead_in: f64,
+    /// Radius of the lead-out arc (mm); 0 = none.
+    pub lead_out: f64,
+    /// Holes below `hole_factor` × thickness count as small: slower, THC off, pierced in the middle.
+    pub hole_factor: f64,
+    /// Feed for small holes in percent of the cut feed.
+    pub hole_feed_pct: f64,
+    /// Small holes: cut this far past the start again (mm).
+    pub overburn: f64,
+    /// Switch travel of the floating head: work Z at the trigger (mm, from the probe test).
+    pub probe_offset: f64,
+    /// Rapid height between contours (work Z, mm).
+    pub safe_z: f64,
+    /// Feed from pierce to cut height (mm/min).
+    pub plunge_feed: f64,
+    pub probe_feed: f64,
+}
+
+impl Default for CamOptions {
+    fn default() -> Self {
+        Self {
+            lead_in: 4.0,
+            lead_out: 2.0,
+            hole_factor: 2.5,
+            hole_feed_pct: 60.0,
+            overburn: 1.5,
+            probe_offset: 1.5,
+            safe_z: 15.0,
+            plunge_feed: 500.0,
+            probe_feed: 1000.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PathKind {
+    Outer,
+    Hole,
+    /// Small hole: reduced feed, THC off, lead-in from the middle, overburn.
+    SmallHole,
+}
+
+/// One pierce and everything cut from it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Toolpath {
+    /// Index into the job's parts.
+    pub part: usize,
+    pub kind: PathKind,
+    /// Pierce point; the lead-in starts here.
+    pub pierce: (f64, f64),
+    /// Lead-in from the pierce point (each vertex's bulge describes the segment that follows).
+    pub lead_in: Vec<Vertex>,
+    /// The compensated contour, starting where the lead-in ends, in cut direction.
+    pub path: Contour,
+    /// After the contour has closed: overburn and lead-out, starting at the contour start.
+    pub lead_out: Vec<Vertex>,
+    pub feed: f64,
+    /// THC enabled on the contour (M62 after the lead-in).
+    pub thc: bool,
+}
+
+impl Toolpath {
+    /// Cut length including lead-in and -out (mm).
+    pub fn length(&self) -> f64 {
+        let mut len = self.path.length() + open_length(&self.lead_in, self.path.verts[0]);
+        if let Some((end, rest)) = self.lead_out.split_last() {
+            len += open_length(rest, *end);
+        }
+        len
+    }
+
+    /// Where the torch stands when this path ends.
+    pub fn end(&self) -> (f64, f64) {
+        self.lead_out
+            .last()
+            .map_or((self.path.verts[0].x, self.path.verts[0].y), |v| (v.x, v.y))
+    }
+}
+
+/// Length of an open path given as vertices plus a final end point.
+fn open_length(verts: &[Vertex], end: Vertex) -> f64 {
+    let mut len = 0.0;
+    for (i, a) in verts.iter().enumerate() {
+        let b = verts.get(i + 1).copied().unwrap_or(end);
+        len += segment_length(*a, b);
+    }
+    len
+}
+
+pub fn segment_length(a: Vertex, b: Vertex) -> f64 {
+    let chord = (b.x - a.x).hypot(b.y - a.y);
+    if a.b == 0.0 || chord == 0.0 {
+        return chord;
+    }
+    let (_, r) = arc_center(a, b);
+    r * (4.0 * a.b.atan()).abs()
+}
+
+/// Result of planning.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Plan {
+    pub toolpaths: Vec<Toolpath>,
+    /// Things the operator must know (e.g. a hole too small for the kerf).
+    pub warnings: Vec<String>,
+}
+
+/// Places a shape: rotation around its bounding-box origin, then the move.
+pub fn placed(shape: &Shape, p: &Placement) -> Shape {
+    // Rotate, then move so the rotated bounding box starts at (x, y).
+    let outer = shape.outer.transformed(p.rot, 0.0, 0.0);
+    let b = outer.bbox();
+    let (dx, dy) = (p.x - b.min_x, p.y - b.min_y);
+    Shape {
+        outer: outer.transformed(0.0, dx, dy),
+        holes: shape
+            .holes
+            .iter()
+            .map(|h| h.transformed(p.rot, dx, dy))
+            .collect(),
+    }
+}
+
+pub fn plan(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Plan {
+    let mut warnings = Vec::new();
+    // Per part: holes and the compensated outline (clockwise), start point still open.
+    let mut prepared: Vec<(usize, Vec<Toolpath>, Contour)> = Vec::new();
+    for (i, p) in parts.iter().enumerate() {
+        let s = placed(&p.shape, p);
+        let name = if p.name.is_empty() {
+            format!("Teil {}", i + 1)
+        } else {
+            p.name.clone()
+        };
+        let mut holes = Vec::new();
+        for (k, h) in s.holes.iter().enumerate() {
+            let size = h.circle_diameter().unwrap_or_else(|| {
+                let b = h.bbox();
+                b.width().min(b.height())
+            });
+            if size < cut.thickness && size > cut.kerf {
+                warnings.push(format!(
+                    "{name}: Loch {} ist kleiner als die Blechdicke und wird unsauber, besser bohren",
+                    k + 1
+                ));
+            }
+            match hole_path(i, h, cut, o) {
+                Some(tp) => holes.push(tp),
+                None => warnings.push(format!(
+                    "{name}: Loch {} ist kleiner als die Fuge und wird nicht geschnitten",
+                    k + 1
+                )),
+            }
+        }
+        match outline(&s.outer, cut) {
+            Some(c) => prepared.push((i, holes, c)),
+            None => warnings.push(format!("{name}: Außenkontur nicht berechenbar")),
+        }
+    }
+
+    // Part order: nearest next, from the machine zero, but avoid rapids over parts already cut
+    // (a part tipped up by the cut can catch the torch). The part just cut is left out of that
+    // test: its outline starts on the side facing the next part.
+    let mut order = Vec::new();
+    let mut done: Vec<BBox> = Vec::new();
+    let mut at = (0.0, 0.0);
+    while !prepared.is_empty() {
+        let cost = |(_, holes, c): &(usize, Vec<Toolpath>, Contour)| {
+            let to = entry(holes, c, at);
+            let over = done
+                .iter()
+                .rev()
+                .skip(1)
+                .filter(|b| crosses(at, to, b))
+                .count();
+            (to.0 - at.0).hypot(to.1 - at.1) + over as f64 * 1e6
+        };
+        let k = (0..prepared.len())
+            .min_by(|&a, &b| cost(&prepared[a]).total_cmp(&cost(&prepared[b])))
+            .unwrap_or(0);
+        let part = prepared.swap_remove(k);
+        done.push(part.2.bbox());
+        at = centre(&part.2);
+        order.push(part);
+    }
+
+    // Inside a part all holes first (nearest first), the outline last, so the part does not drop
+    // or move before its holes are cut. The outline starts at the point nearest the next part,
+    // so the rapid away from it does not cross the part.
+    let mut out = Vec::new();
+    let mut at = (0.0, 0.0);
+    let entries: Vec<(f64, f64)> = order
+        .iter()
+        .enumerate()
+        .map(|(n, (_, holes, c))| {
+            let from = if n == 0 {
+                (0.0, 0.0)
+            } else {
+                centre(&order[n - 1].2)
+            };
+            entry(holes, c, from)
+        })
+        .collect();
+    for (n, (i, mut holes, c)) in order.into_iter().enumerate() {
+        while !holes.is_empty() {
+            let k = nearest(&holes, at, |h| h.pierce);
+            let h = holes.swap_remove(k);
+            at = h.end();
+            out.push(h);
+        }
+        let towards = entries.get(n + 1).copied().unwrap_or(at);
+        let tp = outer_path(i, &c, towards, cut, o);
+        at = tp.end();
+        out.push(tp);
+    }
+    Plan {
+        toolpaths: out,
+        warnings,
+    }
+}
+
+/// Where the torch first goes on a part, coming from `from`: the nearest hole, else the
+/// nearest outline vertex.
+fn entry(holes: &[Toolpath], outline: &Contour, from: (f64, f64)) -> (f64, f64) {
+    let d = |p: (f64, f64)| (p.0 - from.0).hypot(p.1 - from.1);
+    let hole = holes
+        .iter()
+        .map(|h| h.pierce)
+        .min_by(|a, b| d(*a).total_cmp(&d(*b)));
+    hole.unwrap_or_else(|| {
+        outline
+            .verts
+            .iter()
+            .map(|v| (v.x, v.y))
+            .min_by(|a, b| d(*a).total_cmp(&d(*b)))
+            .unwrap_or(from)
+    })
+}
+
+/// The straight move a→b passes through the box (shrunk by 1 mm, so grazing does not count).
+fn crosses(a: (f64, f64), b: (f64, f64), bx: &BBox) -> bool {
+    let (x0, y0, x1, y1) = (
+        bx.min_x + 1.0,
+        bx.min_y + 1.0,
+        bx.max_x - 1.0,
+        bx.max_y - 1.0,
+    );
+    if x0 >= x1 || y0 >= y1 {
+        return false;
+    }
+    // Liang–Barsky clipping.
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [
+        (-dx, a.0 - x0),
+        (dx, x1 - a.0),
+        (-dy, a.1 - y0),
+        (dy, y1 - a.1),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn centre(c: &Contour) -> (f64, f64) {
+    let b = c.bbox();
+    ((b.min_x + b.max_x) / 2.0, (b.min_y + b.max_y) / 2.0)
+}
+
+fn nearest<T>(items: &[T], at: (f64, f64), pos: impl Fn(&T) -> (f64, f64)) -> usize {
+    let d = |t: &T| {
+        let p = pos(t);
+        (p.0 - at.0).hypot(p.1 - at.1)
+    };
+    (0..items.len())
+        .min_by(|&a, &b| d(&items[a]).total_cmp(&d(&items[b])))
+        .unwrap_or(0)
+}
+
+/// Lead-in arc of radius `r` ending at `p` with travel direction `t`, scrap on the left.
+fn arc_lead_in(p: Vertex, t: (f64, f64), r: f64) -> Vec<Vertex> {
+    let n = (-t.1, t.0);
+    let c = (p.x + n.0 * r, p.y + n.1 * r);
+    vec![Vertex::new(c.0 - t.0 * r, c.1 - t.1 * r, QUARTER)]
+}
+
+/// Lead-out arc from `p` (arriving with direction `t`) to the left.
+fn arc_lead_out(p: Vertex, t: (f64, f64), r: f64) -> Vec<Vertex> {
+    let n = (-t.1, t.0);
+    let c = (p.x + n.0 * r, p.y + n.1 * r);
+    vec![
+        Vertex::new(p.x, p.y, QUARTER),
+        Vertex::new(c.0 + t.0 * r, c.1 + t.1 * r, 0.0),
+    ]
+}
+
+/// The outline grown by half the kerf, clockwise.
+fn outline(outer: &Contour, cut: &CutParams) -> Option<Contour> {
+    let grown = outer.with_ccw(true).offset(-cut.kerf / 2.0);
+    let c = grown
+        .into_iter()
+        .max_by(|a, b| a.area().abs().total_cmp(&b.area().abs()))?;
+    Some(c.reversed())
+}
+
+/// Cut path of the outline `cw`, starting near `towards` so the rapid away from the part does
+/// not cross it. Corners come first (the lead-in mark disappears best there); a round part, or a
+/// side much nearer than any corner, starts on the segment itself.
+fn outer_path(
+    part: usize,
+    cw: &Contour,
+    towards: (f64, f64),
+    cut: &CutParams,
+    o: &CamOptions,
+) -> Toolpath {
+    let n = cw.verts.len();
+    let d = |v: &Vertex| (v.x - towards.0).hypot(v.y - towards.1);
+    // Only corners that point outwards (or smooth joints): at an inner corner the lead-in arc
+    // would lie in the part. Clockwise, an outward corner turns right.
+    let outward = |i: usize| {
+        let a = end_tangent(cw, (i + n - 1) % n);
+        let b = start_tangent(cw, i);
+        a.0 * b.1 - a.1 * b.0 <= 1e-9
+    };
+    let start = (0..n)
+        .filter(|&i| outward(i))
+        .min_by(|&a, &b| d(&cw.verts[a]).total_cmp(&d(&cw.verts[b])));
+    let (seg, t, dist) = cw.nearest_point(towards);
+    let seg_len = segment_length(cw.verts[seg], cw.verts[(seg + 1) % n]);
+    let inside = t * seg_len > MIN_PIECE && (1.0 - t) * seg_len > MIN_PIECE;
+    let path = match start {
+        Some(s) => {
+            let gain = d(&cw.verts[s]) - dist;
+            let on_arc = cw.verts[seg].b != 0.0;
+            if inside && ((on_arc && gain > 5.0) || gain > 100.0) {
+                cw.starting_inside(seg, t)
+            } else {
+                cw.starting_at(s)
+            }
+        }
+        None if inside => cw.starting_inside(seg, t),
+        // No outward corner and the nearest point is one: the middle of the longest segment.
+        None => cw.starting_inside(longest(cw, false), 0.5),
+    };
+    let p = path.verts[0];
+    let t = start_tangent(&path, 0);
+    let last = path.verts.len() - 1;
+    let lead_out = if o.lead_out > 0.0 {
+        arc_lead_out(p, end_tangent(&path, last), o.lead_out)
+    } else {
+        vec![]
+    };
+    let lead_in = arc_lead_in(p, t, o.lead_in);
+    Toolpath {
+        part,
+        kind: PathKind::Outer,
+        pierce: (lead_in[0].x, lead_in[0].y),
+        lead_in,
+        path,
+        lead_out,
+        feed: cut.feed,
+        thc: true,
+    }
+}
+
+fn hole_path(part: usize, hole: &Contour, cut: &CutParams, o: &CamOptions) -> Option<Toolpath> {
+    let ccw = hole.with_ccw(true);
+    let size = ccw.circle_diameter().unwrap_or_else(|| {
+        let b = ccw.bbox();
+        b.width().min(b.height())
+    });
+    let shrunk = ccw.offset(cut.kerf / 2.0);
+    let c = shrunk
+        .into_iter()
+        .max_by(|a, b| a.area().abs().total_cmp(&b.area().abs()))?;
+    let b = c.bbox();
+    let room = b.width().min(b.height()) / 2.0;
+    let r_in = o.lead_in.min(room * 0.45);
+    // A lead-in so short that the pierce would be next to the wall counts as small too.
+    let small = size < o.hole_factor * cut.thickness || r_in + cut.kerf / 2.0 < PIERCE_CLEAR;
+    if small {
+        // Pierce in the middle, straight in to the nearest vertex, round once and a bit further.
+        let mid = ((b.min_x + b.max_x) / 2.0, (b.min_y + b.max_y) / 2.0);
+        let start = (0..c.verts.len()).min_by(|&i, &j| {
+            let d = |v: &Vertex| (v.x - mid.0).hypot(v.y - mid.1);
+            d(&c.verts[i]).total_cmp(&d(&c.verts[j]))
+        })?;
+        let path = c.starting_at(start);
+        let lead_out = overburn(&path, o.overburn);
+        return Some(Toolpath {
+            part,
+            kind: PathKind::SmallHole,
+            pierce: mid,
+            lead_in: vec![Vertex::new(mid.0, mid.1, 0.0)],
+            path,
+            lead_out,
+            feed: cut.feed * o.hole_feed_pct / 100.0,
+            thc: false,
+        });
+    }
+    // Larger hole: never at a corner (the lead-in would cut into the part). The middle of the
+    // longest straight side, or the lowest point of a round hole.
+    let path = if c.verts.iter().any(|v| v.b == 0.0) {
+        c.starting_inside(longest(&c, true), 0.5)
+    } else {
+        let start = (0..c.verts.len()).min_by(|&i, &j| c.verts[i].y.total_cmp(&c.verts[j].y))?;
+        c.starting_at(start)
+    };
+    let p = path.verts[0];
+    let r_out = o.lead_out.min(room * 0.25);
+    let lead_in = arc_lead_in(p, start_tangent(&path, 0), r_in);
+    let last = path.verts.len() - 1;
+    let lead_out = if r_out > 0.0 {
+        arc_lead_out(p, end_tangent(&path, last), r_out)
+    } else {
+        vec![]
+    };
+    Some(Toolpath {
+        part,
+        kind: PathKind::Hole,
+        pierce: (lead_in[0].x, lead_in[0].y),
+        lead_in,
+        path,
+        lead_out,
+        feed: cut.feed,
+        thc: true,
+    })
+}
+
+/// Index of the longest segment (only straight ones with `lines`).
+fn longest(c: &Contour, lines: bool) -> usize {
+    let n = c.verts.len();
+    (0..n)
+        .filter(|&i| !lines || c.verts[i].b == 0.0)
+        .max_by(|&i, &j| {
+            let l = |k: usize| segment_length(c.verts[k], c.verts[(k + 1) % n]);
+            l(i).total_cmp(&l(j))
+        })
+        .unwrap_or(0)
+}
+
+/// The first `len` mm of the closed `path`, as an open path from its start (start vertex first).
+fn overburn(path: &Contour, mut len: f64) -> Vec<Vertex> {
+    let mut out = Vec::new();
+    let n = path.verts.len();
+    for i in 0..n {
+        if len <= 1e-9 {
+            break;
+        }
+        let a = path.verts[i];
+        let b = path.verts[(i + 1) % n];
+        let seg = segment_length(a, b);
+        if seg <= len {
+            out.push(a);
+            len -= seg;
+            if i == n - 1 || len <= 1e-9 {
+                out.push(Vertex::new(b.x, b.y, 0.0));
+            }
+            continue;
+        }
+        let t = len / seg;
+        let part = path.starting_inside(i, t);
+        // starting_inside puts the split point first; the segment a→split is the last one.
+        let split = part.verts[0];
+        let first = *part.verts.last().unwrap();
+        out.push(Vertex::new(a.x, a.y, first.b));
+        out.push(Vertex::new(split.x, split.y, 0.0));
+        len = 0.0;
+    }
+    out
+}
+
+/// Seconds for the whole plan: cutting, rapids, probing and piercing (rough, for the header).
+pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
+    const RAPID: f64 = 5000.0;
+    let mut t = 0.0;
+    let mut at = (0.0, 0.0);
+    for tp in &plan.toolpaths {
+        t += (tp.pierce.0 - at.0).hypot(tp.pierce.1 - at.1) / RAPID * 60.0;
+        // Down from safe height to the sheet, probe, up to pierce height, pierce, down.
+        t += o.safe_z / o.probe_feed * 60.0 + cut.pierce_delay + 1.0;
+        t += tp.length() / tp.feed * 60.0;
+        at = tp.end();
+    }
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::builtin;
+    use crate::templates::Template;
+    use std::f64::consts::PI;
+
+    fn steel3() -> CutParams {
+        builtin()
+            .into_iter()
+            .find(|c| c.material == "Baustahl" && c.thickness == 3.0)
+            .unwrap()
+    }
+
+    fn part(t: Template, x: f64, y: f64) -> Placement {
+        Placement {
+            shape: t.shape().unwrap(),
+            x,
+            y,
+            rot: 0.0,
+            name: String::new(),
+        }
+    }
+
+    fn square(x: f64, y: f64, a: f64) -> Contour {
+        Contour {
+            verts: vec![
+                Vertex::new(x, y, 0.0),
+                Vertex::new(x + a, y, 0.0),
+                Vertex::new(x + a, y + a, 0.0),
+                Vertex::new(x, y + a, 0.0),
+            ],
+        }
+    }
+
+    #[test]
+    fn square_hole_starts_on_a_side_with_the_pierce_in_the_hole() {
+        let cut = steel3();
+        let o = CamOptions::default();
+        let shape = Shape {
+            outer: square(0.0, 0.0, 100.0),
+            holes: vec![square(40.0, 40.0, 20.0)],
+        };
+        let p = plan(
+            &[Placement {
+                shape,
+                x: 10.0,
+                y: 10.0,
+                rot: 0.0,
+                name: String::new(),
+            }],
+            &cut,
+            &o,
+        );
+        let hole = p
+            .toolpaths
+            .iter()
+            .find(|t| t.kind == PathKind::Hole)
+            .unwrap();
+        let (px, py) = hole.pierce;
+        // Hole wall at 50..70; the pierce well inside it, not near a corner.
+        let wall = (px - 50.0).min(70.0 - px).min(py - 50.0).min(70.0 - py);
+        assert!(
+            wall >= PIERCE_CLEAR,
+            "pierce {px},{py} only {wall} from the wall"
+        );
+        let s = hole.path.verts[0];
+        let corner = [(50.0, 50.0), (70.0, 50.0), (70.0, 70.0), (50.0, 70.0)]
+            .iter()
+            .map(|c| (s.x - c.0).hypot(s.y - c.1))
+            .fold(f64::INFINITY, f64::min);
+        assert!(corner > 5.0, "hole starts near a corner: {s:?}");
+        let end = *hole.lead_out.last().unwrap();
+        assert!(end.x > 50.0 && end.x < 70.0 && end.y > 50.0 && end.y < 70.0);
+    }
+
+    #[test]
+    fn outline_never_starts_at_an_inner_corner() {
+        let cut = steel3();
+        let o = CamOptions::default();
+        // L-shape; the inner corner at (40, 40) is nearest to a point in the notch.
+        let l = Contour {
+            verts: vec![
+                Vertex::new(0.0, 0.0, 0.0),
+                Vertex::new(100.0, 0.0, 0.0),
+                Vertex::new(100.0, 40.0, 0.0),
+                Vertex::new(40.0, 40.0, 0.0),
+                Vertex::new(40.0, 100.0, 0.0),
+                Vertex::new(0.0, 100.0, 0.0),
+            ],
+        };
+        let cw = outline(&l, &cut).unwrap();
+        let tp = outer_path(0, &cw, (60.0, 60.0), &cut, &o);
+        let (px, py) = tp.pierce;
+        assert!(!l.contains(px, py), "pierce {px},{py} lies in the part");
+        let s = tp.path.verts[0];
+        assert!(
+            (s.x - 40.7).hypot(s.y - 40.7) > 1.0,
+            "starts at the inner corner"
+        );
+    }
+
+    #[test]
+    fn holes_first_then_outline_with_kerf_outside() {
+        let cut = steel3();
+        let p = plan(
+            &[part(
+                Template::Ring {
+                    d: 100.0,
+                    d_in: 40.0,
+                },
+                10.0,
+                10.0,
+            )],
+            &cut,
+            &CamOptions::default(),
+        );
+        assert!(p.warnings.is_empty());
+        assert_eq!(p.toolpaths.len(), 2);
+        let (hole, outer) = (&p.toolpaths[0], &p.toolpaths[1]);
+        assert_eq!(hole.kind, PathKind::Hole);
+        assert!(
+            hole.path.is_ccw() && !outer.path.is_ccw(),
+            "holes CCW, outline CW"
+        );
+        let k = cut.kerf / 2.0;
+        // Hole shrinks by half the kerf, outline grows by it.
+        assert!((hole.path.area().abs() - PI * (20.0 - k).powi(2)).abs() < 1e-6);
+        assert!((outer.path.area().abs() - PI * (50.0 + k).powi(2)).abs() < 1e-6);
+        // The lead-in of the outline starts outside the part, the hole's inside the hole.
+        let centre = (60.0, 60.0);
+        let dist = |q: (f64, f64)| (q.0 - centre.0).hypot(q.1 - centre.1);
+        assert!(dist(outer.pierce) > 50.0 + k);
+        assert!(dist(hole.pierce) < 20.0 - k);
+    }
+
+    #[test]
+    fn small_holes_pierce_in_the_middle_without_thc() {
+        let cut = steel3();
+        // 6 mm hole in 3 mm sheet: below 2.5 × thickness.
+        let f = Template::HolePlate {
+            w: 60.0,
+            h: 40.0,
+            r: 0.0,
+            hole_d: 6.0,
+            inset: 10.0,
+            nx: 2,
+            ny: 1,
+        };
+        let p = plan(&[part(f, 0.0, 0.0)], &cut, &CamOptions::default());
+        let small: Vec<_> = p
+            .toolpaths
+            .iter()
+            .filter(|t| t.kind == PathKind::SmallHole)
+            .collect();
+        assert_eq!(small.len(), 2);
+        for s in small {
+            assert!(!s.thc && s.feed < cut.feed);
+            assert!((s.pierce.1 - 20.0).abs() < 1e-9, "pierced in the middle");
+            assert!(s.lead_out.len() >= 2, "overburn");
+        }
+    }
+
+    #[test]
+    fn warns_about_holes_smaller_than_the_kerf() {
+        let cut = steel3();
+        let f = Template::HolePlate {
+            w: 60.0,
+            h: 40.0,
+            r: 0.0,
+            hole_d: 1.0,
+            inset: 10.0,
+            nx: 1,
+            ny: 1,
+        };
+        let p = plan(&[part(f, 0.0, 0.0)], &cut, &CamOptions::default());
+        assert_eq!(p.warnings.len(), 1);
+        assert_eq!(p.toolpaths.len(), 1);
+    }
+
+    #[test]
+    fn lead_in_ends_tangent() {
+        let cut = steel3();
+        let p = plan(
+            &[part(
+                Template::Rect {
+                    w: 50.0,
+                    h: 30.0,
+                    r: 0.0,
+                },
+                0.0,
+                0.0,
+            )],
+            &cut,
+            &CamOptions::default(),
+        );
+        let o = &p.toolpaths[0];
+        let li = o.lead_in[0];
+        let start = o.path.verts[0];
+        // Quarter arc from the pierce point: chord = r·√2.
+        assert!(((li.x - start.x).hypot(li.y - start.y) - 4.0 * 2f64.sqrt()).abs() < 1e-9);
+        let est = estimate_seconds(&p, &cut, &CamOptions::default());
+        assert!(est > 2.0 && est < 20.0, "{est}");
+    }
+
+    #[test]
+    fn overburn_walks_along_the_path() {
+        let c = Contour::circle(0.0, 0.0, 10.0).reversed().with_ccw(true);
+        let ob = overburn(&c, 5.0);
+        assert_eq!(ob.len(), 2);
+        let len = segment_length(ob[0], ob[1]);
+        assert!((len - 5.0).abs() < 1e-9, "{len}");
+    }
+}

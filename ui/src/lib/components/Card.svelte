@@ -1,14 +1,15 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  let { title, aside, children }: { title?: string; aside?: Snippet; children: Snippet } = $props();
+  /** `name`: the title is a name (a part's), shown as typed instead of as a small heading. */
+  let { title, name = false, aside, children }: { title?: string; name?: boolean; aside?: Snippet; children: Snippet } = $props();
   const id = $props.id();
 </script>
 
 <section class="card" aria-labelledby={title ? id : undefined}>
   {#if title || aside}
     <header>
-      {#if title}<h2 {id}>{title}</h2>{/if}
+      {#if title}<h2 {id} class:name>{title}</h2>{/if}
       {#if aside}{@render aside()}{/if}
     </header>
   {/if}
@@ -39,5 +40,11 @@
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--text-muted);
+  }
+  h2.name {
+    font-size: 17px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
   }
 </style>

@@ -1,0 +1,107 @@
+/** Mirrors of the kerf-cam types (crates/kerf-cam), as JSON crosses the WASM boundary. */
+
+/** Bulge: 0 = line to the next vertex, else tan(sweep / 4), positive counter-clockwise. */
+export interface Vertex {
+  x: number;
+  y: number;
+  b: number;
+}
+
+export interface Contour {
+  verts: Vertex[];
+}
+
+export interface Shape {
+  outer: Contour;
+  holes: Contour[];
+}
+
+export interface Placement {
+  shape: Shape;
+  x: number;
+  y: number;
+  rot: number;
+  name: string;
+}
+
+export interface CutParams {
+  /** 'Maschinenbrenner' or 'Handbrenner'. */
+  torch: string;
+  material: string;
+  thickness: number;
+  current: number;
+  feed: number;
+  pierceHeight: number;
+  pierceDelay: number;
+  cutHeight: number;
+  kerf: number;
+  volts: number;
+  checked: boolean;
+}
+
+export interface CamOptions {
+  leadIn: number;
+  leadOut: number;
+  holeFactor: number;
+  holeFeedPct: number;
+  overburn: number;
+  probeOffset: number;
+  safeZ: number;
+  plungeFeed: number;
+  probeFeed: number;
+}
+
+export type PathKind = 'outer' | 'hole' | 'smallHole';
+
+export interface Toolpath {
+  part: number;
+  kind: PathKind;
+  pierce: [number, number];
+  leadIn: Vertex[];
+  path: Contour;
+  leadOut: Vertex[];
+  feed: number;
+  thc: boolean;
+}
+
+export interface PlannedJob {
+  gcode: string;
+  toolpaths: Toolpath[];
+  warnings: string[];
+}
+
+export interface Sheet {
+  w: number;
+  h: number;
+  margin: number;
+  gap: number;
+}
+
+export type Template =
+  | { kind: 'rect'; w: number; h: number; r: number }
+  | { kind: 'circle'; d: number }
+  | { kind: 'ring'; d: number; dIn: number }
+  | { kind: 'flange'; d: number; dIn: number; n: number; pcd: number; holeD: number }
+  | { kind: 'holePlate'; w: number; h: number; r: number; holeD: number; inset: number; nx: number; ny: number }
+  | { kind: 'slot'; l: number; w: number }
+  | { kind: 'gusset'; a: number; b: number; c: number }
+  | { kind: 'angle'; a: number; b: number; t: number }
+  /** A drawn or imported shape (DXF). */
+  | { kind: 'custom'; shape: Shape };
+
+/** The built-in templates (not imported shapes). */
+export type TemplateKind = Exclude<Template['kind'], 'custom'>;
+
+export interface ImportedPart {
+  /** Moved so its box starts at (0, 0). */
+  shape: Shape;
+  /** Where it was in the drawing. */
+  x: number;
+  y: number;
+}
+
+export interface DxfImport {
+  parts: ImportedPart[];
+  warnings: string[];
+  unit: string;
+}

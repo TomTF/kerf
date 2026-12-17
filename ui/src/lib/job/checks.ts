@@ -3,7 +3,7 @@
  * Texts are German because they go straight to the operator.
  */
 import { TRAVEL } from '../machine-limits';
-import type { Box, Program, Vec3 } from './program';
+import { arcPoints, type Box, type Contour, type Program, type Vec3 } from './program';
 
 export interface Finding {
   level: 'error' | 'hint';
@@ -95,13 +95,55 @@ function checkOrder(p: Program): Finding[] {
   return out;
 }
 
+/** Lead-ins and -outs reach about this far beyond the part (mm), when the program has no THC marks. */
+const LEAD_MARGIN = 5;
+
+/**
+ * The part's outline as a polygon: the moves with THC on (between M62 and M63, so without
+ * lead-in and lead-out), arcs sampled. Null if the program has no THC marks for it.
+ */
+function outline(p: Program, c: Contour): [number, number][] | null {
+  const pts: [number, number][] = [];
+  for (const mv of p.moves) {
+    if (mv.contour !== c.index || !mv.thc || mv.kind === 'rapid') continue;
+    if (pts.length === 0) pts.push([mv.from[0], mv.from[1]]);
+    const along = mv.arc ? arcPoints(mv.from, mv.to, mv.arc) : [mv.to];
+    for (const q of along) pts.push([q[0], q[1]]);
+  }
+  return pts.length >= 3 ? pts : null;
+}
+
+function inPolygon(x: number, y: number, poly: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i]!;
+    const [xj, yj] = poly[j]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+
+/** Does the rapid pass over the part? Its first and last 2 mm do not count (start and end beside it). */
+function rapidOverPart(p: Program, part: Contour, from: Vec3, to: Vec3): boolean {
+  const poly = outline(p, part);
+  if (!poly) return segmentCrossesBox(from, to, shrink(part.bbox, LEAD_MARGIN));
+  const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
+  if (len < 4) return false;
+  const steps = Math.ceil(len);
+  for (let k = 0; k <= steps; k++) {
+    const f = (2 + ((len - 4) * k) / steps) / len;
+    if (inPolygon(from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f, poly)) return true;
+  }
+  return false;
+}
+
 function checkRapidsOverParts(p: Program): Finding[] {
   // Only outer contours are parts; holes inside them are not.
   const parts = p.contours.filter((c) => !p.contours.some((o) => o !== c && contains(o.bbox, c.bbox)));
   const out: Finding[] = [];
   for (const part of parts) {
     const crossing = p.moves.find(
-      (mv) => mv.kind === 'rapid' && mv.t0 >= part.t1 && segmentCrossesBox(mv.from, mv.to, shrink(part.bbox, 1)),
+      (mv) => mv.kind === 'rapid' && mv.t0 >= part.t1 && rapidOverPart(p, part, mv.from, mv.to),
     );
     if (crossing) {
       out.push({

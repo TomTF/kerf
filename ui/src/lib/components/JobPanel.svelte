@@ -1,6 +1,6 @@
 <script lang="ts">
   import { thc } from '../thc.svelte';
-  import { formatVolts, thcFaults, thcPhase } from '../thc-format';
+  import { formatVolts, jobThcTarget, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import JobPreview from './JobPreview.svelte';
@@ -18,6 +18,37 @@
   /** The job switches the THC on (M62/M64 P0). */
   const usesThc = $derived(!!job.program?.moves.some((m) => m.thc));
   const thcFaultList = $derived(thc.status && !thc.stale ? thcFaults(thc.status) : []);
+  /** Set point the job was made for (Kerf jobs only). */
+  const jobTarget = $derived(jobThcTarget(job.text));
+  const targetDiffers = $derived(jobTarget !== null && !!thc.status && Math.abs(thc.status.target - jobTarget) > 0.05);
+  /** The THC is fine apart from its set point: offer to set the job's one before the start. */
+  const offerSet = $derived(
+    usesThc &&
+      targetDiffers &&
+      thc.link === 'connected' &&
+      !thc.stale &&
+      !!thc.status &&
+      !thcFaultList.length &&
+      thc.status.code === 0 &&
+      !thc.status.enable,
+  );
+  let targetBusy = $state(false);
+  let targetError = $state<string | null>(null);
+
+  /** Sets the job's THC set point, checks the THC took it, then starts. */
+  async function setAndStart() {
+    if (jobTarget === null) return;
+    targetBusy = true;
+    targetError = await thc.set({ targetVolts: jobTarget });
+    targetBusy = false;
+    if (targetError) return;
+    const read = thc.settings?.targetVolts;
+    if (read === undefined || Math.abs(read - jobTarget) > 0.05) {
+      targetError = `THC meldet ${formatVolts(read)} V zurück`;
+      return;
+    }
+    start();
+  }
   const rotationText = (deg: number) =>
     `${Math.abs(deg).toLocaleString('de-AT', { maximumFractionDigits: 2 })}° ${deg > 0 ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`;
   /** SD job after a reconnect: progress straight from the controller's report. */
@@ -48,6 +79,11 @@
     if (file) await job.loadFile(file);
     (e.currentTarget as HTMLInputElement).value = '';
     confirming = false;
+  }
+
+  /** Scrolls the confirmation into view: it opens at the bottom of the panel. */
+  function reveal(node: HTMLElement) {
+    node.scrollIntoView({ block: 'nearest' });
   }
 
   function start() {
@@ -129,13 +165,15 @@
       </div>
     {/if}
 
-    <div class="actions">
-      <Button onclick={onsimulate}>Simulation ansehen</Button>
-      <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umfahren</Button>
-    </div>
+    {#if !confirming}
+      <div class="actions">
+        <Button onclick={onsimulate}>Simulation ansehen</Button>
+        <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umfahren</Button>
+      </div>
+    {/if}
     {#if confirming}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <div class="confirm" role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
+      <div class="confirm" use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
         <p><strong>Job starten?</strong> Der Brenner zündet. Blech aufgelegt, Nullpunkt gesetzt, Schutzausrüstung an?</p>
         {#if usesThc}
           {#if thc.link !== 'connected' || thc.stale || !thc.status}
@@ -144,21 +182,36 @@
             <p class="thcline warn">THC meldet: {thcFaultList.join(' ') || thcPhase(thc.status)}</p>
           {:else if thc.status.code !== 0}
             <p class="thcline warn">THC ist nicht aus ({thcPhase(thc.status)}). Freigabe vom letzten Job noch an?</p>
+          {:else if offerSet && jobTarget !== null}
+            <p class="thcline warn">Job erwartet {formatVolts(jobTarget)} V, THC steht auf {formatVolts(thc.status.target)} V.</p>
+            {#if !thc.editable}<p class="muted">Sollwert lässt sich gerade nicht setzen: Maschine muss stehen und der THC aus sein.</p>{/if}
+            {#if targetError}<p class="muted">Nicht gesetzt: {targetError}</p>{/if}
           {:else}
             <p class="thcline">
-              THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
+              THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
                 <span class="mono">{thc.settings.pierceDelayMs} ms</span>{/if}.
             </p>
           {/if}
         {/if}
-        <div class="pair">
-          <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-          <Button variant="ok" onclick={start}>Starten</Button>
-        </div>
+        {#if offerSet && jobTarget !== null && thc.status}
+          <Button variant="ok" size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
+            {targetBusy ? 'Sollwert wird gesetzt …' : `Auf ${formatVolts(jobTarget)} V setzen und starten`}
+          </Button>
+          <div class="pair apart">
+            <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
+            <Button onclick={start}>Mit {formatVolts(thc.status.target)} V starten</Button>
+          </div>
+        {:else}
+          <div class="pair">
+            <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
+            <Button variant="ok" onclick={start}>Starten</Button>
+          </div>
+        {/if}
       </div>
     {:else}
       <Button variant="ok" size="l" disabled={!canStart} onclick={() => {
           confirming = true;
+          targetError = null;
           if (thc.link === 'connected') void thc.loadSettings();
         }}>
         {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : 'Start'}
@@ -300,6 +353,10 @@
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
+  }
+  .pair.apart {
+    grid-template-columns: 1fr 1.5fr;
+    gap: var(--space-6);
   }
   .thcline {
     font-size: 14px;

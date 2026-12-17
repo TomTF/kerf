@@ -1,0 +1,686 @@
+//! DXF import (ASCII, as Onshape, Fusion and most CAD programs write it).
+//!
+//! Reads LINE, ARC, CIRCLE, LWPOLYLINE, POLYLINE, SPLINE and ELLIPSE from the ENTITIES section,
+//! joins loose segments into closed contours, and sorts them into parts: a contour inside a part
+//! is a hole, a contour inside a hole is a part again. Arcs stay arcs; splines and ellipses
+//! become short line segments. Everything else (text, dimensions, hatches, blocks) is skipped
+//! and named in the warnings.
+
+use crate::Shape;
+use crate::geom::{Contour, Vertex};
+use serde::Serialize;
+use std::collections::BTreeMap;
+use std::f64::consts::PI;
+
+/// A part found in the drawing: the shape moved so its box starts at (0, 0), and where it was.
+#[derive(Debug, Clone, Serialize)]
+pub struct ImportedPart {
+    pub shape: Shape,
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Import {
+    pub parts: Vec<ImportedPart>,
+    /// For the operator, in German.
+    pub warnings: Vec<String>,
+    /// Unit the drawing declared, e.g. "mm" or "Zoll".
+    pub unit: String,
+}
+
+/// Points closer than this join (mm).
+const JOIN: f64 = 0.01;
+/// Second try for drawings with small gaps (mm).
+const JOIN_LOOSE: f64 = 0.1;
+/// Splines and ellipses: largest deviation of the line segments from the curve (mm).
+const CHORD: f64 = 0.02;
+
+/// One group: code and value.
+type Pair<'a> = (i32, &'a str);
+
+fn pairs(text: &str) -> Result<Vec<Pair<'_>>, String> {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() < 2 {
+        return Err("Die Datei ist leer oder keine DXF-Datei".into());
+    }
+    let mut out = Vec::with_capacity(lines.len() / 2);
+    for (k, ch) in lines.chunks(2).enumerate() {
+        let [code, value] = ch else { break };
+        let code: i32 = code.trim().parse().map_err(|_| {
+            if k == 0 && text.starts_with("AutoCAD Binary DXF") {
+                "Binäre DXF-Dateien werden nicht gelesen. Bitte als ASCII-DXF speichern."
+                    .to_string()
+            } else {
+                format!("Keine lesbare DXF-Datei (Zeile {})", 2 * k + 1)
+            }
+        })?;
+        out.push((code, value.trim()));
+    }
+    Ok(out)
+}
+
+/// An entity: its type and groups.
+struct Entity<'a> {
+    kind: &'a str,
+    groups: Vec<Pair<'a>>,
+}
+
+impl Entity<'_> {
+    fn f(&self, code: i32) -> Option<f64> {
+        self.groups
+            .iter()
+            .find(|g| g.0 == code)
+            .and_then(|g| g.1.parse().ok())
+    }
+    fn all(&self, code: i32) -> Vec<f64> {
+        self.groups
+            .iter()
+            .filter(|g| g.0 == code)
+            .filter_map(|g| g.1.parse().ok())
+            .collect()
+    }
+    fn flags(&self) -> i64 {
+        self.f(70).unwrap_or(0.0) as i64
+    }
+    /// The entity's plane is seen from below (extrusion −Z): X is mirrored.
+    fn mirrored(&self) -> bool {
+        self.f(230).is_some_and(|z| z < 0.0)
+    }
+}
+
+/// Header unit, ENTITIES as entities.
+fn sections<'a>(p: &[Pair<'a>]) -> (Option<i64>, Vec<Entity<'a>>) {
+    let mut unit = None;
+    let mut ents = Vec::new();
+    let mut section = "";
+    let mut i = 0;
+    while i < p.len() {
+        let (code, value) = p[i];
+        if code == 0 && value == "SECTION" {
+            section = p.get(i + 1).filter(|g| g.0 == 2).map_or("", |g| g.1);
+            i += 2;
+            continue;
+        }
+        if code == 0 && value == "ENDSEC" {
+            section = "";
+        } else if section == "HEADER" && code == 9 && value == "$INSUNITS" {
+            unit = p.get(i + 1).and_then(|g| g.1.parse().ok());
+        } else if section == "ENTITIES" && code == 0 {
+            let start = i + 1;
+            let mut end = start;
+            while end < p.len() && p[end].0 != 0 {
+                end += 1;
+            }
+            ents.push(Entity {
+                kind: value,
+                groups: p[start..end].to_vec(),
+            });
+            i = end;
+            continue;
+        }
+        i += 1;
+    }
+    (unit, ents)
+}
+
+/// A segment between two points; `b` is the bulge (0 = line).
+#[derive(Debug, Clone, Copy)]
+struct Seg {
+    a: (f64, f64),
+    z: (f64, f64),
+    b: f64,
+}
+
+#[derive(Default)]
+struct Found {
+    /// CHORD in the drawing's unit.
+    chord: f64,
+    segs: Vec<Seg>,
+    closed: Vec<Contour>,
+    skipped: BTreeMap<String, usize>,
+}
+
+impl Found {
+    /// A chain of points with bulges, open or closed.
+    fn chain(&mut self, verts: Vec<Vertex>, closed: bool) {
+        let mut verts: Vec<Vertex> = verts
+            .into_iter()
+            .filter(|v| v.x.is_finite() && v.y.is_finite())
+            .collect();
+        // A closed chain that repeats its first point.
+        if verts.len() > 2 {
+            let (f, l) = (verts[0], verts[verts.len() - 1]);
+            if (f.x - l.x).hypot(f.y - l.y) < 1e-9 {
+                verts.pop();
+                return self.chain(verts, true);
+            }
+        }
+        if closed && verts.len() >= 2 {
+            self.closed.push(Contour { verts });
+            return;
+        }
+        for w in verts.windows(2) {
+            self.seg((w[0].x, w[0].y), (w[1].x, w[1].y), w[0].b);
+        }
+    }
+
+    fn seg(&mut self, a: (f64, f64), z: (f64, f64), b: f64) {
+        if (z.0 - a.0).hypot(z.1 - a.1) > 1e-9 {
+            self.segs.push(Seg { a, z, b });
+        }
+    }
+
+    fn points(&mut self, pts: Vec<(f64, f64)>, closed: bool) {
+        self.chain(
+            pts.into_iter()
+                .map(|(x, y)| Vertex::new(x, y, 0.0))
+                .collect(),
+            closed,
+        );
+    }
+}
+
+fn mx(m: bool, x: f64) -> f64 {
+    if m { -x } else { x }
+}
+
+fn read_entity(e: &Entity, polyline: Option<&mut Vec<Vertex>>, f: &mut Found) {
+    let m = e.mirrored();
+    match e.kind {
+        "LINE" => {
+            let (Some(x1), Some(y1), Some(x2), Some(y2)) = (e.f(10), e.f(20), e.f(11), e.f(21))
+            else {
+                return;
+            };
+            f.seg((mx(m, x1), y1), (mx(m, x2), y2), 0.0);
+        }
+        "CIRCLE" => {
+            let (Some(x), Some(y), Some(r)) = (e.f(10), e.f(20), e.f(40)) else {
+                return;
+            };
+            if r > 0.0 {
+                f.closed.push(Contour::circle(mx(m, x), y, r));
+            }
+        }
+        "ARC" => {
+            let (Some(x), Some(y), Some(r), Some(s), Some(t)) =
+                (e.f(10), e.f(20), e.f(40), e.f(50), e.f(51))
+            else {
+                return;
+            };
+            // Counter-clockwise from s to t; seen from below it runs the other way round.
+            let (s, t) = if m { (180.0 - t, 180.0 - s) } else { (s, t) };
+            let x = mx(m, x);
+            let mut sweep = (t - s).rem_euclid(360.0);
+            if sweep < 1e-9 {
+                sweep = 360.0;
+            }
+            let p = |deg: f64| {
+                (
+                    x + r * deg.to_radians().cos(),
+                    y + r * deg.to_radians().sin(),
+                )
+            };
+            if sweep >= 360.0 - 1e-9 {
+                f.closed.push(Contour::circle(x, y, r));
+            } else if sweep > 180.0 {
+                // Two halves keep the bulge small.
+                f.seg(p(s), p(s + sweep / 2.0), (sweep / 8.0).to_radians().tan());
+                f.seg(p(s + sweep / 2.0), p(t), (sweep / 8.0).to_radians().tan());
+            } else {
+                f.seg(p(s), p(t), (sweep / 4.0).to_radians().tan());
+            }
+        }
+        "LWPOLYLINE" => {
+            // Vertices: each 10 starts one; 20 and 42 belong to the last.
+            let mut verts: Vec<Vertex> = Vec::new();
+            for &(code, v) in &e.groups {
+                let v: f64 = v.parse().unwrap_or(f64::NAN);
+                match code {
+                    10 => verts.push(Vertex::new(mx(m, v), f64::NAN, 0.0)),
+                    20 => {
+                        if let Some(last) = verts.last_mut() {
+                            last.y = v;
+                        }
+                    }
+                    42 => {
+                        if let Some(last) = verts.last_mut() {
+                            last.b = if m { -v } else { v };
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            f.chain(verts, e.flags() & 1 != 0);
+        }
+        "VERTEX" => {
+            // Part of a POLYLINE; spline frame points (flag 16) are not on the curve.
+            if let (Some(list), Some(x), Some(y)) = (polyline, e.f(10), e.f(20))
+                && e.flags() & 16 == 0
+            {
+                let b = e.f(42).unwrap_or(0.0);
+                list.push(Vertex::new(mx(m, x), y, if m { -b } else { b }));
+            }
+        }
+        "SPLINE" => {
+            let degree = e.f(71).unwrap_or(3.0) as usize;
+            let knots = e.all(40);
+            let weights = e.all(41);
+            let (cx, cy) = (e.all(10), e.all(20));
+            let ctrl: Vec<(f64, f64)> = cx.iter().zip(&cy).map(|(&x, &y)| (mx(m, x), y)).collect();
+            let closed = e.flags() & 1 != 0;
+            if ctrl.len() > degree && knots.len() == ctrl.len() + degree + 1 {
+                f.points(nurbs(degree, &knots, &weights, &ctrl, f.chord), closed);
+            } else {
+                // Fit points only: joined by lines.
+                let (fx, fy) = (e.all(11), e.all(21));
+                let fit: Vec<(f64, f64)> =
+                    fx.iter().zip(&fy).map(|(&x, &y)| (mx(m, x), y)).collect();
+                if fit.len() >= 2 {
+                    f.points(fit, closed);
+                } else {
+                    *f.skipped
+                        .entry("SPLINE (unvollständig)".into())
+                        .or_default() += 1;
+                }
+            }
+        }
+        "ELLIPSE" => {
+            let (Some(x), Some(y), Some(ax), Some(ay), Some(ratio)) =
+                (e.f(10), e.f(20), e.f(11), e.f(21), e.f(40))
+            else {
+                return;
+            };
+            let (s, t) = (e.f(41).unwrap_or(0.0), e.f(42).unwrap_or(2.0 * PI));
+            let mut sweep = (t - s).rem_euclid(2.0 * PI);
+            let full = sweep < 1e-9 || (sweep - 2.0 * PI).abs() < 1e-9;
+            if full {
+                sweep = 2.0 * PI;
+            }
+            let major = ax.hypot(ay).max(1e-6);
+            // With equal parameter steps du the chord error is at most major · du² / 8.
+            let step = (8.0 * f.chord / major).sqrt();
+            let n = ((sweep / step).ceil() as usize).clamp(8, 4000);
+            let pts: Vec<(f64, f64)> = (0..=n)
+                .take(if full { n } else { n + 1 })
+                .map(|k| {
+                    let u = s + sweep * k as f64 / n as f64;
+                    let px = x + ax * u.cos() - ay * ratio * u.sin();
+                    let py = y + ay * u.cos() + ax * ratio * u.sin();
+                    (mx(m, px), py)
+                })
+                .collect();
+            f.points(pts, full);
+        }
+        other => {
+            *f.skipped.entry(other.to_string()).or_default() += 1;
+        }
+    }
+}
+
+/// Points along a NURBS curve, dense enough for plasma (CHORD tolerance on typical sizes).
+fn nurbs(
+    p: usize,
+    knots: &[f64],
+    weights: &[f64],
+    ctrl: &[(f64, f64)],
+    chord: f64,
+) -> Vec<(f64, f64)> {
+    let w = |i: usize| weights.get(i).copied().filter(|w| *w > 0.0).unwrap_or(1.0);
+    let (u0, u1) = (knots[p], knots[ctrl.len()]);
+    // Control polygon length decides the sample count: steps of 25 × the chord tolerance.
+    let poly: f64 = ctrl
+        .windows(2)
+        .map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1))
+        .sum();
+    let n = ((poly / (25.0 * chord)).ceil() as usize).clamp(16, 4000);
+    (0..=n)
+        .map(|k| {
+            let u = u0 + (u1 - u0) * k as f64 / n as f64;
+            // Knot span.
+            let mut span = p;
+            while span < ctrl.len() - 1 && u >= knots[span + 1] {
+                span += 1;
+            }
+            // de Boor in homogeneous coordinates.
+            let mut d: Vec<(f64, f64, f64)> = (0..=p)
+                .map(|j| {
+                    let i = span + j - p;
+                    let (x, y) = ctrl[i];
+                    (x * w(i), y * w(i), w(i))
+                })
+                .collect();
+            for r in 1..=p {
+                for j in (r..=p).rev() {
+                    let i = span + j - p;
+                    let den = knots[i + p + 1 - r] - knots[i];
+                    let a = if den == 0.0 {
+                        0.0
+                    } else {
+                        (u - knots[i]) / den
+                    };
+                    d[j] = (
+                        (1.0 - a) * d[j - 1].0 + a * d[j].0,
+                        (1.0 - a) * d[j - 1].1 + a * d[j].1,
+                        (1.0 - a) * d[j - 1].2 + a * d[j].2,
+                    );
+                }
+            }
+            (d[p].0 / d[p].2, d[p].1 / d[p].2)
+        })
+        .collect()
+}
+
+/// Joins segments into closed contours; returns them and the open chains' largest gap.
+fn join(mut segs: Vec<Seg>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
+    let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= tol;
+    let mut closed = Vec::new();
+    let mut open = Vec::new();
+    while let Some(first) = segs.pop() {
+        let mut chain = vec![first];
+        loop {
+            let end = chain.last().unwrap().z;
+            if chain.len() > 1 && near(end, chain[0].a) {
+                closed.push(Contour {
+                    verts: chain
+                        .iter()
+                        .map(|s| Vertex::new(s.a.0, s.a.1, s.b))
+                        .collect(),
+                });
+                break;
+            }
+            if let Some(k) = segs.iter().position(|s| near(s.a, end)) {
+                chain.push(segs.swap_remove(k));
+            } else if let Some(k) = segs.iter().position(|s| near(s.z, end)) {
+                let s = segs.swap_remove(k);
+                chain.push(Seg {
+                    a: s.z,
+                    z: s.a,
+                    b: -s.b,
+                });
+            } else if chain.len() == 1 && near(chain[0].z, chain[0].a) {
+                break;
+            } else {
+                open.push(chain);
+                break;
+            }
+        }
+    }
+    (closed, open)
+}
+
+pub fn import(text: &str) -> Result<Import, String> {
+    let p = pairs(text)?;
+    let (unit, ents) = sections(&p);
+    if ents.is_empty() {
+        return Err(
+            "Die Zeichnung enthält keine Elemente (Abschnitt ENTITIES fehlt oder ist leer)".into(),
+        );
+    }
+    let mut warnings = Vec::new();
+    let (scale, unit) = match unit {
+        Some(1) => (25.4, "Zoll"),
+        Some(2) => (304.8, "Fuß"),
+        Some(5) => (10.0, "cm"),
+        Some(6) => (1000.0, "m"),
+        Some(4) => (1.0, "mm"),
+        _ => {
+            warnings.push("Die Zeichnung nennt keine Einheit, Kerf nimmt Millimeter an".into());
+            (1.0, "mm")
+        }
+    };
+
+    let mut f = Found {
+        chord: CHORD / scale,
+        ..Found::default()
+    };
+    let mut poly: Option<(Vec<Vertex>, bool)> = None;
+    for e in &ents {
+        match e.kind {
+            "POLYLINE" => poly = Some((Vec::new(), e.flags() & 1 != 0)),
+            "VERTEX" => read_entity(e, poly.as_mut().map(|p| &mut p.0), &mut f),
+            "SEQEND" => {
+                if let Some((verts, closed)) = poly.take() {
+                    f.chain(verts, closed);
+                }
+            }
+            _ => read_entity(e, None, &mut f),
+        }
+    }
+
+    let scale_c = |c: Contour| Contour {
+        verts: c
+            .verts
+            .into_iter()
+            .map(|v| Vertex::new(v.x * scale, v.y * scale, v.b))
+            .collect(),
+    };
+    let segs: Vec<Seg> = f
+        .segs
+        .iter()
+        .map(|s| Seg {
+            a: (s.a.0 * scale, s.a.1 * scale),
+            z: (s.z.0 * scale, s.z.1 * scale),
+            b: s.b,
+        })
+        .collect();
+    let mut contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
+    let (joined, open) = join(segs, JOIN);
+    contours.extend(joined);
+    let open: Vec<Seg> = open.into_iter().flatten().collect();
+    let (joined, still_open) = join(open, JOIN_LOOSE);
+    if !joined.is_empty() {
+        warnings.push(format!(
+            "{} Kontur{} mit kleinen Lücken (bis {} mm) geschlossen",
+            joined.len(),
+            if joined.len() == 1 { "" } else { "en" },
+            crate::gcode::num(JOIN_LOOSE)
+        ));
+    }
+    contours.extend(joined);
+    if !still_open.is_empty() {
+        warnings.push(format!(
+            "{} offene Linienzüge ohne geschlossene Kontur werden nicht geschnitten",
+            still_open.len()
+        ));
+    }
+    if !f.skipped.is_empty() {
+        let list: Vec<String> = f
+            .skipped
+            .iter()
+            .map(|(k, n)| format!("{n} × {}", plain_kind(k)))
+            .collect();
+        warnings.push(format!("Nicht geschnitten: {}", list.join(", ")));
+    }
+
+    // Drop contours without area (e.g. a line drawn twice).
+    let before = contours.len();
+    contours.retain(|c| c.verts.len() >= 2 && c.area().abs() > 1e-6);
+    if contours.len() < before {
+        warnings.push(format!(
+            "{} Konturen ohne Fläche übergangen",
+            before - contours.len()
+        ));
+    }
+    if contours.is_empty() {
+        return Err(
+            "Keine geschlossene Kontur gefunden. Kerf schneidet nur geschlossene Formen.".into(),
+        );
+    }
+
+    Ok(Import {
+        parts: sort_into_parts(contours),
+        warnings,
+        unit: unit.into(),
+    })
+}
+
+/// Outlines and their holes by nesting depth: even depth = part, odd = hole of its parent.
+fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
+    contours.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
+    // Parent: the smallest larger contour containing this one's first vertex.
+    let parent: Vec<Option<usize>> = (0..contours.len())
+        .map(|i| {
+            let v = contours[i].verts[0];
+            (0..i).rev().find(|&j| contours[j].contains(v.x, v.y))
+        })
+        .collect();
+    let depth = |mut i: usize| {
+        let mut d = 0;
+        while let Some(p) = parent[i] {
+            d += 1;
+            i = p;
+        }
+        d
+    };
+    let mut parts = Vec::new();
+    for i in 0..contours.len() {
+        if depth(i) % 2 != 0 {
+            continue;
+        }
+        let holes: Vec<Contour> = (0..contours.len())
+            .filter(|&j| parent[j] == Some(i))
+            .map(|j| contours[j].clone())
+            .collect();
+        let b = contours[i].bbox();
+        let shape = Shape {
+            outer: contours[i]
+                .with_ccw(true)
+                .transformed(0.0, -b.min_x, -b.min_y),
+            holes: holes
+                .iter()
+                .map(|h| h.with_ccw(true).transformed(0.0, -b.min_x, -b.min_y))
+                .collect(),
+        };
+        parts.push(ImportedPart {
+            shape,
+            x: b.min_x,
+            y: b.min_y,
+        });
+    }
+    // Reading order: bottom left first.
+    parts.sort_by(|a, b| {
+        (a.y, a.x)
+            .partial_cmp(&(b.y, b.x))
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    parts
+}
+
+/// The drawing element in the user's words instead of the DXF name.
+fn plain_kind(k: &str) -> &str {
+    match k {
+        "TEXT" | "MTEXT" | "ATTRIB" | "ATTDEF" => "Text",
+        "DIMENSION" | "LEADER" | "MLEADER" => "Bemaßung",
+        "HATCH" | "SOLID" => "Schraffur",
+        "INSERT" => "Block",
+        "POINT" => "Punkt",
+        "IMAGE" => "Bild",
+        "3DFACE" | "3DSOLID" | "MESH" | "BODY" | "REGION" => "3D-Element",
+        "SPLINE (unvollständig)" => "unvollständige Kurve",
+        other => other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dxf(header: &str, entities: &str) -> String {
+        format!(
+            "0\nSECTION\n2\nHEADER\n{header}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n{entities}0\nENDSEC\n0\nEOF\n"
+        )
+    }
+
+    fn line(x1: f64, y1: f64, x2: f64, y2: f64) -> String {
+        format!("0\nLINE\n8\n0\n10\n{x1}\n20\n{y1}\n11\n{x2}\n21\n{y2}\n")
+    }
+
+    const MM: &str = "9\n$INSUNITS\n70\n4\n";
+
+    #[test]
+    fn lines_and_a_circle_make_a_plate_with_a_hole() {
+        // Lines in mixed directions, as CAD programs write them.
+        let e = [
+            line(0.0, 0.0, 100.0, 0.0),
+            line(100.0, 50.0, 100.0, 0.0),
+            line(100.0, 50.0, 0.0, 50.0),
+            line(0.0, 0.0, 0.0, 50.0),
+        ]
+        .concat()
+            + "0\nCIRCLE\n8\n0\n10\n50\n20\n25\n40\n10\n0\nTEXT\n8\n0\n1\nHallo\n";
+        let r = import(&dxf(MM, &e)).unwrap();
+        assert_eq!(r.parts.len(), 1);
+        let p = &r.parts[0];
+        assert!((p.shape.outer.area() - 5000.0).abs() < 1e-9);
+        assert_eq!(p.shape.holes.len(), 1);
+        assert_eq!(r.warnings, vec!["Nicht geschnitten: 1 × Text".to_string()]);
+    }
+
+    #[test]
+    fn polyline_bulges_arcs_and_inches() {
+        // Slot 2" × 1" as LWPOLYLINE with two half circles, in inches.
+        let lw = "0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n0.5\n20\n0\n10\n1.5\n20\n0\n42\n1\n10\n1.5\n20\n1\n10\n0.5\n20\n1\n42\n1\n";
+        let r = import(&dxf("9\n$INSUNITS\n70\n1\n", lw)).unwrap();
+        let a = r.parts[0].shape.outer.area();
+        let expect = (25.4 * 25.4) * (1.0 + PI * 0.25);
+        assert!((a - expect).abs() < 1e-6, "{a} {expect}");
+        assert_eq!(r.unit, "Zoll");
+
+        // A D-shape from a line and an ARC (90° → 270°, counter-clockwise on the left).
+        let e =
+            line(0.0, -10.0, 0.0, 10.0) + "0\nARC\n8\n0\n10\n0\n20\n0\n40\n10\n50\n90\n51\n270\n";
+        let r = import(&dxf(MM, &e)).unwrap();
+        let a = r.parts[0].shape.outer.area();
+        assert!((a - PI * 50.0).abs() < 1e-6, "{a}");
+    }
+
+    #[test]
+    fn islands_become_parts_and_gaps_are_reported() {
+        // Ring with a disc in its hole: two parts. Plus an open line.
+        let e = "0\nCIRCLE\n10\n0\n20\n0\n40\n50\n0\nCIRCLE\n10\n0\n20\n0\n40\n30\n0\nCIRCLE\n10\n0\n20\n0\n40\n20\n".to_string()
+            + &line(200.0, 0.0, 300.0, 0.0);
+        let r = import(&dxf(MM, &e)).unwrap();
+        assert_eq!(r.parts.len(), 2);
+        assert_eq!(
+            r.parts.iter().map(|p| p.shape.holes.len()).sum::<usize>(),
+            1
+        );
+        assert!(r.warnings.iter().any(|w| w.contains("offene")));
+
+        // A square with a 0,05 mm gap closes on the second try.
+        let e = [
+            line(0.0, 0.0, 10.0, 0.0),
+            line(10.0, 0.0, 10.0, 10.0),
+            line(10.0, 10.0, 0.0, 10.0),
+            line(0.0, 10.0, 0.0, 0.05),
+        ]
+        .concat();
+        let r = import(&dxf(MM, &e)).unwrap();
+        assert_eq!(r.parts.len(), 1);
+        assert!(r.warnings.iter().any(|w| w.contains("Lücken")));
+    }
+
+    #[test]
+    fn splines_and_ellipses_follow_the_curve() {
+        // Quadratic B-spline (clamped) from (0,0) over (10,10) to (20,0), closed by a line.
+        let sp = "0\nSPLINE\n8\n0\n70\n8\n71\n2\n72\n6\n73\n3\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n10\n0\n20\n0\n10\n10\n20\n10\n10\n20\n20\n0\n";
+        let r = import(&dxf(MM, &(sp.to_string() + &line(20.0, 0.0, 0.0, 0.0)))).unwrap();
+        // Area under a quadratic Bézier with control height 10 over 20: 2/3 · 20 · 5.
+        let a = r.parts[0].shape.outer.area().abs();
+        assert!((a - 200.0 / 3.0).abs() < 0.5, "{a}");
+
+        let el = "0\nELLIPSE\n8\n0\n10\n0\n20\n0\n11\n40\n21\n0\n40\n0.5\n41\n0\n42\n6.283185307179586\n";
+        let r = import(&dxf(MM, el)).unwrap();
+        let a = r.parts[0].shape.outer.area().abs();
+        assert!((a - PI * 40.0 * 20.0).abs() / a < 0.002, "{a}");
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_read() {
+        assert!(import("").is_err());
+        assert!(import("hello\nworld\n").is_err());
+        assert!(import(&dxf(MM, &line(0.0, 0.0, 1.0, 1.0))).is_err());
+    }
+}

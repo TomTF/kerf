@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThcStatus } from './backend/types';
-import { formatOffset, formatVolts, signalText, thcFaults, thcPhase } from './thc-format';
+import { formatOffset, formatVolts, jobThcTarget, signalText, thcFaults, thcPhase } from './thc-format';
 
 const base: ThcStatus = { state: 'AUS', code: 0, hold: '', volts: 0, target: 120, offset: 0, enable: false, arcOk: false, adcOk: true, muxFault: false, lost: 0, rssi: -58 };
 
@@ -24,5 +24,13 @@ describe('thc format', () => {
     // The THC had lowered the torch: the nozzle is lower than Kerf believes.
     expect(thcFaults({ ...base, lost: -0.4 })[0]).toContain('0,40 mm');
     expect(signalText(-80)).toBe('schwach');
+  });
+});
+
+describe('jobThcTarget', () => {
+  it('reads the set point from a Kerf job head', () => {
+    expect(jobThcTarget('%\n(Kerf: x)\n(THC-Soll: 127 V)\nG90')).toBe(127);
+    expect(jobThcTarget('(THC-Soll: 126,5 V)')).toBe(126.5);
+    expect(jobThcTarget('G0 X0\n(THC Soll 120)')).toBeNull();
   });
 });

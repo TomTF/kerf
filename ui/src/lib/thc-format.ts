@@ -59,3 +59,12 @@ export function signalText(rssi: number): string {
   if (rssi >= -72) return 'mittel';
   return 'schwach';
 }
+
+/**
+ * THC set point a Kerf job asks for, from its head line `(THC-Soll: 127 V)`; null for jobs
+ * without one (e.g. from Fusion).
+ */
+export function jobThcTarget(gcode: string): number | null {
+  const m = /^\(THC-Soll:\s*(\d+(?:[.,]\d+)?)\s*V\)/m.exec(gcode.slice(0, 2000));
+  return m ? Number(m[1]!.replace(',', '.')) : null;
+}

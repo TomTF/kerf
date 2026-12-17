@@ -6,8 +6,11 @@
   import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
   import MachineView from './views/MachineView.svelte';
-  import PlaceholderView from './views/PlaceholderView.svelte';
   import SimulationView from './views/SimulationView.svelte';
+  import CutView from './views/CutView.svelte';
+  import DrawView from './views/DrawView.svelte';
+  import LibraryView from './views/LibraryView.svelte';
+  import { plate } from './lib/cam/plate.svelte';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -22,6 +25,16 @@
   // `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2 (screenshots).
   if (!isTauri && params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
   if (!isTauri && params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
+
+  // `?demo` puts a few parts on an empty sheet (screenshots).
+  void plate.load().then(() => {
+    if (isTauri || !params.has('demo') || plate.parts.length) return;
+    plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, 'Fußplatte', 2);
+    plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, 'Flansch DN80', 1);
+    plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, 'Knotenblech', 3);
+    plate.add({ kind: 'ring', d: 120, dIn: 60 }, 'Ring', 2);
+    plate.selected = null;
+  });
 
   /** The simulation opens from the machine view and returns there. */
   let simulating = $state(!isTauri && params.has('sim'));
@@ -71,11 +84,17 @@
     {:else if view === 'machine'}
       <MachineView onsimulate={() => (simulating = true)} />
     {:else if view === 'draw'}
-      <PlaceholderView title="Zeichnen" stage={3} text="Teile-Vorlagen kommen in Stufe 3, freie Skizze und Text in Stufe 5." />
+      <DrawView onopensheet={() => (view = 'cut')} />
     {:else if view === 'cut'}
-      <PlaceholderView title="Schneiden" stage={3} text="Tafel, Schnitttabelle, Anschnitte und Nesting kommen in Stufe 3." />
+      <CutView
+        ondraw={() => (view = 'draw')}
+        onsimulate={() => {
+          view = 'machine';
+          simulating = true;
+        }}
+      />
     {:else}
-      <PlaceholderView title="Bibliothek" stage={4} text="Gespeicherte Teile sowie DXF- und Onshape-Import kommen in Stufe 4." />
+      <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}
     </main>
     <StatusBar />

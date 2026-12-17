@@ -1,6 +1,92 @@
+//! `kerf-cam` for the web view. Every function takes and returns JSON text, so the TypeScript
+//! side has one small, typed wrapper (`ui/src/lib/cam/wasm.ts`) and no generated classes.
+//! Errors come back as `{"error": "…"}` with German text for the operator.
+
+use kerf_cam::cam::{CamOptions, plan};
+use kerf_cam::nest::{Sheet, arrange};
+use kerf_cam::table::CutParams;
+use kerf_cam::templates::Template;
+use kerf_cam::{Placement, Shape, gcode};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
 
-#[wasm_bindgen]
-pub fn probe() -> f64 {
-    kerf_cam::geom::probe()
+fn run<T: for<'de> Deserialize<'de>>(
+    input: &str,
+    f: impl FnOnce(T) -> Result<Value, String>,
+) -> String {
+    let out = match serde_json::from_str::<T>(input) {
+        Ok(v) => f(v).unwrap_or_else(|e| json!({ "error": e })),
+        Err(e) => json!({ "error": format!("Eingabe nicht lesbar: {e}") }),
+    };
+    out.to_string()
+}
+
+/// The built-in cut table.
+#[wasm_bindgen(js_name = cutTable)]
+pub fn cut_table() -> String {
+    serde_json::to_string(&kerf_cam::table::builtin()).unwrap_or_else(|_| "[]".into())
+}
+
+/// `Template` → `Shape`.
+#[wasm_bindgen(js_name = templateShape)]
+pub fn template_shape(input: &str) -> String {
+    run(input, |t: Template| t.shape().map(|s| json!(s)))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct JobIn {
+    name: String,
+    parts: Vec<Placement>,
+    cut: CutParams,
+    #[serde(default)]
+    options: CamOptions,
+}
+
+/// Plans the job: `{ gcode, toolpaths, warnings }`.
+#[wasm_bindgen(js_name = planJob)]
+pub fn plan_job(input: &str) -> String {
+    run(input, |j: JobIn| {
+        if j.parts.is_empty() {
+            return Err("Keine Teile auf der Tafel".into());
+        }
+        let p = plan(&j.parts, &j.cut, &j.options);
+        let gcode = gcode::program(&j.name, &p, &j.cut, &j.options)?;
+        Ok(json!({ "gcode": gcode, "toolpaths": p.toolpaths, "warnings": p.warnings }))
+    })
+}
+
+#[derive(Deserialize)]
+struct NestIn {
+    shapes: Vec<(Shape, String)>,
+    sheet: Sheet,
+    #[serde(default)]
+    rotate: bool,
+}
+
+/// Arranges parts on the sheet: `{ placements, left }`.
+#[wasm_bindgen(js_name = nestParts)]
+pub fn nest_parts(input: &str) -> String {
+    run(input, |n: NestIn| {
+        let (placements, left) = arrange(&n.shapes, &n.sheet, n.rotate);
+        Ok(json!({ "placements": placements, "left": left }))
+    })
+}
+
+/// A part placed on the sheet, for drawing: `Shape` in sheet coordinates.
+#[wasm_bindgen(js_name = placedShape)]
+pub fn placed_shape(input: &str) -> String {
+    run(input, |p: Placement| {
+        Ok(json!(kerf_cam::cam::placed(&p.shape, &p)))
+    })
+}
+
+/// Reads a DXF drawing: `{ parts: [{shape, x, y}], warnings, unit }`.
+#[wasm_bindgen(js_name = importDxf)]
+pub fn import_dxf(text: &str) -> String {
+    match kerf_cam::dxf::import(text) {
+        Ok(r) => json!(r).to_string(),
+        Err(e) => json!({ "error": e }).to_string(),
+    }
 }

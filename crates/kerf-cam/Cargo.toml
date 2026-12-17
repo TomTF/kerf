@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 cavalier_contours = "0.9"
 serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

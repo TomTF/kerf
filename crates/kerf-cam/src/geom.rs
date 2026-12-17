@@ -43,14 +43,6 @@ impl BBox {
     pub fn height(&self) -> f64 {
         self.max_y - self.min_y
     }
-    pub fn union(&self, o: &BBox) -> BBox {
-        BBox {
-            min_x: self.min_x.min(o.min_x),
-            min_y: self.min_y.min(o.min_y),
-            max_x: self.max_x.max(o.max_x),
-            max_y: self.max_y.max(o.max_y),
-        }
-    }
 }
 
 impl Contour {
@@ -63,7 +55,10 @@ impl Contour {
 
     pub fn from_pline(p: &Polyline<f64>) -> Self {
         Self {
-            verts: p.iter_vertexes().map(|v| Vertex::new(v.x, v.y, v.bulge)).collect(),
+            verts: p
+                .iter_vertexes()
+                .map(|v| Vertex::new(v.x, v.y, v.bulge))
+                .collect(),
         }
     }
 
@@ -89,9 +84,7 @@ impl Contour {
         let n = self.verts.len();
         let mut verts = Vec::with_capacity(n);
         for i in (0..n).rev() {
-            // Segment i→i+1 with bulge b becomes i+1→i with bulge −b, stored at i+1.
-            let next = &self.verts[(i + 1) % n];
-            let _ = next;
+            // Reversed, vertex i leads to i−1: that segment was (i−1 → i) with bulge b(i−1).
             let v = &self.verts[i];
             let prev_bulge = self.verts[(i + n - 1) % n].b;
             verts.push(Vertex::new(v.x, v.y, -prev_bulge));
@@ -100,13 +93,27 @@ impl Contour {
     }
 
     pub fn with_ccw(&self, ccw: bool) -> Self {
-        if self.is_ccw() == ccw { self.clone() } else { self.reversed() }
+        if self.is_ccw() == ccw {
+            self.clone()
+        } else {
+            self.reversed()
+        }
     }
 
     pub fn bbox(&self) -> BBox {
         match self.to_pline().extents() {
-            Some(e) => BBox { min_x: e.min_x, min_y: e.min_y, max_x: e.max_x, max_y: e.max_y },
-            None => BBox { min_x: 0.0, min_y: 0.0, max_x: 0.0, max_y: 0.0 },
+            Some(e) => BBox {
+                min_x: e.min_x,
+                min_y: e.min_y,
+                max_x: e.max_x,
+                max_y: e.max_y,
+            },
+            None => BBox {
+                min_x: 0.0,
+                min_y: 0.0,
+                max_x: 0.0,
+                max_y: 0.0,
+            },
         }
     }
 
@@ -120,7 +127,11 @@ impl Contour {
         if d == 0.0 {
             return vec![self.clone()];
         }
-        self.to_pline().parallel_offset(d).iter().map(Contour::from_pline).collect()
+        self.to_pline()
+            .parallel_offset(d)
+            .iter()
+            .map(Contour::from_pline)
+            .collect()
     }
 
     /// Rotates by `deg` around the origin, then moves by (dx, dy).
@@ -146,13 +157,59 @@ impl Contour {
 
     /// Point-in-contour test (winding number, for nesting holes into outers).
     pub fn contains(&self, x: f64, y: f64) -> bool {
-        self.to_pline().winding_number(cavalier_contours::core::math::Vector2::new(x, y)) != 0
+        self.to_pline()
+            .winding_number(cavalier_contours::core::math::Vector2::new(x, y))
+            != 0
     }
 
     /// Starting at vertex `i`: the same contour with `i` first.
     pub fn starting_at(&self, i: usize) -> Self {
         let n = self.verts.len();
-        Self { verts: (0..n).map(|k| self.verts[(i + k) % n]).collect() }
+        Self {
+            verts: (0..n).map(|k| self.verts[(i + k) % n]).collect(),
+        }
+    }
+
+    /// The point of the contour nearest to `p`: segment index, parameter 0..1 along it (as
+    /// [`Contour::starting_inside`] takes it) and the distance.
+    pub fn nearest_point(&self, p: (f64, f64)) -> (usize, f64, f64) {
+        let n = self.verts.len();
+        let mut best = (0, 0.0, f64::INFINITY);
+        for i in 0..n {
+            let a = self.verts[i];
+            let b = self.verts[(i + 1) % n];
+            let (t, q) = if a.b == 0.0 {
+                let (dx, dy) = (b.x - a.x, b.y - a.y);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 == 0.0 {
+                    0.0
+                } else {
+                    (((p.0 - a.x) * dx + (p.1 - a.y) * dy) / len2).clamp(0.0, 1.0)
+                };
+                (t, (a.x + dx * t, a.y + dy * t))
+            } else {
+                let sweep = 4.0 * a.b.atan();
+                let (c, r) = arc_center(a, b);
+                let a0 = (a.y - c.1).atan2(a.x - c.0);
+                // Angle of p from the arc start, in the arc's direction, 0..2π.
+                let mut d = ((p.1 - c.1).atan2(p.0 - c.0) - a0) * sweep.signum();
+                d = d.rem_euclid(2.0 * PI);
+                let t = if d <= sweep.abs() {
+                    d / sweep.abs()
+                } else if d - sweep.abs() < 2.0 * PI - d {
+                    1.0
+                } else {
+                    0.0
+                };
+                let am = a0 + sweep * t;
+                (t, (c.0 + r * am.cos(), c.1 + r * am.sin()))
+            };
+            let dist = (q.0 - p.0).hypot(q.1 - p.1);
+            if dist < best.2 {
+                best = (i, t, dist);
+            }
+        }
+        best
     }
 
     /// Splits segment `i` at parameter `t` (0..1) and returns the contour starting there.
@@ -173,13 +230,20 @@ impl Contour {
         let (c, r) = arc_center(a, b);
         let a0 = (a.y - c.1).atan2(a.x - c.0);
         let am = a0 + sweep * t;
-        let p = Vertex::new(c.0 + r * am.cos(), c.1 + r * am.sin(), (sweep * (1.0 - t) / 4.0).tan());
+        let p = Vertex::new(
+            c.0 + r * am.cos(),
+            c.1 + r * am.sin(),
+            (sweep * (1.0 - t) / 4.0).tan(),
+        );
         let mut verts = vec![p];
         verts.extend((1..=n).map(|k| self.verts[(i + k) % n]));
         verts.last_mut().unwrap().b = (sweep * t / 4.0).tan();
         Self { verts }
     }
 }
+
+/// Bulge of a quarter arc, counter-clockwise.
+pub const QUARTER: f64 = 0.414_213_562_373_095_1;
 
 /// Centre and radius of the arc from `a` to `b` with `a.b` as bulge (≠ 0).
 pub fn arc_center(a: Vertex, b: Vertex) -> ((f64, f64), f64) {
@@ -189,11 +253,12 @@ pub fn arc_center(a: Vertex, b: Vertex) -> ((f64, f64), f64) {
     // Midpoint, then along the chord's normal by the sagitta-complement.
     let (mx, my) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
     let (ux, uy) = ((b.x - a.x) / chord, (b.y - a.y) / chord);
-    // Distance from chord midpoint to centre, signed to the left for a CCW arc < 180°.
-    let h = r * (sweep / 2.0).cos().abs() * if (sweep.abs() > PI) == (sweep > 0.0) { -1.0 } else { 1.0 };
+    // The centre lies left of the chord for a counter-clockwise arc under 180° and for a
+    // clockwise one over 180°, else right.
+    let left = (sweep > 0.0) != (sweep.abs() > PI);
+    let h = r * (sweep / 2.0).cos().abs() * if left { 1.0 } else { -1.0 };
     let (nx, ny) = (-uy, ux);
-    let s = if sweep > 0.0 { 1.0 } else { -1.0 };
-    ((mx + nx * h * s, my + ny * h * s), r)
+    ((mx + nx * h, my + ny * h), r)
 }
 
 /// Unit tangent of the travel direction at the start of segment `i`.
@@ -233,6 +298,47 @@ pub fn end_tangent(c: &Contour, i: usize) -> (f64, f64) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn nearest_point_on_lines_and_arcs() {
+        let c = Contour::circle(0.0, 0.0, 10.0);
+        let (i, t, d) = c.nearest_point((0.0, -30.0));
+        let s = c.starting_inside(i, t);
+        assert!((d - 20.0).abs() < 1e-9);
+        assert!(
+            s.verts[0].x.abs() < 1e-9 && (s.verts[0].y + 10.0).abs() < 1e-9,
+            "{:?}",
+            s.verts[0]
+        );
+        assert!((s.area() - c.area()).abs() < 1e-9);
+        let (_, _, d) = square().nearest_point((5.0, -3.0));
+        assert!((d - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn arc_centres_on_both_sides() {
+        let q = (PI / 8.0).tan(); // quarter arc
+        let close =
+            |c: (f64, f64), x: f64, y: f64| (c.0 - x).abs() < 1e-9 && (c.1 - y).abs() < 1e-9;
+        // Around the origin from (1,0) to (0,1): counter-clockwise quarter.
+        let (c, r) = arc_center(Vertex::new(1.0, 0.0, q), Vertex::new(0.0, 1.0, 0.0));
+        assert!(close(c, 0.0, 0.0) && (r - 1.0).abs() < 1e-9, "{c:?}");
+        // Back from (0,1) to (1,0): clockwise quarter, same centre.
+        let (c, _) = arc_center(Vertex::new(0.0, 1.0, -q), Vertex::new(1.0, 0.0, 0.0));
+        assert!(close(c, 0.0, 0.0), "{c:?}");
+        // Three quarters clockwise from (1,0) to (0,1) around the origin.
+        let (c, _) = arc_center(
+            Vertex::new(1.0, 0.0, -(3.0 * PI / 8.0).tan()),
+            Vertex::new(0.0, 1.0, 0.0),
+        );
+        assert!(close(c, 0.0, 0.0), "{c:?}");
+        // Three quarters counter-clockwise from (0,1) to (1,0).
+        let (c, _) = arc_center(
+            Vertex::new(0.0, 1.0, (3.0 * PI / 8.0).tan()),
+            Vertex::new(1.0, 0.0, 0.0),
+        );
+        assert!(close(c, 0.0, 0.0), "{c:?}");
+    }
+
     fn square() -> Contour {
         Contour {
             verts: vec![
@@ -261,7 +367,11 @@ mod tests {
         let c = Contour::circle(0.0, 0.0, 5.0);
         let grown = c.offset(-1.0);
         assert_eq!(grown.len(), 1);
-        assert!((grown[0].area() - PI * 36.0).abs() < 1e-6, "{}", grown[0].area());
+        assert!(
+            (grown[0].area() - PI * 36.0).abs() < 1e-6,
+            "{}",
+            grown[0].area()
+        );
         assert!(Contour::circle(0.0, 0.0, 0.5).offset(1.0).is_empty());
         // Square grown by 1: rounded corners, area 100 + 4·10 + π.
         let s = square().offset(-1.0);
@@ -272,12 +382,28 @@ mod tests {
     fn arc_centre_and_tangents() {
         let c = Contour::circle(3.0, 4.0, 5.0);
         let ((cx, cy), r) = arc_center(c.verts[0], c.verts[1]);
-        assert!((cx - 3.0).abs() < 1e-9 && (cy - 4.0).abs() < 1e-9 && (r - 5.0).abs() < 1e-9, "{cx} {cy} {r}");
+        assert!(
+            (cx - 3.0).abs() < 1e-9 && (cy - 4.0).abs() < 1e-9 && (r - 5.0).abs() < 1e-9,
+            "{cx} {cy} {r}"
+        );
         let (tx, ty) = start_tangent(&c, 0);
-        assert!(tx.abs() < 1e-9 && (ty - 1.0).abs() < 1e-9, "CCW circle starts upwards at the right");
-        let q = Contour { verts: vec![Vertex::new(0.0, 0.0, -0.4142135623730951), Vertex::new(1.0, 1.0, 0.0), Vertex::new(0.0, 1.0, 0.0)] };
+        assert!(
+            tx.abs() < 1e-9 && (ty - 1.0).abs() < 1e-9,
+            "CCW circle starts upwards at the right"
+        );
+        let q = Contour {
+            verts: vec![
+                Vertex::new(0.0, 0.0, -0.4142135623730951),
+                Vertex::new(1.0, 1.0, 0.0),
+                Vertex::new(0.0, 1.0, 0.0),
+            ],
+        };
+        // Clockwise from (0,0) to (1,1): the centre is (1,0), right of the chord.
         let ((cx, cy), _) = arc_center(q.verts[0], q.verts[1]);
-        assert!((cx - 0.0).abs() < 1e-9 && (cy - 1.0).abs() < 1e-9, "CW quarter: {cx} {cy}");
+        assert!(
+            (cx - 1.0).abs() < 1e-9 && cy.abs() < 1e-9,
+            "CW quarter: {cx} {cy}"
+        );
     }
 
     #[test]

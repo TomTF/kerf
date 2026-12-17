@@ -80,6 +80,17 @@ describe('checkProgram', () => {
     expect(hints.some((t) => t.includes('Eilgang nach Kontur 1'))).toBe(true);
   });
 
+  it('checks rapids against the outline cut with THC on, not its box', () => {
+    // Round part r 50 around (100, 100), lead-out ends just outside it at the upper right.
+    const disc = 'G0 X150 Y96\nG38.2 Z-5 F500\nM3\nG1 X150 Y100 F1000\nM62 P0\nG2 X150 Y100 I-50 J0\nM63 P0\nG1 X138 Y138\nM5';
+    const hint = (rapid: string) =>
+      checkProgram(readProgram(`G21 G90\n${disc}\n${rapid}`), null).findings.some((f) => f.text.includes('Eilgang nach Kontur 1'));
+    // Away from the disc through the empty corner of its box: fine.
+    expect(hint('G0 X300 Y140')).toBe(false);
+    // Over the disc: hint.
+    expect(hint('G0 X60 Y60')).toBe(true);
+  });
+
   it('reports codes it does not model', () => {
     const p = readProgram('G21 G90\nG92 X0 Y0\nG18\nM6\nG0 X5');
     expect(p.problems.map((x) => x.text)).toEqual(['G92 wird nicht unterstützt', 'G18 wird nicht unterstützt', 'M6 wird nicht unterstützt']);
