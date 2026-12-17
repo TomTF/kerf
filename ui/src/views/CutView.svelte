@@ -159,7 +159,7 @@
     <Card title="Material">
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
-          <span><strong>{cut.material} {n(cut.thickness)} mm</strong> · {cut.torch}</span>
+          <span><strong>{cut.material} {n(cut.thickness)} mm</strong> <span class="nowrap">· {cut.torch}</span></span>
           <span class="mono">{n(cut.feed)} mm/min · {n(cut.volts)} V · Fuge {n(cut.kerf)}</span>
           <span class="change">Ändern</span>
         </button>
@@ -290,8 +290,15 @@
   }
   .bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
+  }
+  @media (max-width: 1180px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr) 320px;
+      padding: var(--space-4) var(--space-5) var(--space-4);
+    }
   }
   .spacer {
     flex: 1;
@@ -466,9 +473,18 @@
     font-family: var(--font-mono);
     font-size: 13px;
   }
+  /* Looks like a button: the whole summary is the touch target. */
   .change {
-    color: var(--accent);
+    margin-top: var(--space-1);
+    padding: 6px var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    color: var(--text);
     font-size: 14px;
+    font-weight: 600;
+  }
+  .nowrap {
+    white-space: nowrap;
   }
   dl {
     margin: 0;

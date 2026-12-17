@@ -2,9 +2,9 @@
  * The CAM core (crates/kerf-cam via crates/kerf-wasm) in the web view. Everything crosses as
  * JSON text; an `{error}` answer becomes a thrown `CamError` with the German reason.
  */
-import init, { cutTable, importDxf, nestParts, placedShape, planJob, templateShape, initSync } from '../wasm/pkg/kerf_wasm.js';
+import init, { cutTable, fontName, importDxf, initSync, nestParts, placedShape, planJob, sketchShapes, templateShape, textShapes } from '../wasm/pkg/kerf_wasm.js';
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
-import type { CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, Template } from './types';
+import type { CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, SketchSeg, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -37,6 +37,12 @@ export const cam = {
     if ('error' in out) throw new CamError(out.error);
     return out;
   },
+  /** Parts formed by sketch segments. */
+  sketch: (segs: SketchSeg[]): DxfImport => call<DxfImport>(sketchShapes, segs),
+  /** Letters or a sign plate in the given font. */
+  text: (font: Uint8Array, o: TextOptions): DxfImport => call<DxfImport>((input) => textShapes(font, input), o),
+  /** The name stored in a font file ('' if unreadable). */
+  fontName: (font: Uint8Array): string => fontName(font),
   placed: (p: Placement): Shape => call<Shape>(placedShape, p),
   plan: (job: { name: string; parts: Placement[]; cut: CutParams; options?: object }): PlannedJob => call<PlannedJob>(planJob, job),
   nest: (shapes: [Shape, string][], sheet: Sheet, rotate: boolean): { placements: Placement[]; left: number[] } =>

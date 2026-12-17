@@ -101,7 +101,14 @@ pub async fn thc_connect(
     let mut closed = client.closed();
     let forward = tauri::async_runtime::spawn(async move {
         let emit = |status: Option<ThcStatus>, closed: Option<String>| {
-            if let Err(e) = app.emit(EVENT, Payload { session, status, closed }) {
+            if let Err(e) = app.emit(
+                EVENT,
+                Payload {
+                    session,
+                    status,
+                    closed,
+                },
+            ) {
                 tracing::warn!(%e, "could not forward thc event");
             }
         };
@@ -122,7 +129,12 @@ pub async fn thc_connect(
                 continue;
             }
             // The client is gone; its reason is set before the status channel ends.
-            let reason = closed.wait_for(Option::is_some).await.ok().and_then(|r| r.clone()).unwrap_or_default();
+            let reason = closed
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|r| r.clone())
+                .unwrap_or_default();
             emit(None, Some(reason));
             break;
         }

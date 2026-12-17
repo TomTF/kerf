@@ -7,8 +7,10 @@ pub mod dxf;
 pub mod gcode;
 pub mod geom;
 pub mod nest;
+pub mod sketch;
 pub mod table;
 pub mod templates;
+pub mod text;
 
 use geom::Contour;
 use serde::{Deserialize, Serialize};

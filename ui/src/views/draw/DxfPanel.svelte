@@ -1,0 +1,198 @@
+<script lang="ts">
+  import AddBar from '../../lib/components/AddBar.svelte';
+  import Button from '../../lib/components/Button.svelte';
+  import Card from '../../lib/components/Card.svelte';
+  import NumberField from '../../lib/components/NumberField.svelte';
+  import PartsView from '../../lib/components/PartsView.svelte';
+  import { drawing, fmt, placedNote } from '../../lib/cam/draw.svelte';
+  import { contourBox } from '../../lib/cam/layout';
+  import { library } from '../../lib/cam/library.svelte';
+  import { plate } from '../../lib/cam/plate.svelte';
+  import { cam } from '../../lib/cam/wasm';
+
+  let { onopensheet }: { onopensheet: () => void } = $props();
+
+  let fileInput: HTMLInputElement | undefined = $state();
+  let error = $state<string | null>(null);
+  let added = $state<string | null>(null);
+  let kept = $state<string | null>(null);
+
+  async function open(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    error = null;
+    added = null;
+    kept = null;
+    try {
+      const result = cam.dxf(await file.text());
+      drawing.file = file.name.replace(/\.dxf$/i, '');
+      drawing.result = result;
+      drawing.on = result.parts.map(() => true);
+      drawing.count = 1;
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  /** Name a part of the drawing gets on the sheet and in the list. */
+  const partName = (i: number) =>
+    drawing.result && drawing.result.parts.length === 1 ? (drawing.file ?? 'Form') : `${drawing.file ?? 'Form'} ${i + 1}`;
+
+  const facts = $derived.by(() => {
+    const r = drawing.result;
+    if (!r || r.parts.length === 0) return null;
+    let b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    const items = r.parts.map((p, i) => {
+      const box = contourBox(p.shape.outer);
+      b = { minX: Math.min(b.minX, p.x), minY: Math.min(b.minY, p.y), maxX: Math.max(b.maxX, p.x + box.maxX), maxY: Math.max(b.maxY, p.y + box.maxY) };
+      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)}`, holes: p.shape.holes.length };
+    });
+    return { items, w: b.maxX - b.minX, h: b.maxY - b.minY };
+  });
+
+  function add() {
+    const r = drawing.result;
+    if (!r) return;
+    let placed = 0;
+    let wanted = 0;
+    r.parts.forEach((p, i) => {
+      if (!drawing.on[i]) return;
+      wanted += drawing.count;
+      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count);
+    });
+    kept = null;
+    added = placedNote(placed, wanted);
+  }
+
+  function keep() {
+    const r = drawing.result;
+    if (!r) return;
+    let n = 0;
+    r.parts.forEach((p, i) => {
+      if (!drawing.on[i]) return;
+      library.save(partName(i), { kind: 'custom', shape: p.shape });
+      n++;
+    });
+    added = null;
+    kept = `${n === 1 ? '1 Teil' : `${n} Teile`} in der Bibliothek gespeichert.`;
+  }
+</script>
+
+<input bind:this={fileInput} type="file" accept=".dxf" hidden onchange={open} />
+
+{#if drawing.result && facts}
+  <div class="draw-grid two">
+    <section class="draw-preview" aria-label="Zeichnung {drawing.file}">
+      <PartsView parts={drawing.result.parts} on={drawing.on} label="Zeichnung {drawing.file}" />
+      <p class="draw-size">{drawing.file} · {fmt(facts.w)} × {fmt(facts.h)} mm · Einheit {drawing.result.unit}</p>
+    </section>
+
+    <Card title="Aus der Zeichnung">
+      {#if drawing.result.warnings.length}
+        <ul class="draw-warnings">
+          {#each drawing.result.warnings as w (w)}<li>{w}</li>{/each}
+        </ul>
+      {/if}
+      <ul class="found">
+        {#each facts.items as it (it.i)}
+          <li>
+            <button type="button" class:on={drawing.on[it.i]} aria-pressed={drawing.on[it.i]} onclick={() => (drawing.on[it.i] = !drawing.on[it.i])}>
+              <span class="check" aria-hidden="true">{drawing.on[it.i] ? '✓' : ''}</span>
+              <span class="pname">{partName(it.i)}</span>
+              <span class="psize">{it.size}{it.holes ? ` · ${it.holes} ${it.holes === 1 ? 'Loch' : 'Löcher'}` : ''}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+      <Button onclick={() => fileInput?.click()}>Andere Datei öffnen</Button>
+      {#if error}<p class="draw-why">{error}</p>{/if}
+      <AddBar {added} {kept} {onopensheet}>
+        <NumberField label="Anzahl je Teil" value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
+        <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>Auf die Tafel</Button>
+        <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>In Bibliothek speichern</Button>
+      </AddBar>
+    </Card>
+  </div>
+{:else}
+  <div class="empty">
+    <p class="lead">Eine Zeichnung aus dem CAD-Programm öffnen.</p>
+    <p class="draw-size">Geschlossene Linien werden zu Teilen. Maßstab und Einheit stehen in der Datei.</p>
+    <span class="gap" aria-hidden="true"></span>
+    <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>DXF-Datei öffnen</Button>
+    {#if error}<p class="draw-why">{error}</p>{/if}
+  </div>
+{/if}
+
+<style>
+  .two {
+    grid-template-columns: minmax(300px, 1fr) var(--draw-side);
+  }
+  .empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    margin: var(--space-4) var(--space-6) var(--space-5);
+    padding: var(--space-6);
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    text-align: center;
+  }
+  .gap {
+    height: var(--space-2);
+  }
+  .lead {
+    margin: 0;
+    font-size: 18px;
+    color: var(--text);
+  }
+  .found {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .found button {
+    width: 100%;
+    min-height: var(--touch);
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 var(--space-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-s);
+    color: var(--text-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+  .found button.on {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .check {
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 5px;
+    color: var(--accent);
+  }
+  .pname {
+    flex: 1;
+    text-align: left;
+  }
+  .psize {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+</style>

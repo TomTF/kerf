@@ -74,7 +74,7 @@
   </p>
   <form class="cmd" onsubmit={submit}>
     <label class="sr" for="cmd">Befehl</label>
-    <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder="Tippen oder unter „Befehle“ wählen" disabled={!enabled} spellcheck="false" autocomplete="off" />
+    <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder="Befehl eingeben" disabled={!enabled} spellcheck="false" autocomplete="off" />
     <Button type="submit" variant="primary" label="Senden" disabled={!enabled || !command.trim()}><Icon name="send" size={18} /></Button>
   </form>
 </div>

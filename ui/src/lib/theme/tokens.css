@@ -97,7 +97,8 @@ select {
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: var(--warn);
+  border: 2px solid currentColor;
+  opacity: 0.85;
 }
 
 @media (prefers-reduced-motion: reduce) {

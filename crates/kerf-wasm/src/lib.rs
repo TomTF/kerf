@@ -90,3 +90,25 @@ pub fn import_dxf(text: &str) -> String {
         Err(e) => json!({ "error": e }).to_string(),
     }
 }
+
+/// Parts from sketch segments `[{a, z, b}]`: `{ parts, warnings, unit }`.
+#[wasm_bindgen(js_name = sketchShapes)]
+pub fn sketch_shapes(input: &str) -> String {
+    run(input, |segs: Vec<kerf_cam::sketch::SketchSeg>| {
+        kerf_cam::sketch::shapes(&segs).map(|r| json!(r))
+    })
+}
+
+/// Text in the given font (file bytes): `{ parts, warnings, unit }`.
+#[wasm_bindgen(js_name = textShapes)]
+pub fn text_shapes(font: &[u8], input: &str) -> String {
+    run(input, |o: kerf_cam::text::TextOptions| {
+        kerf_cam::text::text(font, &o).map(|r| json!(r))
+    })
+}
+
+/// The name stored in a font file, or an empty string.
+#[wasm_bindgen(js_name = fontName)]
+pub fn font_name(font: &[u8]) -> String {
+    kerf_cam::text::font_name(font).unwrap_or_default()
+}

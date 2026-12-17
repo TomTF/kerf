@@ -98,3 +98,12 @@ export function shapeView(s: Shape, pad = 0.08): { d: string; box: string } {
   const m = Math.max(b.maxX - b.minX, b.maxY - b.minY) * pad;
   return { d: shapePath(s), box: `${b.minX - m} ${-b.maxY - m} ${b.maxX - b.minX + 2 * m} ${b.maxY - b.minY + 2 * m}` };
 }
+
+/** Whether two of the parts (at their places) are closer than `gap`, as the sheet checks it (boxes). */
+export function tooClose(parts: { shape: Shape; x: number; y: number }[], gap: number): boolean {
+  const boxes = parts.map((p) => {
+    const b = contourBox(p.shape.outer);
+    return { minX: p.x + b.minX, minY: p.y + b.minY, maxX: p.x + b.maxX, maxY: p.y + b.maxY };
+  });
+  return boxes.some((a, i) => boxes.some((b, j) => j > i && overlap(a, b, gap - 1e-6)));
+}

@@ -23,6 +23,7 @@ tracing-subscriber.workspace = true
 kerf-fluidnc.workspace = true
 kerf-sim.workspace = true
 kerf-thc.workspace = true
+kerf-cam.workspace = true
 
 [lints]
 workspace = true

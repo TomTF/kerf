@@ -1,0 +1,237 @@
+/**
+ * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
+ * applied to a copy, solved, and kept only if all conditions can still hold.
+ */
+import { addCon, emptySketch, entity, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
+import { solve } from './solve';
+
+export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+
+const KEY = 'kerf.sketch';
+
+function load(): Sketch {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Sketch | null;
+    if (s && Array.isArray(s.pts) && Array.isArray(s.ents) && Array.isArray(s.cons) && Number.isFinite(s.next)) return repair(s);
+  } catch {
+    // Unreadable: start empty.
+  }
+  return emptySketch();
+}
+
+const clone = (s: Sketch): Sketch => JSON.parse(JSON.stringify(s)) as Sketch;
+
+class SketchStore {
+  s = $state<Sketch>(load());
+  tool = $state<Tool>('line');
+  /** Selected entities (at most two). */
+  sel = $state<number[]>([]);
+  /** Values still open (position of the whole sketch not counted). */
+  open = $state(0);
+  /** Last refusal, for the operator. */
+  message = $state<string | null>(null);
+  canUndo = $state(false);
+  canRedo = $state(false);
+  /** Counts jumps of the whole sketch (undo, redo, clearing): a tool in progress starts over. */
+  jumps = $state(0);
+
+  #undo: Sketch[] = [];
+  #redo: Sketch[] = [];
+  /** State before a drag started (one undo step per drag). */
+  #dragStart: Sketch | null = null;
+
+  constructor() {
+    this.#count(solve(clone(this.s)));
+  }
+
+  #count(r: { free: number }) {
+    const s = this.s;
+    if (s.ents.length === 0) {
+      this.open = 0;
+      return;
+    }
+    // Moving or turning the whole sketch does not change the part.
+    const turns = s.ents.some((e) => e.kind !== 'circle') && !s.cons.some((c) => c.kind === 'horizontal' || c.kind === 'vertical');
+    this.open = Math.max(0, r.free - (turns ? 3 : 2));
+  }
+
+  #store() {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(this.s));
+    } catch {
+      // Not kept: fine.
+    }
+  }
+
+  #snapshot(): Sketch {
+    return clone($state.snapshot(this.s) as Sketch);
+  }
+
+  #push(before: Sketch) {
+    this.#undo.push(before);
+    if (this.#undo.length > 100) this.#undo.shift();
+    this.#redo = [];
+    this.canUndo = true;
+    this.canRedo = false;
+  }
+
+  /**
+   * Applies `fn` to a copy and solves it. With `force` the result is kept even if a condition
+   * cannot hold; else a contradiction is refused with a reason.
+   */
+  change(fn: (s: Sketch) => void, force = false): boolean {
+    this.dragEnd();
+    const before = this.#snapshot();
+    const draft = clone(before);
+    fn(draft);
+    const r = solve(draft);
+    if (!r.ok && !force) {
+      this.message = 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.';
+      return false;
+    }
+    this.message = null;
+    this.#push(before);
+    this.s = draft;
+    this.sel = this.sel.filter((id) => entity(draft, id));
+    this.#count(r);
+    this.#store();
+    return true;
+  }
+
+  /** Moves a point to (x, y) while dragging; the rest follows its conditions. */
+  drag(id: number, x: number, y: number) {
+    this.#dragStart ??= this.#snapshot();
+    const draft = this.#snapshot();
+    const p = draft.pts.find((q) => q.id === id);
+    if (!p) return;
+    p.x = x;
+    p.y = y;
+    if (solve(draft, new Set([id]), false).ok) {
+      this.s = draft;
+      return;
+    }
+    // The point cannot go there (a size holds it): let it follow as close as it can.
+    const loose = this.#snapshot();
+    const q = loose.pts.find((o) => o.id === id)!;
+    q.x = x;
+    q.y = y;
+    if (solve(loose, new Set(), false).ok) this.s = loose;
+  }
+
+  /** Ends a drag; with `onto` the dragged point `from` becomes that point (closing a shape). */
+  dragEnd(merge?: { from: number; onto: number }) {
+    if (!this.#dragStart) return;
+    const start = this.#dragStart;
+    this.#dragStart = null;
+    if (merge && merge.from !== merge.onto) {
+      const draft = this.#snapshot();
+      mergePoints(draft, merge.from, merge.onto);
+      if (solve(draft).ok) this.s = draft;
+    }
+    this.#push(start);
+    this.#count(solve(this.#snapshot()));
+    this.#store();
+  }
+
+  undo() {
+    this.dragEnd();
+    const prev = this.#undo.pop();
+    if (!prev) return;
+    this.#redo.push(this.#snapshot());
+    this.s = prev;
+    this.#after();
+  }
+
+  redo() {
+    this.dragEnd();
+    const next = this.#redo.pop();
+    if (!next) return;
+    this.#undo.push(this.#snapshot());
+    this.s = next;
+    this.#after();
+  }
+
+  #after() {
+    this.canUndo = this.#undo.length > 0;
+    this.canRedo = this.#redo.length > 0;
+    this.sel = this.sel.filter((id) => entity(this.s, id));
+    this.message = null;
+    this.jumps++;
+    this.#count(solve(this.#snapshot()));
+    this.#store();
+  }
+
+  select(id: number | null) {
+    if (id === null) {
+      this.sel = [];
+      return;
+    }
+    if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
+    else this.sel = [...this.sel, id].slice(-2);
+    this.message = null;
+  }
+
+  removeSelected() {
+    const ids = [...this.sel];
+    this.change((s) => ids.forEach((id) => removeEnt(s, id)), true);
+    this.sel = [];
+    this.jumps++;
+  }
+
+  clear() {
+    this.change((s) => Object.assign(s, emptySketch()), true);
+    this.sel = [];
+    this.jumps++;
+  }
+
+  /** Sets a line's length or a round's radius (replacing an earlier one). */
+  setSize(e: number, kind: 'length' | 'radius', value: number): boolean {
+    return this.change((s) => {
+      s.cons = s.cons.filter((c) => !(c.kind === kind && c.e === e));
+      addCon(s, { kind, e, value });
+    });
+  }
+
+  /** The condition of this kind between exactly the selected elements (either order), if any. */
+  find(kind: ConKind): Con | undefined {
+    const [e, f] = this.sel;
+    return this.s.cons.find(
+      (c) => c.kind === kind && ('f' in c ? (c.e === e && c.f === f) || (c.e === f && c.f === e) : c.e === e && f === undefined),
+    );
+  }
+
+  /** Adds a condition to the selection, or removes it if it is there. */
+  toggle(kind: ConKind): boolean {
+    const [e, f] = this.sel;
+    if (e === undefined || !possible(this.s, this.sel).includes(kind)) return false;
+    const has = this.find(kind);
+    if (has) return this.removeCon(has.id);
+    return this.change((s) => {
+      if (kind === 'horizontal' || kind === 'vertical') {
+        // A line is either: the other one goes.
+        s.cons = s.cons.filter((c) => !((c.kind === 'horizontal' || c.kind === 'vertical') && c.e === e));
+        addCon(s, { kind, e });
+      } else if (f !== undefined) {
+        addCon(s, kind === 'tangent' ? { kind, e, f, inside: insideTangent(s, e, f) } : ({ kind, e, f } as New<Con>));
+      }
+    });
+  }
+
+  removeCon(id: number): boolean {
+    return this.change((s) => {
+      s.cons = s.cons.filter((c) => c.id !== id);
+    }, true);
+  }
+}
+
+/** Two rounds touch from inside when one centre lies within the other. */
+function insideTangent(s: Sketch, e: number, f: number): boolean {
+  const a = entity(s, e);
+  const b = entity(s, f);
+  if (!a || !b || a.kind === 'line' || b.kind === 'line') return false;
+  const pa = point(s, a.c);
+  const pb = point(s, b.c);
+  return Math.hypot(pa.x - pb.x, pa.y - pb.y) < Math.max(radius(s, a), radius(s, b));
+}
+
+export const sketch = new SketchStore();

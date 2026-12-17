@@ -1,0 +1,570 @@
+<script lang="ts">
+  import { shapePath } from '../cam/layout';
+  import type { ImportedPart } from '../cam/types';
+  import { addCon, addEnt, addPoint, bounds, distance, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
+  import { sketch } from '../sketch/sketch.svelte';
+  import Button from './Button.svelte';
+
+  let { parts = [] }: { parts?: ImportedPart[] } = $props();
+
+  let el: SVGSVGElement | undefined = $state();
+  // 0 until the canvas is measured; fitting waits for the real size.
+  let w = $state(0);
+  let h = $state(0);
+  /** View: centre (mm) and scale (px per mm). */
+  let view = $state({ cx: 60, cy: 40, k: 3 });
+
+  $effect(() => {
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => {
+      if (!e) return;
+      w = e.contentRect.width;
+      h = e.contentRect.height;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
+
+  /** Fits the drawing into the view (or a 200 mm area when empty). */
+  export function fit() {
+    const b = bounds(sketch.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 };
+    const bw = Math.max(b.maxX - b.minX, 20);
+    const bh = Math.max(b.maxY - b.minY, 20);
+    view = { cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, k: Math.min((w * 0.8) / bw, (h * 0.8) / bh) };
+  }
+  let fitted = false;
+  $effect(() => {
+    if (!fitted && w > 0 && h > 0) {
+      fitted = true;
+      fit();
+    }
+  });
+
+  const sx = (x: number) => w / 2 + (x - view.cx) * view.k;
+  const sy = (y: number) => h / 2 - (y - view.cy) * view.k;
+  function world(e: PointerEvent | WheelEvent): { x: number; y: number } {
+    const r = el!.getBoundingClientRect();
+    return { x: view.cx + (e.clientX - r.left - w / 2) / view.k, y: view.cy - (e.clientY - r.top - h / 2) / view.k };
+  }
+
+  /** Grid step (mm): the smallest of 1, 2, 5 … that is at least 20 px. */
+  const grid = $derived([1, 2, 5, 10, 20, 50, 100, 200, 500].find((g) => g * view.k >= 20) ?? 1000);
+  const gridLines = $derived.by(() => {
+    const x0 = view.cx - w / 2 / view.k;
+    const x1 = view.cx + w / 2 / view.k;
+    const y0 = view.cy - h / 2 / view.k;
+    const y1 = view.cy + h / 2 / view.k;
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let x = Math.ceil(x0 / grid) * grid; x <= x1 && xs.length < 200; x += grid) xs.push(x);
+    for (let y = Math.ceil(y0 / grid) * grid; y <= y1 && ys.length < 200; y += grid) ys.push(y);
+    return { xs, ys };
+  });
+
+  type Snap = { x: number; y: number; pt?: number };
+  /** Nearest point within 24 px (other than `skip`), else the grid. */
+  function snap(p: { x: number; y: number }, skip?: number): Snap {
+    let best: Snap | null = null;
+    let d = 24 / view.k;
+    for (const q of sketch.s.pts) {
+      if (q.id === skip) continue;
+      const dq = Math.hypot(q.x - p.x, q.y - p.y);
+      if (dq < d) {
+        d = dq;
+        best = { x: q.x, y: q.y, pt: q.id };
+      }
+    }
+    return best ?? { x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid };
+  }
+
+  /** Taps of the tool so far, and where the finger is now. */
+  let pending = $state<Snap[]>([]);
+  let hover = $state<Snap | null>(null);
+  $effect(() => {
+    // A new tool, or the sketch jumped (undo, clearing): start over.
+    void sketch.tool;
+    void sketch.jumps;
+    pending = [];
+  });
+
+  /** Ends a line chain (Fertig / Escape). */
+  export function finish() {
+    pending = [];
+  }
+
+  /** The tapped point if it still exists, else a new one there. */
+  const resolve = (s: Sketch, p: Snap) => (p.pt !== undefined && s.pts.some((q) => q.id === p.pt) ? p.pt : addPoint(s, p.x, p.y));
+
+  /** Applies a new shape with its automatic conditions; without them if they cannot hold. */
+  function draw(fn: (s: Sketch, auto: boolean) => void) {
+    if (!sketch.change((s) => fn(s, true))) sketch.change((s) => fn(s, false), true);
+  }
+  const SNAP_ANGLE = Math.tan((3 * Math.PI) / 180);
+
+  function tap(p: Snap) {
+    const t = sketch.tool;
+    if (t === 'select') return;
+    const all = [...pending, p];
+    if (t === 'line' && all.length === 2) {
+      const [a, b] = all as [Snap, Snap];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 1e-6) return;
+      let end = -1;
+      draw((s, auto) => {
+        const ia = resolve(s, a);
+        end = resolve(s, b);
+        const l = addEnt(s, { kind: 'line', a: ia, b: end });
+        const dx = Math.abs(b.x - a.x);
+        const dy = Math.abs(b.y - a.y);
+        if (!auto) return;
+        if (dy <= dx * SNAP_ANGLE) addCon(s, { kind: 'horizontal', e: l });
+        else if (dx <= dy * SNAP_ANGLE) addCon(s, { kind: 'vertical', e: l });
+      });
+      // Keep drawing from the end, unless the chain just closed on an old point.
+      const q = sketch.s.pts.find((x) => x.id === end);
+      pending = b.pt !== undefined || !q ? [] : [{ x: q.x, y: q.y, pt: q.id }];
+      return;
+    }
+    if (t === 'rect' && all.length === 2) {
+      const [a, c] = all as [Snap, Snap];
+      if (Math.abs(c.x - a.x) < 1e-6 || Math.abs(c.y - a.y) < 1e-6) return;
+      draw((s, auto) => {
+        const p = [resolve(s, a), addPoint(s, c.x, a.y), resolve(s, c), addPoint(s, a.x, c.y)];
+        const l = p.map((id, i) => addEnt(s, { kind: 'line', a: id, b: p[(i + 1) % 4]! }));
+        if (!auto) return;
+        addCon(s, { kind: 'horizontal', e: l[0]! });
+        addCon(s, { kind: 'horizontal', e: l[2]! });
+        addCon(s, { kind: 'vertical', e: l[1]! });
+        addCon(s, { kind: 'vertical', e: l[3]! });
+      });
+      pending = [];
+      return;
+    }
+    if (t === 'circle' && all.length === 2) {
+      const [c, r] = all as [Snap, Snap];
+      const rr = Math.hypot(r.x - c.x, r.y - c.y);
+      if (rr < 1e-6) return;
+      sketch.change((s) => void addEnt(s, { kind: 'circle', c: resolve(s, c), r: rr }), true);
+      pending = [];
+      return;
+    }
+    if (t === 'arc' && all.length === 3) {
+      const [a, b, m] = all as [Snap, Snap, Snap];
+      const c = centre(a, b, m);
+      pending = [];
+      if (!c) return;
+      // Counter-clockwise from start to end, unless the middle tap lies the other way round.
+      const ang = (p: Snap) => Math.atan2(p.y - c.y, p.x - c.x);
+      const ccw = (from: number, to: number) => (to - from + 4 * Math.PI) % (2 * Math.PI);
+      const through = ccw(ang(a), ang(m)) < ccw(ang(a), ang(b));
+      sketch.change((s) => {
+        const ia = resolve(s, a);
+        const ib = resolve(s, b);
+        const ic = addPoint(s, c.x, c.y);
+        addEnt(s, through ? { kind: 'arc', c: ic, a: ia, b: ib } : { kind: 'arc', c: ic, a: ib, b: ia });
+      }, true);
+      return;
+    }
+    pending = all;
+  }
+
+  /** Centre of the circle through three points, or null if they lie on a line. */
+  function centre(a: Snap, b: Snap, c: Snap): { x: number; y: number } | null {
+    const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+    if (Math.abs(d) < 1e-9) return null;
+    const a2 = a.x * a.x + a.y * a.y;
+    const b2 = b.x * b.x + b.y * b.y;
+    const c2 = c.x * c.x + c.y * c.y;
+    return { x: (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d, y: (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d };
+  }
+
+  // Pointers: one finger taps, drags a point or pans; two fingers zoom.
+  const pointers = new Map<number, { x: number; y: number }>();
+  let gesture: {
+    kind: 'pan' | 'point' | 'pinch';
+    id?: number;
+    x0: number;
+    y0: number;
+    view0: typeof view;
+    moved: boolean;
+    d0?: number;
+    /** Point the dragged one sits on now (merged on release). */
+    onto?: number;
+  } | null = null;
+  /** Latest drag target, applied once per frame. */
+  let dragTo: { id: number; x: number; y: number } | null = null;
+  let frame = 0;
+  function dragFrame() {
+    frame = 0;
+    if (dragTo) sketch.drag(dragTo.id, dragTo.x, dragTo.y);
+    dragTo = null;
+  }
+  function stopDrag(onto?: number, from?: number) {
+    if (frame) cancelAnimationFrame(frame);
+    dragFrame();
+    sketch.dragEnd(onto !== undefined && from !== undefined ? { from, onto } : undefined);
+  }
+
+  function hitPoint(p: { x: number; y: number }): number | null {
+    let best: number | null = null;
+    let d = 24 / view.k;
+    for (const q of sketch.s.pts) {
+      const dq = Math.hypot(q.x - p.x, q.y - p.y);
+      if (dq < d) {
+        d = dq;
+        best = q.id;
+      }
+    }
+    return best;
+  }
+
+  function hitEnt(p: { x: number; y: number }): number | null {
+    let best: number | null = null;
+    let d = 18 / view.k;
+    for (const e of sketch.s.ents) {
+      const de = distance(sketch.s, e, p.x, p.y);
+      if (de < d) {
+        d = de;
+        best = e.id;
+      }
+    }
+    return best;
+  }
+
+  function down(e: PointerEvent) {
+    el?.setPointerCapture(e.pointerId);
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointers.size === 2) {
+      if (gesture?.kind === 'point') stopDrag();
+      const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      gesture = { kind: 'pinch', x0: (p.x + q.x) / 2, y0: (p.y + q.y) / 2, view0: { ...view }, moved: true, d0: Math.hypot(p.x - q.x, p.y - q.y) };
+      return;
+    }
+    const at = world(e);
+    const pt = sketch.tool === 'select' ? hitPoint(at) : null;
+    gesture = { kind: pt !== null ? 'point' : 'pan', id: pt ?? undefined, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+  }
+
+  function move(e: PointerEvent) {
+    if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const at = world(e);
+    if (sketch.tool !== 'select') hover = snap(at);
+    if (!gesture) return;
+    if (gesture.kind === 'pinch' && pointers.size === 2) {
+      const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const v0 = gesture.view0;
+      const k = Math.min(200, Math.max(0.05, v0.k * (Math.hypot(p.x - q.x, p.y - q.y) / gesture.d0!)));
+      // The drawing point under the fingers at the start stays under them.
+      const r = el!.getBoundingClientRect();
+      const wx = v0.cx + (gesture.x0 - r.left - w / 2) / v0.k;
+      const wy = v0.cy - (gesture.y0 - r.top - h / 2) / v0.k;
+      const mx = (p.x + q.x) / 2 - r.left - w / 2;
+      const my = (p.y + q.y) / 2 - r.top - h / 2;
+      view = { k, cx: wx - mx / k, cy: wy + my / k };
+      return;
+    }
+    const dx = e.clientX - gesture.x0;
+    const dy = e.clientY - gesture.y0;
+    if (!gesture.moved && Math.hypot(dx, dy) < 8) return;
+    gesture.moved = true;
+    if (gesture.kind === 'point' && gesture.id !== undefined) {
+      const s = snap(at, gesture.id);
+      gesture.onto = s.pt;
+      dragTo = { id: gesture.id, x: s.x, y: s.y };
+      frame ||= requestAnimationFrame(dragFrame);
+    } else if (gesture.kind === 'pan') {
+      view = { ...view, cx: gesture.view0.cx - dx / view.k, cy: gesture.view0.cy + dy / view.k };
+    }
+  }
+
+  function up(e: PointerEvent) {
+    pointers.delete(e.pointerId);
+    const g = gesture;
+    if (pointers.size > 0) return;
+    gesture = null;
+    if (!g) return;
+    if (g.kind === 'point') {
+      if (g.moved) stopDrag(g.onto, g.id);
+      else sketch.select(hitEnt(world(e)));
+      return;
+    }
+    if (g.moved || g.kind === 'pinch') return;
+    const at = world(e);
+    if (sketch.tool === 'select') sketch.select(hitEnt(at));
+    else tap(snap(at));
+  }
+
+  function wheel(e: WheelEvent) {
+    e.preventDefault();
+    const at = world(e);
+    const k = Math.min(200, Math.max(0.05, view.k * (e.deltaY < 0 ? 1.15 : 1 / 1.15)));
+    // Zoom around the pointer.
+    view = { k, cx: at.x - (at.x - view.cx) * (view.k / k), cy: at.y - (at.y - view.cy) * (view.k / k) };
+  }
+
+  const n = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+
+  /** SVG path of an entity in screen coordinates. */
+  function entPath(e: Ent): string {
+    const s = sketch.s;
+    if (e.kind === 'line') {
+      const a = point(s, e.a);
+      const b = point(s, e.b);
+      return `M${sx(a.x)} ${sy(a.y)}L${sx(b.x)} ${sy(b.y)}`;
+    }
+    const c = point(s, e.c);
+    const r = radius(s, e) * view.k;
+    if (e.kind === 'circle') return `M${sx(c.x) - r} ${sy(c.y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+    const a = point(s, e.a);
+    const b = point(s, e.b);
+    const sw = sweep(s, e);
+    // Sweep flag 0: the screen is mirrored (Y down), so the drawing's counter-clockwise arc is drawn this way.
+    return `M${sx(a.x)} ${sy(a.y)}A${r} ${r} 0 ${sw > Math.PI ? 1 : 0} 0 ${sx(b.x)} ${sy(b.y)}`;
+  }
+
+  /** Labels for the sizes (outside the drawing) and conditions (inside). */
+  const labels = $derived.by(() => {
+    const s = sketch.s;
+    const b = bounds(s);
+    const mx = b ? (b.minX + b.maxX) / 2 : 0;
+    const my = b ? (b.minY + b.maxY) / 2 : 0;
+    /** Unit normal of a line pointing away from the middle of the drawing (screen Y down). */
+    const away = (e: Extract<Ent, { kind: 'line' }>) => {
+      const a = point(s, e.a);
+      const z = point(s, e.b);
+      const l = Math.hypot(z.x - a.x, z.y - a.y) || 1;
+      let nx = -(z.y - a.y) / l;
+      let ny = (z.x - a.x) / l;
+      if (nx * ((a.x + z.x) / 2 - mx) + ny * ((a.y + z.y) / 2 - my) < 0) {
+        nx = -nx;
+        ny = -ny;
+      }
+      return { x: nx, y: -ny };
+    };
+    const out: { key: number; x: number; y: number; text: string; kind: 'size' | 'mark' }[] = [];
+    const marks = new Map<number, string[]>();
+    const mark = (e: number, t: string) => marks.set(e, [...(marks.get(e) ?? []), t]);
+    for (const c of s.cons) {
+      const e = s.ents.find((x) => x.id === c.e);
+      if (!e) continue;
+      if (c.kind === 'length' || c.kind === 'radius') {
+        // Lines: beside the middle, outwards; arcs and circles: above the top.
+        let m = middle(s, e);
+        if (e.kind === 'circle') m = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
+        let ox = 0;
+        let oy = -14;
+        if (e.kind === 'line') {
+          const n = away(e);
+          ox = n.x * 16;
+          oy = n.y * 16;
+        }
+        const text = c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`;
+        out.push({ key: c.id, x: sx(m.x) + ox, y: sy(m.y) + oy, text, kind: 'size' });
+      } else {
+        // Small signs beside the line: ↔ waagrecht, ↕ senkrecht, = gleich, ∥ parallel, ⊥ rechtwinklig, ⌒ berührend.
+        // U+FE0E: draw the arrows as text, not as coloured emoji.
+        const sym = { horizontal: '↔\uFE0E', vertical: '↕\uFE0E', equal: '=', parallel: '∥', perpendicular: '⊥', tangent: '⌒' }[c.kind];
+        mark(c.e, sym);
+        if ('f' in c) mark(c.f, sym);
+      }
+    }
+    for (const [id, syms] of marks) {
+      const e = s.ents.find((x) => x.id === id);
+      if (!e) continue;
+      const m = middle(s, e);
+      let ox = 0;
+      let oy = 16;
+      if (e.kind === 'line') {
+        const n = away(e);
+        ox = -n.x * 16;
+        oy = -n.y * 16;
+      }
+      out.push({ key: -id, x: sx(m.x) + ox, y: sy(m.y) + oy, text: syms.join(' '), kind: 'mark' });
+    }
+    return out;
+  });
+
+  /** What the current tool would draw with the finger where it is. */
+  const preview = $derived.by(() => {
+    const p = hover;
+    const t = sketch.tool;
+    if (!p || t === 'select') return '';
+    const [a, b] = pending;
+    if (!a) return '';
+    if (t === 'line') return `M${sx(a.x)} ${sy(a.y)}L${sx(p.x)} ${sy(p.y)}`;
+    if (t === 'rect') return `M${sx(a.x)} ${sy(a.y)}H${sx(p.x)}V${sy(p.y)}H${sx(a.x)}Z`;
+    if (t === 'circle') {
+      const r = Math.hypot(p.x - a.x, p.y - a.y) * view.k;
+      return `M${sx(a.x) - r} ${sy(a.y)}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
+    }
+    if (t === 'arc') return b ? `M${sx(a.x)} ${sy(a.y)}L${sx(p.x)} ${sy(p.y)}L${sx(b.x)} ${sy(b.y)}` : `M${sx(a.x)} ${sy(a.y)}L${sx(p.x)} ${sy(p.y)}`;
+    return '';
+  });
+
+  const hint = $derived(
+    {
+      select: 'Element antippen zum Auswählen, Punkt ziehen zum Verschieben',
+      line: pending.length ? 'Nächsten Punkt antippen · am Startpunkt schließen' : 'Startpunkt antippen',
+      rect: pending.length ? 'Gegenüberliegende Ecke antippen' : 'Erste Ecke antippen',
+      circle: pending.length ? 'Punkt auf dem Kreis antippen' : 'Mittelpunkt antippen',
+      arc: pending.length === 0 ? 'Anfang des Bogens antippen' : pending.length === 1 ? 'Ende des Bogens antippen' : 'Punkt auf dem Bogen antippen',
+    }[sketch.tool],
+  );
+</script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && finish()} />
+
+<div class="wrap">
+  <svg
+    bind:this={el}
+    class="canvas"
+    role="application"
+    aria-label="Skizze, {sketch.s.ents.length} Elemente"
+    onpointerdown={down}
+    onpointermove={move}
+    onpointerup={up}
+    onpointercancel={(e) => {
+      pointers.delete(e.pointerId);
+      if (gesture?.kind === 'point') stopDrag();
+      gesture = null;
+    }}
+    onpointerleave={() => (hover = null)}
+    onwheel={wheel}
+  >
+    <g class="grid">
+      {#each gridLines.xs as x (x)}<line x1={sx(x)} x2={sx(x)} y1="0" y2={h} class:major={Math.round(x / grid) % 5 === 0} />{/each}
+      {#each gridLines.ys as y (y)}<line y1={sy(y)} y2={sy(y)} x1="0" x2={w} class:major={Math.round(y / grid) % 5 === 0} />{/each}
+    </g>
+    <g class="axes">
+      <line x1={sx(0)} x2={sx(0)} y1="0" y2={h} />
+      <line y1={sy(0)} y2={sy(0)} x1="0" x2={w} />
+    </g>
+    <g transform="matrix({view.k} 0 0 {-view.k} {w / 2 - view.cx * view.k} {h / 2 + view.cy * view.k})">
+      {#each parts as p, i (i)}
+        <path class="part" d={shapePath(p.shape)} transform="translate({p.x} {p.y})" />
+      {/each}
+    </g>
+    {#each sketch.s.ents as e (e.id)}
+      <path class="ent" class:sel={sketch.sel.includes(e.id)} d={entPath(e)} />
+    {/each}
+    {#if preview}<path class="preview" d={preview} />{/if}
+    {#each sketch.s.pts as p (p.id)}
+      <circle class="pt" cx={sx(p.x)} cy={sy(p.y)} r="4" />
+    {/each}
+    {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
+    {#if hover && sketch.tool !== 'select'}
+      <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
+    {/if}
+    {#each labels as l (l.key)}
+      <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
+    {/each}
+  </svg>
+  <p class="hint">{hint} · Raster {n(grid)} mm</p>
+  {#if sketch.tool === 'line' && pending.length}
+    <div class="done"><Button variant="primary" onclick={finish}>Linie beenden</Button></div>
+  {/if}
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .canvas {
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    touch-action: none;
+    user-select: none;
+  }
+  .grid line {
+    stroke: var(--border);
+    stroke-width: 0.5;
+    opacity: 0.5;
+  }
+  .grid line.major {
+    opacity: 1;
+  }
+  .axes line {
+    stroke: var(--text-muted);
+    stroke-width: 1;
+    opacity: 0.5;
+  }
+  .part {
+    fill: var(--surface-3);
+    fill-rule: evenodd;
+    stroke: none;
+  }
+  .ent {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .ent.sel {
+    stroke: var(--accent);
+    stroke-width: 3.5;
+  }
+  .preview {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 6 4;
+  }
+  .pt {
+    fill: var(--canvas);
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+  }
+  .pending {
+    fill: var(--accent);
+  }
+  .hover {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+  }
+  .hover.onpt {
+    stroke-width: 2.5;
+  }
+  text {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    text-anchor: middle;
+    dominant-baseline: central;
+    paint-order: stroke;
+    stroke: var(--canvas);
+    stroke-width: 4px;
+    pointer-events: none;
+  }
+  text.size {
+    fill: var(--text);
+  }
+  text.mark {
+    fill: var(--text-2);
+    font-family: inherit;
+    font-size: 18px;
+  }
+  .done {
+    position: absolute;
+    right: var(--space-3);
+    bottom: var(--space-3);
+  }
+  .hint {
+    position: absolute;
+    left: var(--space-3);
+    bottom: var(--space-2);
+    margin: 0;
+    padding: 2px var(--space-2);
+    border-radius: var(--radius-s);
+    background: color-mix(in srgb, var(--canvas) 80%, transparent);
+    color: var(--text-muted);
+    font-size: 13px;
+    pointer-events: none;
+  }
+</style>

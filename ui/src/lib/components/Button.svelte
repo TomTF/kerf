@@ -58,7 +58,7 @@
     cursor: not-allowed;
   }
   .btn:disabled :global(.moves-dot) {
-    background: var(--text-muted);
+    border-color: var(--text-muted);
   }
   .l {
     min-height: var(--touch-l);

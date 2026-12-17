@@ -48,7 +48,7 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
     findings,
     summary: [
       { label: wco ? 'Alle Bahnen im Verfahrweg' : 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)', ok: travel.length === 0, level: 'error' },
-      { label: 'Jede Zündung mit Antasten, THC aus vor M5', ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
+      { label: 'Vor jedem Zünden Höhe gemessen, Höhenregelung vor Brenner aus beendet', ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
       { label: 'Innenkonturen vor Außenkonturen', ok: order.length === 0, level: 'hint' },
       { label: 'Kein Eilgang über geschnittene Teile', ok: rapids.length === 0, level: 'hint' },
     ],

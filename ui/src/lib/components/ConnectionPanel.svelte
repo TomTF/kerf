@@ -77,9 +77,11 @@
     {:else if machine.reconnect}
       <!-- Shown below the message. -->
     {:else}
-      <Button variant="primary" disabled={machine.link === 'connecting'} onclick={connect}>
-        <Icon name="link" size={18} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
-      </Button>
+      <div class="wide">
+        <Button variant="primary" size="l" disabled={machine.link === 'connecting'} onclick={connect}>
+          <Icon name="link" size={20} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
+        </Button>
+      </div>
     {/if}
   </div>
   {#if machine.reconnect}
@@ -154,6 +156,11 @@
     background: var(--surface-2);
     color: var(--text);
     user-select: text;
+  }
+  .wide {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
   }
   .row {
     display: flex;

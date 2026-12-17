@@ -240,6 +240,43 @@ class Plate {
     return missing;
   }
 
+  /**
+   * Puts a group (letters of a text, parts of a sketch) `count` times on the sheet, each copy
+   * at the first free spot, keeping the parts where they are to each other. Returns how many
+   * copies did not fit.
+   */
+  addGroup(items: { template: Template; name: string; x: number; y: number }[], count: number): number {
+    if (items.length === 0) return count;
+    const boxes = items.map((i) => {
+      const b = contourBox(cam.shape(i.template).outer);
+      return { minX: i.x + b.minX, minY: i.y + b.minY, maxX: i.x + b.maxX, maxY: i.y + b.maxY };
+    });
+    const g = boxes.reduce((a, b) => ({
+      minX: Math.min(a.minX, b.minX),
+      minY: Math.min(a.minY, b.minY),
+      maxX: Math.max(a.maxX, b.maxX),
+      maxY: Math.max(a.maxY, b.maxY),
+    }));
+    const taken: Box[] = [...this.boxes.values()];
+    let missing = 0;
+    for (let c = 0; c < count; c++) {
+      const spot = freeSpot(g.maxX - g.minX, g.maxY - g.minY, taken, this.room);
+      if (!spot) {
+        missing++;
+        continue;
+      }
+      taken.push({ minX: spot.x, minY: spot.y, maxX: spot.x + g.maxX - g.minX, maxY: spot.y + g.maxY - g.minY });
+      items.forEach((i, k) => {
+        const id = this.#nextId++;
+        const b = boxes[k]!;
+        this.parts.push({ id, name: i.name, template: i.template, x: spot.x + b.minX - g.minX, y: spot.y + b.minY - g.minY, rot: 0 });
+        this.selected = id;
+      });
+    }
+    this.save();
+    return missing;
+  }
+
   move(id: number, x: number, y: number) {
     const p = this.parts.find((q) => q.id === id);
     if (!p) return;

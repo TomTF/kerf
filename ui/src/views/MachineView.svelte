@@ -162,7 +162,27 @@
     gap: var(--space-5);
     min-height: 0;
     overflow-y: auto; /* a banner may push the cards below the bottom bar */
-    scrollbar-gutter: stable;
+  }
+  /* Wide screens: the job panel takes the extra room, the number cards stay compact. */
+  @media (min-width: 1600px) {
+    .grid {
+      grid-template-columns: minmax(300px, 460px) minmax(290px, 440px) minmax(360px, 1fr);
+    }
+  }
+  /* Low screens (1280 × 720): tighter, so the cards fit without scrolling. */
+  @media (max-height: 760px) {
+    .col > :global(.card) {
+      padding: var(--space-3) var(--space-4);
+      gap: var(--space-2);
+    }
+    .grid {
+      padding-top: var(--space-3);
+      padding-bottom: var(--space-3);
+      row-gap: var(--space-3);
+    }
+    .col {
+      gap: var(--space-3);
+    }
   }
   .dro {
     display: grid;
@@ -256,12 +276,12 @@
     color: var(--accent);
   }
   .dro .head {
-    font-size: 13px;
+    font-size: 14px;
     color: var(--text-muted);
     text-align: right;
   }
   .legend.off .moves-dot {
-    background: var(--text-muted);
+    border-color: var(--text-muted);
   }
   .legend {
     margin: 0;
@@ -332,5 +352,32 @@
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
     white-space: nowrap;
+  }
+  /* Narrow screens: the cards in one column (inputs last), the panel beside them. */
+  @media (max-width: 1180px) {
+    .grid {
+      grid-template-columns: minmax(280px, 1fr) minmax(340px, 1.2fr);
+      grid-template-rows: none;
+      padding: var(--space-4) var(--space-5);
+      gap: var(--space-4);
+    }
+    .col {
+      display: contents;
+    }
+    .col > :global(*) {
+      grid-column: 1;
+    }
+    .col:first-child > :global(:nth-child(2)) {
+      order: 1;
+    }
+    /* Stays in view while the cards scroll; the height is the screen minus title and status bar. */
+    .side {
+      grid-column: 2;
+      grid-row: 1 / span 4;
+      align-self: start;
+      position: sticky;
+      top: 0;
+      height: calc(100dvh - 174px);
+    }
   }
 </style>

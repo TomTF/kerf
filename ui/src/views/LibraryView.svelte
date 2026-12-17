@@ -7,7 +7,7 @@
   import { library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
   import { cam } from '../lib/cam/wasm';
-  import { editTemplate } from './DrawView.svelte';
+  import { editTemplate } from '../lib/cam/draw.svelte';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
 
@@ -25,7 +25,7 @@
     return { ...shapeView(s), holes: s.holes.length };
   }
 
-  const kindName = (i: LibraryItem) => (i.template.kind === 'custom' ? 'Aus DXF' : templateInfo(i.template.kind).name);
+  const kindName = (i: LibraryItem) => (i.template.kind === 'custom' ? 'Eigene Form' : templateInfo(i.template.kind).name);
   const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString('de-AT') : '');
 
   function pick(i: LibraryItem) {
@@ -79,8 +79,8 @@
     {#if library.items.length === 0}
       <div class="empty">
         <p>Noch keine Teile gespeichert.</p>
-        <p class="muted">In „Zeichnen“ ein Teil anlegen oder eine DXF-Datei öffnen und „In Bibliothek speichern“ tippen.</p>
-        <Button variant="primary" onclick={ondraw}>Zu Zeichnen</Button>
+        <p class="muted">In „Zeichnen“ ein Teil anlegen und „In Bibliothek speichern“ tippen.</p>
+        <Button variant="primary" size="l" onclick={ondraw}>Teil zeichnen</Button>
       </div>
     {:else}
       <ul class="tiles">
@@ -125,7 +125,7 @@
         <Button onclick={remove}>Löschen</Button>
       </div>
       {#if sel.template.kind === 'custom'}
-        <p class="muted">Teile aus einer DXF-Datei im CAD-Programm ändern, dann die Datei neu öffnen.</p>
+        <p class="muted">Eigene Formen (DXF-Datei, Skizze, Text) lassen sich hier nicht ändern: neu zeichnen und wieder speichern.</p>
       {/if}
       {#if note}
         <p class="note" role="status">
@@ -212,20 +212,32 @@
     color: var(--warn);
     font-size: 13px;
   }
+  /* Nothing saved yet: the note fills the whole page, centred like the DXF start. */
+  .list:has(.empty) {
+    grid-column: 1 / -1;
+    align-self: stretch;
+  }
   .empty {
+    flex: 1;
     display: flex;
     flex-direction: column;
     align-items: center;
+    justify-content: center;
     gap: var(--space-3);
-    padding: var(--space-8, 64px) var(--space-4);
+    padding: var(--space-6);
     text-align: center;
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
   }
   .empty p {
     margin: 0;
     font-size: 16px;
     color: var(--text-2);
   }
-  .empty p.muted,
+  .empty p.muted {
+    font-size: 15px;
+  }
   .muted {
     margin: 0;
     font-size: 13px;

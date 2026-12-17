@@ -156,8 +156,8 @@
   }
   small {
     margin-left: 0.3em;
-    color: var(--text-muted);
-    font-size: 0.8em;
+    color: var(--text-2);
+    font-size: max(0.8em, 13px);
   }
   .backdrop {
     position: fixed;

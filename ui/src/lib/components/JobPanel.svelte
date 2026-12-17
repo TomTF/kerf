@@ -127,7 +127,7 @@
         <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
       {/if}
       {#if machine.link === 'connected' && machine.sd !== 'unknown'}
-        <div><dt>Übertragung</dt><dd>{machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
+        <div class="wide"><dt>Übertragung</dt><dd>{machine.sd === 'ready' ? 'SD-Karte' : 'WLAN, Zeile für Zeile'}</dd></div>
       {/if}
       {#if job.rotation}
         <div><dt>Gedreht</dt><dd>{rotationText(job.rotation)}</dd></div>
@@ -168,7 +168,7 @@
     {#if !confirming}
       <div class="actions">
         <Button onclick={onsimulate}>Simulation ansehen</Button>
-        <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umfahren</Button>
+        <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
       </div>
     {/if}
     {#if confirming}
@@ -293,8 +293,11 @@
   .facts {
     margin: 0;
     display: grid;
-    grid-template-columns: repeat(4, auto);
+    grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
     gap: var(--space-3);
+  }
+  .facts .wide {
+    grid-column: span 2;
   }
   .facts dt {
     font-size: 13px;

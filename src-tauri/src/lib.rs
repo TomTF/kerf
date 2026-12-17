@@ -4,6 +4,7 @@
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
 
+mod fonts;
 mod machine;
 mod thc;
 
@@ -29,6 +30,8 @@ pub fn run() {
             thc::thc_disconnect,
             thc::thc_settings,
             thc::thc_set,
+            fonts::font_list,
+            fonts::font_read,
         ])
         .build(tauri::generate_context!())
         .unwrap_or_else(|e| {

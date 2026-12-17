@@ -21,6 +21,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 kerf-fluidnc = { path = "crates/kerf-fluidnc" }
 kerf-sim = { path = "crates/kerf-sim" }
 kerf-thc = { path = "crates/kerf-thc" }
+kerf-cam = { path = "crates/kerf-cam" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

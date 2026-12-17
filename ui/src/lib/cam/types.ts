@@ -105,3 +105,26 @@ export interface DxfImport {
   warnings: string[];
   unit: string;
 }
+
+/** A sketch segment from `a` to `z`; `b` is the bulge (0 = line). */
+export interface SketchSeg {
+  a: [number, number];
+  z: [number, number];
+  b: number;
+}
+
+export interface TextOptions {
+  text: string;
+  /** Height of capital letters (mm). */
+  height: number;
+  /** Extra space between letters (mm). */
+  spacing: number;
+  /** Letters as single parts, or a sign plate with the text cut out. */
+  mode: 'letters' | 'plate';
+  /** Plate: material around the text (mm). */
+  margin: number;
+  /** Plate: corner radius (mm). */
+  radius: number;
+  /** Plate: width of the bridges that hold inner forms (mm). */
+  bridge: number;
+}

@@ -126,10 +126,10 @@ fn sections<'a>(p: &[Pair<'a>]) -> (Option<i64>, Vec<Entity<'a>>) {
 
 /// A segment between two points; `b` is the bulge (0 = line).
 #[derive(Debug, Clone, Copy)]
-struct Seg {
-    a: (f64, f64),
-    z: (f64, f64),
-    b: f64,
+pub(crate) struct Seg {
+    pub a: (f64, f64),
+    pub z: (f64, f64),
+    pub b: f64,
 }
 
 #[derive(Default)]
@@ -465,26 +465,8 @@ pub fn import(text: &str) -> Result<Import, String> {
             b: s.b,
         })
         .collect();
-    let mut contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
-    let (joined, open) = join(segs, JOIN);
-    contours.extend(joined);
-    let open: Vec<Seg> = open.into_iter().flatten().collect();
-    let (joined, still_open) = join(open, JOIN_LOOSE);
-    if !joined.is_empty() {
-        warnings.push(format!(
-            "{} Kontur{} mit kleinen Lücken (bis {} mm) geschlossen",
-            joined.len(),
-            if joined.len() == 1 { "" } else { "en" },
-            crate::gcode::num(JOIN_LOOSE)
-        ));
-    }
-    contours.extend(joined);
-    if !still_open.is_empty() {
-        warnings.push(format!(
-            "{} offene Linienzüge ohne geschlossene Kontur werden nicht geschnitten",
-            still_open.len()
-        ));
-    }
+    let contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
+    let contours = close_up(segs, contours, &mut warnings);
     if !f.skipped.is_empty() {
         let list: Vec<String> = f
             .skipped
@@ -492,16 +474,6 @@ pub fn import(text: &str) -> Result<Import, String> {
             .map(|(k, n)| format!("{n} × {}", plain_kind(k)))
             .collect();
         warnings.push(format!("Nicht geschnitten: {}", list.join(", ")));
-    }
-
-    // Drop contours without area (e.g. a line drawn twice).
-    let before = contours.len();
-    contours.retain(|c| c.verts.len() >= 2 && c.area().abs() > 1e-6);
-    if contours.len() < before {
-        warnings.push(format!(
-            "{} Konturen ohne Fläche übergangen",
-            before - contours.len()
-        ));
     }
     if contours.is_empty() {
         return Err(
@@ -516,8 +488,51 @@ pub fn import(text: &str) -> Result<Import, String> {
     })
 }
 
+/// Joins loose segments into closed contours (exactly, then across small gaps), adds them to
+/// `contours`, drops contours without area. Reports gaps, open chains and dropped contours.
+pub(crate) fn close_up(
+    segs: Vec<Seg>,
+    mut contours: Vec<Contour>,
+    warnings: &mut Vec<String>,
+) -> Vec<Contour> {
+    let (joined, open) = join(segs, JOIN);
+    contours.extend(joined);
+    let open: Vec<Seg> = open.into_iter().flatten().collect();
+    let (joined, still_open) = join(open, JOIN_LOOSE);
+    if !joined.is_empty() {
+        warnings.push(format!(
+            "{} Kontur{} mit kleinen Lücken (bis {} mm) geschlossen",
+            joined.len(),
+            if joined.len() == 1 { "" } else { "en" },
+            crate::gcode::num(JOIN_LOOSE)
+        ));
+    }
+    contours.extend(joined);
+    if !still_open.is_empty() {
+        warnings.push(if still_open.len() == 1 {
+            "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"
+                .to_string()
+        } else {
+            format!(
+                "{} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht",
+                still_open.len()
+            )
+        });
+    }
+    // Drop contours without area (e.g. a line drawn twice).
+    let before = contours.len();
+    contours.retain(|c| c.verts.len() >= 2 && c.area().abs() > 1e-6);
+    if contours.len() < before {
+        warnings.push(format!(
+            "{} Konturen ohne Fläche übergangen",
+            before - contours.len()
+        ));
+    }
+    contours
+}
+
 /// Outlines and their holes by nesting depth: even depth = part, odd = hole of its parent.
-fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
+pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
     contours.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
     // Parent: the smallest larger contour containing this one's first vertex.
     let parent: Vec<Option<usize>> = (0..contours.len())

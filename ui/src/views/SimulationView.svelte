@@ -108,7 +108,7 @@
             job.resumedAt ? `Fortsetzung ab Kontur ${job.resumedAt}` : '',
             p.contours.length === 1 ? '1 Kontur' : `${p.contours.length} Konturen`,
             job.rotation ? `gedreht ${job.rotation.toLocaleString('de-AT', { maximumFractionDigits: 2 })}°` : '',
-            'simuliert wird der fertige G-Code',
+            'gezeigt wird genau das Programm, das die Maschine bekommt',
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -361,7 +361,7 @@
     gap: var(--space-2);
   }
   .now dt {
-    font-size: 12px;
+    font-size: 13px;
     color: var(--text-muted);
   }
   .now dd {
@@ -436,7 +436,7 @@
     display: block;
     width: calc(100% - 16px);
     height: 40px;
-    margin: 0 8px;
+    margin: 0 8px 16px;
     overflow: visible;
     border-bottom: 1px solid var(--border);
   }
@@ -460,7 +460,7 @@
     display: grid;
     grid-template-rows: auto 1fr auto;
     justify-items: end;
-    font-size: 12px;
+    font-size: 13px;
     line-height: 1.1;
     color: var(--text-muted);
     white-space: nowrap;
@@ -491,6 +491,8 @@
     background: var(--arc);
   }
   .time {
+    /* Centred on the slider. */
+    line-height: var(--touch);
     min-width: 96px;
     text-align: right;
     color: var(--text-2);

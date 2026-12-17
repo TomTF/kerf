@@ -11,6 +11,9 @@
   import DrawView from './views/DrawView.svelte';
   import LibraryView from './views/LibraryView.svelte';
   import { plate } from './lib/cam/plate.svelte';
+  import { draw } from './lib/cam/draw.svelte';
+  import { sketch } from './lib/sketch/sketch.svelte';
+  import { sampleSketch } from './lib/sketch/model';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -25,6 +28,11 @@
   // `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2 (screenshots).
   if (!isTauri && params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
   if (!isTauri && params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
+
+  // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
+  const drawMode = params.get('draw');
+  if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'dxf')) draw.mode = drawMode;
+  if (!isTauri && drawMode === 'sketch' && params.has('demo') && sketch.s.ents.length === 0) sketch.change(sampleSketch, true);
 
   // `?demo` puts a few parts on an empty sheet (screenshots).
   void plate.load().then(() => {
