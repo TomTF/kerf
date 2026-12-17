@@ -1,0 +1,69 @@
+import type { MachineState, Message } from './backend/types';
+
+export type Tone = 'ok' | 'warn' | 'danger' | 'neutral';
+
+/** German label and colour tone for the status bar. */
+export function describeState(state: MachineState | undefined): { label: string; tone: Tone } {
+  switch (state?.kind) {
+    case undefined:
+      return { label: 'Nicht verbunden', tone: 'neutral' };
+    case 'idle':
+      return { label: 'Bereit', tone: 'ok' };
+    case 'run':
+      return { label: 'Läuft', tone: 'warn' };
+    case 'jog':
+      return { label: 'Fährt (Jog)', tone: 'warn' };
+    case 'home':
+      return { label: 'Referenzfahrt', tone: 'warn' };
+    case 'hold':
+      return { label: state.code === 0 ? 'Pausiert' : 'Hält an …', tone: 'warn' };
+    case 'door':
+      return { label: 'Tür offen', tone: 'danger' };
+    case 'alarm':
+      return { label: 'Alarm – gesperrt', tone: 'danger' };
+    case 'check':
+      return { label: 'Prüfmodus', tone: 'neutral' };
+    case 'sleep':
+      return { label: 'Ruhezustand', tone: 'neutral' };
+  }
+}
+
+/**
+ * Alarm texts for the codes Kerf currently relies on (FluidNC numbering).
+ * The full list is checked against the FluidNC source in stage 1.
+ */
+const ALARMS: Record<number, string> = {
+  1: 'Endschalter ausgelöst',
+  2: 'Soft-Limit: Ziel außerhalb des Verfahrwegs',
+  3: 'Abbruch während einer Bewegung – Position neu referenzieren',
+};
+
+export function alarmText(code: number): string {
+  return ALARMS[code] ?? `Alarm ${code}`;
+}
+
+/** One line for the console view. */
+export function messageText(m: Message): string {
+  switch (m.type) {
+    case 'status':
+      return '';
+    case 'ok':
+      return 'ok';
+    case 'error':
+      return `error:${m.value}`;
+    case 'alarm':
+      return `ALARM:${m.value} – ${alarmText(m.value)}`;
+    case 'info':
+      return `[MSG:${m.value}]`;
+    case 'gcodeState':
+      return `[GC:${m.value}]`;
+    case 'other':
+      return m.value;
+  }
+}
+
+/** Fixed 2 decimals with a real minus sign, so columns of numbers line up. */
+export function formatMm(v: number | undefined): string {
+  if (v === undefined || Number.isNaN(v)) return '–.––';
+  return v.toFixed(2).replace('-', '−');
+}

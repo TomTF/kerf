@@ -1,0 +1,72 @@
+// Mirrors the serde output of kerf-fluidnc (crates/kerf-fluidnc/src/{status,message,client}.rs).
+
+export interface Position {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type MachineState =
+  | { kind: 'idle' | 'run' | 'jog' | 'alarm' | 'check' | 'home' | 'sleep' }
+  | { kind: 'hold' | 'door'; code: number };
+
+export interface Pins {
+  limitX: boolean;
+  limitY: boolean;
+  limitZ: boolean;
+  probe: boolean;
+  door: boolean;
+  hold: boolean;
+  reset: boolean;
+  cycleStart: boolean;
+}
+
+export interface MachineStatus {
+  state: MachineState;
+  mpos: Position | null;
+  wpos: Position | null;
+  wco: Position | null;
+  feed: number;
+  spindle: number;
+  pins: Pins;
+  overrides: { feed: number; rapid: number; spindle: number } | null;
+}
+
+export type Message =
+  | { type: 'status'; value: MachineStatus }
+  | { type: 'ok' }
+  | { type: 'error'; value: number }
+  | { type: 'alarm'; value: number }
+  | { type: 'info'; value: string }
+  | { type: 'gcodeState'; value: string }
+  | { type: 'other'; value: string };
+
+export type MachineEvent =
+  | { type: 'message'; value: Message }
+  | { type: 'unparsed'; value: string }
+  | { type: 'session'; value: string }
+  | { type: 'disconnected'; value: string };
+
+/** Every event carries the id of the connection it belongs to; late events of an old one are dropped. */
+export interface SessionEvent {
+  session: number;
+  event: MachineEvent;
+}
+
+export interface Connected {
+  session: number;
+  url: string;
+}
+
+export type Realtime = 'statusReport' | 'feedHold' | 'cycleStart' | 'reset' | 'jogCancel';
+
+export type Target = { kind: 'simulator' } | { kind: 'controller'; url: string };
+
+/** The UI's only way to the machine. Implemented by Tauri (real app) and a mock (browser preview). */
+export interface MachineBackend {
+  connect(target: Target): Promise<Connected>;
+  disconnect(): Promise<void>;
+  send(line: string): Promise<void>;
+  realtime(command: Realtime): Promise<void>;
+  onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;
+}

@@ -1,0 +1,99 @@
+/* Kerf design tokens (dark theme). Taken from the approved UI draft.
+   Status colours differ in lightness, not only hue, so they stay distinguishable in spark light. */
+:root {
+  color-scheme: dark;
+
+  --bg: #0e1116;
+  --bg-rail: #12161c;
+  --surface: #161b22;
+  --surface-2: #1a212b;
+  --surface-3: #1e2632;
+  --canvas: #0b0e13;
+  --chip: #17202a;
+  --logo-bg: #1b2633;
+  --border: #232a34;
+  --border-strong: #2e3744;
+
+  --text: #e6eaf0;
+  --text-2: #c9d1db;
+  --text-muted: #9aa4b2;
+
+  --accent: #4cc2ff; /* selection, operation */
+  --accent-strong: #8ad8ff;
+  --accent-bg: #1e2a38;
+  --accent-bg-strong: #1e3a52;
+  --on-accent: #04121c;
+  --arc: #ff9f43; /* torch on, lead-ins */
+
+  --ok: #3ddc84;
+  --on-ok: #0b1f12;
+  --warn: #ffc247;
+  --on-warn: #2a1d00;
+  --danger: #ff5c5c;
+  --on-danger: #2a0606;
+  --danger-bg: #3a1618;
+
+  --font-ui: 'Inter', system-ui, sans-serif;
+  --font-display: 'Space Grotesk', 'Inter', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  /* Touch: nothing smaller than 44 px, machine controls larger. */
+  --touch: 44px;
+  --touch-l: 56px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none; /* touch UI: no accidental text selection while tapping */
+}
+
+#app {
+  height: 100%;
+}
+
+button,
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,0 +1,80 @@
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger';
+  let {
+    variant = 'secondary',
+    size = 'm',
+    disabled = false,
+    label,
+    onclick,
+    children,
+  }: {
+    variant?: Variant;
+    size?: 'm' | 'l';
+    disabled?: boolean;
+    /** Accessible name when the content is only an icon. */
+    label?: string;
+    onclick?: () => void;
+    children: Snippet;
+  } = $props();
+</script>
+
+<button type="button" class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
+  {@render children()}
+</button>
+
+<style>
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
+    border-radius: var(--radius-m);
+    border: 1px solid transparent;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    transition: filter 0.1s;
+  }
+  .btn:active:not(:disabled) {
+    filter: brightness(1.15);
+  }
+  /* Disabled looks neutral in every variant, so "not available" never reads as a dimmed colour. */
+  .btn:disabled {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text-muted);
+    cursor: not-allowed;
+  }
+  .l {
+    min-height: var(--touch-l);
+    min-width: 120px;
+    font-size: 17px;
+    font-weight: 700;
+    border-radius: 14px;
+  }
+  .secondary {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+  .primary {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .ok {
+    background: var(--ok);
+    color: var(--on-ok);
+  }
+  .warn {
+    background: var(--warn);
+    color: var(--on-warn);
+  }
+  .danger {
+    background: var(--danger);
+    color: var(--on-danger);
+  }
+</style>

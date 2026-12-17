@@ -1,0 +1,28 @@
+//! Kerf desktop app: Tauri commands between the UI and the Rust core.
+//!
+//! The UI talks to the machine only through these commands and the `machine://event` event.
+//! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
+
+mod machine;
+
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+
+    tauri::Builder::default()
+        .manage(machine::MachineState::default())
+        .invoke_handler(tauri::generate_handler![
+            machine::machine_connect,
+            machine::machine_disconnect,
+            machine::machine_send,
+            machine::machine_realtime,
+        ])
+        .run(tauri::generate_context!())
+        .unwrap_or_else(|e| {
+            tracing::error!(%e, "Kerf could not start");
+            std::process::exit(1);
+        });
+}

@@ -1,0 +1,28 @@
+<script lang="ts" module>
+  // Stroke icons, 24×24. Add new ones here so every view uses the same set.
+  const PATHS = {
+    logo: 'M13 2 4 14h7l-1 8 9-12h-7z',
+    draw: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z',
+    cut: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM8 8h4v4H8zM14 13l3 3M14 16l3-3',
+    machine: 'M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0M12 2v4M12 18v4M2 12h4M18 12h4',
+    library: 'M3 7h6l2 2h10v10H3z',
+    link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
+    send: 'M5 12h14M13 6l6 6-6 6',
+  } as const;
+  export type IconName = keyof typeof PATHS;
+</script>
+
+<script lang="ts">
+  let { name, size = 24, color = 'currentColor' }: { name: IconName; size?: number; color?: string } = $props();
+</script>
+
+<svg
+  width={size}
+  height={size}
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke={color}
+  stroke-width="1.8"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+  aria-hidden="true"><path d={PATHS[name]} /></svg>

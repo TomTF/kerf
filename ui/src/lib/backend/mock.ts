@@ -1,0 +1,44 @@
+import type { MachineBackend, MachineEvent, MachineStatus, SessionEvent } from './types';
+
+/**
+ * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
+ * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
+ */
+export function createMockBackend(opts: { alarm?: boolean } = {}): MachineBackend {
+  const handlers = new Set<(ev: SessionEvent) => void>();
+  let session = 0;
+  const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const status = (): MachineStatus => ({
+    state: { kind: opts.alarm ? 'alarm' : 'idle' },
+    mpos: { x: 452, y: 233.5, z: -12 },
+    wpos: { x: 344.147, y: 147.698, z: 3.8 },
+    wco: { x: 107.853, y: 85.802, z: -15.8 },
+    feed: 0,
+    spindle: 0,
+    pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    overrides: { feed: 100, rapid: 100, spindle: 100 },
+  });
+
+  return {
+    async connect() {
+      clearInterval(timer);
+      session += 1;
+      timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200);
+      if (opts.alarm) setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
+      return { session, url: 'mock://vorschau' };
+    },
+    async disconnect() {
+      clearInterval(timer);
+      emit({ type: 'disconnected', value: 'getrennt' });
+    },
+    async send() {
+      emit({ type: 'message', value: { type: 'ok' } });
+    },
+    async realtime() {},
+    async onEvent(handler) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+  };
+}

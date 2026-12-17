@@ -1,0 +1,150 @@
+import { backend } from './backend';
+import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
+import { alarmText, messageText } from './machine-format';
+
+export type Link = 'disconnected' | 'connecting' | 'connected';
+
+export interface LogLine {
+  dir: 'in' | 'out';
+  text: string;
+}
+
+const LOG_LIMIT = 200;
+/** Status is polled every 200 ms; older than this and the shown values are not trustworthy. */
+const STALE_AFTER_MS = 1500;
+
+/** Machine connection and latest status, shared by all views. */
+class MachineStore {
+  link = $state<Link>('disconnected');
+  url = $state('');
+  status = $state<MachineStatus | null>(null);
+  /** True while connected but no status arrived for STALE_AFTER_MS. */
+  stale = $state(false);
+  alarm = $state<string | null>(null);
+  error = $state<string | null>(null);
+  log = $state<LogLine[]>([]);
+
+  #session = 0;
+  /** Bumped by connect and disconnect, so a connect that finishes late can tell it was cancelled. */
+  #attempt = 0;
+  /** Events that arrive while connecting, before the new session id is known. */
+  #early: SessionEvent[] = [];
+  #listening: Promise<unknown> | null = null;
+  #lastStatus = 0;
+  #watchdog: ReturnType<typeof setInterval> | undefined;
+
+  async connect(target: Target) {
+    if (this.link === 'connecting') return;
+    const attempt = ++this.#attempt;
+    this.link = 'connecting';
+    this.error = null;
+    this.#session = 0;
+    this.#early = [];
+    try {
+      this.#listening ??= backend.onEvent((ev) => this.#onEvent(ev));
+      await this.#listening;
+      const c = await backend.connect(target);
+      if (attempt !== this.#attempt) {
+        // Disconnect was pressed while connecting: honour it.
+        await backend.disconnect();
+        return;
+      }
+      this.#session = c.session;
+      this.url = c.url;
+      this.link = 'connected';
+      this.#lastStatus = Date.now();
+      this.#startWatchdog();
+      const early = this.#early.filter((ev) => ev.session === c.session);
+      this.#early = [];
+      early.forEach((ev) => this.#onEvent(ev));
+    } catch (e) {
+      if (attempt === this.#attempt) this.#reset(String(e));
+    }
+  }
+
+  async disconnect() {
+    this.#attempt++;
+    try {
+      await backend.disconnect();
+    } catch (e) {
+      this.error = String(e);
+    } finally {
+      this.#reset(null);
+    }
+  }
+
+  async send(line: string) {
+    const text = line.trim();
+    if (!text) return;
+    this.#push({ dir: 'out', text });
+    try {
+      await backend.send(text);
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  async realtime(command: Realtime) {
+    try {
+      await backend.realtime(command);
+    } catch (e) {
+      this.error = String(e);
+    }
+  }
+
+  #onEvent(ev: SessionEvent) {
+    if (this.link === 'connecting') {
+      this.#early.push(ev);
+      return;
+    }
+    const { session, event } = ev;
+    if (session !== this.#session) return; // late event of an earlier connection
+    switch (event.type) {
+      case 'message': {
+        const m = event.value;
+        if (m.type === 'status') {
+          this.status = m.value;
+          this.#lastStatus = Date.now();
+          this.stale = false;
+          // An alarm stays visible until the machine is idle again (after unlock or homing).
+          if (m.value.state.kind === 'idle') this.alarm = null;
+          return;
+        }
+        if (m.type === 'alarm') this.alarm = alarmText(m.value);
+        this.#push({ dir: 'in', text: messageText(m) });
+        return;
+      }
+      case 'unparsed':
+        this.#push({ dir: 'in', text: event.value });
+        return;
+      case 'session':
+        this.#push({ dir: 'in', text: `[WebUI] ${event.value}` });
+        return;
+      case 'disconnected':
+        this.#reset(`Verbindung getrennt: ${event.value}`);
+    }
+  }
+
+  #startWatchdog() {
+    clearInterval(this.#watchdog);
+    this.#watchdog = setInterval(() => {
+      this.stale = this.link === 'connected' && Date.now() - this.#lastStatus > STALE_AFTER_MS;
+    }, 500);
+  }
+
+  #reset(error: string | null) {
+    clearInterval(this.#watchdog);
+    this.#session = 0;
+    this.#early = [];
+    this.link = 'disconnected';
+    this.status = null;
+    this.stale = false;
+    if (error) this.error = error;
+  }
+
+  #push(line: LogLine) {
+    this.log = [...this.log.slice(-(LOG_LIMIT - 1)), line];
+  }
+}
+
+export const machine = new MachineStore();
