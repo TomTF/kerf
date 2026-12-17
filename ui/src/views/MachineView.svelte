@@ -1,65 +1,64 @@
 <script lang="ts">
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
-  import CommandPicker from '../lib/components/CommandPicker.svelte';
-  import Icon from '../lib/components/Icon.svelte';
-  import RiskTag from '../lib/components/RiskTag.svelte';
+  import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
+  import ConsolePanel from '../lib/components/ConsolePanel.svelte';
+  import JobPanel from '../lib/components/JobPanel.svelte';
+  import JogPad from '../lib/components/JogPad.svelte';
   import { isTauri } from '../lib/backend';
-  import { explain, suggest, type Command } from '../lib/gcode-help';
+  import { job } from '../lib/job/job.svelte';
+  import { PROBE_TEST, zeroHere, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { formatMm } from '../lib/machine-format';
 
-  const DEFAULT_URL = 'ws://192.168.0.190/';
+  let { onsimulate }: { onsimulate: () => void } = $props();
 
-  let mode = $state<'simulator' | 'controller'>('simulator');
-  let url = $state(DEFAULT_URL);
-  // Browser preview only: `?commands` opens the picker, `?cmd=G0 X10` prefills the input (screenshots).
-  const preview = new URLSearchParams(isTauri ? '' : location.search);
-  let command = $state(preview.get('cmd') ?? '');
-  let picking = $state(preview.has('commands'));
-  let logEl: HTMLElement | undefined = $state();
-  let inputEl: HTMLInputElement | undefined = $state();
-  const suggestions = $derived(suggest(command));
-  // While the text is only part of a German word, the suggestions speak; no "unknown format" warning.
-  const explanation = $derived(suggestions.length && !/^[gm$]/i.test(command.trim()) ? null : explain(command));
-
-  function pick(c: Command) {
-    command = c.code;
-    picking = false;
-    inputEl?.focus();
-  }
+  type Tab = 'job' | 'console' | 'conn';
+  const TABS: { id: Tab; label: string }[] = [
+    { id: 'job', label: 'Job' },
+    { id: 'console', label: 'Konsole' },
+    { id: 'conn', label: 'Verbindung' },
+  ];
+  // Browser preview only: `?tab=console` opens a tab (screenshots).
+  const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
+  let tab = $state<Tab>(previewTab ?? (machine.link === 'connected' ? 'job' : 'conn'));
+  let wasConnected = machine.link === 'connected';
+  $effect(() => {
+    // After connecting, show the job; after losing the link, show the connection.
+    const now = machine.link === 'connected';
+    if (now && !wasConnected && tab === 'conn') tab = 'job';
+    if (!now && wasConnected) tab = 'conn';
+    wasConnected = now;
+  });
 
   const st = $derived(machine.status);
   const connected = $derived(machine.link === 'connected');
   const locked = $derived(st?.state.kind === 'alarm');
+  const busy = $derived(job.run === 'running');
+  const ready = $derived(connected && !machine.stale && !busy && (st?.state.kind === 'idle' || st?.state.kind === 'jog'));
+  const jogReason = $derived(
+    !connected
+      ? 'Nicht verbunden'
+      : busy
+        ? 'Ein Job läuft'
+        : locked
+          ? 'Erst entsperren oder Referenzfahrt'
+          : machine.stale
+            ? 'Keine Daten von der Steuerung'
+            : 'Maschine ist nicht bereit',
+  );
   const limitsActive = $derived(
     [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
   );
   const axes = $derived(
-    (['x', 'y', 'z'] as const).map((a) => ({ name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
+    (['x', 'y', 'z'] as const).map((a) => ({ id: a as Axis, name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
   );
   const inputs = $derived([
     { label: 'Endschalter X', on: st?.pins.limitX },
     { label: 'Endschalter Y', on: st?.pins.limitY },
     { label: 'Endschalter Z', on: st?.pins.limitZ },
-    { label: 'Schwimmer (Probe)', on: st?.pins.probe },
+    { label: 'Höhenfühler (Schwimmer)', on: st?.pins.probe },
   ]);
-
-  function connect() {
-    machine.connect(mode === 'simulator' ? { kind: 'simulator' } : { kind: 'controller', url: url.trim() });
-  }
-
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
-    machine.send(command);
-    command = '';
-  }
-
-  $effect(() => {
-    // Keep the newest console line in view.
-    void machine.log.length;
-    logEl?.scrollTo({ top: logEl.scrollHeight });
-  });
 </script>
 
 {#if machine.alarm || locked}
@@ -69,7 +68,7 @@
       <span>Erst Referenzfahrt oder entsperren, dann weiterarbeiten.</span>
     {:else}
       <strong>Start-Sperre</strong>
-      <span>Nach dem Einschalten erwartet die Steuerung eine Referenzfahrt (Homing). Entsperren gibt sie ohne frei.</span>
+      <span>Die Maschine kennt ihre Position noch nicht: Referenzfahrt an die Endschalter, oder entsperren ohne.</span>
     {/if}
     {#if limitsActive}
       <span class="limits">Endschalter {limitsActive} melden „ausgelöst“: Referenzfahrt so nicht möglich, Verdrahtung prüfen.</span>
@@ -78,15 +77,18 @@
 {/if}
 <div class="grid">
   <div class="col">
-    <Card title="Werkstück (G54)">
-      {#snippet aside()}<span class="hint">Maschine</span>{/snippet}
-      {#each axes as ax (ax.name)}
-        <div class="axis">
+    <Card title="Position">
+      <!-- One grid for heading and rows, so the columns line up. -->
+      <div class="dro">
+        <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">Werkstück</span><span class="head" aria-hidden="true">Maschine</span><span class="head" aria-hidden="true"></span>
+        {#each axes as ax (ax.name)}
           <span class="name">{ax.name}</span>
           <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
           <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-        </div>
-      {/each}
+          <Button disabled={!ready} label="{ax.name} hier auf null setzen" onclick={() => machine.setOffset(zeroHere([ax.id]))}>Null</Button>
+        {/each}
+      </div>
+      <Button disabled={!ready} onclick={() => machine.setOffset(zeroHere(['x', 'y']))}>Nullpunkt X/Y hier</Button>
     </Card>
     <Card title="Eingänge">
       <ul class="inputs">
@@ -98,78 +100,95 @@
   </div>
 
   <div class="col">
-    <Card title="Verbindung">
-      <div class="seg" role="radiogroup" aria-label="Ziel">
-        <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} onclick={() => (mode = 'simulator')}>Simulator</button>
-        <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} onclick={() => (mode = 'controller')}>Corgi</button>
-      </div>
-      {#if mode === 'controller'}
-        <label class="field">
-          <span>Adresse</span>
-          <input class="mono" bind:value={url} spellcheck="false" autocomplete="off" />
-        </label>
-      {/if}
-      <div class="row">
-        {#if connected}
-          <Button onclick={() => machine.disconnect()}>Trennen</Button>
-          <span class="hint mono">{machine.url}</span>
-        {:else}
-          <Button variant="primary" disabled={machine.link === 'connecting'} onclick={connect}>
-            <Icon name="link" size={18} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
-          </Button>
-        {/if}
-      </div>
-      {#if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
+    <Card title="Fahren">
+      <JogPad enabled={ready} reason={jogReason} />
     </Card>
     <Card title="Maschine">
       <div class="pair">
-        <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked} onclick={() => machine.send('$X')}>Entsperren</Button>
-        <Button disabled={!connected} onclick={() => machine.send('$H')}>Referenzfahrt</Button>
+        <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked || busy} onclick={() => machine.send('$X')}>Entsperren</Button>
+        <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
       </div>
+      <Button disabled={!ready} onclick={() => job.sequence(PROBE_TEST)}><span class="moves-dot"></span>Antasten testen</Button>
+      <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
     </Card>
   </div>
 
-  <div class="console"><Card title="Konsole">
-    {#snippet aside()}
-      <Button onclick={() => (picking = !picking)}>
-        <Icon name={picking ? 'close' : 'list'} size={18} />{picking ? 'Schließen' : 'Befehle'}
-      </Button>
-    {/snippet}
-    {#if picking}
-      <CommandPicker onpick={pick} />
-    {:else}
-      <ol class="log mono" bind:this={logEl} aria-live="polite">
-        {#each machine.log as line, i (i)}
-          <li class={line.dir}>{line.dir === 'out' ? '› ' : ''}{line.text}</li>
-        {:else}
-          <li class="empty">Noch keine Meldungen. Unter „Befehle“ stehen die häufigsten Befehle mit Erklärung.</li>
-        {/each}
-      </ol>
-    {/if}
-    {#if suggestions.length && !picking}
-      <div class="suggest" aria-label="Vorschläge">
-        {#each suggestions as s (s.code)}
-          <button type="button" onclick={() => pick(s)}>
-            <span class="dot" class:moves={s.risk === 'moves'}></span>
-            {#if s.risk === 'moves'}<span class="sr">Maschine bewegt sich:</span>{/if}
-            <span class="label">{s.label}</span>
-            <span class="mono">{s.code}</span>
-          </button>
-        {/each}
-      </div>
-    {/if}
-    <p class="explain" aria-live="polite">
-      {#if explanation}<RiskTag risk={explanation.risk} />{explanation.text}{/if}
-    </p>
-    <form class="cmd" onsubmit={submit}>
-      <label class="sr" for="cmd">Befehl</label>
-      <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder="Tippen oder unter „Befehle“ wählen" disabled={!connected} spellcheck="false" autocomplete="off" />
-      <Button type="submit" variant="primary" label="Senden" disabled={!connected || !command.trim()}><Icon name="send" size={18} /></Button>
-    </form>
-  </Card></div>
+  <section class="side" aria-label="Job, Konsole und Verbindung">
+    <div class="tabs" role="tablist">
+      {#each TABS as t (t.id)}
+        <button type="button" role="tab" aria-selected={tab === t.id} class:sel={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
+      {/each}
+    </div>
+    <div class="panel" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
+      {#if tab === 'job'}
+        <JobPanel {onsimulate} />
+      {:else if tab === 'console'}
+        <ConsolePanel locked={busy} />
+      {:else}
+        <ConnectionPanel />
+      {/if}
+    </div>
+  </section>
 </div>
 
 <style>
+  .grid {
+    flex: 1;
+    padding: var(--space-5) var(--space-6);
+    display: grid;
+    grid-template-columns: minmax(300px, 0.95fr) minmax(290px, 0.9fr) minmax(360px, 1.25fr);
+    grid-template-rows: minmax(0, 1fr);
+    align-items: start;
+    gap: var(--space-5);
+    min-height: 0;
+    overflow-y: auto; /* a banner may push the cards below the bottom bar */
+  }
+  .dro {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) 84px auto;
+    align-items: center;
+    column-gap: var(--space-3);
+    row-gap: var(--space-2);
+  }
+  .side {
+    align-self: stretch;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    padding: var(--space-4);
+  }
+  .tabs {
+    display: flex;
+    gap: var(--space-1);
+    background: var(--bg);
+    border-radius: var(--radius-m);
+    padding: 3px;
+  }
+  .tabs button {
+    flex: 1;
+    min-height: var(--touch);
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-muted);
+    font-weight: 600;
+    cursor: pointer;
+    outline-offset: -2px;
+  }
+  .tabs button.sel {
+    background: var(--accent-bg-strong);
+    color: var(--text);
+  }
+  .panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
   /* Calm by default (start lock is a normal state); red only for a real alarm. */
   .banner {
     margin: var(--space-4) var(--space-6) 0;
@@ -203,41 +222,11 @@
     gap: var(--space-2);
     color: var(--text-muted);
   }
-  .grid {
-    flex: 1;
-    padding: var(--space-5) var(--space-6);
-    display: grid;
-    grid-template-columns: minmax(300px, 1fr) minmax(280px, 1fr) minmax(320px, 1.3fr);
-    grid-template-rows: minmax(0, 1fr);
-    align-items: start;
-    gap: var(--space-5);
-    min-height: 0;
-  }
-  .console {
-    align-self: stretch;
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  .console > :global(.card) {
-    flex: 1;
-    min-height: 0;
-  }
   .col {
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
-  }
-  .hint {
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-  .axis {
-    display: grid;
-    grid-template-columns: 28px 1fr auto;
-    align-items: baseline;
-    gap: var(--space-3);
   }
   .name {
     font-family: var(--font-display);
@@ -245,8 +234,24 @@
     font-weight: 700;
     color: var(--accent);
   }
+  .dro .head {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: right;
+  }
+  .legend.off .moves-dot {
+    background: var(--text-muted);
+  }
+  .legend {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 13px;
+    color: var(--text-muted);
+  }
   .work {
-    font-size: 34px;
+    font-size: 30px;
     font-weight: 700;
     text-align: right;
   }
@@ -295,149 +300,10 @@
     margin-left: auto;
     color: var(--text-muted);
   }
-  .seg {
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .seg button {
-    flex: 1;
-    min-height: var(--touch);
-    outline-offset: -2px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .seg button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
-  }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-  input {
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
-    color: var(--text);
-    user-select: text;
-  }
-  .row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    flex-wrap: wrap;
-  }
   .pair {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
     white-space: nowrap;
-  }
-  .error {
-    margin: 0;
-    color: var(--danger);
-    font-size: 13px;
-  }
-  .log {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    margin: 0;
-    padding: var(--space-3);
-    list-style: none;
-    background: var(--canvas);
-    border-radius: var(--radius-m);
-    font-size: 13px;
-    line-height: 1.6;
-    user-select: text;
-  }
-  .log .out {
-    color: var(--accent-strong);
-  }
-  .log .in {
-    color: var(--text-2);
-  }
-  .log .empty {
-    color: var(--text-muted);
-  }
-  .suggest {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-  }
-  .suggest button {
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
-    text-align: left;
-    cursor: pointer;
-  }
-  .suggest .label {
-    font-weight: 600;
-    margin-right: auto;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  /* Every row reserves the dot, so the labels line up. */
-  .suggest .dot {
-    flex-shrink: 0;
-    width: 10px;
-    height: 10px;
-    border-radius: 50%;
-  }
-  .suggest .dot.moves {
-    background: var(--warn);
-  }
-  .suggest .mono {
-    flex-shrink: 0;
-    white-space: nowrap;
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-  /* Always one line high, so the input does not jump when an explanation appears. */
-  .explain {
-    margin: 0;
-    min-height: 22px;
-    display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-    font-size: 15px;
-    color: var(--text-2);
-    line-height: 1.4;
-  }
-  .cmd {
-    display: flex;
-    gap: var(--space-2);
-  }
-  .cmd input {
-    flex: 1;
-    min-width: 0;
-  }
-  .sr {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 </style>

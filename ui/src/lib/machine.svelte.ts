@@ -14,10 +14,27 @@ const LOG_LIMIT = 200;
 const STALE_AFTER_MS = 1500;
 
 /** Machine connection and latest status, shared by all views. */
+/** Longest wait for a new work offset to show in the status (ms). */
+const OFFSET_WAIT_MS = 6000;
+
+function wcoKey(w: { x: number; y: number; z: number }): string {
+  return `${w.x},${w.y},${w.z}`;
+}
+
 class MachineStore {
   link = $state<Link>('disconnected');
   url = $state('');
   status = $state<MachineStatus | null>(null);
+  /** Feed override in percent. The controller reports it only now and then, so the last value is kept. */
+  feedOverride = $state(100);
+  /**
+   * True right after a zero was set, until a report shows the new work offset (or a few seconds
+   * passed: FluidNC sends the offset only every few reports). Checks against the old zero would
+   * be wrong meanwhile.
+   */
+  offsetPending = $state(false);
+  #offsetBefore = '';
+  #offsetTimer: ReturnType<typeof setTimeout> | undefined;
   /** True while connected but no status arrived for STALE_AFTER_MS. */
   stale = $state(false);
   alarm = $state<string | null>(null);
@@ -25,6 +42,10 @@ class MachineStore {
   log = $state<LogLine[]>([]);
 
   #session = 0;
+  /** Id of the open connection (0 when none); job events carry it too. */
+  get session() {
+    return this.#session;
+  }
   /** Bumped by connect and disconnect, so a connect that finishes late can tell it was cancelled. */
   #attempt = 0;
   /** Events that arrive while connecting, before the new session id is known. */
@@ -84,6 +105,20 @@ class MachineStore {
     }
   }
 
+  /** Sends a line that changes the work offset (zero here) and holds checks until it shows. */
+  async setOffset(line: string) {
+    this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
+    this.offsetPending = true;
+    clearTimeout(this.#offsetTimer);
+    this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
+    await this.send(line);
+  }
+
+  #offsetSettled() {
+    clearTimeout(this.#offsetTimer);
+    this.offsetPending = false;
+  }
+
   async realtime(command: Realtime) {
     try {
       await backend.realtime(command);
@@ -104,6 +139,8 @@ class MachineStore {
         const m = event.value;
         if (m.type === 'status') {
           this.status = m.value;
+          if (m.value.overrides) this.feedOverride = m.value.overrides.feed;
+          if (this.offsetPending && m.value.wco && wcoKey(m.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
           this.stale = false;
           // An alarm stays visible until the machine is idle again (after unlock or homing).
@@ -139,6 +176,8 @@ class MachineStore {
     this.#early = [];
     this.link = 'disconnected';
     this.status = null;
+    this.feedOverride = 100;
+    this.#offsetSettled();
     this.stale = false;
     if (error) this.error = error;
   }

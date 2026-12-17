@@ -3,8 +3,10 @@
 //! - [`message`]: classifies the lines FluidNC sends (`ok`, `error:N`, `ALARM:N`, `[MSG:…]`, status reports).
 //! - [`status`]: parses status reports (`<Idle|MPos:…|FS:…>`) into [`MachineStatus`].
 //! - [`client`]: WebSocket connection to FluidNC (real controller or `kerf-sim`).
+//! - [`job`]: streams a job line by line, each line waiting for its `ok`.
 
 pub mod client;
+pub mod job;
 pub mod message;
 pub mod realtime;
 pub mod status;

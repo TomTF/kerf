@@ -14,6 +14,12 @@ pub enum Realtime {
     Reset,
     /// `0x85` cancel a running jog.
     JogCancel,
+    /// `0x90` feed override back to 100 %.
+    FeedReset,
+    /// `0x91` feed override +10 %.
+    FeedPlus10,
+    /// `0x92` feed override −10 %.
+    FeedMinus10,
 }
 
 impl Realtime {
@@ -24,6 +30,9 @@ impl Realtime {
             Self::CycleStart => b'~',
             Self::Reset => 0x18,
             Self::JogCancel => 0x85,
+            Self::FeedReset => 0x90,
+            Self::FeedPlus10 => 0x91,
+            Self::FeedMinus10 => 0x92,
         }
     }
 
@@ -34,6 +43,9 @@ impl Realtime {
             b'~' => Some(Self::CycleStart),
             0x18 => Some(Self::Reset),
             0x85 => Some(Self::JogCancel),
+            0x90 => Some(Self::FeedReset),
+            0x91 => Some(Self::FeedPlus10),
+            0x92 => Some(Self::FeedMinus10),
             _ => None,
         }
     }
@@ -51,6 +63,9 @@ mod tests {
             Realtime::CycleStart,
             Realtime::Reset,
             Realtime::JogCancel,
+            Realtime::FeedReset,
+            Realtime::FeedPlus10,
+            Realtime::FeedMinus10,
         ] {
             assert_eq!(Realtime::from_byte(rt.byte()), Some(rt));
         }

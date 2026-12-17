@@ -1,4 +1,4 @@
-import type { MachineBackend, MachineEvent, MachineStatus, SessionEvent } from './types';
+import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent } from './types';
 
 /**
  * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
@@ -7,6 +7,8 @@ import type { MachineBackend, MachineEvent, MachineStatus, SessionEvent } from '
 /** `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm. */
 export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
+  const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
+  const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
   let session = 0;
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -40,6 +42,22 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): Mach
     async onEvent(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
+    },
+    async jobStart(lines) {
+      // Pretends the controller accepts one line every 50 ms.
+      let acked = 0;
+      const tick = setInterval(() => {
+        acked += 1;
+        emitJob({ type: 'progress', value: { acked, total: lines.length } });
+        if (acked >= lines.length) {
+          clearInterval(tick);
+          emitJob({ type: 'end', value: { kind: 'done' } });
+        }
+      }, 50);
+    },
+    async onJobEvent(handler) {
+      jobHandlers.add(handler);
+      return () => jobHandlers.delete(handler);
     },
   };
 }

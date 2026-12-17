@@ -58,9 +58,33 @@ export interface Connected {
   url: string;
 }
 
-export type Realtime = 'statusReport' | 'feedHold' | 'cycleStart' | 'reset' | 'jogCancel';
+export type Realtime =
+  | 'statusReport'
+  | 'feedHold'
+  | 'cycleStart'
+  | 'reset'
+  | 'jogCancel'
+  | 'feedReset'
+  | 'feedPlus10'
+  | 'feedMinus10';
 
 export type Target = { kind: 'simulator' } | { kind: 'controller'; url: string };
+
+export type JobEnd =
+  | { kind: 'done' }
+  | { kind: 'rejected'; index: number; code: number }
+  | { kind: 'alarm'; code: number }
+  | { kind: 'cancelled' }
+  | { kind: 'lost'; reason: string };
+
+export type JobEvent =
+  | { type: 'progress'; value: { acked: number; total: number } }
+  | { type: 'end'; value: JobEnd };
+
+export interface SessionJobEvent {
+  session: number;
+  event: JobEvent;
+}
 
 /** The UI's only way to the machine. Implemented by Tauri (real app) and a mock (browser preview). */
 export interface MachineBackend {
@@ -69,4 +93,7 @@ export interface MachineBackend {
   send(line: string): Promise<void>;
   realtime(command: Realtime): Promise<void>;
   onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;
+  /** Streams lines (comments removed); each waits for its `ok`. */
+  jobStart(lines: string[]): Promise<void>;
+  onJobEvent(handler: (ev: SessionJobEvent) => void): Promise<() => void>;
 }

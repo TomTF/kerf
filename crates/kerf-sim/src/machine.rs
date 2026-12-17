@@ -32,6 +32,7 @@ enum Kind {
     Jog,
     Home,
     Probe,
+    Dwell,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +40,8 @@ struct Motion {
     target: [f64; 3],
     mm_per_min: f64,
     kind: Kind,
+    /// Remaining seconds of a `G4` dwell.
+    wait: f64,
 }
 
 #[derive(Debug)]
@@ -47,6 +50,8 @@ pub struct Machine {
     pub mpos: [f64; 3],
     pub wco: [f64; 3],
     relative: bool,
+    /// Modal motion: 0, 1, 2 or 3 (G0/G1/G2/G3).
+    motion: u8,
     feed: f64,
     current: Option<Motion>,
     queue: VecDeque<Motion>,
@@ -64,7 +69,8 @@ impl Default for Machine {
             mpos: [0.0; 3],
             wco: [0.0; 3],
             relative: false,
-            feed: 1000.0,
+            motion: 0,
+            feed: 0.0, // like Grbl: G1 without any F is error:22
             current: None,
             queue: VecDeque::new(),
             feed_override: 100,
@@ -115,6 +121,7 @@ impl Machine {
                     target: [0.0; 3],
                     mm_per_min: HOMING_MM_MIN,
                     kind: Kind::Home,
+                    wait: 0.0,
                 });
                 vec!["ok".into()]
             }
@@ -164,6 +171,7 @@ impl Machine {
             target,
             mm_per_min: feed,
             kind: Kind::Jog,
+            wait: 0.0,
         });
         vec!["ok".into()]
     }
@@ -177,6 +185,11 @@ impl Machine {
         }
         if let Some(f) = gcode::get(words, 'F') {
             self.feed = f;
+        }
+        for code in 0..=3u8 {
+            if gcode::has(words, 'G', f64::from(code)) {
+                self.motion = code;
+            }
         }
         if gcode::has(words, 'G', 10.0) && gcode::get(words, 'L') == Some(20.0) {
             // Set work offset so the current position reads as the given value.
@@ -198,15 +211,57 @@ impl Machine {
                 target: [target[0], target[1], stop_z],
                 mm_per_min: self.feed,
                 kind: Kind::Probe,
+                wait: 0.0,
+            });
+        } else if gcode::has(words, 'G', 4.0) {
+            let secs = gcode::get(words, 'P').unwrap_or(0.0).max(0.0);
+            self.enqueue(Motion {
+                target: self.queued_end(),
+                mm_per_min: 0.0,
+                kind: Kind::Dwell,
+                wait: secs,
             });
         } else if has_axis {
-            let rapid = gcode::has(words, 'G', 0.0);
-            let target = self.target(words, self.relative);
-            let speed = if rapid { RAPID_MM_MIN } else { self.feed };
+            let machine_coords = gcode::has(words, 'G', 53.0);
+            let rapid = machine_coords || self.motion == 0;
+            if !rapid && self.feed <= 0.0 {
+                return vec!["error:22".into()];
+            }
+            let start = self.queued_end();
+            let target = if machine_coords {
+                let mut t = start;
+                for (i, axis) in ['X', 'Y', 'Z'].into_iter().enumerate() {
+                    if let Some(v) = gcode::get(words, axis) {
+                        t[i] = v;
+                    }
+                }
+                t
+            } else {
+                self.target(words, self.relative)
+            };
+            let mut speed = if rapid { RAPID_MM_MIN } else { self.feed };
+            if !rapid && matches!(self.motion, 2 | 3) {
+                // Arcs move straight to the end point here, at a speed that keeps the arc's duration.
+                if let Some(len) = arc_length(words, start, target, self.motion == 3) {
+                    let chord = (target[0] - start[0]).hypot(target[1] - start[1]);
+                    if chord < 1e-9 {
+                        // Full circle: the position does not change, so wait for the arc's time.
+                        self.enqueue(Motion {
+                            target,
+                            mm_per_min: 0.0,
+                            kind: Kind::Dwell,
+                            wait: len / self.feed * 60.0,
+                        });
+                        return vec!["ok".into()];
+                    }
+                    speed *= chord / len;
+                }
+            }
             self.enqueue(Motion {
                 target,
                 mm_per_min: speed,
                 kind: Kind::Feed,
+                wait: 0.0,
             });
         }
         vec!["ok".into()]
@@ -261,6 +316,15 @@ impl Machine {
                     State::Run
                 };
             }
+            // Feed override like Grbl: 10 … 200 %.
+            0x90..=0x92 => {
+                self.feed_override = match byte {
+                    0x90 => 100,
+                    0x91 => (self.feed_override + 10).min(200),
+                    _ => self.feed_override.saturating_sub(10).max(10),
+                };
+                self.reports = 5; // like Grbl: the next report carries the new override
+            }
             0x85 if self.state == State::Jog => {
                 self.current = None;
                 self.queue.retain(|m| m.kind != Kind::Jog);
@@ -292,12 +356,17 @@ impl Machine {
         if self.current.is_none() {
             self.current = self.queue.pop_front();
         }
-        let Some(m) = self.current else {
+        let Some(mut m) = self.current else {
             if matches!(self.state, State::Run | State::Jog | State::Home) {
                 self.state = State::Idle;
             }
             return out;
         };
+        if m.kind == Kind::Dwell {
+            m.wait -= dt;
+            self.current = (m.wait > 0.0).then_some(m);
+            return out;
+        }
         let speed = m.mm_per_min / 60.0
             * if m.kind == Kind::Feed {
                 f64::from(self.feed_override) / 100.0
@@ -364,6 +433,23 @@ impl Machine {
     }
 }
 
+/// Length of a G2/G3 given with I/J; `None` for R arcs (they move as a chord).
+fn arc_length(words: &[Word], start: [f64; 3], end: [f64; 3], ccw: bool) -> Option<f64> {
+    let i = gcode::get(words, 'I').unwrap_or(0.0);
+    let j = gcode::get(words, 'J').unwrap_or(0.0);
+    if i == 0.0 && j == 0.0 {
+        return None;
+    }
+    let (cx, cy) = (start[0] + i, start[1] + j);
+    let a0 = (start[1] - cy).atan2(start[0] - cx);
+    let a1 = (end[1] - cy).atan2(end[0] - cx);
+    let mut sweep = if ccw { a1 - a0 } else { a0 - a1 };
+    while sweep <= 1e-9 {
+        sweep += std::f64::consts::TAU;
+    }
+    Some(i.hypot(j) * sweep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -428,6 +514,48 @@ mod tests {
         run(&mut m, 10.0);
         assert_eq!(m.mpos, [500.0, 400.0, SHEET_Z]);
         assert_eq!(m.wco[..2], [500.0, 400.0]);
+    }
+
+    #[test]
+    fn runs_a_plasma_sequence_with_arc_and_dwell() {
+        let mut m = Machine::default();
+        m.execute("$X");
+        for line in [
+            "G90 G21",
+            "G0 X100 Y100",
+            "G38.2 Z-90 F3000",
+            "G10 L20 P1 Z0",
+            "M3 S1000",
+            "G4 P0.5",
+            "G1 Z-1 F500",
+            "M62 P0",
+            "G2 X100 Y100 I10 J0 F6000",
+            "X150",
+            "M63 P0",
+            "M5",
+            "G0 Z0",
+        ] {
+            assert_eq!(m.execute(line), vec!["ok"], "{line}");
+        }
+        // Full circle r=10 at 6000 mm/min ≈ 0.63 s; everything well under 10 s.
+        run(&mut m, 10.0);
+        assert_eq!(m.state, State::Idle);
+        assert!(
+            (m.mpos[0] - 150.0).abs() < 1e-6,
+            "modal G1 continued: {:?}",
+            m.mpos
+        );
+        assert!(
+            (m.mpos[2] - SHEET_Z).abs() < 1e-6,
+            "G0 Z0 is work zero = sheet"
+        );
+    }
+
+    #[test]
+    fn feed_moves_need_a_feed_rate() {
+        let mut m = Machine::default();
+        m.execute("$X");
+        assert_eq!(m.execute("G1 X10"), vec!["error:22"]);
     }
 
     #[test]

@@ -1,0 +1,45 @@
+<script lang="ts">
+  import { drawProgram } from '../job/draw';
+  import type { Program, Vec3 } from '../job/program';
+
+  let {
+    program,
+    t = Infinity,
+    wco = null,
+    head = false,
+    highlight = null,
+    label = 'Vorschau des Jobs',
+  }: { program: Program; t?: number; wco?: Vec3 | null; head?: boolean; highlight?: number | null; label?: string } = $props();
+
+  let canvas: HTMLCanvasElement | undefined = $state();
+  let size = $state(0);
+
+  $effect(() => {
+    if (!canvas) return;
+    const ro = new ResizeObserver(() => (size = canvas!.clientWidth * 10000 + canvas!.clientHeight));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  });
+
+  $effect(() => {
+    void size;
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight });
+  });
+</script>
+
+<div class="wrap" role="img" aria-label={label}><canvas bind:this={canvas}></canvas></div>
+
+<style>
+  .wrap {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    border-radius: var(--radius-m);
+  }
+</style>

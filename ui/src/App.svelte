@@ -2,9 +2,12 @@
   import NavRail, { type View } from './lib/components/NavRail.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
   import { isTauri } from './lib/backend';
+  import { PLATE_WITH_HOLE } from './lib/job/fixtures';
+  import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
   import MachineView from './views/MachineView.svelte';
   import PlaceholderView from './views/PlaceholderView.svelte';
+  import SimulationView from './views/SimulationView.svelte';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -13,21 +16,39 @@
   const startView = params.get('view');
   let view = $state<View>(!isTauri && startView && startView in TITLES ? (startView as View) : 'machine');
   if (!isTauri && params.has('connect')) machine.connect({ kind: 'simulator' });
+  // `?job` loads a test job, `?sim` also opens the simulation (screenshots).
+  if (!isTauri && (params.has('job') || params.has('sim'))) job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
+  if (!isTauri && params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
+
+  /** The simulation opens from the machine view and returns there. */
+  let simulating = $state(!isTauri && params.has('sim'));
+
+  $effect(() => {
+    if (machine.link === 'disconnected') job.connectionLost();
+  });
   const linkText = $derived(
     machine.link === 'connected' ? 'verbunden' : machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'nicht verbunden',
   );
 </script>
 
 <div class="app">
-  <NavRail current={view} onselect={(v) => (view = v)} />
+  <NavRail
+    current={view}
+    onselect={(v) => {
+      view = v;
+      simulating = false;
+    }}
+  />
   <div class="main">
     <header>
-      <h1>{TITLES[view]}</h1>
+      <h1>{view === 'machine' && simulating ? 'Simulation' : TITLES[view]}</h1>
       <span class="chip"><span class="dot" class:on={machine.link === 'connected'}></span>Maschine {linkText}</span>
     </header>
     <main>
-    {#if view === 'machine'}
-      <MachineView />
+    {#if view === 'machine' && simulating}
+      <SimulationView onback={() => (simulating = false)} />
+    {:else if view === 'machine'}
+      <MachineView onsimulate={() => (simulating = true)} />
     {:else if view === 'draw'}
       <PlaceholderView title="Zeichnen" stage={3} text="Teile-Vorlagen kommen in Stufe 3, freie Skizze und Text in Stufe 5." />
     {:else if view === 'cut'}

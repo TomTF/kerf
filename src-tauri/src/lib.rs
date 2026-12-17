@@ -18,11 +18,20 @@ pub fn run() {
             machine::machine_connect,
             machine::machine_disconnect,
             machine::machine_send,
+            machine::job_start,
             machine::machine_realtime,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
         .unwrap_or_else(|e| {
             tracing::error!(%e, "Kerf could not start");
             std::process::exit(1);
+        })
+        .run(|app, event| {
+            // Quitting mid-job or mid-jog: stop the machine before the socket goes away.
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                use tauri::Manager;
+                let state = app.state::<machine::MachineState>();
+                tauri::async_runtime::block_on(machine::shutdown(&state));
+            }
         });
 }

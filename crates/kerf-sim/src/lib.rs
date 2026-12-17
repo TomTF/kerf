@@ -163,7 +163,7 @@ fn handle_input(shared: &Shared, pending: &mut Vec<u8>, data: &[u8]) -> Vec<Stri
     for &b in data {
         match b {
             b'?' => out.push(shared.machine().status()),
-            b'!' | b'~' | 0x18 | 0x85 => {
+            b'!' | b'~' | 0x18 | 0x85 | 0x90..=0x92 => {
                 for line in shared.machine().realtime(b) {
                     let _ = shared.broadcast.send(line);
                 }

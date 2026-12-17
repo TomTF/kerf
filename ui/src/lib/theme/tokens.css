@@ -91,6 +91,15 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+/* Marks controls that move the machine (same amber dot as in the console suggestions). */
+.moves-dot {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

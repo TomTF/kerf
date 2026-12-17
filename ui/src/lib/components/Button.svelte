@@ -8,6 +8,7 @@
     disabled = false,
     label,
     type = 'button',
+    autofocus = false,
     onclick,
     children,
   }: {
@@ -18,12 +19,15 @@
     label?: string;
     /** 'submit' inside a form, so the button sends the form. */
     type?: 'button' | 'submit';
+    /** Focus when shown (first safe choice in a confirmation). */
+    autofocus?: boolean;
     onclick?: () => void;
     children: Snippet;
   } = $props();
 </script>
 
-<button {type} class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
+<!-- svelte-ignore a11y_autofocus -->
+<button {type} {autofocus} class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
   {@render children()}
 </button>
 
@@ -50,7 +54,11 @@
     background: var(--surface-2);
     border-color: var(--border-strong);
     color: var(--text-muted);
+    opacity: 0.55;
     cursor: not-allowed;
+  }
+  .btn:disabled :global(.moves-dot) {
+    background: var(--text-muted);
   }
   .l {
     min-height: var(--touch-l);

@@ -207,9 +207,11 @@ impl MachineStatus {
     }
 
     /// Completes `mpos`/`wpos` using this report's `WCO`, else `last_wco`.
+    /// Also fills `wco` itself, so every report carries the offset in effect.
     /// Returns the WCO in effect so the caller can keep it for the next report.
     pub fn fill_positions(&mut self, last_wco: Option<Position>) -> Option<Position> {
         let wco = self.wco.or(last_wco);
+        self.wco = wco;
         if let Some(wco) = wco {
             match (self.mpos, self.wpos) {
                 (Some(m), None) => self.wpos = Some(m.sub(wco)),
