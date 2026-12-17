@@ -4,10 +4,10 @@
   import NumberField from '../lib/components/NumberField.svelte';
   import { templateInfo, templateSize } from '../lib/cam/catalog';
   import { shapeView } from '../lib/cam/layout';
-  import { library, type LibraryItem } from '../lib/cam/library.svelte';
+  import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
   import { cam } from '../lib/cam/wasm';
-  import { editTemplate } from '../lib/cam/draw.svelte';
+  import { editItem } from '../lib/cam/draw.svelte';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
 
@@ -25,7 +25,11 @@
     return { ...shapeView(s), holes: s.holes.length };
   }
 
-  const kindName = (i: LibraryItem) => (i.template.kind === 'custom' ? 'Eigene Form' : templateInfo(i.template.kind).name);
+  function kindName(i: LibraryItem): string {
+    if (i.template.kind !== 'custom') return templateInfo(i.template.kind).name;
+    const k = i.source?.kind;
+    return k === 'sketch' ? 'Skizze' : k === 'text' ? 'Schild mit Text' : k === 'dxf' ? 'DXF-Datei' : 'Eigene Form';
+  }
   const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString('de-AT') : '');
 
   function pick(i: LibraryItem) {
@@ -49,9 +53,7 @@
   }
 
   function edit() {
-    if (!sel || sel.template.kind === 'custom') return;
-    editTemplate($state.snapshot(sel.template), sel.name);
-    ondraw();
+    if (sel && editItem($state.snapshot(sel))) ondraw();
   }
 
   function remove() {
@@ -115,17 +117,20 @@
       <dl>
         <dt>Art</dt><dd>{kindName(sel)}</dd>
         <dt>Größe</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
+        {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>Schrift</dt><dd>{sel.source.text.fontName}</dd>{/if}
         {#if v}<dt>Löcher</dt><dd class="mono">{v.holes}</dd>{/if}
         <dt>Gespeichert</dt><dd>{date(sel.saved)}</dd>
       </dl>
       <NumberField label="Anzahl" value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
       <Button variant="primary" size="l" disabled={!v} onclick={add}>Auf die Tafel</Button>
       <div class="pair">
-        <Button disabled={sel.template.kind === 'custom'} onclick={edit}>Bearbeiten</Button>
+        <Button disabled={!editable(sel)} onclick={edit}>Bearbeiten</Button>
         <Button onclick={remove}>Löschen</Button>
       </div>
-      {#if sel.template.kind === 'custom'}
-        <p class="muted">Eigene Formen (DXF-Datei, Skizze, Text) lassen sich hier nicht ändern: neu zeichnen und wieder speichern.</p>
+      {#if sel.source?.kind === 'dxf'}
+        <p class="muted">Teile aus einer DXF-Datei lassen sich hier nicht ändern: in „Zeichnen“ die Datei{sel.source.file ? ` „${sel.source.file}“` : ''} neu öffnen.</p>
+      {:else if !editable(sel)}
+        <p class="muted">Ohne Skizze oder Text gespeichert, daher hier nicht änderbar: neu zeichnen und wieder speichern.</p>
       {/if}
       {#if note}
         <p class="note" role="status">

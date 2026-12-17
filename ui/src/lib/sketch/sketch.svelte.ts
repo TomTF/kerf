@@ -3,9 +3,16 @@
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
 import { addCon, between, emptySketch, entity, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
-import { solve } from './solve';
+import { freedom, solve } from './solve';
 
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+
+/** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
+export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between';
+export interface SizeTap {
+  ids: number[];
+  field: SizeField;
+}
 
 const KEY = 'kerf.sketch';
 
@@ -28,6 +35,8 @@ class SketchStore {
   sel = $state<number[]>([]);
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
+  /** Entities not fully defined yet, in drawing order (drawn dashed). */
+  free = $state<number[]>([]);
   /** Last refusal, for the operator. */
   message = $state<string | null>(null);
   canUndo = $state(false);
@@ -41,18 +50,16 @@ class SketchStore {
   #dragStart: Sketch | null = null;
 
   constructor() {
-    this.#count(solve(clone(this.s)));
+    const s = clone(this.s);
+    solve(s, new Set(), false);
+    this.#count(s);
   }
 
-  #count(r: { free: number }) {
-    const s = this.s;
-    if (s.ents.length === 0) {
-      this.open = 0;
-      return;
-    }
-    // Moving or turning the whole sketch does not change the part.
-    const turns = s.ents.some((e) => e.kind !== 'circle') && !s.cons.some((c) => c.kind === 'horizontal' || c.kind === 'vertical');
-    this.open = Math.max(0, r.free - (turns ? 3 : 2));
+  /** Counts what is still open in `s` (the sketch as solved); not while dragging, it is the slow part. */
+  #count(s: Sketch) {
+    const f = freedom(s);
+    this.open = f.open;
+    this.free = f.free;
   }
 
   #store() {
@@ -84,7 +91,7 @@ class SketchStore {
     const before = this.#snapshot();
     const draft = clone(before);
     fn(draft);
-    const r = solve(draft);
+    const r = solve(draft, new Set(), false);
     if (!r.ok && !force) {
       this.message = 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.';
       return false;
@@ -93,7 +100,7 @@ class SketchStore {
     this.#push(before);
     this.s = draft;
     this.sel = this.sel.filter((id) => entity(draft, id));
-    this.#count(r);
+    this.#count(draft);
     this.#store();
     return true;
   }
@@ -126,10 +133,10 @@ class SketchStore {
     if (merge && merge.from !== merge.onto) {
       const draft = this.#snapshot();
       mergePoints(draft, merge.from, merge.onto);
-      if (solve(draft).ok) this.s = draft;
+      if (solve(draft, new Set(), false).ok) this.s = draft;
     }
     this.#push(start);
-    this.#count(solve(this.#snapshot()));
+    this.#count(this.#snapshot());
     this.#store();
   }
 
@@ -157,8 +164,22 @@ class SketchStore {
     this.sel = this.sel.filter((id) => entity(this.s, id));
     this.message = null;
     this.jumps++;
-    this.#count(solve(this.#snapshot()));
+    this.#count(this.#snapshot());
     this.#store();
+  }
+
+  /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
+  load(next: Sketch) {
+    const copy = repair(clone(next));
+    this.change((s) => Object.assign(s, copy), true);
+    this.sel = [];
+    this.jumps++;
+  }
+
+  /** Selects exactly these entities. */
+  pick(ids: number[]) {
+    this.sel = ids.filter((id) => entity(this.s, id)).slice(-2);
+    this.message = null;
   }
 
   select(id: number | null) {

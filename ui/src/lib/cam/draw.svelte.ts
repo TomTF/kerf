@@ -2,6 +2,9 @@
  * What is being drawn in "Zeichnen", kept while the app runs so switching views does not
  * lose the numbers typed in.
  */
+import type { Sketch } from '../sketch/model';
+import { sketch } from '../sketch/sketch.svelte';
+import type { LibraryItem, TextSource } from './library.svelte';
 import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
 
 export type DrawMode = 'template' | 'sketch' | 'text' | 'dxf';
@@ -34,8 +37,50 @@ export const lettering = $state<TextOptions & { font: string | null; name: strin
   count: 1,
 });
 
+/**
+ * The font a text from the library was saved with (`font` null: none wanted), until it is found
+ * again: by name among the installed fonts, or by file name for a font file that was opened.
+ */
+export const fontWanted = $state<{ font: string | null; name: string }>({ font: null, name: '' });
+
 /** Sketch: name and count for the sheet. */
 export const sketchOut = $state<{ name: string; count: number }>({ name: '', count: 1 });
+
+/** The library entry the sketch or text was opened from, so saving can offer to overwrite it. */
+export const origin = $state<{ sketch: Origin | null; text: Origin | null }>({ sketch: null, text: null });
+export interface Origin {
+  id: number;
+  name: string;
+}
+
+/** Opens a saved sketch for editing (from the library). */
+export function editSketch(s: Sketch, item: Origin) {
+  sketch.load(s);
+  sketch.tool = 'select';
+  sketchOut.name = item.name;
+  sketchOut.count = 1;
+  origin.sketch = { id: item.id, name: item.name };
+  draw.mode = 'sketch';
+}
+
+/** Opens a saved text for editing (from the library); its font is looked up by the text panel. */
+export function editText(t: TextSource, item: Origin) {
+  const { font, fontName, ...options } = t;
+  Object.assign(lettering, options, { font: null, name: item.name, count: 1 });
+  fontWanted.font = font;
+  fontWanted.name = fontName ?? '';
+  origin.text = { id: item.id, name: item.name };
+  draw.mode = 'text';
+}
+
+/** Opens a library entry in "Zeichnen"; false if it cannot be edited (DXF, saved without its input). */
+export function editItem(i: LibraryItem): boolean {
+  if (i.template.kind !== 'custom') editTemplate(i.template, i.name);
+  else if (i.source?.kind === 'sketch') editSketch(i.source.sketch, i);
+  else if (i.source?.kind === 'text') editText(i.source.text, i);
+  else return false;
+  return true;
+}
 
 /** Opens a saved template for editing (from the library). */
 export function editTemplate(t: Exclude<Template, { kind: 'custom' }>, name: string) {

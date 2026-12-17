@@ -1,24 +1,54 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import AddBar from '../../lib/components/AddBar.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Card from '../../lib/components/Card.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
+  import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
   import TextField from '../../lib/components/TextField.svelte';
-  import { fmt, placedNote, sketchOut } from '../../lib/cam/draw.svelte';
-  import { library } from '../../lib/cam/library.svelte';
+  import { fmt, origin, placedNote, sketchOut } from '../../lib/cam/draw.svelte';
+  import { library, type PartSource } from '../../lib/cam/library.svelte';
   import { plate } from '../../lib/cam/plate.svelte';
+  import type { Template } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { between, entity, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent } from '../../lib/sketch/model';
-  import { sketch, type Tool } from '../../lib/sketch/sketch.svelte';
+  import { between, entity, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent, type Sketch } from '../../lib/sketch/model';
+  import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   let canvas: SketchCanvas | undefined = $state();
   let added = $state<string | null>(null);
   let kept = $state<string | null>(null);
+  /** Saving asks whether to overwrite the library entry the sketch came from. */
+  let asking = $state(false);
+  /** The size fields, to open one when its size is tapped on the canvas. */
+  const fields = $state<Partial<Record<SizeField, NumberField>>>({});
+
+  async function tapSize(t: SizeTap) {
+    sketch.pick(t.ids);
+    await tick();
+    fields[t.field]?.open();
+  }
+
+  /** A new start: saving no longer offers to overwrite the library entry. */
+  function clear() {
+    sketch.clear();
+    origin.sketch = null;
+  }
+
+  let side: HTMLDivElement | undefined = $state();
+
+  /** Selects the next entity that is not fully defined, with its fields in view. */
+  function showFree() {
+    const at = sketch.sel.length === 1 ? sketch.free.indexOf(sketch.sel[0]!) : -1;
+    const next = sketch.free[(at + 1) % sketch.free.length];
+    if (next === undefined) return;
+    sketch.pick([next]);
+    side?.scrollTo({ top: 0 });
+  }
 
   const TOOLS: { tool: Tool; name: string }[] = [
     { tool: 'select', name: 'Auswählen' },
@@ -44,6 +74,7 @@
     void sketch.s;
     added = null;
     kept = null;
+    asking = false;
   });
 
   const sel = $derived(sketch.sel.map((id) => entity(sketch.s, id)).filter((e): e is Ent => !!e));
@@ -120,12 +151,50 @@
     kept = null;
   }
 
+  /** The single part with the sketch it was made from; null when the sketch makes several. */
+  function part(): { template: Template; source: PartSource } | null {
+    if (!result || result.parts.length !== 1) return null;
+    return {
+      template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) },
+      source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch },
+    };
+  }
+
   function keep() {
     if (!result) return;
-    const parts = result.parts;
-    parts.forEach((p, i) => library.save(parts.length === 1 ? name : `${name} ${i + 1}`, { kind: 'custom', shape: $state.snapshot(p.shape) }));
     added = null;
-    kept = parts.length === 1 ? `„${name}“ in der Bibliothek gespeichert.` : `${parts.length} Teile in der Bibliothek gespeichert.`;
+    const one = part();
+    if (!one) {
+      // Several parts: saved one by one, without the sketch (one sketch cannot be split between them).
+      result.parts.forEach((p, i) => library.save(`${name} ${i + 1}`, { kind: 'custom', shape: $state.snapshot(p.shape) }));
+      kept = `${result.parts.length} Teile in der Bibliothek gespeichert.`;
+      return;
+    }
+    if (origin.sketch && library.get(origin.sketch.id)) {
+      asking = true;
+      kept = null;
+      return;
+    }
+    kept = library.save(name, one.template, one.source) ? `„${name}“ in der Bibliothek ersetzt.` : `„${name}“ in der Bibliothek gespeichert.`;
+  }
+
+  function overwrite() {
+    const one = part();
+    if (!one || !origin.sketch) return;
+    library.replace(origin.sketch.id, name, one.template, one.source);
+    origin.sketch.name = name;
+    asking = false;
+    kept = `„${name}“ in der Bibliothek überschrieben.`;
+  }
+
+  function keepNew() {
+    const one = part();
+    if (!one) return;
+    const it = library.add(name, one.template, one.source);
+    origin.sketch = { id: it.id, name: it.name };
+    sketchOut.name = it.name;
+    asking = false;
+    kept = `„${it.name}“ als neues Teil gespeichert.`;
   }
 
   function key(e: KeyboardEvent) {
@@ -161,29 +230,30 @@
         <Button onclick={() => canvas?.fit()}>Einpassen</Button>
       </div>
     </div>
-    <SketchCanvas bind:this={canvas} parts={result?.parts ?? []} />
+    <SketchCanvas bind:this={canvas} parts={result?.parts ?? []} onsize={tapSize} />
   </section>
 
-  <div class="side">
+  <div class="side" bind:this={side}>
   <div class="scroll">
   <Card title={sel.length === 0 ? 'Längen und Bedingungen' : sel.length === 1 ? 'Ein Element gewählt' : 'Zwei Elemente gewählt'}>
     {#if sel.length === 0}
       <p class="hint">
         Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Linien antippen für den Winkel dazwischen.
       </p>
-      {#if sketch.s.ents.length}<Button onclick={() => sketch.clear()}>Alles löschen</Button>{/if}
+      {#if sketch.s.ents.length}<Button onclick={clear}>Alles löschen</Button>{/if}
     {:else}
       <div class="draw-stack">
         {#if one?.kind === 'line'}
-          <NumberField label="Länge" value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
-          <NumberField label="Winkel zur Waagrechten" unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+          <NumberField bind:this={fields.length} label="Länge" value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+          <NumberField bind:this={fields.slope} label="Winkel zur Waagrechten" unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
         {:else if one?.kind === 'circle'}
-          <NumberField label="Durchmesser" value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+          <NumberField bind:this={fields.diameter} label="Durchmesser" value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
         {:else if one?.kind === 'arc'}
-          <NumberField label="Radius" value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
-          <NumberField label="Öffnungswinkel" unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+          <NumberField bind:this={fields.radius} label="Radius" value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+          <NumberField bind:this={fields.sweep} label="Öffnungswinkel" unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
         {:else if pair}
           <NumberField
+            bind:this={fields.between}
             label={pair.corner ? 'Winkel an der Ecke' : 'Winkel dazwischen'}
             unit="°"
             value={pair.value}
@@ -213,15 +283,16 @@
         <Button onclick={() => sketch.removeSelected()}>{sel.length === 1 ? 'Element löschen' : 'Elemente löschen'}</Button>
       </div>
     {/if}
-    <p class="state">
+    <div class="state">
       {#if sketch.s.ents.length === 0}
-        Noch nichts gezeichnet.
+        <p>Noch nichts gezeichnet.</p>
       {:else if sketch.open === 0}
-        Alle Maße festgelegt.
+        <p>Alle Maße festgelegt.</p>
       {:else}
-        Noch {sketch.open === 1 ? 'ein Maß' : `${sketch.open} Maße`} offen.
+        <p>Noch {sketch.open === 1 ? 'ein Maß' : `${sketch.open} Maße`} offen.</p>
+        {#if sketch.free.length}<Button onclick={showFree}>Zeigen</Button>{/if}
       {/if}
-    </p>
+    </div>
   </Card>
   </div>
   <Card title={result && result.parts.length > 1 ? `${result.parts.length} Teile aus der Skizze` : 'Teil aus der Skizze'}>
@@ -236,7 +307,11 @@
       <TextField label="Name" bind:value={sketchOut.name} placeholder="Skizze" />
       <NumberField label="Anzahl" value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
       <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
-      <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+      {#if asking && origin.sketch}
+        <SaveChoice name={origin.sketch.name} onreplace={overwrite} onnew={keepNew} />
+      {:else}
+        <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+      {/if}
     </AddBar>
   </Card>
   </div>
@@ -288,8 +363,16 @@
     font-size: 14px;
   }
   .state {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: var(--touch);
     color: var(--text);
     font-size: 15px;
+  }
+  .state p {
+    margin: 0;
   }
   .conds {
     display: flex;

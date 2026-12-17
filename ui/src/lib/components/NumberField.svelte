@@ -33,7 +33,7 @@
 
   const show = (v: number) => String(Math.round(v * 1000) / 1000).replace('.', ',');
 
-  let open = $state(false);
+  let shown = $state(false);
   let entry = $state('');
   /** The first key replaces the old value, later keys append. */
   let fresh = $state(true);
@@ -53,7 +53,12 @@
     if (disabled) return;
     entry = show(value);
     fresh = true;
-    open = true;
+    shown = true;
+  }
+
+  /** Opens the keypad, as a tap on the field does (e.g. from a size tapped on the sketch). */
+  export function open() {
+    start();
   }
 
   function key(k: string) {
@@ -75,7 +80,7 @@
   function take() {
     if (problem) return;
     onchange(int ? Math.round(parsed) : parsed);
-    open = false;
+    shown = false;
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -83,7 +88,7 @@
     else if (e.key === ',' || e.key === '.') key(',');
     else if (e.key === 'Backspace') key('del');
     else if (e.key === 'Enter') take();
-    else if (e.key === 'Escape') open = false;
+    else if (e.key === 'Escape') shown = false;
     else return;
     e.preventDefault();
   }
@@ -96,9 +101,9 @@
   <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
 </button>
 
-{#if open}
+{#if shown}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="backdrop" onclick={() => (open = false)}>
+  <div class="backdrop" onclick={() => (shown = false)}>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
     <div class="pad" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
       <div class="head">{label}</div>
@@ -112,7 +117,7 @@
         {/each}
       </div>
       <div class="actions">
-        <Button onclick={() => (open = false)}>Abbrechen</Button>
+        <Button onclick={() => (shown = false)}>Abbrechen</Button>
         <Button variant="primary" disabled={!!problem} onclick={take}>Übernehmen</Button>
       </div>
     </div>

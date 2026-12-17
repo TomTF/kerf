@@ -1,6 +1,10 @@
 <script lang="ts" module>
+  import type { FontEntry } from '../../lib/cam/fonts';
+
   /** Font bytes read so far, by file name (files opened in the browser live only here). */
   const bytes = new Map<string, Uint8Array>();
+  /** Font files opened in this session. */
+  const opened = $state<FontEntry[]>([]);
 </script>
 
 <script lang="ts">
@@ -9,40 +13,64 @@
   import Card from '../../lib/components/Card.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import PartsView from '../../lib/components/PartsView.svelte';
+  import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import TextField from '../../lib/components/TextField.svelte';
-  import { fmt, lettering, placedNote } from '../../lib/cam/draw.svelte';
-  import { readSystemFont, systemFonts, type FontEntry } from '../../lib/cam/fonts';
+  import { fmt, fontWanted, lettering, origin, placedNote } from '../../lib/cam/draw.svelte';
+  import { findFont, isOpenedFont, readSystemFont, systemFonts } from '../../lib/cam/fonts';
   import { contourBox } from '../../lib/cam/layout';
-  import { library } from '../../lib/cam/library.svelte';
+  import { library, type PartSource } from '../../lib/cam/library.svelte';
   import { plate } from '../../lib/cam/plate.svelte';
-  import type { ImportedPart } from '../../lib/cam/types';
+  import type { ImportedPart, Template } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   let fonts = $state<FontEntry[]>([]);
+  let fontsRead = $state(false);
   /** Bytes of the chosen font, once read. */
   let font = $state<Uint8Array | null>(null);
   let fontError = $state<string | null>(null);
-  let opened = $state<FontEntry[]>([]);
   let fileInput: HTMLInputElement | undefined = $state();
   let added = $state<string | null>(null);
   let kept = $state<string | null>(null);
+  /** Saving asks whether to overwrite the library entry the text came from. */
+  let asking = $state(false);
 
   $effect(() => {
     void systemFonts().then((list) => {
       fonts = list;
-      if (!lettering.font) {
+      fontsRead = true;
+      if (!lettering.font && !fontWanted.font) {
         const arial = list.find((f) => f.name.toLowerCase() === 'arial') ?? list[0];
         if (arial) lettering.font = arial.file;
       }
     });
   });
 
+  // A text from the library: find its font again.
+  $effect(() => {
+    if (!fontWanted.font) return;
+    const hit = findFont(fontWanted, [...opened, ...fonts]);
+    if (hit) {
+      lettering.font = hit.file;
+      forget();
+    }
+  });
+  /** The saved font is not looked for any more (found, or another one chosen). */
+  function forget() {
+    fontWanted.font = null;
+    fontWanted.name = '';
+  }
+  const missing = $derived(fontsRead && !!fontWanted.font && !lettering.font);
+  const missingName = $derived(fontWanted.name || (fontWanted.font ?? '').replace(/^datei:/, ''));
+
   // Read the chosen font.
   $effect(() => {
     const file = lettering.font;
-    if (!file) return;
+    if (!file) {
+      font = null;
+      return;
+    }
     fontError = null;
     const have = bytes.get(file);
     if (have) {
@@ -82,8 +110,9 @@
     }
     const key = `datei:${file.name}`;
     bytes.set(key, b);
-    if (!opened.some((f) => f.file === key)) opened = [...opened, { file: key, name }];
+    if (!opened.some((f) => f.file === key)) opened.push({ file: key, name });
     fontError = null;
+    forget();
     lettering.font = key;
   }
 
@@ -152,6 +181,7 @@
     void options;
     added = null;
     kept = null;
+    asking = false;
   });
 
   function add() {
@@ -170,12 +200,45 @@
     kept = null;
   }
 
+  /** The plate with the text, font and sizes it was made from. */
+  function part(): { template: Template; source: PartSource } | null {
+    if (!result || lettering.mode !== 'plate') return null;
+    const fontName = [...opened, ...fonts].find((f) => f.file === lettering.font)?.name;
+    return {
+      template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) },
+      source: { kind: 'text', text: { ...$state.snapshot(options), font: lettering.font, fontName } },
+    };
+  }
+
   function keep() {
-    if (!result || lettering.mode !== 'plate') return;
+    const p = part();
+    if (!p) return;
     added = null;
-    kept = library.save(name, { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) })
-      ? `„${name}“ in der Bibliothek ersetzt.`
-      : `„${name}“ in der Bibliothek gespeichert.`;
+    if (origin.text && library.get(origin.text.id)) {
+      asking = true;
+      kept = null;
+      return;
+    }
+    kept = library.save(name, p.template, p.source) ? `„${name}“ in der Bibliothek ersetzt.` : `„${name}“ in der Bibliothek gespeichert.`;
+  }
+
+  function overwrite() {
+    const p = part();
+    if (!p || !origin.text) return;
+    library.replace(origin.text.id, name, p.template, p.source);
+    origin.text.name = name;
+    asking = false;
+    kept = `„${name}“ in der Bibliothek überschrieben.`;
+  }
+
+  function keepNew() {
+    const p = part();
+    if (!p) return;
+    const it = library.add(name, p.template, p.source);
+    origin.text = { id: it.id, name: it.name };
+    lettering.name = it.name;
+    asking = false;
+    kept = `„${it.name}“ als neues Teil gespeichert.`;
   }
 </script>
 
@@ -187,12 +250,22 @@
     <div class="draw-stack">
       <span class="label">Schrift</span>
       {#if fonts.length || opened.length}
-        <select bind:value={lettering.font} aria-label="Schrift">
+        <select bind:value={lettering.font} aria-label="Schrift" onchange={forget}>
+          {#if !lettering.font}<option value={null} disabled>Schrift wählen</option>{/if}
           {#each opened as f (f.file)}<option value={f.file}>{f.name} (geöffnet)</option>{/each}
           {#each fonts as f (f.file)}<option value={f.file}>{f.name}</option>{/each}
         </select>
       {/if}
-      <Button variant={font || fonts.length ? 'secondary' : 'primary'} onclick={() => fileInput?.click()}>Schrift-Datei öffnen</Button>
+      {#if missing}
+        <p class="draw-why">
+          {isOpenedFont(fontWanted.font ?? '')
+            ? `Gespeichert mit der Schrift „${missingName}“ aus der Datei „${(fontWanted.font ?? '').replace(/^datei:/, '')}“. Die Datei bitte erneut öffnen.`
+            : `Die Schrift „${missingName}“ ist hier nicht installiert. Eine andere wählen oder eine Schrift-Datei öffnen.`}
+        </p>
+      {/if}
+      <Button variant={missing || !(font || fonts.length) ? 'primary' : 'secondary'} onclick={() => fileInput?.click()}>
+        {missing && isOpenedFont(fontWanted.font ?? '') ? 'Schrift-Datei erneut öffnen' : 'Schrift-Datei öffnen'}
+      </Button>
       {#if fontError}<p class="draw-why">{fontError}</p>{/if}
     </div>
     <div class="draw-stack">
@@ -213,6 +286,8 @@
     {#if result}
       <PartsView parts={result.parts} label="Text {lettering.text}" badges={false} />
       <p class="draw-size">{size}{lettering.mode === 'letters' ? ` · ${result.parts.length} Teile` : ''}</p>
+    {:else if missing}
+      <p class="draw-size">Schrift „{missingName}“ fehlt.</p>
     {:else if !font}
       <p class="draw-size">{fonts.length || opened.length ? 'Schrift wird gelesen …' : 'Eine Schrift-Datei öffnen (TTF oder OTF).'}</p>
     {:else if why}
@@ -245,7 +320,11 @@
       <NumberField label="Anzahl" value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
       <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
       {#if lettering.mode === 'plate'}
-        <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+        {#if asking && origin.text}
+          <SaveChoice name={origin.text.name} onreplace={overwrite} onnew={keepNew} />
+        {:else}
+          <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+        {/if}
       {/if}
     </AddBar>
   </Card>

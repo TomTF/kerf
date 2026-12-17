@@ -72,7 +72,7 @@
     let n = 0;
     r.parts.forEach((p, i) => {
       if (!drawing.on[i]) return;
-      library.save(partName(i), { kind: 'custom', shape: p.shape });
+      library.save(partName(i), { kind: 'custom', shape: p.shape }, { kind: 'dxf', file: drawing.file ?? undefined });
       n++;
     });
     added = null;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCon, addEnt, addPoint, between, emptySketch, entity, length, slope, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
-import { solve } from './solve';
+import { freedom, solve } from './solve';
 
 /** A rough rectangle from four lines sharing their corners. */
 function rough(): { s: Sketch; lines: number[] } {
@@ -128,5 +128,78 @@ describe('sketch solver', () => {
     addCon(s, { kind: 'angle', e: a, value: 135, side: 1 });
     expect(solve(s).ok).toBe(true);
     expect(sweep(s, entity(s, a) as Extract<ReturnType<typeof entity>, { kind: 'arc' }>)).toBeCloseTo((135 * Math.PI) / 180, 6);
+  });
+});
+
+describe('freedom', () => {
+  /** The rough rectangle squared by horizontal and vertical conditions. */
+  function square() {
+    const { s, lines } = rough();
+    const [l0, l1, l2, l3] = lines as [number, number, number, number];
+    addCon(s, { kind: 'horizontal', e: l0 });
+    addCon(s, { kind: 'horizontal', e: l2 });
+    addCon(s, { kind: 'vertical', e: l1 });
+    addCon(s, { kind: 'vertical', e: l3 });
+    return { s, l0, l1, l2, l3 };
+  }
+
+  it('finds every line of a rectangle without sizes free', () => {
+    const { s, l0, l1, l2, l3 } = square();
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 2, free: [l0, l1, l2, l3] });
+  });
+
+  it('finds nothing free once width and height are set', () => {
+    const { s, l0, l1 } = square();
+    addCon(s, { kind: 'length', e: l0, value: 120 });
+    addCon(s, { kind: 'length', e: l1, value: 60 });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('with only the width set, finds the lines the open height moves', () => {
+    const { s, l0, l1, l2, l3 } = square();
+    addCon(s, { kind: 'length', e: l0, value: 120 });
+    solve(s);
+    // The first line holds the sketch in place: its length is set, so it is defined.
+    expect(freedom(s)).toEqual({ open: 1, free: [l1, l2, l3] });
+  });
+
+  it('finds a circle beside a defined rectangle free until it is placed and sized', () => {
+    const { s, l0, l1, l3 } = square();
+    addCon(s, { kind: 'length', e: l0, value: 120 });
+    addCon(s, { kind: 'length', e: l1, value: 60 });
+    const hole = addEnt(s, { kind: 'circle', c: addPoint(s, 30, 30), r: 8 });
+    solve(s);
+    // Radius and both coordinates of the centre.
+    expect(freedom(s)).toEqual({ open: 3, free: [hole] });
+    addCon(s, { kind: 'radius', e: hole, value: 10 });
+    addCon(s, { kind: 'tangent', e: l0, f: hole });
+    addCon(s, { kind: 'tangent', e: l3, f: hole });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+  });
+
+  it('counts the turn of the whole sketch only while nothing fixes it', () => {
+    const s = emptySketch();
+    const line = addEnt(s, { kind: 'line', a: addPoint(s, 0, 0), b: addPoint(s, 50, 20) });
+    // Free to turn: a length is all it needs.
+    addCon(s, { kind: 'length', e: line, value: 60 });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    // An angle fixes the turn, so the length is what is open.
+    s.cons = [];
+    addCon(s, { kind: 'angle', e: line, value: 30, side: 1 });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 1, free: [line] });
+  });
+
+  it('counts a lone circle by its radius only', () => {
+    const s = emptySketch();
+    const c = addEnt(s, { kind: 'circle', c: addPoint(s, 10, 10), r: 5 });
+    expect(freedom(s)).toEqual({ open: 1, free: [c] });
+    addCon(s, { kind: 'radius', e: c, value: 6 });
+    solve(s);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
   });
 });

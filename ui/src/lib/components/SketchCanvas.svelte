@@ -2,10 +2,11 @@
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
   import { addCon, addEnt, addPoint, bounds, distance, legs, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
-  import { sketch } from '../sketch/sketch.svelte';
+  import { sketch, type SizeTap } from '../sketch/sketch.svelte';
   import Button from './Button.svelte';
 
-  let { parts = [] }: { parts?: ImportedPart[] } = $props();
+  /** `onsize`: a size label was tapped (select the entities, open their field). */
+  let { parts = [], onsize }: { parts?: ImportedPart[]; onsize?: (t: SizeTap) => void } = $props();
 
   let el: SVGSVGElement | undefined = $state();
   // 0 until the canvas is measured; fitting waits for the real size.
@@ -180,7 +181,9 @@
   // Pointers: one finger taps, drags a point or pans; two fingers zoom.
   const pointers = new Map<number, { x: number; y: number }>();
   let gesture: {
-    kind: 'pan' | 'point' | 'pinch';
+    /** `label`: on a size label; a tap opens it, moving pans. */
+    kind: 'pan' | 'point' | 'pinch' | 'label';
+    tap?: SizeTap;
     id?: number;
     x0: number;
     y0: number;
@@ -240,8 +243,16 @@
       return;
     }
     const at = world(e);
-    const pt = sketch.tool === 'select' ? hitPoint(at) : null;
-    gesture = { kind: pt !== null ? 'point' : 'pan', id: pt ?? undefined, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+    let pt = sketch.tool === 'select' ? hitPoint(at) : null;
+    const label = (e.target as Element | null)?.closest?.('[data-tap]');
+    const tap = label ? taps[Number(label.getAttribute('data-tap'))]?.tap : undefined;
+    // A label wins over a point, unless the finger is right on the point.
+    if (tap && pt !== null) {
+      const p = point(sketch.s, pt);
+      if (Math.hypot(p.x - at.x, p.y - at.y) * view.k > 12) pt = null;
+    }
+    const kind = pt !== null ? 'point' : tap ? 'label' : 'pan';
+    gesture = { kind, id: pt ?? undefined, tap: kind === 'label' ? tap : undefined, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
   }
 
   function move(e: PointerEvent) {
@@ -271,7 +282,7 @@
       gesture.onto = s.pt;
       dragTo = { id: gesture.id, x: s.x, y: s.y };
       frame ||= requestAnimationFrame(dragFrame);
-    } else if (gesture.kind === 'pan') {
+    } else if (gesture.kind === 'pan' || gesture.kind === 'label') {
       view = { ...view, cx: gesture.view0.cx - dx / view.k, cy: gesture.view0.cy + dy / view.k };
     }
   }
@@ -288,6 +299,10 @@
       return;
     }
     if (g.moved || g.kind === 'pinch') return;
+    if (g.kind === 'label' && g.tap) {
+      onsize?.(g.tap);
+      return;
+    }
     const at = world(e);
     if (sketch.tool === 'select') sketch.select(hitEnt(at));
     else tap(snap(at));
@@ -340,7 +355,7 @@
       }
       return { x: nx, y: -ny };
     };
-    const out: { key: number; x: number; y: number; text: string; kind: 'size' | 'mark' }[] = [];
+    const out: { key: number; x: number; y: number; text: string; kind: 'size' | 'mark'; tap?: SizeTap }[] = [];
     const marks = new Map<number, string[]>();
     const mark = (e: number, t: string) => marks.set(e, [...(marks.get(e) ?? []), t]);
     for (const c of s.cons) {
@@ -359,7 +374,8 @@
           oy = n.y * 16;
         }
         const text = c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`;
-        out.push({ key: c.id, x: sx(m.x) + ox, y: sy(m.y) + oy, text, kind: 'size' });
+        const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
+        out.push({ key: c.id, x: sx(m.x) + ox, y: sy(m.y) + oy, text, kind: 'size', tap: { ids: [e.id], field } });
       } else {
         // Small signs beside the line: ↔ waagrecht, ↕ senkrecht, = gleich, ∥ parallel, ⊥ rechtwinklig, ⌒ berührend.
         // U+FE0E: draw the arrows as text, not as coloured emoji.
@@ -390,9 +406,10 @@
    */
   const angleMarks = $derived.by(() => {
     const s = sketch.s;
-    const out: { key: number; d: string; ref: string; x: number; y: number; text: string; sel: boolean }[] = [];
+    const out: { key: number; d: string; ref: string; x: number; y: number; text: string; sel: boolean; tap: SizeTap }[] = [];
     const big = w > 1100 ? 50 : 34;
     let on = false;
+    let tap: SizeTap = { ids: [], field: 'slope' };
     /** Arc of `r` px at screen point (px, py) from model direction u to model direction v. */
     const mark = (key: number, px: number, py: number, u: number, v: number, r: number, value: number, ref = '') => {
       const th = Math.atan2(Math.sin(v - u), Math.cos(v - u));
@@ -401,16 +418,17 @@
       const [x1, y1] = at(v, r);
       const [lx, ly] = at(u + th / 2, r + 24);
       // Model counter-clockwise is sweep flag 0 on the mirrored screen.
-      out.push({ key, d: `M${x0} ${y0}A${r} ${r} 0 0 ${th > 0 ? 0 : 1} ${x1} ${y1}`, ref, x: lx, y: ly, text: `${n(value)}°`, sel: on });
+      out.push({ key, d: `M${x0} ${y0}A${r} ${r} 0 0 ${th > 0 ? 0 : 1} ${x1} ${y1}`, ref, x: lx, y: ly, text: `${n(value)}°`, sel: on, tap });
     };
     for (const c of s.cons) {
       const e = s.ents.find((x) => x.id === c.e);
       on = sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f));
+      tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
       if (c.kind === 'angle' && e?.kind === 'arc') {
         const m = middle(s, e);
         const o = point(s, e.c);
         const l = Math.hypot(m.x - o.x, m.y - o.y) || 1;
-        out.push({ key: c.id, d: '', ref: '', x: sx(m.x) - ((m.x - o.x) / l) * 18, y: sy(m.y) + ((m.y - o.y) / l) * 18, text: `${n(c.value)}°`, sel: on });
+        out.push({ key: c.id, d: '', ref: '', x: sx(m.x) - ((m.x - o.x) / l) * 18, y: sy(m.y) + ((m.y - o.y) / l) * 18, text: `${n(c.value)}°`, sel: on, tap });
       } else if (c.kind === 'angle' && e?.kind === 'line') {
         let a = point(s, e.a);
         let b = point(s, e.b);
@@ -433,12 +451,24 @@
           // Lines apart: only the value, between their middles.
           const a = middle(s, e);
           const b = middle(s, f);
-          out.push({ key: c.id, d: '', ref: '', x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: `∠ ${n(c.value)}°`, sel: on });
+          out.push({ key: c.id, d: '', ref: '', x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: `∠ ${n(c.value)}°`, sel: on, tap });
         }
       }
     }
     return out;
   });
+
+  /** Tappable sizes, each with a hit box of at least 48 × 48 px around its text. */
+  const taps = $derived(
+    [...angleMarks, ...labels].flatMap((l) => {
+      if (!l.tap) return [];
+      const bw = Math.max(48, l.text.length * 9 + 16);
+      return [{ key: l.key, x: l.x - bw / 2, y: l.y - 24, w: bw, tap: l.tap }];
+    }),
+  );
+
+  /** Entities not fully defined yet: drawn dashed. */
+  const free = $derived(new Set(sketch.free));
 
   /** What the current tool would draw with the finger where it is. */
   const preview = $derived.by(() => {
@@ -501,7 +531,7 @@
       {/each}
     </g>
     {#each sketch.s.ents as e (e.id)}
-      <path class="ent" class:sel={sketch.sel.includes(e.id)} d={entPath(e)} />
+      <path class="ent" class:sel={sketch.sel.includes(e.id)} class:free={free.has(e.id)} d={entPath(e)} />
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
     {#each sketch.s.pts as p (p.id)}
@@ -518,6 +548,9 @@
     {/each}
     {#each labels as l (l.key)}
       <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
+    {/each}
+    {#each taps as t, i (t.key)}
+      <rect class="hit" data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
     {/each}
   </svg>
   <p class="hint">{hint} · Raster {n(grid)} mm</p>
@@ -568,9 +601,18 @@
     stroke-width: 2;
     stroke-linecap: round;
   }
+  /* Not fully defined yet. */
+  .ent.free {
+    stroke-dasharray: 9 6;
+  }
   .ent.sel {
     stroke: var(--accent);
     stroke-width: 3.5;
+  }
+  .hit {
+    fill: none;
+    pointer-events: all;
+    cursor: pointer;
   }
   .preview {
     fill: none;

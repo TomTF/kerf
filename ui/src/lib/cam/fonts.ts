@@ -30,3 +30,22 @@ export function systemFonts(): Promise<FontEntry[]> {
 export async function readSystemFont(file: string): Promise<Uint8Array> {
   return new Uint8Array(await invoke<ArrayBuffer>('font_read', { file }));
 }
+
+/**
+ * The font to use for one a text was saved with: the same file if it is there, else one with the
+ * same name, else an installed font with the file name of a font file opened back then.
+ */
+export function findFont(want: { font: string | null; name: string }, have: FontEntry[]): FontEntry | null {
+  if (!want.font) return null;
+  const name = want.name.toLowerCase();
+  const file = want.font.replace(/^datei:/, '').toLowerCase();
+  return (
+    have.find((f) => f.file === want.font) ??
+    (name ? have.find((f) => f.name.toLowerCase() === name) : undefined) ??
+    have.find((f) => f.file.toLowerCase() === file) ??
+    null
+  );
+}
+
+/** A key for a font file the user opened (not installed): it lives only in this session. */
+export const isOpenedFont = (key: string) => key.startsWith('datei:');

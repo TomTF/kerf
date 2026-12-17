@@ -3,7 +3,7 @@
  * little as possible. Sketches have tens of values, so a numeric Jacobian and a dense solve
  * are fast enough.
  */
-import { DEG, legs, point, sweep, turn, type Con, type Ent, type Sketch } from './model';
+import { DEG, legs, point, pointsOf, sweep, turn, type Con, type Ent, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -232,4 +232,85 @@ export function solve(s: Sketch, fixed: Set<number> = new Set(), count = true): 
   if (!count) return { ok, free: 0 };
   const J = jacobian(s, vars, v, r);
   return { ok, free: n - rank(J) };
+}
+
+export interface Freedom {
+  /** Sizes still open, not counting where the whole sketch lies and how it is turned. */
+  open: number;
+  /** Entities that can still change, in drawing order. */
+  free: number[];
+}
+
+/**
+ * Which entities are not fully defined yet. Like the origin of a CAD sketch, the first point of
+ * the first entity holds the sketch in place, and while no condition fixes the turn, the
+ * direction to the point farthest from it holds the turn. A value is free when it has a share in
+ * the null space of the Jacobian that is left then; an entity is free when one of its point
+ * coordinates or its radius is.
+ */
+export function freedom(s: Sketch): Freedom {
+  const first = s.ents[0];
+  if (!first) return { open: 0, free: [] };
+  const vars = variables(s, new Set());
+  const v = vars.get();
+  const n = v.length;
+  const r = residuals(s);
+  const J = r.length ? jacobian(s, vars, v, r) : [];
+  const at = new Map(s.pts.map((p, i) => [p.id, i]));
+  const circles = s.ents.filter((e) => e.kind === 'circle').map((e) => e.id);
+  const i0 = at.get(pointsOf(first)[0]!)!;
+  const p0 = s.pts[i0]!;
+  const unit = (k: number): number[] => Array.from({ length: n }, (_, j) => (j === k ? 1 : 0));
+  const pins = [unit(2 * i0), unit(2 * i0 + 1)];
+  // Turning about the anchor: does any condition notice?
+  const g = Array.from({ length: n }, (_, j) => {
+    const p = s.pts[j >> 1];
+    if (!p || j >= 2 * s.pts.length) return 0;
+    return j % 2 ? p.x - p0.x : -(p.y - p0.y);
+  });
+  const gn = Math.hypot(...g);
+  const turns = gn > 1e-9 && J.every((row) => Math.abs(dot(row, g)) <= 1e-4 * (Math.hypot(...row) * gn || 1));
+  if (turns) {
+    let far = i0;
+    s.pts.forEach((p, i) => {
+      if (Math.hypot(p.x - p0.x, p.y - p0.y) > Math.hypot(s.pts[far]!.x - p0.x, s.pts[far]!.y - p0.y)) far = i;
+    });
+    const q = s.pts[far]!;
+    const d = Math.hypot(q.x - p0.x, q.y - p0.y);
+    const row = new Array<number>(n).fill(0);
+    row[2 * far] = -(q.y - p0.y) / d;
+    row[2 * far + 1] = (q.x - p0.x) / d;
+    pins.push(row);
+  }
+  const basis = orthonormal([...pins, ...J]);
+  const loose = (j: number) => 1 - basis.reduce((a, q) => a + q[j]! * q[j]!, 0) > 1e-6;
+  const free = s.ents
+    .filter((e) => {
+      const ids = pointsOf(e).map((id) => at.get(id)!);
+      if (ids.some((i) => loose(2 * i) || loose(2 * i + 1))) return true;
+      return e.kind === 'circle' && loose(2 * s.pts.length + circles.indexOf(e.id));
+    })
+    .map((e) => e.id);
+  return { open: Math.max(0, n - basis.length), free };
+}
+
+const dot = (a: number[], b: number[]) => a.reduce((t, x, i) => t + x * b[i]!, 0);
+
+/** Orthonormal basis of the rows' span (Gram-Schmidt, twice for accuracy); rows within 1e-5 of the span so far are dropped. */
+function orthonormal(rows: number[][]): number[][] {
+  const out: number[][] = [];
+  for (const row of rows) {
+    const len = Math.hypot(...row);
+    if (len < 1e-12) continue;
+    let u = row.map((x) => x / len);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const q of out) {
+        const d = dot(u, q);
+        u = u.map((x, i) => x - d * q[i]!);
+      }
+    }
+    const rest = Math.hypot(...u);
+    if (rest > 1e-5) out.push(u.map((x) => x / rest));
+  }
+  return out;
 }
