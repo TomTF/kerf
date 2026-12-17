@@ -42,6 +42,24 @@ export function alarmText(code: number): string {
   return ALARMS[code] ?? `Alarm ${code}`;
 }
 
+/** Grbl error codes an operator typically hits at the console. */
+const ERRORS: Record<number, string> = {
+  1: 'Befehl muss mit einem Buchstaben beginnen',
+  2: 'Zahl im falschen Format',
+  3: 'Unbekannter $-Befehl',
+  8: 'Nur im Ruhezustand erlaubt',
+  9: 'Gesperrt – erst entsperren oder Referenzfahrt',
+  15: 'Ziel liegt außerhalb des Verfahrwegs',
+  20: 'G-Code wird nicht unterstützt',
+  22: 'Vorschub fehlt (F-Wert angeben)',
+  24: 'Zwei widersprüchliche G-Befehle in einer Zeile',
+  33: 'Ungültiges Ziel für diese Bewegung',
+};
+
+export function errorText(code: number): string {
+  return ERRORS[code] ?? 'siehe FluidNC-Fehlerliste';
+}
+
 /** One line for the console view. */
 export function messageText(m: Message): string {
   switch (m.type) {
@@ -50,7 +68,7 @@ export function messageText(m: Message): string {
     case 'ok':
       return 'ok';
     case 'error':
-      return `error:${m.value}`;
+      return `error:${m.value} – ${errorText(m.value)}`;
     case 'alarm':
       return `ALARM:${m.value} – ${alarmText(m.value)}`;
     case 'info':

@@ -5,12 +5,17 @@
 
   const st = $derived(machine.status);
   const state = $derived(
-    machine.stale ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const } : describeState(st?.state),
+    machine.stale
+      ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const }
+      : st?.state.kind === 'alarm' && !machine.alarm
+        ? { label: 'Gesperrt', tone: 'warn' as const } // start lock: normal, not a fault
+        : describeState(st?.state),
   );
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
   const connected = $derived(machine.link === 'connected');
-  const alarmed = $derived(machine.alarm !== null || st?.state.kind === 'alarm' || machine.stale);
+  // Red bar only for real faults: an alarm code or lost data. The start lock stays calm.
+  const alarmed = $derived(machine.alarm !== null || machine.stale);
 </script>
 
 <footer class:alarmed>
@@ -76,7 +81,7 @@
     font-size: 15px;
   }
   /* Keep Stopp distinct from the red alarm background. */
-  footer.alarmed :global(.danger:not(:disabled)) {
+  footer.alarmed :global(.btn.danger:not(:disabled)) {
     box-shadow: 0 0 0 2px var(--text);
   }
   .spacer {

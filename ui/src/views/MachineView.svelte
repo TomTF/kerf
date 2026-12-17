@@ -1,7 +1,11 @@
 <script lang="ts">
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
+  import CommandPicker from '../lib/components/CommandPicker.svelte';
   import Icon from '../lib/components/Icon.svelte';
+  import RiskTag from '../lib/components/RiskTag.svelte';
+  import { isTauri } from '../lib/backend';
+  import { explain, suggest, type Command } from '../lib/gcode-help';
   import { machine } from '../lib/machine.svelte';
   import { formatMm } from '../lib/machine-format';
 
@@ -9,12 +13,28 @@
 
   let mode = $state<'simulator' | 'controller'>('simulator');
   let url = $state(DEFAULT_URL);
-  let command = $state('');
+  // Browser preview only: `?commands` opens the picker, `?cmd=G0 X10` prefills the input (screenshots).
+  const preview = new URLSearchParams(isTauri ? '' : location.search);
+  let command = $state(preview.get('cmd') ?? '');
+  let picking = $state(preview.has('commands'));
   let logEl: HTMLElement | undefined = $state();
+  let inputEl: HTMLInputElement | undefined = $state();
+  const suggestions = $derived(suggest(command));
+  // While the text is only part of a German word, the suggestions speak; no "unknown format" warning.
+  const explanation = $derived(suggestions.length && !/^[gm$]/i.test(command.trim()) ? null : explain(command));
+
+  function pick(c: Command) {
+    command = c.code;
+    picking = false;
+    inputEl?.focus();
+  }
 
   const st = $derived(machine.status);
   const connected = $derived(machine.link === 'connected');
   const locked = $derived(st?.state.kind === 'alarm');
+  const limitsActive = $derived(
+    [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
+  );
   const axes = $derived(
     (['x', 'y', 'z'] as const).map((a) => ({ name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
   );
@@ -43,9 +63,17 @@
 </script>
 
 {#if machine.alarm || locked}
-  <div class="banner" role="alert">
-    <strong>{machine.alarm ?? 'Steuerung gesperrt'}</strong>
-    <span>Erst Referenzfahrt oder entsperren, dann weiterarbeiten.</span>
+  <div class="banner" class:severe={machine.alarm} role={machine.alarm ? 'alert' : 'status'}>
+    {#if machine.alarm}
+      <strong>{machine.alarm}</strong>
+      <span>Erst Referenzfahrt oder entsperren, dann weiterarbeiten.</span>
+    {:else}
+      <strong>Start-Sperre</strong>
+      <span>Nach dem Einschalten erwartet die Steuerung eine Referenzfahrt (Homing). Entsperren gibt sie ohne frei.</span>
+    {/if}
+    {#if limitsActive}
+      <span class="limits">Endschalter {limitsActive} melden „ausgelöst“: Referenzfahrt so nicht möglich, Verdrahtung prüfen.</span>
+    {/if}
   </div>
 {/if}
 <div class="grid">
@@ -94,45 +122,86 @@
       {#if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
     </Card>
     <Card title="Maschine">
-      <div class="row">
-        <Button disabled={!connected} onclick={() => machine.send('$H')}>Referenzfahrt</Button>
+      <div class="pair">
         <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked} onclick={() => machine.send('$X')}>Entsperren</Button>
+        <Button disabled={!connected} onclick={() => machine.send('$H')}>Referenzfahrt</Button>
       </div>
     </Card>
   </div>
 
   <div class="console"><Card title="Konsole">
-    <ol class="log mono" bind:this={logEl} aria-live="polite">
-      {#each machine.log as line, i (i)}
-        <li class={line.dir}>{line.dir === 'out' ? '› ' : ''}{line.text}</li>
-      {:else}
-        <li class="empty">Noch keine Meldungen</li>
-      {/each}
-    </ol>
+    {#snippet aside()}
+      <Button onclick={() => (picking = !picking)}>
+        <Icon name={picking ? 'close' : 'list'} size={18} />{picking ? 'Schließen' : 'Befehle'}
+      </Button>
+    {/snippet}
+    {#if picking}
+      <CommandPicker onpick={pick} />
+    {:else}
+      <ol class="log mono" bind:this={logEl} aria-live="polite">
+        {#each machine.log as line, i (i)}
+          <li class={line.dir}>{line.dir === 'out' ? '› ' : ''}{line.text}</li>
+        {:else}
+          <li class="empty">Noch keine Meldungen. Unter „Befehle“ stehen die häufigsten Befehle mit Erklärung.</li>
+        {/each}
+      </ol>
+    {/if}
+    {#if suggestions.length && !picking}
+      <div class="suggest" aria-label="Vorschläge">
+        {#each suggestions as s (s.code)}
+          <button type="button" onclick={() => pick(s)}>
+            <span class="dot" class:moves={s.risk === 'moves'}></span>
+            {#if s.risk === 'moves'}<span class="sr">Maschine bewegt sich:</span>{/if}
+            <span class="label">{s.label}</span>
+            <span class="mono">{s.code}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
+    <p class="explain" aria-live="polite">
+      {#if explanation}<RiskTag risk={explanation.risk} />{explanation.text}{/if}
+    </p>
     <form class="cmd" onsubmit={submit}>
       <label class="sr" for="cmd">Befehl</label>
-      <input id="cmd" class="mono" bind:value={command} placeholder="G-Code oder $-Befehl" disabled={!connected} spellcheck="false" autocomplete="off" />
-      <Button variant="primary" label="Senden" disabled={!connected || !command.trim()}><Icon name="send" size={18} /></Button>
+      <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder="Tippen oder unter „Befehle“ wählen" disabled={!connected} spellcheck="false" autocomplete="off" />
+      <Button type="submit" variant="primary" label="Senden" disabled={!connected || !command.trim()}><Icon name="send" size={18} /></Button>
     </form>
   </Card></div>
 </div>
 
 <style>
+  /* Calm by default (start lock is a normal state); red only for a real alarm. */
   .banner {
     margin: var(--space-4) var(--space-6) 0;
     padding: var(--space-3) var(--space-4);
     border-radius: var(--radius-m);
-    background: var(--danger-bg);
-    border: 1px solid var(--danger);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-left: 4px solid var(--warn);
     display: flex;
-    gap: var(--space-3);
+    gap: var(--space-2) var(--space-3);
     align-items: baseline;
     flex-wrap: wrap;
     font-size: 15px;
+    color: var(--text-2);
   }
   .banner strong {
-    color: var(--danger);
+    color: var(--text);
     font-size: 17px;
+  }
+  .banner.severe {
+    background: var(--danger-bg);
+    border-color: var(--danger);
+  }
+  .banner.severe strong {
+    color: var(--danger);
+  }
+  .banner .limits {
+    flex-basis: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    color: var(--text-muted);
   }
   .grid {
     flex: 1;
@@ -199,9 +268,13 @@
     gap: var(--space-2);
     font-size: 15px;
   }
+  /* Colour only on the LED and the word, so the rows don't outshout the banner. */
   .inputs li.on {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .inputs li.on .val {
     color: var(--warn);
-    font-weight: 700;
   }
   .inputs li {
     display: flex;
@@ -266,6 +339,12 @@
     gap: var(--space-2);
     flex-wrap: wrap;
   }
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
+    white-space: nowrap;
+  }
   .error {
     margin: 0;
     color: var(--danger);
@@ -292,6 +371,59 @@
   }
   .log .empty {
     color: var(--text-muted);
+  }
+  .suggest {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .suggest button {
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    border-radius: 10px;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    text-align: left;
+    cursor: pointer;
+  }
+  .suggest .label {
+    font-weight: 600;
+    margin-right: auto;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* Every row reserves the dot, so the labels line up. */
+  .suggest .dot {
+    flex-shrink: 0;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+  }
+  .suggest .dot.moves {
+    background: var(--warn);
+  }
+  .suggest .mono {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  /* Always one line high, so the input does not jump when an explanation appears. */
+  .explain {
+    margin: 0;
+    min-height: 22px;
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    font-size: 15px;
+    color: var(--text-2);
+    line-height: 1.4;
   }
   .cmd {
     display: flex;

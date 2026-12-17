@@ -118,7 +118,8 @@ class MachineStore {
         this.#push({ dir: 'in', text: event.value });
         return;
       case 'session':
-        this.#push({ dir: 'in', text: `[WebUI] ${event.value}` });
+        // FluidNC's WebUI keep-alive and session ids are noise in the console.
+        if (!/^(PING|currentID|CURRENT_ID)/i.test(event.value)) this.#push({ dir: 'in', text: `[WebUI] ${event.value}` });
         return;
       case 'disconnected':
         this.#reset(`Verbindung getrennt: ${event.value}`);

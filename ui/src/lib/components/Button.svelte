@@ -7,6 +7,7 @@
     size = 'm',
     disabled = false,
     label,
+    type = 'button',
     onclick,
     children,
   }: {
@@ -15,12 +16,14 @@
     disabled?: boolean;
     /** Accessible name when the content is only an icon. */
     label?: string;
+    /** 'submit' inside a form, so the button sends the form. */
+    type?: 'button' | 'submit';
     onclick?: () => void;
     children: Snippet;
   } = $props();
 </script>
 
-<button type="button" class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
+<button {type} class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
   {@render children()}
 </button>
 
@@ -34,8 +37,8 @@
     padding: 0 var(--space-4);
     border-radius: var(--radius-m);
     border: 1px solid transparent;
-    font-weight: 600;
-    font-size: 14px;
+    font-weight: 700;
+    font-size: 15px;
     cursor: pointer;
     transition: filter 0.1s;
   }
@@ -57,6 +60,7 @@
     border-radius: 14px;
   }
   .secondary {
+    font-weight: 600; /* one step lighter than coloured actions */
     background: var(--surface-2);
     border-color: var(--border-strong);
     color: var(--text);

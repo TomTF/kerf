@@ -4,7 +4,8 @@ import type { MachineBackend, MachineEvent, MachineStatus, SessionEvent } from '
  * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
  * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
  */
-export function createMockBackend(opts: { alarm?: boolean } = {}): MachineBackend {
+/** `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm. */
+export function createMockBackend(opts: { alarm?: 'start' | 'code' } = {}): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
   let session = 0;
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
@@ -16,7 +17,7 @@ export function createMockBackend(opts: { alarm?: boolean } = {}): MachineBacken
     wco: { x: 107.853, y: 85.802, z: -15.8 },
     feed: 0,
     spindle: 0,
-    pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: { feed: 100, rapid: 100, spindle: 100 },
   });
 
@@ -25,7 +26,7 @@ export function createMockBackend(opts: { alarm?: boolean } = {}): MachineBacken
       clearInterval(timer);
       session += 1;
       timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200);
-      if (opts.alarm) setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
+      if (opts.alarm === 'code') setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
       return { session, url: 'mock://vorschau' };
     },
     async disconnect() {

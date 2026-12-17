@@ -8,6 +8,8 @@
     library: 'M3 7h6l2 2h10v10H3z',
     link: 'M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7',
     send: 'M5 12h14M13 6l6 6-6 6',
+    list: 'M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01',
+    close: 'M6 6l12 12M18 6 6 18',
   } as const;
   export type IconName = keyof typeof PATHS;
 </script>
