@@ -242,6 +242,134 @@ impl Contour {
     }
 }
 
+impl Contour {
+    /// The same path with detail below `tol` (mm) taken out: arcs that bulge less than `tol` become
+    /// lines (between two lines: their meeting point), and points within `tol` of the straight
+    /// line past them go. The kerf offset of a flattened curve puts a tiny arc at every point;
+    /// these would double the program without changing the cut.
+    pub fn simplified(&self, tol: f64) -> Self {
+        let mut v = self.verts.clone();
+        let mut i = 0;
+        while i < v.len() && v.len() > 3 {
+            let n = v.len();
+            let (a, b) = (v[i], v[(i + 1) % n]);
+            let chord = (b.x - a.x).hypot(b.y - a.y);
+            if a.b == 0.0 || a.b.abs() * chord / 2.0 >= tol {
+                i += 1;
+                continue;
+            }
+            let (prev, next) = (v[(i + n - 1) % n], v[(i + 2) % n]);
+            let mitre = (prev.b == 0.0 && b.b == 0.0)
+                .then(|| meeting_point(prev, a, b, next))
+                .flatten()
+                .filter(|m| {
+                    let mid = point_on(a, b, 0.5);
+                    (m.0 - mid.0).hypot(m.1 - mid.1) < tol
+                        && (m.0 - a.x) * (a.x - prev.x) + (m.1 - a.y) * (a.y - prev.y) >= 0.0
+                        && (next.x - b.x) * (b.x - m.0) + (next.y - b.y) * (b.y - m.1) >= 0.0
+                });
+            match mitre {
+                Some(m) => {
+                    v[i] = Vertex::new(m.0, m.1, 0.0);
+                    let j = (i + 1) % n;
+                    v.remove(j);
+                    if j < i {
+                        i -= 1;
+                    }
+                }
+                None => v[i].b = 0.0,
+            }
+        }
+        let out = drop_collinear(&v, tol);
+        if out.len() >= 3 || out.len() == v.len() {
+            Self { verts: out }
+        } else {
+            Self { verts: v }
+        }
+    }
+}
+
+/// Where the line p→a, carried on, meets the line b→q; `None` when they are parallel.
+fn meeting_point(p: Vertex, a: Vertex, b: Vertex, q: Vertex) -> Option<(f64, f64)> {
+    let (d1, d2) = ((a.x - p.x, a.y - p.y), (q.x - b.x, q.y - b.y));
+    let den = d1.0 * d2.1 - d1.1 * d2.0;
+    if den.abs() < 1e-12 {
+        return None;
+    }
+    let t = ((b.x - a.x) * d2.1 - (b.y - a.y) * d2.0) / den;
+    Some((a.x + d1.0 * t, a.y + d1.1 * t))
+}
+
+fn line_dist(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 == 0.0 {
+        0.0
+    } else {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    };
+    (p.0 - a.0 - dx * t).hypot(p.1 - a.1 - dy * t)
+}
+
+/// Douglas–Peucker on every run of straight segments; arc ends stay.
+fn drop_collinear(v: &[Vertex], tol: f64) -> Vec<Vertex> {
+    let n = v.len();
+    if n <= 3 {
+        return v.to_vec();
+    }
+    // A point may go when both its segments are lines.
+    let free = |i: usize| v[i].b == 0.0 && v[(i + n - 1) % n].b == 0.0;
+    let mut keep: Vec<bool> = (0..n).map(|i| !free(i)).collect();
+    let mut anchors: Vec<usize> = (0..n).filter(|&i| keep[i]).collect();
+    if anchors.is_empty() {
+        // All lines: the first point and the one farthest from it.
+        let far = (1..n)
+            .max_by(|&i, &j| {
+                let d = |k: usize| (v[k].x - v[0].x).hypot(v[k].y - v[0].y);
+                d(i).total_cmp(&d(j))
+            })
+            .unwrap_or(1);
+        anchors = vec![0, far];
+        keep[0] = true;
+        keep[far] = true;
+    }
+    for (k, &lo) in anchors.iter().enumerate() {
+        let hi = anchors[(k + 1) % anchors.len()];
+        let len = (hi + n - lo) % n;
+        let len = if len == 0 { n } else { len };
+        let idx: Vec<usize> = (0..=len).map(|s| (lo + s) % n).collect();
+        simplify_run(v, &idx, tol, &mut keep);
+    }
+    (0..n).filter(|&i| keep[i]).map(|i| v[i]).collect()
+}
+
+fn simplify_run(v: &[Vertex], idx: &[usize], tol: f64, keep: &mut [bool]) {
+    if idx.len() < 3 {
+        return;
+    }
+    let (a, b) = (v[idx[0]], v[idx[idx.len() - 1]]);
+    let (far, d) = idx[1..idx.len() - 1]
+        .iter()
+        .enumerate()
+        .map(|(k, &i)| (k + 1, line_dist((v[i].x, v[i].y), (a.x, a.y), (b.x, b.y))))
+        .fold((0, -1.0), |m, x| if x.1 > m.1 { x } else { m });
+    if d > tol {
+        keep[idx[far]] = true;
+        simplify_run(v, &idx[..=far], tol, keep);
+        simplify_run(v, &idx[far..], tol, keep);
+    }
+}
+
+/// The point at parameter `t` (0..1) along the segment from `a` to `b` (line or arc by `a.b`).
+pub fn point_on(a: Vertex, b: Vertex, t: f64) -> (f64, f64) {
+    if a.b == 0.0 || (b.x - a.x).hypot(b.y - a.y) == 0.0 {
+        return (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    }
+    let ((cx, cy), r) = arc_center(a, b);
+    let a0 = (a.y - cy).atan2(a.x - cx) + 4.0 * a.b.atan() * t;
+    (cx + r * a0.cos(), cy + r * a0.sin())
+}
+
 /// Bulge of a quarter arc, counter-clockwise.
 pub const QUARTER: f64 = 0.414_213_562_373_095_1;
 
@@ -404,6 +532,39 @@ mod tests {
             (cx - 1.0).abs() < 1e-9 && cy.abs() < 1e-9,
             "CW quarter: {cx} {cy}"
         );
+    }
+
+    #[test]
+    fn simplified_drops_tiny_arcs_and_straight_points() {
+        // A flattened curve grown by 0.7: a tiny arc at every point.
+        let pts: Vec<Vertex> = (0..60)
+            .map(|i| {
+                let a = 2.0 * PI * f64::from(i) / 60.0;
+                Vertex::new(30.0 * a.cos(), 30.0 * a.sin(), 0.0)
+            })
+            .collect();
+        let grown = Contour { verts: pts }.offset(-0.7).remove(0);
+        let s = grown.simplified(0.002);
+        assert!(s.verts.len() < grown.verts.len(), "{}", s.verts.len());
+        assert!((s.area() - grown.area()).abs() / grown.area() < 1e-4);
+        // A point on a straight side goes; corners and real arcs stay.
+        let c = Contour {
+            verts: vec![
+                Vertex::new(0.0, 0.0, 0.0),
+                Vertex::new(5.0, 0.0005, 0.0),
+                Vertex::new(10.0, 0.0, 1.0),
+                Vertex::new(10.0, 10.0, 0.0),
+                Vertex::new(0.0, 10.0, 0.0),
+            ],
+        };
+        let s = c.simplified(0.002);
+        assert_eq!(s.verts.len(), 4);
+        assert_eq!(s.verts[1].b, 1.0);
+        // A small circle stays a circle.
+        let tiny = Contour::circle(0.0, 0.0, 0.0005);
+        assert_eq!(tiny.simplified(0.002), tiny);
+        // Halfway along a line.
+        assert!((point_on(c.verts[0], c.verts[2], 0.5).0 - 5.0).abs() < 1e-12);
     }
 
     #[test]
