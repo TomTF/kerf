@@ -165,6 +165,25 @@ describe('library round trip', () => {
     expect(m.origin.sketch).toBeNull();
   });
 
+  it('opens the sketch that is open already without asking, unless it was changed', async () => {
+    const m = await load();
+    m.library.save('Halter', { kind: 'custom', shape }, { kind: 'sketch', sketch: plateSketch() });
+    m.library.save('Andere', { kind: 'custom', shape }, { kind: 'sketch', sketch: plateSketch() });
+    const [halter, andere] = [m.library.items.find((i) => i.name === 'Halter')!, m.library.items.find((i) => i.name === 'Andere')!];
+    m.editItem(halter);
+    expect(m.replacesWork(halter)).toBeNull();
+    // Another entry replaces it, even with the same drawing.
+    expect(m.replacesWork(andere)).toBe('Aktuelle Skizze ersetzen?');
+    m.sketch.change((s) => void addEnt(s, { kind: 'circle', c: addPoint(s, 20, 20), r: 5 }), true);
+    expect(m.replacesWork(halter)).toBe('Aktuelle Skizze ersetzen?');
+    // Undone: as loaded again.
+    m.sketch.undo();
+    expect(m.replacesWork(halter)).toBeNull();
+    // Opened again without asking: still the same entry, still unchanged.
+    m.editItem(halter);
+    expect(m.replacesWork(halter)).toBeNull();
+  });
+
   it('asks before replacing a text that was changed', async () => {
     const m = await load();
     m.library.save('Schild', { kind: 'custom', shape }, { kind: 'text', text });

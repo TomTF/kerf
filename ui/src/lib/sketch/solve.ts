@@ -3,11 +3,13 @@
  * little as possible, and tells which values are still open. The Jacobian is numeric (central
  * differences) but sparse: a change of one value only re-evaluates the conditions on it.
  */
-import { DEG, gapValue, legs, pointsOf, turn, type Con, type Ent, type Pt, type Sketch } from './model';
+import { DEG, gapValue, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
   ok: boolean;
+  /** Largest residual left (mm or radians). */
+  worst: number;
   /** Values still free to move: 0 when the sketch is fully defined. */
   free: number;
 }
@@ -16,6 +18,8 @@ export interface Solved {
 interface Row {
   f: () => number;
   vars: number[];
+  /** Angles wrap: the residual jumps by this much where it does (radians), not a slope. */
+  period?: number;
 }
 
 /**
@@ -69,7 +73,8 @@ function system(s: Sketch, fixed: Set<number>): System {
   for (const e of s.ents) if (e.kind === 'arc') rows.push({ f: () => res.arc(e), vars: varsOf(e) });
   for (const c of s.cons) {
     const vars = [...new Set([...varsOf(ents.get(c.e)), ...('f' in c ? varsOf(ents.get(c.f)) : [])])];
-    rows.push({ f: () => res.con(c), vars });
+    const period = c.kind === 'between' ? 2 * Math.PI : c.kind === 'angle' ? (ents.get(c.e)?.kind === 'line' ? Math.PI : 2 * Math.PI) : undefined;
+    rows.push({ f: () => res.con(c), vars, period });
   }
   return {
     n: coords + circles.length,
@@ -224,7 +229,12 @@ function jacobian(sys: System, v: number[], h: number): Float64Array[] {
     sys.put(j, x + h);
     const up = rows.map((i) => sys.rows[i]!.f());
     sys.put(j, x - h);
-    rows.forEach((i, k) => (J[i]![j] = (up[k]! - sys.rows[i]!.f()) / (2 * h)));
+    rows.forEach((i, k) => {
+      const p = sys.rows[i]!.period;
+      let d = up[k]! - sys.rows[i]!.f();
+      if (p) d -= p * Math.round(d / p);
+      J[i]![j] = d / (2 * h);
+    });
     sys.put(j, x);
   }
   return J;
@@ -296,64 +306,151 @@ function linear(A: number[][], b: number[]): number[] | null {
   return x;
 }
 
+/** Largest absolute value; NaN counts as infinite. */
+function largest(r: number[]): number {
+  let m = 0;
+  for (const x of r) m = Number.isNaN(x) ? Infinity : Math.max(m, Math.abs(x));
+  return m;
+}
+
 function dot(a: Float64Array, b: Float64Array): number {
   let t = 0;
   for (let i = 0; i < a.length; i++) t += a[i]! * b[i]!;
   return t;
 }
 
+/** Dot product where `a` is zero outside the indices `on`. */
+function sparseDot(a: Float64Array, b: Float64Array, on: number[]): number {
+  let t = 0;
+  for (const k of on) t += a[k]! * b[k]!;
+  return t;
+}
+
+export interface SolveOptions {
+  /** Points that do not move (the point being dragged). */
+  fixed?: Set<number>;
+  /** Count the open values (the slow part); default true. */
+  count?: boolean;
+  /** While dragging: no second try in stages, the next pointer move comes soon anyway. */
+  dragging?: boolean;
+}
+
 /**
- * Brings the sketch in line with its conditions, in place. Points in `fixed` do not move (the
- * point being dragged); `count` false skips counting the open values. Each step is the smallest
- * change that removes the residuals to first order (minimum-norm Gauss-Newton, damped where
- * conditions repeat each other), so parts the conditions do not reach stay where they are.
+ * Brings the sketch in line with its conditions, in place. Each step is the smallest change
+ * that removes the residuals to first order (minimum-norm Gauss-Newton), so parts the conditions
+ * do not reach stay where they are. A large jump that does not converge in one go (turning a
+ * long bar by 60°) is tried again in stages: the residuals are brought down a part at a time, so
+ * the shape is carried along instead of being bent out of the way.
  */
-export function solve(s: Sketch, fixed: Set<number> = new Set(), count = true): Solved {
+export function solve(s: Sketch, { fixed = new Set(), count = true, dragging = false }: SolveOptions = {}): Solved {
   const sys = system(s, fixed);
-  const residual = () => sys.rows.map((row) => row.f());
+  const n = sys.n;
+  if (n === 0) {
+    const worst = largest(sys.rows.map((row) => row.f()));
+    return { ok: worst < 1e-6, worst, free: 0 };
+  }
+  const { h, noise } = differences(s);
+  const v0 = sys.get();
+  let v = descend(sys, h);
+  let worst = largest(sys.rows.map((row) => row.f()));
+  if (worst >= 1e-6 && !dragging) {
+    sys.set(v0);
+    v = staged(sys, h);
+    worst = largest(sys.rows.map((row) => row.f()));
+  }
+  const ok = worst < 1e-6;
+  if (!count) return { ok, worst, free: 0 };
+  return { ok, worst, free: n - echelon(jacobian(sys, v, h), n, threshold(noise)).piv.length };
+}
+
+/**
+ * Brings the residuals from where they are to zero in stages, each solved from the last; a stage
+ * that fails is halved. Ends on the last stage that held, near the start rather than somewhere
+ * wild when the conditions contradict each other.
+ */
+function staged(sys: System, h: number): number[] {
+  const r0 = sys.rows.map((row) => row.f());
+  let good = sys.get();
+  let t = 0;
+  let dt = 1 / 4;
+  while (t < 1 && dt >= 1 / 32) {
+    const next = Math.min(1, t + dt);
+    sys.set(good);
+    const aim = r0.map((x) => x * (1 - next));
+    const v = descend(sys, h, aim);
+    if (largest(offset(sys, aim)) < 1e-8) {
+      [good, t] = [v, next];
+      dt *= 2;
+    } else dt /= 2;
+  }
+  sys.set(good);
+  return good;
+}
+
+/** Residuals less the values aimed at; angles wrapped. */
+function offset(sys: System, aim: number[] | null): number[] {
+  return sys.rows.map((row, i) => {
+    const d = row.f() - (aim?.[i] ?? 0);
+    return row.period ? d - row.period * Math.round(d / row.period) : d;
+  });
+}
+
+/**
+ * Gauss-Newton steps with Levenberg-Marquardt damping until the residuals reach `aim` (zero by
+ * default) or no step helps any more; returns the values reached (also set in the sketch). Each
+ * residual is weighed by how fast it changes (the length of its Jacobian row), so an angle counts
+ * as the distance its line's end has to travel: turning a long bar is then a step that pays off,
+ * even though it stretches the bar a little first. The damping grows while steps fail
+ * (conditions that repeat or contradict each other) and shrinks again once they succeed.
+ */
+function descend(sys: System, h: number, aim: number[] | null = null): number[] {
   let v = sys.get();
   const n = v.length;
-  if (n === 0) return { ok: residual().every((x) => Math.abs(x) < 1e-6), free: 0 };
-  const { h, noise } = differences(s);
-  const norm = (r: number[]) => r.reduce((a, x) => a + x * x, 0);
-  let r = residual();
+  let r = offset(sys, aim);
+  if (largest(r) <= 1e-10) return v;
+  const m = r.length;
+  let J = jacobian(sys, v, h);
+  const w = J.map((row) => 1 / Math.min(1e6, Math.max(1e-6, Math.sqrt(dot(row, row)))));
+  const cost = (x: number[]) => x.reduce((a, xi, i) => a + (xi * w[i]!) ** 2, 0);
+  let c = cost(r);
   let mu = 1e-10;
-  for (let it = 0; it < 60 && r.some((x) => Math.abs(x) > 1e-10); it++) {
-    const J = jacobian(sys, v, h);
-    const m = r.length;
-    const A = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => dot(J[i]!, J[j]!) + (i === j ? mu : 0)));
-    const y = linear(A, r);
+  for (let it = 0; it < 100 && largest(r) > 1e-10; it++) {
+    if (it > 0) J = jacobian(sys, v, h);
+    // Rows weighed as above: (W J Jᵀ W + μ) y = W r, step −Jᵀ W y. A row is zero outside its own values.
+    const A = Array.from({ length: m }, (_, i) =>
+      Array.from({ length: m }, (_, j) => w[i]! * w[j]! * sparseDot(J[i]!, J[j]!, sys.rows[i]!.vars) + (i === j ? mu : 0)),
+    );
+    const y = linear(
+      A,
+      r.map((x, i) => x * w[i]!),
+    );
     if (!y) {
       mu = Math.max(mu * 100, 1e-8);
       continue;
     }
     const step = new Array<number>(n).fill(0);
-    J.forEach((row, i) => row.forEach((x, k) => (step[k]! -= x * y[i]!)));
+    J.forEach((row, i) => row.forEach((x, k) => (step[k]! -= x * w[i]! * y[i]!)));
     let alpha = 1;
     let moved = false;
     for (let tries = 0; tries < 12; tries++) {
-      const w = v.map((x, k) => x + alpha * step[k]!);
-      sys.set(w);
-      const rw = residual();
-      if (norm(rw) < norm(r)) {
-        v = w;
-        r = rw;
+      const next = v.map((x, k) => x + alpha * step[k]!);
+      sys.set(next);
+      const rn = offset(sys, aim);
+      const cn = cost(rn);
+      if (cn < c) {
+        [v, r, c] = [next, rn, cn];
         moved = true;
         break;
       }
       alpha /= 2;
     }
     sys.set(v);
-    if (!moved) {
-      // No progress: the conditions contradict each other, or the damping is too weak.
-      if (mu > 1) break;
-      mu = Math.max(mu * 100, 1e-8);
-    }
+    if (moved) mu = Math.max(mu / 10, 1e-10);
+    // No progress even with strong damping: the conditions contradict each other.
+    else if (mu > 1e4) break;
+    else mu = Math.max(mu * 100, 1e-8);
   }
-  const ok = r.every((x) => Math.abs(x) < 1e-6);
-  // Counting the open values is the slow part: skipped while dragging.
-  if (!count) return { ok, free: 0 };
-  return { ok, free: n - echelon(jacobian(sys, v, h), n, threshold(noise)).piv.length };
+  return v;
 }
 
 export interface Freedom {
@@ -365,7 +462,8 @@ export interface Freedom {
 
 /**
  * Separate pieces of the sketch: entities joined by a shared point or a condition. A piece that
- * lies inside another one's box is a hole in it and belongs to it.
+ * lies inside another one's closed outline is a hole in it and belongs to it; while that outline
+ * is still open, inside its box is enough.
  */
 export function pieces(s: Sketch): Ent[][] {
   const up = new Map(s.ents.map((e) => [e.id, e.id]));
@@ -413,15 +511,54 @@ export function pieces(s: Sketch): Ent[][] {
     }
     return { ...b, area: (b.maxX - b.minX) * (b.maxY - b.minY) };
   };
-  const all = groups().map((es) => ({ es, b: box(es) }));
+  const all = groups().map((es) => ({ es, b: box(es), traces: es.map((e) => trace(s, e)) }));
+  const within = (g: (typeof all)[number], o: (typeof all)[number]) =>
+    o.b.area > g.b.area &&
+    o.b.minX <= g.b.minX &&
+    o.b.minY <= g.b.minY &&
+    o.b.maxX >= g.b.maxX &&
+    o.b.maxY >= g.b.maxY &&
+    (!closed(o.es) || g.traces.every((t) => t.every((p) => inside(p, o.traces))));
   for (const g of all) {
     // The smallest larger piece around it.
-    const around = all
-      .filter((o) => o !== g && o.b.area > g.b.area && o.b.minX <= g.b.minX && o.b.minY <= g.b.minY && o.b.maxX >= g.b.maxX && o.b.maxY >= g.b.maxY)
-      .sort((a, b) => a.b.area - b.b.area)[0];
+    const around = all.filter((o) => o !== g && within(g, o)).sort((a, b) => a.b.area - b.b.area)[0];
     if (around) join(g.es[0]!.id, around.es[0]!.id);
   }
   return groups();
+}
+
+type XY = { x: number; y: number };
+
+/** Points along an entity: the ends of a line, an arc or circle every 10° at most. */
+function trace(s: Sketch, e: Ent): XY[] {
+  const P = (id: number) => s.pts.find((p) => p.id === id)!;
+  if (e.kind === 'line') return [P(e.a), P(e.b)];
+  const c = P(e.c);
+  const r = e.kind === 'circle' ? e.r : Math.hypot(P(e.a).x - c.x, P(e.a).y - c.y);
+  const a0 = e.kind === 'circle' ? 0 : Math.atan2(P(e.a).y - c.y, P(e.a).x - c.x);
+  const sw = e.kind === 'circle' ? 2 * Math.PI : arcSweep(s, e);
+  const n = Math.max(2, Math.ceil(sw / (Math.PI / 18)));
+  return Array.from({ length: n + 1 }, (_, k) => ({ x: c.x + r * Math.cos(a0 + (sw * k) / n), y: c.y + r * Math.sin(a0 + (sw * k) / n) }));
+}
+
+/** Whether lines and arcs close up: every end meets an even number of others. Circles are closed. */
+function closed(es: Ent[]): boolean {
+  const ends = new Map<number, number>();
+  for (const e of es) if (e.kind !== 'circle') for (const p of [e.a, e.b]) ends.set(p, (ends.get(p) ?? 0) + 1);
+  return [...ends.values()].every((k) => k % 2 === 0);
+}
+
+/** Even-odd test of a point against the traced outline: a ray to the right crosses it an odd number of times. */
+function inside(p: XY, traces: XY[][]): boolean {
+  let odd = false;
+  for (const t of traces) {
+    for (let i = 1; i < t.length; i++) {
+      const a = t[i - 1]!;
+      const b = t[i]!;
+      if (a.y > p.y !== b.y > p.y && p.x < a.x + ((p.y - a.y) * (b.x - a.x)) / (b.y - a.y)) odd = !odd;
+    }
+  }
+  return odd;
 }
 
 /**

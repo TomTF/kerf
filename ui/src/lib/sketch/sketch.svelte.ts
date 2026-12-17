@@ -51,7 +51,7 @@ class SketchStore {
 
   constructor() {
     const s = clone(this.s);
-    solve(s, new Set(), false);
+    solve(s, { count: false });
     this.#count(s);
   }
 
@@ -96,7 +96,7 @@ class SketchStore {
     const before = this.#snapshot();
     const draft = clone(before);
     fn(draft);
-    const r = solve(draft, new Set(), false);
+    const r = solve(draft, { count: false });
     if (!r.ok && !force) {
       this.message = 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.';
       return false;
@@ -118,7 +118,7 @@ class SketchStore {
     if (!p) return;
     p.x = x;
     p.y = y;
-    if (solve(draft, new Set([id]), false).ok) {
+    if (solve(draft, { fixed: new Set([id]), count: false, dragging: true }).ok) {
       this.s = draft;
       return;
     }
@@ -127,7 +127,7 @@ class SketchStore {
     const q = loose.pts.find((o) => o.id === id)!;
     q.x = x;
     q.y = y;
-    if (solve(loose, new Set(), false).ok) this.s = loose;
+    if (solve(loose, { count: false, dragging: true }).ok) this.s = loose;
   }
 
   /** Ends a drag; with `onto` the dragged point `from` becomes that point (closing a shape). */
@@ -138,7 +138,7 @@ class SketchStore {
     if (merge && merge.from !== merge.onto) {
       const draft = this.#snapshot();
       mergePoints(draft, merge.from, merge.onto);
-      if (solve(draft, new Set(), false).ok) this.s = draft;
+      if (solve(draft, { count: false }).ok) this.s = draft;
     }
     this.#push(start);
     this.#count(this.#snapshot());
@@ -189,13 +189,23 @@ class SketchStore {
    */
   #mark: { depth: number; out: boolean; back: () => void; again: () => void } | null = null;
 
+  /** The sketch right after the last `load`, to tell whether it was changed since. */
+  #loaded: string | null = null;
+
   /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
   load(next: Sketch, jump?: { back: () => void; again: () => void }) {
     const copy = repair(clone(next));
     this.change((s) => Object.assign(s, copy), true);
     this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
+    this.#loaded = JSON.stringify(this.#snapshot());
     this.sel = [];
     this.jumps++;
+  }
+
+  /** Whether the sketch is what the last `load` put there, or the same as `saved` (as it was stored). */
+  unchanged(saved?: Sketch): boolean {
+    const now = JSON.stringify(this.#snapshot());
+    return now === this.#loaded || (saved !== undefined && now === JSON.stringify(repair(clone(saved))));
   }
 
   /** Selects exactly these entities. */

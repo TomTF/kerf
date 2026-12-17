@@ -298,6 +298,54 @@ describe('separate pieces', () => {
     addEnt(s, { kind: 'circle', c: addPoint(s, 20, 15), r: 5 });
     expect(pieces(s)).toHaveLength(1);
   });
+
+  /** An L of 100 × 80, legs 30 wide, the notch at the top right. */
+  function ell(s: Sketch) {
+    const xy = [
+      [0, 0],
+      [100, 0],
+      [100, 30],
+      [30, 30],
+      [30, 80],
+      [0, 80],
+    ];
+    const p = xy.map(([x, y]) => addPoint(s, x!, y!));
+    return p.map((a, i) => addEnt(s, { kind: 'line', a, b: p[(i + 1) % p.length]! }));
+  }
+
+  it('does not take a piece in the notch of an L for a hole', () => {
+    const s = emptySketch();
+    ell(s);
+    addEnt(s, { kind: 'circle', c: addPoint(s, 65, 55), r: 10 });
+    expect(pieces(s)).toHaveLength(2);
+    // In a leg it is a hole.
+    addEnt(s, { kind: 'circle', c: addPoint(s, 15, 60), r: 8 });
+    expect(pieces(s)).toHaveLength(2);
+  });
+
+  it('follows arcs: a piece beyond a rounded corner is outside, one within the round is inside', () => {
+    const s = emptySketch();
+    // A 60 × 60 plate whose top right corner is a quarter circle of radius 60 around (0, 0).
+    const o = addPoint(s, 0, 0);
+    const a = addPoint(s, 60, 0);
+    const b = addPoint(s, 0, 60);
+    addEnt(s, { kind: 'line', a: o, b: a });
+    addEnt(s, { kind: 'arc', c: o, a, b });
+    addEnt(s, { kind: 'line', a: b, b: o });
+    // In the box, beyond the arc.
+    addEnt(s, { kind: 'circle', c: addPoint(s, 52, 52), r: 4 });
+    expect(pieces(s)).toHaveLength(2);
+    addEnt(s, { kind: 'circle', c: addPoint(s, 30, 30), r: 4 });
+    expect(pieces(s)).toHaveLength(2);
+  });
+
+  it('while the outline is open, inside its box is enough', () => {
+    const s = emptySketch();
+    const lines = ell(s);
+    s.ents = s.ents.filter((e) => e.id !== lines.at(-1));
+    addEnt(s, { kind: 'circle', c: addPoint(s, 65, 55), r: 10 });
+    expect(pieces(s)).toHaveLength(1);
+  });
 });
 
 describe('freedom, numbers', () => {

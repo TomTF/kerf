@@ -21,6 +21,7 @@
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
+  import { checkText, spacingFor } from '../../lib/cam/textcheck';
   import type { ImportedPart } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
 
@@ -169,6 +170,49 @@
   const result = $derived(made && 'result' in made ? made.result : null);
   const why = $derived(made && 'error' in made ? made.error : null);
 
+  /** Spacing the shown letters are laid out with. */
+  const laid = $derived(options.spacing + widened);
+  /** The text as single letters at a spacing, as kerf-cam lays it out (a sign is checked by its letters too). */
+  function lettersAt(f: Uint8Array, spacing: number): ImportedPart[] {
+    return cam.text(f, { ...options, mode: 'letters', spacing }).parts;
+  }
+
+  /** Letters too close for the kerf, inner forms too small to cut. */
+  const check = $derived.by(() => {
+    const kerf = plate.cut?.kerf;
+    const f = font;
+    if (!result || !f || kerf === undefined) return null;
+    try {
+      return checkText({
+        text: options.text,
+        spacing: laid,
+        kerf,
+        thickness: plate.thickness,
+        layout: (s) => (s === laid && options.mode === 'letters' ? result.parts : lettersAt(f, s)),
+        holesOf: (ch) => {
+          try {
+            return cam.text(f, { ...options, text: ch, mode: 'letters', spacing: 0 }).parts.flatMap((p) => p.shape.holes);
+          } catch {
+            // No outline for it in this font: nothing to cut.
+            return [];
+          }
+        },
+      });
+    } catch {
+      return null;
+    }
+  });
+
+  /** Sets the smallest spacing at which letters side by side are a kerf apart. */
+  function fitSpacing() {
+    const kerf = plate.cut?.kerf;
+    const f = font;
+    if (!f || kerf === undefined) return;
+    const s = spacingFor((x) => lettersAt(f, x), laid, kerf);
+    if (s === null) notice.show('Mit mehr Abstand allein reicht es nicht. Größer schreiben.', null, 'warn');
+    else lettering.spacing = s;
+  }
+
   const size = $derived.by(() => {
     if (!result || result.parts.length === 0) return null;
     let b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -276,6 +320,16 @@
 
   <section class="draw-preview" aria-label="Vorschau Text">
     {#if result}
+      <!-- Over the preview: the side column is full with a sign's fields on a laptop screen. -->
+      {#if check?.hints.length}
+        <div class="checks">
+          {#each check.hints as h, i (h)}
+            <p class="draw-why">{h}</p>
+            <!-- The first hint is the one about the spacing. -->
+            {#if i === 0 && check.widen}<Button onclick={fitSpacing}>Abstand anpassen</Button>{/if}
+          {/each}
+        </div>
+      {/if}
       <PartsView parts={result.parts} label="Text {lettering.text}" badges={false} />
       <p class="draw-size">{size}{lettering.mode === 'letters' ? ` · ${result.parts.length} Teile` : ''}</p>
     {:else if missing}
@@ -351,6 +405,13 @@
     margin: 0;
     color: var(--text-2);
     font-size: 14px;
+  }
+  .checks {
+    align-self: stretch;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
   }
   .problem {
     margin: 0;

@@ -66,11 +66,15 @@ export function editSketch(s: Sketch, item: Origin) {
 
 /**
  * The question before opening `i` would replace work in "Zeichnen" (a sketch with something
- * in it, a text other than the start), or null.
+ * in it, a text other than the start), or null. Opening the entry that is open already, not
+ * changed since, replaces nothing.
  */
 export function replacesWork(i: LibraryItem): string | null {
   if (i.template.kind !== 'custom') return null;
-  if (i.source?.kind === 'sketch' && sketch.s.ents.length > 0) return 'Aktuelle Skizze ersetzen?';
+  if (i.source?.kind === 'sketch' && sketch.s.ents.length > 0) {
+    const same = origin.sketch?.id === i.id && sketch.unchanged(i.source.sketch);
+    return same ? null : 'Aktuelle Skizze ersetzen?';
+  }
   if (i.source?.kind === 'text' && (Object.keys(TEXT_START) as (keyof typeof TEXT_START)[]).some((k) => lettering[k] !== TEXT_START[k])) {
     return 'Aktuellen Text ersetzen?';
   }
