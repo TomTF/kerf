@@ -13,9 +13,10 @@
   import { PROBE_TEST, zeroHere, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { lossText, showStartCard } from '../lib/connection';
+  import type { PreflightId } from '../lib/job/preflight';
   import { formatMm } from '../lib/machine-format';
 
-  let { onsimulate, ondraw }: { onsimulate: () => void; ondraw: () => void } = $props();
+  let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
   type Tab = 'job' | 'thc' | 'console' | 'conn';
   const TABS: { id: Tab; label: string }[] = [
@@ -44,6 +45,24 @@
     wasConnected = now;
   });
   const startCard = $derived(!manual && showStartCard(machine.link, machine.reconnect));
+
+  /** Card a line of "Vor dem Start" pointed to; ringed for a moment. */
+  let spot = $state<'home' | 'zero' | null>(null);
+  let spotTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Shows where an open point of "Vor dem Start" is resolved. Never moves the machine. */
+  function go(id: PreflightId) {
+    if (id === 'preview') return onsimulate();
+    if (id === 'thc') {
+      tab = 'thc';
+      return;
+    }
+    if (id !== 'home' && id !== 'zero') return;
+    spot = id;
+    document.getElementById(`card-${id}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    clearTimeout(spotTimer);
+    spotTimer = setTimeout(() => (spot = null), 2500);
+  }
 
   /** The sheet-edge flow is open: other zero buttons stay locked. */
   let aligning = $state(false);
@@ -124,7 +143,7 @@
 {/if}
 <div class="grid">
   <div class="col">
-    <Card title="Position">
+    <Card title="Position" anchor="card-zero" spot={spot === 'zero'}>
       <!-- One grid for heading and rows, so the columns line up. -->
       <div class="dro">
         <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">Werkstück</span><span class="head" aria-hidden="true">Maschine</span><span class="head" aria-hidden="true"></span>
@@ -153,7 +172,7 @@
     <Card title="Fahren">
       <JogPad enabled={ready} reason={jogReason} />
     </Card>
-    <Card title="Maschine">
+    <Card title="Maschine" anchor="card-home" spot={spot === 'home'}>
       <div class="pair">
         <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked || busy} onclick={() => machine.send('$X')}>Entsperren</Button>
         <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
@@ -171,7 +190,7 @@
     </div>
     <div class="panel" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
       {#if tab === 'job'}
-        <JobPanel {onsimulate} />
+        <JobPanel {onsimulate} {onsheet} ongo={go} />
       {:else if tab === 'thc'}
         <ThcPanel />
       {:else if tab === 'console'}

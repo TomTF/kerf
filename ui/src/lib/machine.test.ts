@@ -55,7 +55,7 @@ vi.mock('./backend', () => {
 
 const CONTROLLER: Target = { kind: 'controller', url: 'ws://192.168.0.190/' };
 
-function report(machine: { session: number }, kind: 'idle' | 'run', sd: MachineStatus['sd'] = null) {
+function report(machine: { session: number }, kind: 'idle' | 'run' | 'home' | 'alarm', sd: MachineStatus['sd'] = null) {
   const value: MachineStatus = {
     state: { kind },
     mpos: { x: 0, y: 0, z: 0 },
@@ -196,5 +196,52 @@ describe('dropped link', () => {
     expect(fake.sent).toEqual([]);
     await machine.disconnect();
     expect(machine.reconnect).toBeNull();
+  });
+});
+
+describe('homing', () => {
+  it('counts a homing reported from start to end, and loses it with an alarm', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    expect(machine.homed).toBe(false);
+    report(machine, 'home');
+    expect(machine.homed).toBe(false);
+    report(machine, 'idle');
+    expect(machine.homed).toBe(true);
+    report(machine, 'alarm');
+    expect(machine.homed).toBe(false);
+  });
+
+  it('keeps it over a dropped link, not over a new connection', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    report(machine, 'home');
+    report(machine, 'idle');
+    fake.handler?.({ session: machine.session, event: { type: 'disconnected', value: 'keine Antwort seit 2 s' } });
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(machine.link).toBe('connected');
+    expect(machine.homed).toBe(true);
+    await machine.disconnect();
+    expect(machine.homed).toBe(false);
+  });
+});
+
+describe('work zero time', () => {
+  it('records when X and Y were set, and forgets it on another target', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 42));
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    const t = Date.now();
+    expect(machine.zero).toEqual({ x: t, y: t });
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 50));
+    await machine.setOffset('G10 L20 P1 Z0');
+    expect(machine.zero).toEqual({ x: t, y: t });
+    await machine.disconnect();
+    await machine.connect({ kind: 'simulator' });
+    expect(machine.zero).toEqual({ x: t, y: t });
+    await machine.switchTo(CONTROLLER, false);
+    expect(machine.zero).toEqual({ x: null, y: null });
   });
 });

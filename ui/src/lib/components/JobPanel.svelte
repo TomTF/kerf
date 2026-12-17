@@ -4,13 +4,20 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import JobPreview from './JobPreview.svelte';
+  import { isTauri } from '../backend';
+  import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
+  import { confirmText, minutesText, preflight, type PreflightId } from '../job/preflight';
+  import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
+  import { sheetPlan, sheetReason, takeSheet } from '../job/take-sheet';
   import { machine } from '../machine.svelte';
 
-  let { onsimulate }: { onsimulate: () => void } = $props();
+  /** `onsheet` opens Schneiden; `ongo` shows where an open point of "Vor dem Start" is resolved. */
+  let { onsimulate, onsheet, ongo }: { onsimulate: () => void; onsheet: () => void; ongo: (id: PreflightId) => void } = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
-  let confirming = $state(false);
+  // Browser preview only: `?confirm` opens the start confirmation (screenshots).
+  let confirming = $state(!isTauri && new URLSearchParams(location.search).has('confirm'));
 
   const p = $derived(job.program);
   const idle = $derived(machine.link === 'connected' && machine.status?.state.kind === 'idle' && !machine.stale);
@@ -61,7 +68,7 @@
     !p
       ? ''
       : job.errors.length
-        ? `${job.errors.length} Fehler – erst in der Simulation ansehen`
+        ? `${job.errors.length} Fehler – erst in der Vorschau ansehen`
         : machine.link !== 'connected'
           ? 'Nicht verbunden'
           : !idle
@@ -71,9 +78,60 @@
               : '',
   );
 
-  function minutes(s: number): string {
-    const m = Math.floor(s / 60);
-    return `${m}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  /** The sheet in Schneiden, offered when no job is loaded and checked against a sheet job. */
+  const sheetSummary = $derived.by(() => {
+    const plan = sheetPlan();
+    return sheetSubtitle(plate.material, plate.thickness, plate.parts.length, plan ? planSummary(plan.gcode) : null);
+  });
+  const takeBlock = $derived(sheetReason());
+  const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale');
+
+  /** Loads the sheet as the job and opens its preview. */
+  function fromSheet() {
+    if (takeSheet()) onsimulate();
+  }
+
+  /** "Vor dem Start": shown at the machine, before the job runs. */
+  const showList = $derived(machine.link === 'connected' && !job.busy);
+  const thcFacts = $derived(
+    jobTarget !== null && thc.link === 'connected' && !thc.stale && thc.status ? { job: jobTarget, set: thc.status.target } : null,
+  );
+  const items = $derived(
+    preflight({
+      homed: machine.homed,
+      wcoKnown: job.wco !== null,
+      zero: machine.zero,
+      loadedAt: job.stamps.loadedAt,
+      previewSeen: job.stamps.previewSeen,
+      framedAt: job.stamps.framedAt,
+      thc: thcFacts,
+    }),
+  );
+  const confirmation = $derived(
+    p
+      ? confirmText({
+          simulated,
+          name: job.name ?? '',
+          pierces: p.contours.length,
+          duration: p.duration,
+          wco: job.wco,
+          zero: machine.zero,
+          loadedAt: job.stamps.loadedAt,
+          resumedAt: job.resumedAt,
+          items,
+        })
+      : null,
+  );
+
+  /** The outline button rings for a moment when its line is tapped. */
+  let frameSpot = $state(false);
+  let frameTimer: ReturnType<typeof setTimeout> | undefined;
+  function go(id: PreflightId) {
+    if (id !== 'frame') return ongo(id);
+    frameSpot = true;
+    document.getElementById('frame-action')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    clearTimeout(frameTimer);
+    frameTimer = setTimeout(() => (frameSpot = false), 2500);
   }
 
   async function onfile(e: Event) {
@@ -96,18 +154,47 @@
 
 <input bind:this={fileInput} type="file" accept=".nc,.gcode,.ngc,.tap,.txt" hidden onchange={onfile} />
 
+{#snippet ack()}
+  {#if plate.needsAck}
+    <div class="ack">
+      <span>{plate.warnText}</span>
+      <Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>
+    </div>
+  {/if}
+{/snippet}
+
 {#if !p}
   <div class="empty">
     <p>Noch kein Job geladen.</p>
-    <p class="muted">G-Code aus Fusion (Plasma-Post) oder aus Kerf öffnen. Vor dem Start lässt er sich in der Simulation abspielen.</p>
-    <Button variant="primary" onclick={() => fileInput?.click()}><Icon name="library" size={18} />G-Code öffnen</Button>
+    {#if plate.parts.length}
+      <div class="offer">
+        <Button variant="primary" size="l" disabled={!!takeBlock} onclick={fromSheet}>Von der Tafel holen</Button>
+        <span class="sub">{sheetSummary}</span>
+        {#if takeBlock}<span class="muted">{takeBlock}</span>{/if}
+        {@render ack()}
+      </div>
+    {:else}
+      <Button variant="primary" size="l" onclick={onsheet}>Teile auf der Tafel anordnen</Button>
+    {/if}
+    <Button onclick={() => fileInput?.click()}><Icon name="library" size={18} />G-Code-Datei öffnen</Button>
+    <p class="muted">Fertige Programme, etwa aus Fusion (Plasma-Post), kommen als Datei. Vor dem Start lässt sich jeder Job in der Vorschau abspielen.</p>
   </div>
 {:else}
   <div class="job">
     <div class="head">
       <span class="name" title={job.name}>{job.name}</span>
-      <Button disabled={running} onclick={() => fileInput?.click()}>Anderer Job</Button>
+      <Button disabled={job.busy} onclick={() => fileInput?.click()}>Anderer Job</Button>
     </div>
+    {#if stale}
+      <div class="strip">
+        <div>
+          <strong>Tafel wurde geändert</strong>
+          <span>{takeBlock ?? 'Hier liegt noch der Stand von vorher.'}</span>
+        </div>
+        <Button disabled={!!takeBlock} onclick={fromSheet}>Neuen Stand übernehmen</Button>
+      </div>
+      {@render ack()}
+    {/if}
     {#if job.resumedAt}
       <div class="resumed">
         <div>
@@ -123,7 +210,7 @@
         <dt>Konturen</dt>
         <dd class="mono">{job.fullProgram ? `${p.contours.length} von ${job.fullProgram.contours.length}` : p.contours.length}</dd>
       </div>
-      <div><dt>Dauer ca.</dt><dd class="mono">{minutes(p.duration)}</dd></div>
+      <div><dt>Dauer ca.</dt><dd class="mono">{minutesText(p.duration)}</dd></div>
       {#if p.bounds}
         {@const b = job.fullProgram?.bounds ?? p.bounds}
         <div><dt>Größe</dt><dd class="mono">{Math.round(b.maxX - b.minX)} × {Math.round(b.maxY - b.minY)}</dd></div>
@@ -154,7 +241,7 @@
         </span>
       </div>
       {#if job.run === 'failed' && p.contours.length > 1}
-        <p class="muted">Weiter nach einem Abbruch: In der Simulation zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
+        <p class="muted">Weiter nach einem Abbruch: In der Vorschau zur Kontur springen und „Ab Kontur … fortsetzen“ wählen.</p>
       {/if}
     {/if}
     {#if running || (job.run === 'detached' && machine.link === 'connected')}
@@ -169,18 +256,38 @@
 
     {#if !confirming}
       <div class="actions">
-        <Button onclick={onsimulate}>Simulation ansehen</Button>
-        <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
+        <Button onclick={onsimulate}>Vorschau ansehen</Button>
+        <span id="frame-action" class="spot-wrap" class:spot={frameSpot}>
+          <Button disabled={!idle || running || !travelOk || machine.offsetPending} onclick={() => job.frame()}><span class="moves-dot"></span>Umriss abfahren</Button>
+        </span>
       </div>
+      {#if showList}
+        <section class="before" aria-label="Vor dem Start">
+          <h3>Vor dem Start</h3>
+          <ul>
+            {#each items as it (it.id)}
+              <li>
+                {#if it.ok}
+                  <div class="row ok"><span class="mark" aria-hidden="true">✓</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span></div>
+                {:else}
+                  <button type="button" class="row open" onclick={() => go(it.id)}>
+                    <span class="mark" aria-hidden="true">○</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span><span class="chev" aria-hidden="true">›</span>
+                  </button>
+                {/if}
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
     {/if}
-    {#if confirming}
+    {#if confirming && confirmation}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="confirm" use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
-        {#if simulated}
-          <p><strong>Im Simulator starten?</strong> Nichts bewegt sich, kein Brenner. Der Simulator fährt den Job nur nach.</p>
-        {:else}
-          <p><strong>Job starten?</strong> Der Brenner zündet. Blech aufgelegt, Nullpunkt gesetzt, Schutzausrüstung an?</p>
-        {/if}
+        <p><strong>{confirmation.title}</strong> {confirmation.note}</p>
+        <ul class="values">
+          {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
+        </ul>
+        {#if confirmation.open}<p class="openline">{confirmation.open}</p>{/if}
         {#if usesThc}
           {#if thc.link !== 'connected' || thc.stale || !thc.status}
             <p class="thcline warn">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.</p>
@@ -248,6 +355,132 @@
     color: var(--text-muted);
     line-height: 1.45;
   }
+  .offer {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-1);
+  }
+  .sub {
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .ack {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: 14px;
+    color: var(--warn);
+  }
+  /* A sheet job whose sheet changed since: same strip as the rest job, amber. */
+  .strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: 8px 8px 8px 12px;
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-s);
+    font-size: 14px;
+  }
+  .strip > :global(button) {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .strip div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .strip strong {
+    color: var(--warn);
+  }
+  .strip span {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .before h3 {
+    margin: 0 0 var(--space-1);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .before ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    padding: 4px var(--space-2);
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .row .lbl {
+    flex: 1;
+    min-width: 0;
+  }
+  .row .st {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: right;
+  }
+  .row .mark {
+    width: 16px;
+    flex-shrink: 0;
+    font-weight: 700;
+    color: var(--ok);
+  }
+  /* An open point is a way to the place that resolves it; it never moves the machine itself. */
+  button.row {
+    min-height: var(--touch);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-s);
+    text-align: left;
+    cursor: pointer;
+  }
+  .row.open .mark,
+  .row.open .st {
+    color: var(--warn);
+  }
+  .chev {
+    color: var(--text-muted);
+    font-size: 18px;
+  }
+  .spot-wrap {
+    display: grid;
+    border-radius: var(--radius-m);
+    transition: box-shadow 0.3s;
+  }
+  .spot-wrap.spot {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .values {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .values li:first-child {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .openline {
+    color: var(--warn);
+  }
   .resumed {
     display: flex;
     align-items: center;
@@ -274,6 +507,7 @@
   .job {
     flex: 1;
     min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);

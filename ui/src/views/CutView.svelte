@@ -8,6 +8,8 @@
   import type { Box } from '../lib/cam/layout';
   import { plate, type Part } from '../lib/cam/plate.svelte';
   import { job } from '../lib/job/job.svelte';
+  import { planSummary, replaceNeedsConfirm, sheetMatch } from '../lib/job/sheet-job';
+  import { sheetPlan, sheetReason, takeSheet } from '../lib/job/take-sheet';
 
   let { onsimulate, ondraw }: { onsimulate: () => void; ondraw: () => void } = $props();
 
@@ -40,33 +42,30 @@
     });
   });
 
-  const planned = $derived(plate.planned && !('error' in plate.planned) ? plate.planned : null);
-  const planError = $derived(plate.planned && 'error' in plate.planned ? plate.planned.error : null);
+  const planned = $derived(sheetPlan());
   const sel = $derived(plate.parts.find((p) => p.id === plate.selected) ?? null);
   const cut = $derived(plate.cut);
   const torches = $derived([...new Set(plate.table.map((c) => c.torch))]);
 
-  /** "(Zündungen: 7, Schnittlänge: 1234 mm, Zeit ca. 2:05)" from the program head. */
-  const summary = $derived.by(() => {
-    const m = planned?.gcode.match(/\(Zündungen: (\d+), Schnittlänge: ([\d.]+) mm, Zeit ca\. ([\d:]+)\)/);
-    return m ? { pierces: m[1], length: (Number(m[2]) / 1000).toFixed(2).replace('.', ','), time: m[3] } : null;
-  });
+  const summary = $derived(planned ? planSummary(planned.gcode) : null);
+  const startReason = $derived(sheetReason());
+  /** The job at the machine against this sheet, for the line under the button. */
+  const match = $derived(sheetMatch(job.origin, plate.fingerprint));
+  /** Asking before a job from a file is replaced by the sheet. */
+  let confirmReplace = $state(false);
 
-  /** Warnings must be seen once before the job goes on (a hole left out, for example). */
-  const warnText = $derived(planned?.warnings.join(' · ') ?? '');
-  let seen = $state('');
-  const needsAck = $derived(warnText !== '' && seen !== warnText);
-
-  const startReason = $derived(
-    job.busy
-      ? 'An der Maschine läuft gerade ein Job'
-      : (plate.blocker ?? planError ?? (needsAck ? 'Hinweise erst bestätigen' : null)),
-  );
-
-  function simulate() {
+  function toMachine() {
     if (!planned || startReason) return;
-    job.load(`${plate.jobName}.nc`, planned.gcode);
-    onsimulate();
+    if (replaceNeedsConfirm(job.origin)) {
+      confirmReplace = true;
+      return;
+    }
+    replace();
+  }
+
+  function replace() {
+    confirmReplace = false;
+    if (takeSheet()) onsimulate();
   }
 
   function say(text: string | null) {
@@ -255,15 +254,31 @@
   </aside>
 
   <footer class="go">
-    {#if summary}
-      <span class="sum"><strong>{summary.pierces}</strong> Zündungen · <strong>{summary.length}</strong> m Schnitt · ca. <strong>{summary.time}</strong> min</span>
+    {#if confirmReplace}
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <div class="confirm" role="alertdialog" aria-label="Job ersetzen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirmReplace = false)}>
+        <p><strong>An der Maschine liegt „{job.name}“ aus einer Datei.</strong> Durch die Tafel ersetzen?</p>
+        <Button autofocus onclick={() => (confirmReplace = false)}>Abbrechen</Button>
+        <Button variant="primary" disabled={!!startReason} onclick={replace}>Ersetzen</Button>
+      </div>
+    {:else}
+      {#if summary}
+        <span class="sum"><strong>{summary.pierces}</strong> Zündungen · <strong>{summary.length}</strong> m Schnitt · ca. <strong>{summary.time}</strong> min</span>
+      {/if}
+      {#if plate.warnText}
+        <span class="warn">{plate.warnText}</span>
+        {#if plate.needsAck}<Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>{/if}
+      {/if}
+      <span class="reason">{startReason ?? ''}</span>
+      <div class="goal">
+        <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>Prüfen und an die Maschine</Button>
+        {#if match === 'current'}
+          <span class="at">An der Maschine: dieser Stand</span>
+        {:else if match === 'stale'}
+          <span class="at stale">An der Maschine liegt ein älterer Stand</span>
+        {/if}
+      </div>
     {/if}
-    {#if warnText}
-      <span class="warn">{warnText}</span>
-      {#if needsAck}<Button onclick={() => (seen = warnText)}>Gesehen</Button>{/if}
-    {/if}
-    <span class="reason">{startReason ?? ''}</span>
-    <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={simulate}>Zur Simulation</Button>
   </footer>
 </div>
 
@@ -604,5 +619,37 @@
     text-align: right;
     color: var(--text-muted);
     font-size: 14px;
+  }
+  .goal {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+  .at {
+    font-size: 13px;
+    text-align: center;
+    color: var(--text-muted);
+  }
+  .at.stale {
+    color: var(--warn);
+  }
+  /* Same look as the start confirmation in the job tab. */
+  .confirm {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-m);
+    border: 1px solid var(--border-strong);
+    border-left: 4px solid var(--warn);
+    background: var(--surface-2);
+  }
+  .confirm p {
+    flex: 1;
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
   }
 </style>

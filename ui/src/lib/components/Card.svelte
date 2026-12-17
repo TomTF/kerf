@@ -1,12 +1,22 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  /** `name`: the title is a name (a part's), shown as typed instead of as a small heading. */
-  let { title, name = false, aside, children }: { title?: string; name?: boolean; aside?: Snippet; children: Snippet } = $props();
+  /**
+   * `name`: the title is a name (a part's), shown as typed instead of as a small heading.
+   * `anchor`: id to scroll to; `spot` rings the card for a moment (a link pointed here).
+   */
+  let {
+    title,
+    name = false,
+    anchor,
+    spot = false,
+    aside,
+    children,
+  }: { title?: string; name?: boolean; anchor?: string; spot?: boolean; aside?: Snippet; children: Snippet } = $props();
   const id = $props.id();
 </script>
 
-<section class="card" aria-labelledby={title ? id : undefined}>
+<section class="card" class:spot id={anchor} aria-labelledby={title ? id : undefined}>
   {#if title || aside}
     <header>
       {#if title}<h2 {id} class:name>{title}</h2>{/if}
@@ -26,6 +36,10 @@
     flex-direction: column;
     gap: var(--space-3);
     min-width: 0;
+    transition: box-shadow 0.3s;
+  }
+  .card.spot {
+    box-shadow: 0 0 0 2px var(--accent);
   }
   header {
     display: flex;

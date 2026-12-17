@@ -4,6 +4,7 @@
  */
 import { contourBox, freeSpot, inside, overlap, type Box } from './layout';
 import { templateInfo } from './catalog';
+import { sheetFingerprint } from './fingerprint';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
 
@@ -206,6 +207,25 @@ class Plate {
   });
 
   jobName = $derived(`Kerf ${this.material} ${String(this.thickness).replace('.', ',')} mm`);
+
+  /** Key of the current sheet state; a job from the sheet keeps it to notice later changes. */
+  fingerprint = $derived(
+    sheetFingerprint({
+      parts: this.parts,
+      sheet: this.sheet,
+      torch: this.torch,
+      material: this.material,
+      thickness: this.thickness,
+      options: this.options,
+      cut: this.cut,
+    }),
+  );
+
+  /** Planner warnings (a hole left out …) joined; they must be seen once before the job goes on. */
+  warnText = $derived(this.planned && !('error' in this.planned) ? this.planned.warnings.join(' · ') : '');
+  /** The warnings the operator confirmed with "Gesehen". */
+  warningsSeen = $state('');
+  needsAck = $derived(this.warnText !== '' && this.warningsSeen !== this.warnText);
 
   /** Checks a template; the German reason if it cannot be made. */
   check(t: Template): string | null {

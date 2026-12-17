@@ -5,11 +5,14 @@ import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { checkProgram, type Finding } from './checks';
 import { parseLine, readProgram, type Program, type Vec3 } from './program';
+import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
 
 /** `detached`: an SD job whose connection dropped; the controller keeps cutting. */
 export type RunState = 'idle' | 'running' | 'detached' | 'done' | 'failed';
 export type Via = 'sd' | 'stream';
+/** What a run sends: the job itself, the outline, or a short sequence (probe test). */
+type RunKind = 'job' | 'frame' | 'sequence';
 
 /** Safe height for framing (mm above work zero). */
 const FRAME_Z = 15;
@@ -26,6 +29,10 @@ export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
 class JobStore {
   name = $state<string | null>(null);
   text = $state('');
+  /** Sheet (with the state it was made from) or file; null without a job. */
+  origin = $state<JobOrigin | null>(null);
+  /** What happened with this job before the start (list "Vor dem Start"). */
+  stamps = $state<JobStamps>({ loadedAt: 0, previewSeen: false, framedAt: null, started: false });
   /**
    * Sheet rotation in degrees (from the edge measurement), applied to every loaded job.
    * Cleared by "Nullpunkt X/Y hier" (a new sheet corner, see MachineView).
@@ -51,6 +58,7 @@ class JobStore {
 
   /** Source line (1-based) for each line sent to the controller. */
   #sourceLine: number[] = [];
+  #runKind: RunKind = 'job';
   #listening: Promise<unknown> | null = null;
   /** Session of the running job; events from another one are late leftovers. */
   #runSession = 0;
@@ -104,8 +112,22 @@ class JobStore {
     return t;
   });
 
-  load(name: string, text: string) {
-    if (this.busy) return;
+  /** Loads a job; refused (false) while one runs. A job from a file is the default. */
+  load(name: string, text: string, origin: JobOrigin = { kind: 'file' }): boolean {
+    if (this.busy) return false;
+    const prev = this.name === null ? null : { origin: this.origin, text: this.full?.text ?? this.text, stamps: this.stamps };
+    this.stamps = nextStamps(prev, origin, text, Date.now());
+    this.origin = origin;
+    this.#loadWhole(name, text);
+    return true;
+  }
+
+  /** The playhead reached the end of the preview once. */
+  markPreviewSeen() {
+    if (this.name !== null && !this.stamps.previewSeen) this.stamps = { ...this.stamps, previewSeen: true };
+  }
+
+  #loadWhole(name: string, text: string) {
     this.full = null;
     this.resumedAt = 0;
     this.#rest = null;
@@ -123,7 +145,7 @@ class JobStore {
   }
 
   async loadFile(file: File) {
-    this.load(file.name, await file.text());
+    this.load(file.name, await file.text(), { kind: 'file' });
   }
 
   /** The connection is gone; a running job cannot report its end any more. */
@@ -177,11 +199,11 @@ class JobStore {
     return null;
   }
 
-  /** Back to the whole job after a resume. */
+  /** Back to the whole job after a resume; the same job, so origin and stamps stay. */
   restoreFull() {
     if (this.busy || !this.full) return;
     const { name, text } = this.full;
-    this.load(name, text);
+    this.#loadWhole(name, text);
   }
 
   setRotation(deg: number) {
@@ -196,6 +218,7 @@ class JobStore {
     this.#rest = null;
     this.name = null;
     this.text = '';
+    this.origin = null;
     this.run = 'idle';
     this.result = null;
   }
@@ -211,7 +234,8 @@ class JobStore {
       lines.push(raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').trim());
       sourceLine.push(i + 1);
     });
-    await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream');
+    this.stamps = { ...this.stamps, started: true };
+    await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
   }
 
   /** Moves around the job's outline at safe height, torch off: does the sheet fit? */
@@ -231,19 +255,20 @@ class JobStore {
       `G0 X${n(b.minX)}`,
       `G0 Y${n(b.minY)}`,
     ];
-    await this.#send(lines, lines.map(() => 0), 'stream');
+    await this.#send(lines, lines.map(() => 0), 'stream', 'frame');
   }
 
   /** Short command sequences that must not interleave with the console (probe test). */
   async sequence(lines: string[]) {
     if (this.busy) return;
-    await this.#send(lines, lines.map(() => 0), 'stream');
+    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence');
   }
 
-  async #send(lines: string[], sourceLine: number[], via: Via) {
+  async #send(lines: string[], sourceLine: number[], via: Via, kind: RunKind) {
     // Claimed before the first await, so a double tap cannot start a second run.
     if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
+    this.#runKind = kind;
     this.via = via;
     this.sdPercent = 0;
     this.#sourceLine = sourceLine;
@@ -268,6 +293,7 @@ class JobStore {
       return;
     }
     const end = event.value;
+    if (end.kind === 'done' && this.#runKind === 'frame') this.stamps = { ...this.stamps, framedAt: Date.now() };
     this.run = end.kind === 'done' ? 'done' : end.kind === 'detached' ? 'detached' : 'failed';
     this.result = this.#endText(end);
   }

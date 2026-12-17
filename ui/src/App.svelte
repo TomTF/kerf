@@ -16,6 +16,7 @@
   import { sampleSketch } from './lib/sketch/model';
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
   import { chipLabel, DEFAULT_URL } from './lib/connection';
+  import { takeSheet } from './lib/job/take-sheet';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -23,36 +24,66 @@
   const params = new URLSearchParams(location.search);
   const startView = params.get('view');
   let view = $state<View>(!isTauri && startView && startView in TITLES ? (startView as View) : 'machine');
-  if (!isTauri && params.has('connect')) machine.connect({ kind: 'simulator' });
+  const connected = !isTauri && params.has('connect') ? machine.connect({ kind: 'simulator' }) : Promise.resolve();
   // The app connects once to the last target at start. `?start` plays that in the browser against
   // the mock: a controller at the default address that does not answer (`?start=wait`: the attempt
   // never ends, `?start=sim`: the simulator). Without a param the start card waits for a choice.
   if (isTauri) void machine.startup(machine.lastTarget);
   else if (params.has('start')) void machine.startup(params.get('start') === 'sim' ? { kind: 'simulator' } : { kind: 'controller', url: DEFAULT_URL });
-  // `?job` loads a test job, `?sim` also opens the simulation (screenshots).
-  if (!isTauri && (params.has('job') || params.has('sim'))) job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
-  if (!isTauri && params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
-  // `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2 (screenshots).
-  if (!isTauri && params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
-  if (!isTauri && params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
+  // Screenshots of a loaded job:
+  // - `?job` loads a test job from a file; `?job=sheet` takes the sheet (with `?demo` on an empty
+  //   one), `?job=stale` too, but as if the sheet changed since.
+  // - `?sim` (or `?sim=12.5`, the playhead in s) also opens the preview; with `?from=cut` as if
+  //   opened from Schneiden.
+  // - `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2.
+  // - `?ready` ticks off the list "Vor dem Start" (homing, zero, preview, outline); `?confirm`
+  //   opens the start confirmation (see JobPanel).
+  const jobParam = isTauri ? null : params.get('job');
+  function previewJob() {
+    if (params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
+    if (params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
+    if (params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
+    if (params.has('ready')) {
+      void connected.then(() => {
+        machine.homed = true;
+        machine.zero = { x: Date.now(), y: Date.now() };
+        job.markPreviewSeen();
+        job.stamps = { ...job.stamps, framedAt: Date.now() };
+      });
+    }
+  }
 
   // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
   const drawMode = params.get('draw');
   if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'dxf')) draw.mode = drawMode;
   if (!isTauri && drawMode === 'sketch' && params.has('demo') && sketch.s.ents.length === 0) sketch.change(sampleSketch, true);
 
+  if (!isTauri && jobParam !== 'sheet' && jobParam !== 'stale' && (params.has('job') || params.has('sim'))) {
+    job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
+    previewJob();
+  }
+
   // `?demo` puts a few parts on an empty sheet (screenshots).
   void plate.load().then(() => {
-    if (isTauri || !params.has('demo') || plate.parts.length) return;
-    plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, 'Fußplatte', 2);
-    plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, 'Flansch DN80', 1);
-    plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, 'Knotenblech', 3);
-    plate.add({ kind: 'ring', d: 120, dIn: 60 }, 'Ring', 2);
-    plate.selected = null;
+    if (isTauri) return;
+    if (params.has('demo') && !plate.parts.length) {
+      plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, 'Fußplatte', 2);
+      plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, 'Flansch DN80', 1);
+      plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, 'Knotenblech', 3);
+      plate.add({ kind: 'ring', d: 120, dIn: 60 }, 'Ring', 2);
+      plate.selected = null;
+    }
+    if (jobParam === 'sheet' || jobParam === 'stale') {
+      plate.warningsSeen = plate.warnText;
+      if (!takeSheet()) return;
+      if (jobParam === 'stale') job.origin = { kind: 'sheet', key: 'älterer Stand' };
+      previewJob();
+    }
   });
 
-  /** The simulation opens from the machine view and returns there. */
+  /** The preview, and where it was opened from: back goes there ("‹ Zur Tafel" from Schneiden). */
   let simulating = $state(!isTauri && params.has('sim'));
+  let simFrom = $state<'cut' | 'machine'>(!isTauri && params.get('from') === 'cut' ? 'cut' : 'machine');
 
   $effect(() => {
     // A dropped link starts a reconnect; one closed on purpose does not.
@@ -83,7 +114,7 @@
   />
   <div class="main">
     <header>
-      <h1>{view === 'machine' && simulating ? 'Simulation' : TITLES[view]}</h1>
+      <h1>{view === 'machine' && simulating ? 'Vorschau' : TITLES[view]}</h1>
       <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
         <span class="dot"></span><span class="text">{chip.text}</span>
       </button>
@@ -91,9 +122,23 @@
     {#if menuOpen}<ConnectionMenu onclose={() => (menuOpen = false)} />{/if}
     <main>
     {#if view === 'machine' && simulating}
-      <SimulationView onback={() => (simulating = false)} />
+      <SimulationView
+        from={simFrom}
+        onmachine={() => (simulating = false)}
+        onsheet={() => {
+          simulating = false;
+          view = 'cut';
+        }}
+      />
     {:else if view === 'machine'}
-      <MachineView onsimulate={() => (simulating = true)} ondraw={() => (view = 'draw')} />
+      <MachineView
+        onsimulate={() => {
+          simFrom = 'machine';
+          simulating = true;
+        }}
+        ondraw={() => (view = 'draw')}
+        onsheet={() => (view = 'cut')}
+      />
     {:else if view === 'draw'}
       <DrawView onopensheet={() => (view = 'cut')} />
     {:else if view === 'cut'}
@@ -101,6 +146,7 @@
         ondraw={() => (view = 'draw')}
         onsimulate={() => {
           view = 'machine';
+          simFrom = 'cut';
           simulating = true;
         }}
       />

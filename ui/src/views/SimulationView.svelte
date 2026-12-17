@@ -5,7 +5,11 @@
   import { job } from '../lib/job/job.svelte';
   import { formatMm } from '../lib/machine-format';
 
-  let { onback }: { onback: () => void } = $props();
+  /**
+   * `from`: where the preview was opened; from Schneiden the way back leads to the sheet.
+   * `onmachine` goes on to (or back to) the machine view, `onsheet` to Schneiden.
+   */
+  let { from, onmachine, onsheet }: { from: 'cut' | 'machine'; onmachine: () => void; onsheet: () => void } = $props();
 
   const SPEEDS = [1, 5, 10, 25, 50];
   let speed = $state(10);
@@ -51,6 +55,15 @@
     return `${m}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   }
 
+  // Seen once the playhead reached the end, played or dragged there (list "Vor dem Start").
+  $effect(() => {
+    if (p && p.duration > 0 && t >= p.duration) job.markPreviewSeen();
+  });
+
+  /** Errors in a job from the sheet are fixed there: the way back becomes the main step. */
+  const blocked = $derived(job.errors.length > 0);
+  const fromSheet = $derived(job.origin?.kind === 'sheet');
+
   $effect(() => {
     if (!playing || !p) return;
     let last = performance.now();
@@ -81,7 +94,7 @@
   function resume() {
     if (!contour) return;
     resumeError = job.resumeFrom(contour.index);
-    if (!resumeError) onback();
+    if (!resumeError) onmachine();
   }
 
   function jumpTo(c: number | undefined) {
@@ -95,12 +108,16 @@
 {#if !p}
   <div class="none">
     <p>Kein Job geladen.</p>
-    <Button variant="primary" onclick={onback}>Zur Maschine</Button>
+    <Button variant="primary" onclick={onmachine}>Zur Maschine</Button>
   </div>
 {:else}
   <div class="sim">
     <div class="top">
-      <Button onclick={onback}>‹ Zurück</Button>
+      {#if from === 'cut'}
+        <Button onclick={onsheet}>‹ Zur Tafel</Button>
+      {:else}
+        <Button onclick={onmachine}>‹ Zurück</Button>
+      {/if}
       <div class="title">
         <strong title={job.name}>{job.name}</strong>
         <span>
@@ -120,7 +137,7 @@
 
     <div class="body">
       <div class="stage">
-        <JobPreview program={p} {t} wco={job.wco} head {highlight} ghost={job.fullProgram} label="Simulation des Jobs" />
+        <JobPreview program={p} {t} wco={job.wco} head {highlight} ghost={job.fullProgram} label="Vorschau des Jobs" />
         <ul class="legend" aria-label="Legende">
           {#if job.fullProgram}<li><span class="sw before"></span>schon geschnitten</li>{/if}
           <li><span class="sw done"></span>geschnitten</li>
@@ -165,11 +182,20 @@
             </button>
           {/each}
         </section>
+        <section class="next" aria-label="Nächster Schritt">
+          {#if blocked}
+            <p class="small err">{job.errors.length} Fehler: so lässt sich der Job nicht starten.</p>
+            {#if fromSheet}<Button variant="primary" size="l" onclick={onsheet}>Zurück zur Tafel</Button>{/if}
+            <Button size="l" disabled onclick={onmachine}>Weiter zur Maschine</Button>
+          {:else}
+            <Button variant="primary" size="l" onclick={onmachine}>Weiter zur Maschine</Button>
+          {/if}
+        </section>
       </aside>
     </div>
 
     <div class="timeline">
-      <Button variant="primary" size="l" label={playing ? 'Simulation anhalten' : 'Simulation abspielen'} onclick={toggle}>
+      <Button variant="primary" size="l" label={playing ? 'Vorschau anhalten' : 'Vorschau abspielen'} onclick={toggle}>
         {playing ? '❚❚ Anhalten' : t >= p.duration ? '▶ Nochmal' : '▶ Abspielen'}
       </Button>
       <div class="track">
@@ -186,7 +212,7 @@
           max={p.duration}
           step="0.01"
           value={t}
-          aria-label="Zeitpunkt der Simulation"
+          aria-label="Zeitpunkt der Vorschau"
           oninput={(e) => {
             playing = false;
             job.playhead = Number((e.currentTarget as HTMLInputElement).value);
@@ -330,6 +356,16 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  /* The next step stays at the bottom of the column, below the checks. */
+  aside section.next {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: var(--space-2) 0 0;
+    border: none;
+    border-radius: 0;
+    background: var(--bg);
   }
   aside section {
     background: var(--surface);

@@ -1,0 +1,61 @@
+/**
+ * A short, stable key for the state of the sheet a job is made from. A job remembers it, so Kerf
+ * can tell when the sheet changed after the job went to the machine.
+ */
+import type { CamOptions, CutParams, Sheet, Template } from './types';
+
+export interface SheetState {
+  parts: { name: string; template: Template; x: number; y: number; rot: number }[];
+  sheet: Pick<Sheet, 'w' | 'h'>;
+  torch: string;
+  material: string;
+  thickness: number;
+  options: CamOptions;
+  /** The cut data in use; part of the key so an edited table entry counts as a change. */
+  cut: CutParams | null;
+}
+
+/** JSON with object keys sorted: equal content gives equal text, whatever order keys came in. */
+export function stableText(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableText).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    const keys = Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort();
+    return `{${keys.map((k) => `${JSON.stringify(k)}:${stableText(o[k])}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/** cyrb53: a fast 53-bit string hash, as base-36 text. Not for security, only to compare states. */
+export function hashText(s: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
+}
+
+/**
+ * Key of everything that goes into the job. Part ids are left out (they are renumbered on every
+ * start), and so are margin and gap: they only steer the layout checks, not the program.
+ */
+export function sheetFingerprint(s: SheetState): string {
+  return hashText(
+    stableText({
+      parts: s.parts.map((p) => ({ name: p.name, template: p.template, x: p.x, y: p.y, rot: p.rot })),
+      sheet: { w: s.sheet.w, h: s.sheet.h },
+      torch: s.torch,
+      material: s.material,
+      thickness: s.thickness,
+      options: s.options,
+      cut: s.cut,
+    }),
+  );
+}

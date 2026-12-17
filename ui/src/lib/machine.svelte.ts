@@ -1,6 +1,7 @@
 import { backend } from './backend';
 import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
 import { connectFailure, readLastTarget, readSavedUrl, saveLastTarget, sdCheckAllowed, storage, switchBlock, type Link } from './connection';
+import { homingStep, NO_ZERO, NOT_HOMED, zeroAxes, type Homing, type ZeroTimes } from './job/preflight';
 import { alarmText, messageText } from './machine-format';
 
 export type { Link };
@@ -61,6 +62,11 @@ class MachineStore {
   offsetPending = $state(false);
   #offsetBefore = '';
   #offsetTimer: ReturnType<typeof setTimeout> | undefined;
+  /** A homing finished since the operator connected (kept over a dropped link, lost by an alarm). */
+  homed = $state(false);
+  #homing: Homing = NOT_HOMED;
+  /** When Kerf last set the X and Y work zero; cleared when the target changes. */
+  zero = $state<ZeroTimes>(NO_ZERO);
   /** True while connected but no status arrived for STALE_AFTER_MS. */
   stale = $state(false);
   alarm = $state<string | null>(null);
@@ -92,6 +98,7 @@ class MachineStore {
   /** Connects on the operator's request; stops any reconnect in progress. */
   async connect(target: Target) {
     this.#stopReconnect();
+    this.#setHoming(NOT_HOMED);
     await this.#connect(target);
   }
 
@@ -133,6 +140,8 @@ class MachineStore {
       this.name = c.name ?? null;
       this.link = 'connected';
       this.pending = null;
+      // A zero set on another machine (or the simulator) says nothing about this one.
+      if (JSON.stringify(this.lastTarget) !== JSON.stringify(target)) this.zero = NO_ZERO;
       this.target = target;
       this.lastTarget = target;
       if (target.kind === 'controller') this.savedUrl = target.url;
@@ -213,6 +222,7 @@ class MachineStore {
 
   async disconnect() {
     this.#stopReconnect();
+    this.#setHoming(NOT_HOMED);
     this.target = null;
     this.pending = null;
     this.failure = null;
@@ -240,6 +250,9 @@ class MachineStore {
 
   /** Sends a line that changes the work offset (zero here) and holds checks until it shows. */
   async setOffset(line: string) {
+    const axes = zeroAxes(line);
+    const now = Date.now();
+    this.zero = { x: axes.includes('x') ? now : this.zero.x, y: axes.includes('y') ? now : this.zero.y };
     this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
     this.offsetPending = true;
     clearTimeout(this.#offsetTimer);
@@ -272,6 +285,7 @@ class MachineStore {
         const m = event.value;
         if (m.type === 'status') {
           this.status = m.value;
+          this.#setHoming(homingStep(this.#homing, m.value.state.kind));
           if (m.value.overrides) this.feedOverride = m.value.overrides.feed;
           if (this.offsetPending && m.value.wco && wcoKey(m.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
@@ -299,6 +313,11 @@ class MachineStore {
         this.#reset(`Verbindung getrennt: ${event.value}`);
         this.#startReconnect();
     }
+  }
+
+  #setHoming(h: Homing) {
+    this.#homing = h;
+    this.homed = h.homed;
   }
 
   #startWatchdog() {
