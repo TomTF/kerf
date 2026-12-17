@@ -112,7 +112,7 @@
     {/each}
     <span class="center mono" style:grid-area="c">{String(step).replace('.', ',')}</span>
   </div>
-  <p class="hint">{enabled || !reason ? 'Tippen: ein Schritt · Halten: Dauerfahrt' : reason}</p>
+  <p class="hint" class:static={enabled || !reason}>{enabled || !reason ? 'Tippen: ein Schritt · Halten: Dauerfahrt' : reason}</p>
 </div>
 
 <style>
@@ -196,5 +196,15 @@
     font-size: 14px;
     color: var(--text-muted);
     text-align: center;
+  }
+  /* Low screens (1280 × 720): the pad keeps glove size but gets tighter, and the standing hint
+     gives way; a reason why the keys are off still shows. */
+  @media (max-height: 760px) {
+    .pad {
+      grid-template-rows: repeat(3, 56px);
+    }
+    .hint.static {
+      display: none;
+    }
   }
 </style>
