@@ -20,6 +20,8 @@ pub const JOB_EVENT: &str = "machine://job";
 const STATUS_POLL: Duration = Duration::from_millis(200);
 /// How long a console line keeps a job from starting while its answer is outstanding.
 const CONSOLE_ANSWER: Duration = Duration::from_secs(2);
+/// Longest wait for the controller's name; it runs beside the WebSocket connect.
+const NAME_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Where to connect.
 #[derive(Debug, Deserialize)]
@@ -173,6 +175,16 @@ enum Ended<'a> {
 pub struct Connected {
     session: u64,
     url: String,
+    /// FluidNC's host name, shown in the header; `None` for the simulator or without an answer.
+    name: Option<String>,
+}
+
+/// The controller's host name, read with `[ESP800]` over HTTP: a read-only WebUI command that does
+/// not touch the motion or the SD card.
+async fn controller_name(url: &str) -> Option<String> {
+    let host = http::http_host(url).ok()?;
+    let device = http::identify(&host, NAME_TIMEOUT).await?;
+    Some(device.host_name).filter(|n| !n.is_empty())
 }
 
 /// Errors reach the UI as plain German text.
@@ -196,9 +208,17 @@ pub async fn machine_connect(
         }
         Target::Controller { url } => (url, None),
     };
-    let conn = Connection::connect(&url, STATUS_POLL)
-        .await
-        .map_err(|e| format!("Keine Verbindung zu {url}: {e}"))?;
+    // Connecting only reads: the connection polls `?` and nothing else is sent.
+    let is_sim = sim.is_some();
+    let name = async {
+        if is_sim {
+            None
+        } else {
+            controller_name(&url).await
+        }
+    };
+    let (conn, name) = tokio::join!(Connection::connect(&url, STATUS_POLL), name);
+    let conn = conn.map_err(|e| format!("Keine Verbindung zu {url}: {e}"))?;
 
     let session = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let mut rx = conn.subscribe();
@@ -234,7 +254,7 @@ pub async fn machine_connect(
         _sim: sim,
     }));
     close(old).await;
-    Ok(Connected { session, url })
+    Ok(Connected { session, url, name })
 }
 
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThcStatus } from './backend/types';
-import { formatOffset, formatVolts, jobThcTarget, signalText, thcFaults, thcPhase } from './thc-format';
+import { formatOffset, formatVolts, jobThcTarget, signalText, thcFaults, thcPhase, thcSummary } from './thc-format';
 
 const base: ThcStatus = { state: 'AUS', code: 0, hold: '', volts: 0, target: 120, offset: 0, enable: false, arcOk: false, adcOk: true, muxFault: false, lost: 0, rssi: -58 };
 
@@ -32,5 +32,15 @@ describe('jobThcTarget', () => {
     expect(jobThcTarget('%\n(Kerf: x)\n(THC-Soll: 127 V)\nG90')).toBe(127);
     expect(jobThcTarget('(THC-Soll: 126,5 V)')).toBe(126.5);
     expect(jobThcTarget('G0 X0\n(THC Soll 120)')).toBeNull();
+  });
+});
+
+describe('thcSummary', () => {
+  it('puts the THC in one line', () => {
+    expect(thcSummary({ link: 'connected', status: base, stale: false })).toBe('THC: Bereit, kein Schnitt · Soll 120,0 V');
+    expect(thcSummary({ link: 'connected', status: { ...base, adcOk: false }, stale: false })).toContain('Spannungsmessung gestört');
+    expect(thcSummary({ link: 'connected', status: base, stale: true })).toBe('THC sendet nichts mehr');
+    expect(thcSummary({ link: 'off', status: null, stale: false })).toBe('THC nicht verbunden');
+    expect(thcSummary({ link: 'connecting', status: null, stale: false })).toContain('wird aufgebaut');
   });
 });

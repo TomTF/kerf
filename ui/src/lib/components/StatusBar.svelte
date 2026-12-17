@@ -20,11 +20,13 @@
   const connected = $derived(machine.link === 'connected');
   // Red bar only for real faults: an alarm code or lost data. The start lock stays calm.
   const alarmed = $derived(machine.alarm !== null || machine.stale);
+  /** Every state reads "Simulator · …" there, so the simulator is never taken for the machine. */
+  const simulated = $derived(machine.targetKind === 'simulator');
 </script>
 
-<footer class:alarmed>
+<footer class:alarmed class:sim={simulated}>
   <span class="state {state.tone}" role="status">
-    <span class="dot"></span>{state.label}
+    <span class="dot"></span>{#if simulated}<span class="simtag">Simulator ·</span>{/if}{state.label}
   </span>
   {#if st?.wpos && !machine.stale}
     <span class="mono pos">
@@ -117,6 +119,15 @@
   }
   .neutral {
     color: var(--text-muted);
+  }
+  /* Narrow screens: the simulator's set point says nothing about a real cut; it gives way to the tag. */
+  @media (max-width: 1180px) {
+    footer.sim .soll {
+      display: none;
+    }
+  }
+  .simtag {
+    color: var(--sim);
   }
   .pos {
     color: var(--text-2);

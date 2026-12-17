@@ -7,13 +7,15 @@
   import JobPanel from '../lib/components/JobPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
+  import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
   import { PROBE_TEST, zeroHere, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
+  import { lossText, showStartCard } from '../lib/connection';
   import { formatMm } from '../lib/machine-format';
 
-  let { onsimulate }: { onsimulate: () => void } = $props();
+  let { onsimulate, ondraw }: { onsimulate: () => void; ondraw: () => void } = $props();
 
   type Tab = 'job' | 'thc' | 'console' | 'conn';
   const TABS: { id: Tab; label: string }[] = [
@@ -25,14 +27,23 @@
   // Browser preview only: `?tab=console` opens a tab (screenshots).
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
   let tab = $state<Tab>(previewTab ?? (machine.link === 'connected' ? 'job' : 'conn'));
+  /** The operator asked for the page without a connection (to type an address): no start card. */
+  let manual = $state(previewTab !== null);
+  /** The connection tab opens for a machine address. */
+  let wantsAddress = $state(false);
   let wasConnected = machine.link === 'connected';
   $effect(() => {
-    // After connecting, show the job; after losing the link, show the connection.
+    // After connecting, show the job. A lost link keeps the tab (the banner says it), so whoever
+    // watches the progress keeps it in view.
     const now = machine.link === 'connected';
-    if (now && !wasConnected && tab === 'conn') tab = 'job';
-    if (!now && wasConnected) tab = 'conn';
+    if (now && !wasConnected) {
+      if (tab === 'conn') tab = 'job';
+      manual = false;
+      wantsAddress = false;
+    }
     wasConnected = now;
   });
+  const startCard = $derived(!manual && showStartCard(machine.link, machine.reconnect));
 
   /** The sheet-edge flow is open: other zero buttons stay locked. */
   let aligning = $state(false);
@@ -76,6 +87,27 @@
   ]);
 </script>
 
+{#if startCard}
+  <StartCard
+    {ondraw}
+    onaddress={() => {
+      manual = true;
+      wantsAddress = true;
+      tab = 'conn';
+    }}
+  />
+{:else}
+{#if machine.reconnect}
+  <div class="banner loss" role="status">
+    <strong>{lossText(machine.reconnect)}</strong>
+    {#if machine.targetKind === 'controller'}
+      <span>Läuft ein Job, fährt die Maschine weiter. Anhalten nur mit Not-Aus oder Feed-Hold-Taster an der Maschine.</span>
+    {/if}
+    <span class="banner-actions">
+      <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
+    </span>
+  </div>
+{/if}
 {#if machine.alarm || locked}
   <div class="banner" class:severe={machine.alarm} role={machine.alarm ? 'alert' : 'status'}>
     {#if machine.alarm}
@@ -145,11 +177,12 @@
       {:else if tab === 'console'}
         <ConsolePanel locked={busy} />
       {:else}
-        <ConnectionPanel />
+        <ConnectionPanel start={wantsAddress ? 'controller' : undefined} />
       {/if}
     </div>
   </section>
 </div>
+{/if}
 
 <style>
   .grid {
@@ -255,6 +288,12 @@
   }
   .banner.severe strong {
     color: var(--danger);
+  }
+  .banner.loss {
+    align-items: center;
+  }
+  .banner-actions {
+    margin-left: auto;
   }
   .banner .limits {
     flex-basis: 100%;

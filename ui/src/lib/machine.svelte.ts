@@ -1,8 +1,9 @@
 import { backend } from './backend';
 import type { MachineStatus, Realtime, SessionEvent, Target } from './backend/types';
+import { connectFailure, readLastTarget, readSavedUrl, saveLastTarget, sdCheckAllowed, storage, switchBlock, type Link } from './connection';
 import { alarmText, messageText } from './machine-format';
 
-export type Link = 'disconnected' | 'connecting' | 'connected';
+export type { Link };
 
 export interface LogLine {
   dir: 'in' | 'out';
@@ -17,7 +18,6 @@ const STALE_AFTER_MS = 1500;
 const OFFSET_WAIT_MS = 6000;
 /** Waits between reconnect attempts after the link dropped (s); the last one repeats. */
 const RECONNECT_DELAYS = [1, 2, 4, 8, 15];
-const URL_KEY = 'kerf.controllerUrl';
 
 export type SdCard = 'unknown' | 'ready' | 'none';
 
@@ -40,7 +40,15 @@ class MachineStore {
   /** Jobs run from the SD card when it is ready, else they are streamed. */
   sd = $state<SdCard>('unknown');
   /** Controller address last connected to (kept across starts). */
-  savedUrl = $state(readSavedUrl());
+  savedUrl = $state(readSavedUrl(storage()));
+  /** Simulator or controller, whichever was connected last (kept across starts). */
+  lastTarget = $state<Target | null>(readLastTarget(storage()));
+  /** Target of the connect in progress, for "Verbinde mit …". */
+  pending = $state<Target | null>(null);
+  /** Why the last connect on request failed, in plain words; cleared by the next connect. */
+  failure = $state<{ target: Target; text: string } | null>(null);
+  /** Controller name from FluidNC (none for the simulator). */
+  name = $state<string | null>(null);
   url = $state('');
   status = $state<MachineStatus | null>(null);
   /** Feed override in percent. The controller reports it only now and then, so the last value is kept. */
@@ -71,9 +79,11 @@ class MachineStore {
   #listening: Promise<unknown> | null = null;
   #lastStatus = 0;
   #watchdog: ReturnType<typeof setInterval> | undefined;
-  #target: Target | null = null;
-  /** What the open (or last wanted) connection goes to; the THC follows it. */
-  targetKind = $state<Target['kind'] | null>(null);
+  /** What the open (or dropped) connection goes to; the THC follows it. */
+  target = $state<Target | null>(null);
+  targetKind = $derived<Target['kind'] | null>(this.target?.kind ?? null);
+  /** Session whose SD card is still to be asked, once the machine is at rest (0: none). */
+  #sdPending = 0;
   #retryTimer: ReturnType<typeof setInterval> | undefined;
   /** Bumped per reconnect loop, so a loop that was replaced cannot clear the newer one. */
   #retryLoop = 0;
@@ -85,11 +95,28 @@ class MachineStore {
     await this.#connect(target);
   }
 
+  /**
+   * At app start: one attempt at the last target, no retries. Connecting only reads (status
+   * polls); nothing is unlocked, reset or held.
+   */
+  async startup(target: Target | null) {
+    if (!target || this.link !== 'disconnected' || this.reconnect) return;
+    await this.connect(target);
+  }
+
+  /** Changes between simulator and machine; refused while a job runs or the machine moves. */
+  async switchTo(target: Target, jobBusy: boolean) {
+    if (switchBlock(jobBusy, this.status?.state.kind)) return;
+    await this.connect(target);
+  }
+
   async #connect(target: Target): Promise<boolean> {
     if (this.link === 'connecting') return false;
     const attempt = ++this.#attempt;
     this.link = 'connecting';
+    this.pending = target;
     this.error = null;
+    this.failure = null;
     this.#session = 0;
     this.#early = [];
     try {
@@ -103,22 +130,31 @@ class MachineStore {
       }
       this.#session = c.session;
       this.url = c.url;
+      this.name = c.name ?? null;
       this.link = 'connected';
-      this.#target = target;
-      this.targetKind = target.kind;
-      if (target.kind === 'controller') {
-        this.savedUrl = target.url;
-        saveUrl(target.url);
-      }
+      this.pending = null;
+      this.target = target;
+      this.lastTarget = target;
+      if (target.kind === 'controller') this.savedUrl = target.url;
+      saveLastTarget(storage(), target);
       this.#lastStatus = Date.now();
       this.#startWatchdog();
+      // The SD card is asked once the first report shows the machine at rest (see #onEvent).
+      this.#sdPending = c.session;
       const early = this.#early.filter((ev) => ev.session === c.session);
       this.#early = [];
       early.forEach((ev) => this.#onEvent(ev));
-      void this.#checkSd(c.session);
       return true;
     } catch (e) {
-      if (attempt === this.#attempt) this.#reset(String(e));
+      if (attempt === this.#attempt) {
+        // Tauri rejects with a string, the preview with an `Error`.
+        const raw = e instanceof Error ? e.message : String(e);
+        this.pending = null;
+        this.failure = { target, text: connectFailure(target, raw) };
+        // A failed connect on request leaves nothing open; the reconnect loop keeps its target.
+        if (!this.reconnect) this.target = null;
+        this.#reset(raw);
+      }
       return false;
     }
   }
@@ -134,7 +170,7 @@ class MachineStore {
 
   /** The link dropped without the operator asking: try again with growing pauses. */
   #startReconnect() {
-    const target = this.#target;
+    const target = this.target;
     if (!target) return;
     this.#stopReconnect();
     const loop = ++this.#retryLoop;
@@ -177,8 +213,10 @@ class MachineStore {
 
   async disconnect() {
     this.#stopReconnect();
-    this.#target = null;
-    this.targetKind = null;
+    this.target = null;
+    this.pending = null;
+    this.failure = null;
+    this.name = null;
     this.#attempt++;
     try {
       await backend.disconnect();
@@ -238,6 +276,10 @@ class MachineStore {
           if (this.offsetPending && m.value.wco && wcoKey(m.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
           this.stale = false;
+          if (this.#sdPending === session && sdCheckAllowed(m.value)) {
+            this.#sdPending = 0;
+            void this.#checkSd(session);
+          }
           // An alarm stays visible until the machine is idle again (after unlock or homing).
           if (m.value.state.kind === 'idle') this.alarm = null;
           return;
@@ -269,6 +311,7 @@ class MachineStore {
   #reset(error: string | null) {
     clearInterval(this.#watchdog);
     this.#session = 0;
+    this.#sdPending = 0;
     this.#early = [];
     this.link = 'disconnected';
     this.status = null;
@@ -285,19 +328,3 @@ class MachineStore {
 }
 
 export const machine = new MachineStore();
-
-function readSavedUrl(): string {
-  try {
-    return localStorage.getItem(URL_KEY) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function saveUrl(url: string) {
-  try {
-    localStorage.setItem(URL_KEY, url);
-  } catch {
-    // Private mode or no storage: the address is simply not remembered.
-  }
-}

@@ -3,11 +3,15 @@
   import Icon from './Icon.svelte';
   import { backend } from '../backend';
   import type { Device } from '../backend/types';
+  import { DEFAULT_URL } from '../connection';
   import { machine } from '../machine.svelte';
 
-  const DEFAULT_URL = 'ws://192.168.0.190/';
+  /** `start`: the side to show first (the start card asks for an address); else the one that failed or was used last. */
+  let { start }: { start?: 'simulator' | 'controller' } = $props();
 
-  let mode = $state<'simulator' | 'controller'>(machine.savedUrl ? 'controller' : 'simulator');
+  // Only the first side comes from `start`; the operator switches after that.
+  // svelte-ignore state_referenced_locally
+  let mode = $state<'simulator' | 'controller'>(start ?? machine.failure?.target.kind ?? machine.lastTarget?.kind ?? 'controller');
   let url = $state(machine.savedUrl || DEFAULT_URL);
   const connected = $derived(machine.link === 'connected');
   const busy = $derived(machine.link === 'connecting' || machine.reconnect !== null);
@@ -98,6 +102,9 @@
         <Button onclick={() => machine.disconnect()}>Nicht mehr versuchen</Button>
       </div>
     </div>
+  {:else if machine.failure}
+    <p class="error" role="alert">{machine.failure.text}</p>
+    <p class="hint mono">{machine.error}</p>
   {:else if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
   {#if connected && machine.sd !== 'unknown'}
     <p class="hint">

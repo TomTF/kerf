@@ -58,6 +58,8 @@ export interface SessionEvent {
 export interface Connected {
   session: number;
   url: string;
+  /** Controller name from FluidNC (`HostName`); null for the simulator or when it gave none. */
+  name: string | null;
 }
 
 export type Realtime =

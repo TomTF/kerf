@@ -32,6 +32,9 @@
   --danger: #ff5c5c;
   --on-danger: #2a0606;
   --danger-bg: #3a1618;
+  /* Simulator: calm violet, never mistaken for a state (green, amber, red) of the real machine. */
+  --sim: #b9a7f0;
+  --sim-bg: #231f38;
 
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-display: 'Space Grotesk', 'Inter', sans-serif;

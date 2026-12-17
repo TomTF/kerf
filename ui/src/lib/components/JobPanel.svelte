@@ -15,6 +15,8 @@
   const p = $derived(job.program);
   const idle = $derived(machine.link === 'connected' && machine.status?.state.kind === 'idle' && !machine.stale);
   const running = $derived(job.run === 'running');
+  /** Connected to the simulator: the confirmation says so, so it is never taken for a real cut. */
+  const simulated = $derived(machine.targetKind === 'simulator');
   /** The job switches the THC on (M62/M64 P0). */
   const usesThc = $derived(!!job.program?.moves.some((m) => m.thc));
   const thcFaultList = $derived(thc.status && !thc.stale ? thcFaults(thc.status) : []);
@@ -174,7 +176,11 @@
     {#if confirming}
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div class="confirm" use:reveal role="alertdialog" aria-label="Start bestätigen" tabindex="-1" onkeydown={(e) => e.key === 'Escape' && (confirming = false)}>
-        <p><strong>Job starten?</strong> Der Brenner zündet. Blech aufgelegt, Nullpunkt gesetzt, Schutzausrüstung an?</p>
+        {#if simulated}
+          <p><strong>Im Simulator starten?</strong> Nichts bewegt sich, kein Brenner. Der Simulator fährt den Job nur nach.</p>
+        {:else}
+          <p><strong>Job starten?</strong> Der Brenner zündet. Blech aufgelegt, Nullpunkt gesetzt, Schutzausrüstung an?</p>
+        {/if}
         {#if usesThc}
           {#if thc.link !== 'connected' || thc.stale || !thc.status}
             <p class="thcline warn">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.</p>
@@ -204,7 +210,7 @@
         {:else}
           <div class="pair">
             <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-            <Button variant="ok" onclick={start}>Starten</Button>
+            <Button variant="ok" onclick={start}>{simulated ? 'Im Simulator starten' : 'Starten'}</Button>
           </div>
         {/if}
       </div>

@@ -1,11 +1,17 @@
-import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent } from './types';
+import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent, Target } from './types';
 
 /**
  * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
  * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
  */
-/** `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm. */
-export function createMockBackend(opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean } = {}): MachineBackend {
+/**
+ * `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm.
+ * `controller`: how a real controller answers: 'fail' = no answer (after a short wait), 'hang' =
+ * the attempt never ends; both only away from `foundAt`, where the network search finds it.
+ */
+export function createMockBackend(
+  opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean; controller?: 'fail' | 'hang'; foundAt?: string } = {},
+): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
   const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
@@ -26,8 +32,15 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code'; sd?: boolean
   });
 
   return {
-    async connect() {
+    async connect(target: Target) {
       clearInterval(timer);
+      // The controller answers only where the search found it.
+      const away = target.kind === 'controller' && target.url !== opts.foundAt;
+      if (away && opts.controller === 'hang') await new Promise(() => {});
+      if (away && opts.controller === 'fail') {
+        await new Promise((r) => setTimeout(r, 2500));
+        throw new Error(`Keine Verbindung zu ${target.url}: keine Antwort innerhalb von 5 s`);
+      }
       if (dropped) throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
       session += 1;
       if (opts.drop) {
@@ -39,7 +52,7 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code'; sd?: boolean
       }
       timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200);
       if (opts.alarm === 'code') setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
-      return { session, url: 'mock://vorschau' };
+      return target.kind === 'controller' ? { session, url: target.url, name: 'fluidnc' } : { session, url: 'mock://vorschau', name: null };
     },
     async disconnect() {
       clearInterval(timer);
@@ -70,7 +83,7 @@ export function createMockBackend(opts: { alarm?: 'start' | 'code'; sd?: boolean
     },
     async scan() {
       await new Promise((r) => setTimeout(r, 600));
-      return [{ url: 'ws://192.168.0.190/', hostName: 'fluidnc', version: 'v4.0.3' }];
+      return [{ url: opts.foundAt ?? 'ws://192.168.0.190/', hostName: 'fluidnc', version: 'v4.0.3' }];
     },
     async onJobEvent(handler) {
       jobHandlers.add(handler);

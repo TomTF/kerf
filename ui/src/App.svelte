@@ -14,6 +14,8 @@
   import { draw } from './lib/cam/draw.svelte';
   import { sketch } from './lib/sketch/sketch.svelte';
   import { sampleSketch } from './lib/sketch/model';
+  import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
+  import { chipLabel, DEFAULT_URL } from './lib/connection';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -22,6 +24,11 @@
   const startView = params.get('view');
   let view = $state<View>(!isTauri && startView && startView in TITLES ? (startView as View) : 'machine');
   if (!isTauri && params.has('connect')) machine.connect({ kind: 'simulator' });
+  // The app connects once to the last target at start. `?start` plays that in the browser against
+  // the mock: a controller at the default address that does not answer (`?start=wait`: the attempt
+  // never ends, `?start=sim`: the simulator). Without a param the start card waits for a choice.
+  if (isTauri) void machine.startup(machine.lastTarget);
+  else if (params.has('start')) void machine.startup(params.get('start') === 'sim' ? { kind: 'simulator' } : { kind: 'controller', url: DEFAULT_URL });
   // `?job` loads a test job, `?sim` also opens the simulation (screenshots).
   if (!isTauri && (params.has('job') || params.has('sim'))) job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
   if (!isTauri && params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
@@ -62,15 +69,8 @@
     if (job.run !== 'detached' || machine.link !== 'connected' || !st || st.sd) return;
     if (st.state.kind === 'idle' || st.state.kind === 'alarm') job.detachedEnded(st.state.kind === 'alarm');
   });
-  const linkText = $derived(
-    machine.link === 'connected'
-      ? 'verbunden'
-      : machine.reconnect
-        ? `Verbindung verloren · Versuch ${machine.reconnect.attempt}`
-        : machine.link === 'connecting'
-          ? 'Verbindung wird aufgebaut …'
-          : 'nicht verbunden',
-  );
+  const chip = $derived(chipLabel(machine));
+  let menuOpen = $state(false);
 </script>
 
 <div class="app">
@@ -84,13 +84,16 @@
   <div class="main">
     <header>
       <h1>{view === 'machine' && simulating ? 'Simulation' : TITLES[view]}</h1>
-      <span class="chip" class:lost={machine.reconnect}><span class="dot" class:on={machine.link === 'connected'}></span>{machine.reconnect ? linkText : `Maschine ${linkText}`}</span>
+      <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
+        <span class="dot"></span><span class="text">{chip.text}</span>
+      </button>
     </header>
+    {#if menuOpen}<ConnectionMenu onclose={() => (menuOpen = false)} />{/if}
     <main>
     {#if view === 'machine' && simulating}
       <SimulationView onback={() => (simulating = false)} />
     {:else if view === 'machine'}
-      <MachineView onsimulate={() => (simulating = true)} />
+      <MachineView onsimulate={() => (simulating = true)} ondraw={() => (view = 'draw')} />
     {:else if view === 'draw'}
       <DrawView onopensheet={() => (view = 'cut')} />
     {:else if view === 'cut'}
@@ -137,24 +140,55 @@
     font-size: 24px;
     font-weight: 600;
   }
+  /* Tappable: opens the connection menu. Each target has its own tone, the simulator a calm violet. */
   .chip {
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
-    padding: 8px 12px;
+    min-height: var(--touch);
+    max-width: 46vw;
+    padding: 0 var(--space-4);
+    border: 1px solid transparent;
     border-radius: 999px;
     background: var(--chip);
-    font-size: 13px;
+    font-size: 14px;
+    font-weight: 600;
     color: var(--text-2);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .chip .text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip[aria-expanded='true'] {
+    border-color: var(--border-strong);
   }
   .dot {
+    flex-shrink: 0;
     width: 8px;
     height: 8px;
     border-radius: 50%;
     background: var(--text-muted);
   }
-  .dot.on {
+  .chip.ok .dot {
     background: var(--ok);
+  }
+  .chip.sim {
+    background: var(--sim-bg);
+    color: var(--sim);
+  }
+  .chip.sim .dot {
+    background: var(--sim);
+  }
+  .chip.busy .dot {
+    background: var(--accent);
+    animation: pulse 1s ease-in-out infinite alternate;
+  }
+  @keyframes pulse {
+    to {
+      opacity: 0.25;
+    }
   }
   .chip.lost {
     color: var(--warn);

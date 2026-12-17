@@ -68,3 +68,12 @@ export function jobThcTarget(gcode: string): number | null {
   const m = /^\(THC-Soll:\s*(\d+(?:[.,]\d+)?)\s*V\)/m.exec(gcode.slice(0, 2000));
   return m ? Number(m[1]!.replace(',', '.')) : null;
 }
+
+/** The THC in one line, for the connection menu. */
+export function thcSummary(t: { link: 'off' | 'connecting' | 'connected'; status: ThcStatus | null; stale: boolean }): string {
+  if (t.link === 'connecting') return 'THC: Verbindung wird aufgebaut …';
+  if (t.link !== 'connected') return 'THC nicht verbunden';
+  if (t.stale || !t.status) return 'THC sendet nichts mehr';
+  const fault = thcFaults(t.status)[0];
+  return fault ? `THC: ${fault}` : `THC: ${thcPhase(t.status)} · Soll ${formatVolts(t.status.target)} V`;
+}

@@ -1,0 +1,325 @@
+<script lang="ts">
+  import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
+  import { backend } from '../backend';
+  import type { Device, Target } from '../backend/types';
+  import { hostOf, place, scanOffer, scanQuestion, type ScanOffer } from '../connection';
+  import { machine } from '../machine.svelte';
+
+  /** `onaddress`: show the connection tab to type an address. */
+  let { ondraw, onaddress }: { ondraw: () => void; onaddress: () => void } = $props();
+
+  const SIM: Target = { kind: 'simulator' };
+  const connecting = $derived(machine.link === 'connecting');
+  const failure = $derived(connecting ? null : machine.failure);
+  const saved = $derived<Target | null>(machine.savedUrl ? { kind: 'controller', url: machine.savedUrl } : null);
+  /** The address a search result is compared with: the one that just failed, else the last used. */
+  const known = $derived(failure?.target.kind === 'controller' ? failure.target.url : machine.savedUrl);
+
+  let scanning = $state(false);
+  let offer = $state<ScanOffer | null>(null);
+  let scanError = $state<string | null>(null);
+
+  async function scan() {
+    scanning = true;
+    offer = null;
+    scanError = null;
+    try {
+      const was = known;
+      offer = scanOffer(await backend.scan(), was);
+    } catch (e) {
+      scanError = String(e);
+    } finally {
+      scanning = false;
+    }
+  }
+
+  function connect(target: Target) {
+    offer = null;
+    void machine.connect(target);
+  }
+
+  /** A found controller is connected only on this tap, never on its own. */
+  function connectFound(d: Device) {
+    connect({ kind: 'controller', url: d.url });
+  }
+
+  function connectMachine() {
+    if (saved) connect(saved);
+    else void scan();
+  }
+</script>
+
+<div class="start">
+  <section class="card" aria-labelledby="start-title">
+    <h2 id="start-title">Womit möchtest du arbeiten?</h2>
+
+    {#if connecting}
+      <div class="busy" role="status">
+        <span class="pulse"></span>
+        <div>
+          <strong>Verbinde mit {machine.pending ? place(machine.pending) : '…'} …</strong>
+          <p>Kerf liest dabei nur den Zustand. Nichts bewegt sich.</p>
+        </div>
+        <Button onclick={() => machine.disconnect()}>Abbrechen</Button>
+      </div>
+    {:else if failure}
+      <div class="fail" role="alert">
+        <strong>{failure.text}</strong>
+        <div class="row">
+          <Button variant={offer?.kind === 'one' ? 'secondary' : 'primary'} onclick={() => connect(failure.target)}>Erneut versuchen</Button>
+          {#if failure.target.kind === 'controller'}
+            <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
+            <Button onclick={() => connect(SIM)}>Ohne Maschine ausprobieren</Button>
+          {:else if saved}
+            <Button onclick={() => connect(saved)}>Mit Maschine verbinden</Button>
+          {/if}
+        </div>
+        {#if failure.target.kind === 'controller'}
+          <button type="button" class="link" onclick={onaddress}>Adresse ändern</button>
+        {/if}
+      </div>
+    {:else}
+      <div class="choices">
+        <div class="choice">
+          <button type="button" class="tile machine" onclick={connectMachine}>
+            <span class="title"><Icon name="link" size={22} />Mit Maschine verbinden</span>
+            <span class="sub">{saved ? `Zuletzt: ${hostOf(machine.savedUrl)}` : 'Noch keine Adresse: Kerf sucht im Netz'}</span>
+          </button>
+          <div class="row">
+            <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
+            <Button onclick={onaddress}>Adresse eingeben</Button>
+          </div>
+        </div>
+        <div class="choice">
+          <button type="button" class="tile sim" onclick={() => connect(SIM)}>
+            <span class="title">Ohne Maschine ausprobieren</span>
+            <span class="sub">Simulator: nichts bewegt sich, kein Brenner</span>
+          </button>
+        </div>
+      </div>
+    {/if}
+
+    {#if offer && !connecting}
+      <div class="found" role="status">
+        {#if offer.kind === 'none'}
+          <p>Keine Steuerung gefunden. Ist sie eingeschaltet und im selben WLAN?</p>
+        {:else if offer.kind === 'one'}
+          {@const d = offer.device}
+          <p>
+            <strong>{scanQuestion(d)}</strong>
+            {#if offer.moved}<span class="muted">Bisher: {hostOf(known)}</span>{/if}
+          </p>
+          <Button variant="primary" onclick={() => connectFound(d)}>Verbinden</Button>
+        {:else}
+          <p><strong>Mehrere Steuerungen gefunden. Mit welcher verbinden?</strong></p>
+          <ul>
+            {#each offer.devices as d (d.url)}
+              <li>
+                <span><strong>{d.hostName || 'FluidNC'}</strong> <span class="mono muted">{hostOf(d.url)}</span></span>
+                <Button onclick={() => connectFound(d)}>Verbinden</Button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    {/if}
+    {#if scanError}<p class="error">{scanError}</p>{/if}
+
+    <button type="button" class="link draw" onclick={ondraw}>Erst zeichnen</button>
+  </section>
+</div>
+
+<style>
+  .start {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: grid;
+    place-items: center;
+    padding: var(--space-6);
+  }
+  .card {
+    width: min(820px, 100%);
+    padding: var(--space-6);
+    border-radius: var(--radius-l);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
+  }
+  h2 {
+    margin: 0;
+    font-family: var(--font-display);
+    font-size: 22px;
+    font-weight: 600;
+  }
+  p {
+    margin: 0;
+    line-height: 1.45;
+  }
+  .choices {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: var(--space-4);
+  }
+  .choice {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .tile {
+    min-height: 132px;
+    padding: var(--space-5);
+    border-radius: var(--radius-l);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-2);
+    color: var(--text);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2);
+    cursor: pointer;
+  }
+  .tile:active {
+    filter: brightness(1.15);
+  }
+  .tile.machine {
+    border-color: var(--accent);
+    background: var(--accent-bg);
+  }
+  .tile.sim {
+    border-color: color-mix(in srgb, var(--sim) 55%, transparent);
+    background: var(--sim-bg);
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .tile.machine .title {
+    color: var(--accent-strong);
+  }
+  .tile.sim .title {
+    color: var(--sim);
+  }
+  .sub {
+    font-size: 15px;
+    color: var(--text-2);
+  }
+  .row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  .row > :global(.btn) {
+    flex: 1 1 auto;
+    white-space: nowrap;
+  }
+  .busy {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+  }
+  .busy div {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .busy strong {
+    font-size: 18px;
+  }
+  .busy p {
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .pulse {
+    flex-shrink: 0;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--accent);
+    animation: pulse 1s ease-in-out infinite alternate;
+  }
+  @keyframes pulse {
+    to {
+      opacity: 0.25;
+    }
+  }
+  .fail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-m);
+    border: 1px solid var(--border-strong);
+    border-left: 4px solid var(--warn);
+    background: var(--surface-2);
+  }
+  .fail strong {
+    font-size: 17px;
+    line-height: 1.4;
+  }
+  .found {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding: var(--space-4);
+    border-radius: var(--radius-m);
+    border: 1px solid var(--border-strong);
+  }
+  .found p {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .found ul {
+    flex-basis: 100%;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .found li {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .muted {
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .link {
+    align-self: flex-start;
+    min-height: var(--touch);
+    padding: 0 var(--space-2);
+    border: none;
+    background: none;
+    color: var(--accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    cursor: pointer;
+  }
+  .link.draw {
+    align-self: center;
+    font-size: 16px;
+  }
+  .error {
+    color: var(--danger);
+    font-size: 14px;
+  }
+</style>
