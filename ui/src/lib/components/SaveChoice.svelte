@@ -22,7 +22,7 @@
 
 <ConfirmBox label={text} {oncancel}>
   <p>{text}</p>
-  <!-- No blue here: "Auf die Tafel" above stays the one main action, and overwriting is not
+  <!-- No blue here: "Aufs Blech" above stays the one main action, and overwriting is not
        the choice to push. -->
   <Button onclick={onreplace}>{t.overwrite}</Button>
   <Button onclick={onnew}>{many ? t.asNewMany : t.asNew}</Button>

@@ -99,3 +99,14 @@ export function templateSize(t: Template): string {
     }
   }
 }
+
+/**
+ * The name a part gets when none is typed: the template with its main size, so variants tell
+ * apart in the library ("Lochplatte 200 × 140", "Flansch ⌀ 350").
+ */
+export function templateName(t: Template): string {
+  if (t.kind === 'custom') return templateSize(t);
+  const n = (v: number) => num(v, 1);
+  const size = t.kind === 'circle' || t.kind === 'ring' || t.kind === 'flange' ? `⌀ ${n(t.d)}` : templateSize(t);
+  return `${templateInfo(t.kind).name} ${size}`;
+}

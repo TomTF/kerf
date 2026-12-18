@@ -53,6 +53,18 @@ describe('library round trip', () => {
     expect(r.sketch.canUndo).toBe(true);
   });
 
+  it('keeps the patterns of a sketch, with what was left out, across saving and opening', async () => {
+    const m = await load();
+    const s = plateSketch();
+    const c = addEnt(s, { kind: 'circle', c: addPoint(s, 10, 20), r: 4 });
+    s.pats.push({ id: s.next++, of: [c], skip: [2], kind: 'row', dir: 'x', sign: 1, n: 5, spread: 'edges', step: 15, edge: 10 });
+    m.library.save('Leiste', { kind: 'custom', shape }, { kind: 'sketch', sketch: s });
+    const r = await load();
+    const item = r.library.items.find((i) => i.name === 'Leiste')!;
+    expect(r.editItem(item)).toBe(true);
+    expect(r.sketch.s.pats).toEqual(s.pats);
+  });
+
   it('opens a saved text with its sizes and asks for its font by name', async () => {
     const m = await load();
     m.library.save('Schild', { kind: 'custom', shape }, { kind: 'text', text });

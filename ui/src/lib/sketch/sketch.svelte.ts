@@ -2,7 +2,8 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Sketch } from './model';
+import { addCon, overCap, roomFor, addEnt, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type RowDir, type Sketch } from './model';
+import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
 import { freedom, solve } from './solve';
 
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
@@ -16,6 +17,14 @@ export interface SizeTap {
 
 const KEY = 'kerf.sketch';
 
+/** Most entities chosen at once with "Mehrere wählen". */
+const MANY = 50;
+
+/** The listed keys of `o` that are set. */
+function pickKeys<T extends object, K extends keyof T>(o: T, keys: K[]): Partial<Pick<T, K>> {
+  return Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])) as Partial<Pick<T, K>>;
+}
+
 function load(): Sketch {
   try {
     const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Sketch | null;
@@ -26,19 +35,36 @@ function load(): Sketch {
   return emptySketch();
 }
 
-const clone = (s: Sketch): Sketch => JSON.parse(JSON.stringify(s)) as Sketch;
+const clone = <T>(s: T): T => JSON.parse(JSON.stringify(s)) as T;
 
 class SketchStore {
   s = $state<Sketch>(load());
   tool = $state<Tool>('line');
-  /** Selected entities (at most two). */
+  /** Selected entities: one, or more with "Mehrere wählen" (`multi`). */
   sel = $state<number[]>([]);
+  /** "Mehrere wählen": a tap adds to the selection instead of replacing it. */
+  multi = $state(false);
+  /** A tapped copy of a pattern (Z3d); copies are not entities, so they are not in `sel`. */
+  copy = $state<{ pat: number; index: number } | null>(null);
+  /** The pattern whose settings are open in the side panel (Z3). */
+  panel = $state<number | null>(null);
+  /** A row waiting for the line it runs along ("Linie", then the line tapped). */
+  lineFor = $state<number | null>(null);
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
   free = $state<number[]>([]);
-  /** Last refusal, for the operator: 'conflict' when a change would break a size or condition. */
-  message = $state<'conflict' | null>(null);
+  /**
+   * Last refusal, for the operator: 'conflict' when a change would break a size or condition,
+   * 'tooMany' when a pattern would get more than `MAX_COPIES` places.
+   */
+  message = $state<'conflict' | 'tooMany' | null>(null);
+  /** With 'tooMany': how many places that pattern may have beside the others. */
+  limit = $state(0);
+  /** A point is being dragged: the checks of patterns wait for the end of it. */
+  dragging = $state(false);
+  /** Counts changes that call for fitting the view again (a sketch opened, a pattern made or grown). */
+  refits = $state(0);
   canUndo = $state(false);
   canRedo = $state(false);
   /** Counts jumps of the whole sketch (undo, redo, clearing): a tool in progress starts over. */
@@ -96,6 +122,13 @@ class SketchStore {
     const before = this.#snapshot();
     const draft = clone(before);
     fn(draft);
+    // Too many copies in all: refused before solving, with how many may be.
+    const over = overCap(draft);
+    if (over) {
+      this.limit = roomFor(draft, over);
+      this.message = 'tooMany';
+      return false;
+    }
     const r = solve(draft, { count: false });
     if (!r.ok && !force) {
       this.message = 'conflict';
@@ -105,6 +138,7 @@ class SketchStore {
     this.#push(before);
     this.s = draft;
     this.sel = this.sel.filter((id) => entity(draft, id));
+    this.#tidy();
     this.#count(draft);
     this.#store();
     return true;
@@ -113,6 +147,7 @@ class SketchStore {
   /** Moves a point to (x, y) while dragging; the rest follows its conditions. */
   drag(id: number, x: number, y: number) {
     this.#dragStart ??= this.#snapshot();
+    this.dragging = true;
     const draft = this.#snapshot();
     const p = draft.pts.find((q) => q.id === id);
     if (!p) return;
@@ -135,6 +170,7 @@ class SketchStore {
     if (!this.#dragStart) return;
     const start = this.#dragStart;
     this.#dragStart = null;
+    this.dragging = false;
     if (merge && merge.from !== merge.onto) {
       const draft = this.#snapshot();
       mergePoints(draft, merge.from, merge.onto);
@@ -173,10 +209,21 @@ class SketchStore {
     this.#after();
   }
 
+  /** Forgets a tapped copy or an open pattern that is gone. */
+  #tidy() {
+    const pat = (id: number | null | undefined) => this.s.pats.find((p) => p.id === id);
+    const c = this.copy;
+    const p = pat(c?.pat);
+    if (c && (!p || c.index >= total(p))) this.copy = null;
+    if (!pat(this.panel)) this.panel = null;
+    if (!pat(this.lineFor)) this.lineFor = null;
+  }
+
   #after() {
     this.canUndo = this.#undo.length > 0;
     this.canRedo = this.#redo.length > 0;
     this.sel = this.sel.filter((id) => entity(this.s, id));
+    this.#tidy();
     this.message = null;
     this.jumps++;
     this.#count(this.#snapshot());
@@ -196,6 +243,7 @@ class SketchStore {
   load(next: Sketch, jump?: { back: () => void; again: () => void }) {
     const copy = repair(clone(next));
     this.change((s) => Object.assign(s, copy), true);
+    this.refits++;
     this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
     this.#loaded = JSON.stringify(this.#snapshot());
     this.sel = [];
@@ -208,32 +256,214 @@ class SketchStore {
     return now === this.#loaded || (saved !== undefined && now === JSON.stringify(repair(clone(saved))));
   }
 
-  /** Selects exactly these entities. */
+  /** Selects exactly these entities (a size tapped, "Zeigen"). */
   pick(ids: number[]) {
-    this.sel = ids.filter((id) => entity(this.s, id)).slice(-2);
+    this.sel = ids.filter((id) => entity(this.s, id)).slice(this.multi ? -MANY : -2);
+    this.copy = null;
+    this.panel = null;
     this.message = null;
   }
 
+  /**
+   * A tap on an entity: it replaces the selection, or with "Mehrere wählen" joins it; a second
+   * tap lets it go. While a row waits for its line, a tapped line becomes its direction.
+   */
   select(id: number | null) {
-    if (id === null) {
-      this.sel = [];
-      return;
-    }
-    if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
-    else this.sel = [...this.sel, id].slice(-2);
     this.message = null;
+    if (this.lineFor !== null) {
+      const p = this.lineFor;
+      this.lineFor = null;
+      if (id !== null && entity(this.s, id)?.kind === 'line') {
+        this.setDir(p, id);
+        return;
+      }
+    }
+    this.copy = null;
+    this.panel = null;
+    if (id === null) this.sel = [];
+    else if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
+    else this.sel = this.multi ? [...this.sel, id].slice(-MANY) : [id];
+  }
+
+  /** "Mehrere wählen" on or off; off keeps only the last one chosen. */
+  setMulti(on: boolean) {
+    this.multi = on;
+    if (!on) this.sel = this.sel.slice(-1);
+  }
+
+  /** A copy tapped on the canvas (Z3d). */
+  pickCopy(pat: number, index: number) {
+    this.sel = [];
+    this.panel = null;
+    this.lineFor = null;
+    this.copy = { pat, index };
+    this.message = null;
+  }
+
+  /** Opens a pattern's settings with its template chosen ("7×", "Bearbeiten ›", "Muster prüfen ›"). */
+  openPattern(id: number) {
+    const p = this.s.pats.find((x) => x.id === id);
+    if (!p) return;
+    this.sel = [...p.of];
+    this.copy = null;
+    this.panel = id;
+    this.message = null;
+  }
+
+  /** "Zum ersten Loch ›": from a copy to the template. */
+  toTemplate() {
+    const p = this.s.pats.find((x) => x.id === this.copy?.pat);
+    this.copy = null;
+    if (p) this.sel = [...p.of];
+  }
+
+  /** "Wiederholen": a pattern of `kind` from the selection, its settings open. */
+  repeat(kind: PatternKind): boolean {
+    const of = repeatable(this.s, this.sel);
+    if (!of) return false;
+    let id = 0;
+    const ok = this.change((s) => {
+      id = s.next++;
+      s.pats.push(makePattern(s, of, kind, id));
+    });
+    if (ok) {
+      this.openPattern(id);
+      this.refits++;
+    }
+    return ok;
+  }
+
+  /**
+   * Changes a pattern; copies left out keep their place (a grid by column and row), those that no
+   * longer exist are forgotten. More places than the caps allow are refused with 'tooMany'.
+   */
+  #edit(id: number, fn: (p: Pattern, s: Sketch) => void): boolean {
+    const now = this.s.pats.find((x) => x.id === id);
+    if (!now) return false;
+    const before = clone(now);
+    const ok = this.change((s) => {
+      const p = s.pats.find((x) => x.id === id);
+      if (!p) return;
+      fn(p, s);
+      p.skip = remapSkip(before, p);
+    });
+    const after = this.s.pats.find((x) => x.id === id);
+    if (ok && after && total(after) > total(before)) this.refits++;
+    return ok;
+  }
+
+  /** Another kind (Reihe, Raster, Lochkreis): new settings that fit, nothing left out. */
+  setKind(id: number, kind: PatternKind): boolean {
+    return this.change((s) => {
+      const i = s.pats.findIndex((x) => x.id === id);
+      const p = s.pats[i];
+      if (p && p.kind !== kind) s.pats[i] = makePattern(s, p.of, kind, id);
+    }) && ++this.refits > 0;
+  }
+
+  /** Plain numbers of a pattern (counts, steps, the range of a bolt circle …). */
+  setPattern(id: number, values: Partial<{ n: number; step: number; nx: number; ny: number; dx: number; dy: number; stagger: boolean; whole: boolean; span: number }>): boolean {
+    return this.#edit(id, (p) => {
+      if (p.kind === 'row') Object.assign(p, pickKeys(values, ['n', 'step']));
+      else if (p.kind === 'grid') Object.assign(p, pickKeys(values, ['nx', 'ny', 'dx', 'dy', 'stagger']));
+      else Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
+    });
+  }
+
+  /** Row direction: X, Y or along a line (its id), towards the side of the outline with more room. */
+  setDir(id: number, dir: RowDir): boolean {
+    return this.#edit(id, (p, s) => {
+      if (p.kind !== 'row') return;
+      p.dir = dir;
+      p.sign = 1;
+      let r = reach(s, p.of, rowAxis(s, p));
+      if (r && r.far - r.at < r.at - r.near) {
+        p.sign = -1;
+        r = reach(s, p.of, rowAxis(s, p));
+      }
+      if (r && p.spread === 'edges') p.edge = Math.round((r.at - r.near) * 10) / 10;
+    });
+  }
+
+  /** "Abstand" or "Rand zu Rand"; edge to edge starts from where the template is now. */
+  setSpread(id: number, spread: 'step' | 'edges'): boolean {
+    return this.#edit(id, (p, s) => {
+      if (p.kind !== 'row' || p.spread === spread) return;
+      const r = reach(s, p.of, rowAxis(s, p));
+      if (spread === 'edges' && !r) return;
+      if (r && spread === 'edges') p.edge = Math.round((r.at - r.near) * 10) / 10;
+      if (r && spread === 'step' && p.n > 1) p.step = Math.round(((r.far - p.edge - r.at) / (p.n - 1)) * 10) / 10;
+      p.spread = spread;
+    });
+  }
+
+  /** "Rand": the template moves to it, the last copy keeps it from the far side. */
+  setEdge(id: number, edge: number): boolean {
+    return this.#edit(id, (p, s) => {
+      if (p.kind !== 'row') return;
+      p.edge = edge;
+      placeAtEdge(s, p, edge);
+    });
+  }
+
+  /** "Teilkreis" (diameter) and "Erstes Loch" (degrees, clockwise from the top): the template moves there. */
+  setCircle(id: number, at: { d?: number; start?: number }): boolean {
+    return this.#edit(id, (p, s) => {
+      if (p.kind !== 'circle') return;
+      const now = circleAt(s, p);
+      placeOnCircle(s, p, (at.d ?? now.r * 2) / 2, at.start ?? now.start);
+    });
+  }
+
+  /** "Dieses Loch auslassen" or back again, for the tapped copy. */
+  toggleSkip(): boolean {
+    const c = this.copy;
+    if (!c) return false;
+    return this.#edit(c.pat, (p) => {
+      p.skip = p.skip.includes(c.index) ? p.skip.filter((k) => k !== c.index) : [...p.skip, c.index].sort((a, b) => a - b);
+    });
+  }
+
+  /** "Zurückholen": every copy left out comes back. */
+  restore(id: number): boolean {
+    return this.#edit(id, (p) => {
+      p.skip = [];
+    });
+  }
+
+  /** "Muster auflösen" (copies become elements) or "Nur erstes Loch" (copies go); undo brings it back. */
+  endPattern(id: number, how: 'dissolve' | 'first'): boolean {
+    const ok = this.change((s) => (how === 'dissolve' ? dissolve(s, id) : keepFirst(s, id)));
+    if (ok) {
+      this.panel = null;
+      this.copy = null;
+    }
+    return ok;
+  }
+
+  /** One of the computed ways out of a pattern finding. */
+  fix(id: number, fix: Fix): boolean {
+    return this.change((s) => applyFix(s, id, fix));
+  }
+
+  /** Closes an open outline with a line between its two loose ends. */
+  closeGap(a: number, b: number): boolean {
+    return this.change((s) => void addEnt(s, { kind: 'line', a, b }));
   }
 
   removeSelected() {
     const ids = [...this.sel];
     this.change((s) => ids.forEach((id) => removeEnt(s, id)), true);
     this.sel = [];
+    this.panel = null;
     this.jumps++;
   }
 
   clear() {
     this.change((s) => Object.assign(s, emptySketch()), true);
     this.sel = [];
+    this.copy = null;
+    this.panel = null;
     this.jumps++;
   }
 

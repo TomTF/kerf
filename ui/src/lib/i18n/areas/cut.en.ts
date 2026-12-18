@@ -136,6 +136,7 @@ export const cutEn: typeof cutDe = {
       less: (name: string) => `${name}: one less`,
       more: (name: string) => `${name}: one more`,
       removeAll: 'Remove all',
+      toDraw: 'To Draw ›',
     },
 
     options: {
@@ -174,6 +175,7 @@ export const cutEn: typeof cutDe = {
       edge: (mm: string) => `Parts too close to the edge (at least ${mm} mm). Arrange?`,
       close: (mm: string) => `Parts too close together (at least ${mm} mm). Arrange?`,
       used: 'Parts lie on an area cut already. Arrange?',
+      thinWeb: (mm: string, thickness: string, name: string) => `${name}: a ${mm} mm web is too narrow for ${thickness} mm sheet`,
     },
 
     shapeName: 'Shape',

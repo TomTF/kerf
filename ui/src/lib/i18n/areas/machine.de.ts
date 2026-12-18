@@ -639,5 +639,9 @@ export const machineDe = {
     ring: 'Ring',
     /** `?used`: the new parts beside the cut ones (S1). */
     holePlate: 'Lochplatte',
+    /** The sample sketches of "Zeichnen" (`?draw=sketch&demo=…`, Z3 to Z3d). */
+    strip: 'Lochleiste 280 × 40',
+    flangeSketch: 'Flansch ⌀ 350',
+    perforated: 'Lochblech 230 × 140',
   },
 };

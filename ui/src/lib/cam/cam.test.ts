@@ -1,6 +1,9 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { checkProgram } from '../job/checks';
 import { readProgram } from '../job/program';
+import { emptySketch } from '../sketch/model';
+import { cutSegments } from '../sketch/pattern';
+import { buildDemo } from '../sketch/samples';
 import { cam, CamError, loadCamSync } from './wasm';
 
 beforeAll(async () => {
@@ -104,5 +107,34 @@ describe('kerf-cam in the web view', () => {
     );
     expect(r.placements).toHaveLength(10);
     expect(r.placements.every((p) => p.x + p.y + 200 <= 600 - 10 * Math.SQRT2 + 1e-6)).toBe(true);
+  });
+});
+
+describe('sketch patterns in the CAM core', () => {
+  /** A sample sketch as cut: its part, and the job with each hole as a toolpath. */
+  function cut(name: Parameters<typeof buildDemo>[0], skip?: number[]) {
+    const s = emptySketch();
+    buildDemo(name, s);
+    if (skip) s.pats[0]!.skip = skip;
+    const r = cam.sketch(cutSegments(s));
+    expect(r.parts).toHaveLength(1);
+    const job = cam.plan({ name, parts: [{ shape: r.parts[0]!.shape, x: 20, y: 20, rot: 0, name }], cut: steel3() });
+    return { holes: r.parts[0]!.shape.holes, job };
+  }
+
+  it('cuts every copy as a hole of its own with a lead-in, inside the part', () => {
+    const { holes, job } = cut('row');
+    expect(holes).toHaveLength(7);
+    const inner = job.toolpaths.filter((t) => t.kind !== 'outer');
+    expect(inner).toHaveLength(7);
+    expect(inner.every((t) => t.leadIn.length > 0)).toBe(true);
+    expect(job.toolpaths.filter((t) => t.kind === 'outer')).toHaveLength(1);
+    const wco: [number, number, number] = [0, 0, -80];
+    expect(checkProgram(readProgram(job.gcode, { wco }), wco).findings).toEqual([]);
+  });
+
+  it('leaves out skipped copies: the bolt circle has its bore and 7 of 8 holes', () => {
+    expect(cut('flange').holes).toHaveLength(1 + 7);
+    expect(cut('row', [2, 4]).holes).toHaveLength(5);
   });
 });

@@ -36,6 +36,52 @@ export type Con =
 
 export type ConKind = Con['kind'];
 
+/** Which way a row runs: along X, along Y, or along a line of the sketch (its id). */
+export type RowDir = 'x' | 'y' | number;
+
+/**
+ * A pattern (Design-Konzept 6a): copies of its template, the entities `of` (a round, a closed
+ * outline, or several with "Mehrere wählen"). The solver sees only the template; the copies are
+ * made from it afterwards (pattern.ts) and carry no sizes or conditions of their own. Copies are
+ * numbered from 1 (0 is the template); `skip` holds those left out.
+ */
+export type Pattern = { id: number; of: number[]; skip: number[] } & (
+  | {
+      kind: 'row';
+      dir: RowDir;
+      /** Which way along `dir` the copies go. */
+      sign: 1 | -1;
+      n: number;
+      /** `step`: `step` apart, centre to centre; `edges`: the last one `edge` from the outline, spread evenly. */
+      spread: 'step' | 'edges';
+      step: number;
+      edge: number;
+    }
+  | {
+      kind: 'grid';
+      nx: number;
+      ny: number;
+      dx: number;
+      dy: number;
+      /** Which way the columns and rows go from the template. */
+      sx: 1 | -1;
+      sy: 1 | -1;
+      /** Every second row moved by half a step (perforated sheet). */
+      stagger: boolean;
+    }
+  | {
+      kind: 'circle';
+      /** Centre: a point of the sketch (the pattern follows it) or a fixed spot. */
+      about: number | { x: number; y: number };
+      n: number;
+      /** The whole circle, or `span` degrees from the first copy to the last. Copies go clockwise. */
+      whole: boolean;
+      span: number;
+    }
+);
+
+export type PatternKind = Pattern['kind'];
+
 /** Omit that keeps the variants of a union apart. */
 export type New<T> = T extends unknown ? Omit<T, 'id'> : never;
 
@@ -43,11 +89,13 @@ export interface Sketch {
   pts: Pt[];
   ents: Ent[];
   cons: Con[];
-  /** Next free id (points, entities and conditions share it). */
+  /** Patterns; sketches saved before they existed have none until `repair`. */
+  pats: Pattern[];
+  /** Next free id (points, entities, conditions and patterns share it). */
   next: number;
 }
 
-export const emptySketch = (): Sketch => ({ pts: [], ents: [], cons: [], next: 1 });
+export const emptySketch = (): Sketch => ({ pts: [], ents: [], cons: [], pats: [], next: 1 });
 
 export function point(s: Sketch, id: number): Pt {
   const p = s.pts.find((q) => q.id === id);
@@ -83,7 +131,74 @@ export function repair(s: Sketch): Sketch {
   s.ents = s.ents.filter((e) => pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
   const ents = new Set(s.ents.map((e) => e.id));
   s.cons = s.cons.filter((c) => ents.has(c.e) && (!('f' in c) || ents.has(c.f)));
+  const pats = Array.isArray(s.pats) ? (s.pats as unknown[]) : [];
+  s.pats = [];
+  for (const p of pats) {
+    const ok = validPattern(p, pts, ents);
+    // Within what the patterns before it left: fewer places, or none when no room is left.
+    const room = ok ? roomFor(s, ok) : 0;
+    if (!ok || room < 2) continue;
+    if (ok.kind === 'grid') {
+      ok.ny = Math.min(ok.ny, Math.floor(room / ok.nx));
+      if (ok.ny < 1) [ok.nx, ok.ny] = [room, 1];
+    } else ok.n = Math.min(ok.n, room);
+    s.pats.push(ok);
+  }
   return s;
+}
+
+/** Most places one pattern may have. */
+export const MAX_COPIES = 2000;
+/**
+ * Most elements all patterns may make together (places × elements of the template): more makes
+ * the checks and the cut paths too slow for the touch screen.
+ */
+export const MAX_ELEMENTS = 4000;
+
+/** Places of a pattern, the template's own included. */
+export function total(p: Pattern): number {
+  return p.kind === 'grid' ? p.nx * p.ny : p.n;
+}
+
+/** Elements a pattern makes: its places times its template's elements. */
+const load = (p: Pattern) => total(p) * p.of.length;
+
+/** Most places pattern `p` may have beside the other patterns of `s`. */
+export function roomFor(s: Sketch, p: Pattern): number {
+  const others = s.pats.reduce((a, q) => a + (q.id === p.id ? 0 : load(q)), 0);
+  return Math.max(0, Math.min(MAX_COPIES, Math.floor((MAX_ELEMENTS - others) / p.of.length)));
+}
+
+/** The first pattern of `s` over the caps, or null. */
+export const overCap = (s: Sketch): Pattern | null => s.pats.find((p) => total(p) > roomFor(s, p)) ?? null;
+
+const count = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 1 && x <= MAX_COPIES;
+const size = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
+const sign = (x: unknown): x is 1 | -1 => x === 1 || x === -1;
+
+/** A stored pattern as it can be used, or null: its template must exist, its numbers make sense. */
+function validPattern(x: unknown, pts: Set<number>, ents: Set<number>): Pattern | null {
+  if (!x || typeof x !== 'object') return null;
+  const p = x as Record<string, unknown>;
+  if (!Number.isInteger(p.id) || !Array.isArray(p.of)) return null;
+  const of = (p.of as unknown[]).filter((id): id is number => typeof id === 'number' && ents.has(id));
+  if (!of.length) return null;
+  const skip = Array.isArray(p.skip) ? (p.skip as unknown[]).filter((k): k is number => Number.isInteger(k) && (k as number) > 0) : [];
+  const base = { id: p.id as number, of, skip };
+  if (p.kind === 'row' && count(p.n) && size(p.step) && size(p.edge) && sign(p.sign) && (p.spread === 'step' || p.spread === 'edges')) {
+    const dir: RowDir = p.dir === 'x' || p.dir === 'y' ? p.dir : typeof p.dir === 'number' && ents.has(p.dir) ? p.dir : 'x';
+    return { ...base, kind: 'row', dir, sign: p.sign, n: p.n, spread: p.spread, step: p.step, edge: p.edge };
+  }
+  if (p.kind === 'grid' && count(p.nx) && count(p.ny) && size(p.dx) && size(p.dy) && sign(p.sx) && sign(p.sy)) {
+    return { ...base, kind: 'grid', nx: p.nx, ny: p.ny, dx: p.dx, dy: p.dy, sx: p.sx, sy: p.sy, stagger: p.stagger === true };
+  }
+  if (p.kind === 'circle' && count(p.n) && size(p.span)) {
+    const a = p.about as unknown;
+    const spot = a && typeof a === 'object' && Number.isFinite((a as { x: unknown }).x) && Number.isFinite((a as { y: unknown }).y);
+    if (!(typeof a === 'number' && pts.has(a)) && !spot) return null;
+    return { ...base, kind: 'circle', about: a as number | { x: number; y: number }, n: p.n, whole: p.whole !== false, span: p.span };
+  }
+  return null;
 }
 
 /** Replaces point `from` by `to` everywhere and drops lines that shrink to nothing. */
@@ -99,15 +214,28 @@ export function mergePoints(s: Sketch, from: number, to: number) {
       e.b = swap(e.b);
     } else e.c = swap(e.c);
   }
+  for (const p of s.pats) if (p.kind === 'circle' && typeof p.about === 'number') p.about = swap(p.about);
   for (const e of s.ents.filter((x) => x.kind !== 'circle' && x.a === x.b)) removeEnt(s, e.id);
   s.pts = s.pts.filter((p) => p.id !== from);
 }
 
-/** Removes an entity, the conditions on it and the points nothing else uses. */
+/**
+ * Removes an entity, the conditions on it and the points nothing else uses. A pattern whose
+ * template loses it goes (its copies would be open shapes); a row along it runs along X; a
+ * circle around one of its points keeps the spot.
+ */
 export function removeEnt(s: Sketch, id: number) {
   s.ents = s.ents.filter((e) => e.id !== id);
   s.cons = s.cons.filter((c) => c.e !== id && !('f' in c && c.f === id));
   const used = new Set(s.ents.flatMap(pointsOf));
+  s.pats = s.pats.filter((p) => !p.of.includes(id));
+  for (const p of s.pats) {
+    if (p.kind === 'row' && p.dir === id) p.dir = 'x';
+    if (p.kind === 'circle' && typeof p.about === 'number' && !used.has(p.about)) {
+      const c = s.pts.find((q) => q.id === p.about);
+      p.about = { x: c?.x ?? 0, y: c?.y ?? 0 };
+    }
+  }
   s.pts = s.pts.filter((p) => used.has(p.id));
 }
 
@@ -127,9 +255,11 @@ export function radius(s: Sketch, e: Ent): number {
 
 /** Sweep of an arc, counter-clockwise, 0 … 2π. */
 export function sweep(s: Sketch, e: Extract<Ent, { kind: 'arc' }>): number {
-  const c = point(s, e.c);
-  const a = point(s, e.a);
-  const b = point(s, e.b);
+  return sweepOf(point(s, e.c), point(s, e.a), point(s, e.b));
+}
+
+/** Counter-clockwise sweep from a to b around c, in (0, 2π]. */
+function sweepOf(c: Pt, a: Pt, b: Pt): number {
   let d = Math.atan2(b.y - c.y, b.x - c.x) - Math.atan2(a.y - c.y, a.x - c.x);
   while (d <= 1e-9) d += 2 * Math.PI;
   while (d > 2 * Math.PI) d -= 2 * Math.PI;
@@ -275,6 +405,13 @@ export function distance(s: Sketch, e: Ent, x: number, y: number): number {
 /** Segments for the CAM core: lines, arcs as bulges, circles as two half arcs. */
 export function toSegments(s: Sketch): SketchSeg[] {
   const out: SketchSeg[] = [];
+  // One lookup table: thousands of copies would make a search per point quadratic.
+  const P = new Map(s.pts.map((q) => [q.id, q]));
+  const point = (_: Sketch, id: number): Pt => {
+    const p = P.get(id);
+    if (!p) throw new Error(`Punkt ${id} fehlt`);
+    return p;
+  };
   for (const e of s.ents) {
     if (e.kind === 'line') {
       const a = point(s, e.a);
@@ -283,7 +420,7 @@ export function toSegments(s: Sketch): SketchSeg[] {
     } else if (e.kind === 'arc') {
       const a = point(s, e.a);
       const b = point(s, e.b);
-      out.push({ a: [a.x, a.y], z: [b.x, b.y], b: Math.tan(sweep(s, e) / 4) });
+      out.push({ a: [a.x, a.y], z: [b.x, b.y], b: Math.tan(sweepOf(point(s, e.c), a, b) / 4) });
     } else {
       const c = point(s, e.c);
       out.push({ a: [c.x - e.r, c.y], z: [c.x + e.r, c.y], b: 1 });
@@ -323,21 +460,4 @@ export function possible(s: Sketch, sel: number[]): ConKind[] {
   if (lines === 2) return ['equal', 'parallel', 'perpendicular'];
   if (lines === 1) return ['tangent'];
   return ['equal', 'tangent'];
-}
-
-/** A sample for screenshots: a plate 160 × 90 with a hole and a rounded corner. */
-export function sampleSketch(s: Sketch) {
-  const p = [addPoint(s, 0, 0), addPoint(s, 160, 0), addPoint(s, 160, 70), addPoint(s, 140, 90), addPoint(s, 0, 90)];
-  const l = p.slice(0, 3).map((a, i) => addEnt(s, { kind: 'line', a, b: p[i + 1]! }));
-  const top = addEnt(s, { kind: 'line', a: p[3]!, b: p[4]! });
-  const left = addEnt(s, { kind: 'line', a: p[4]!, b: p[0]! });
-  addCon(s, { kind: 'horizontal', e: l[0]! });
-  addCon(s, { kind: 'vertical', e: l[1]! });
-  addCon(s, { kind: 'horizontal', e: top });
-  addCon(s, { kind: 'vertical', e: left });
-  addCon(s, { kind: 'length', e: l[0]!, value: 160 });
-  addCon(s, { kind: 'length', e: left, value: 90 });
-  addCon(s, { kind: 'angle', e: l[2]!, value: 45, side: -1 });
-  const hole = addEnt(s, { kind: 'circle', c: addPoint(s, 45, 45), r: 15 });
-  addCon(s, { kind: 'radius', e: hole, value: 15 });
 }

@@ -25,7 +25,7 @@ const entry = (material: string, thickness: number): CutParams => ({
   checked: false,
 });
 
-const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown }));
+const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown, hole: false }));
 
 vi.mock('./wasm', () => {
   class CamError extends Error {}
@@ -41,7 +41,19 @@ vi.mock('./wasm', () => {
           { x: 0, y: t.h, b: 0 },
         ],
       },
-      holes: [],
+      // With `fake.hole`: a 10 mm square hole 6 mm from the left edge.
+      holes: fake.hole
+        ? [
+            {
+              verts: [
+                { x: 6, y: t.h / 2 - 5, b: 0 },
+                { x: 16, y: t.h / 2 - 5, b: 0 },
+                { x: 16, y: t.h / 2 + 5, b: 0 },
+                { x: 6, y: t.h / 2 + 5, b: 0 },
+              ],
+            },
+          ]
+        : [],
     };
   };
   const cam = {
@@ -84,6 +96,7 @@ beforeEach(() => {
   stored.clear();
   fake.warn = false;
   fake.loadFails = false;
+  fake.hole = false;
   fake.table = [entry('Baustahl', 2), entry('Baustahl', 3), entry('Baustahl', 5), entry('Edelstahl', 2)];
 });
 
@@ -528,5 +541,22 @@ describe('planner warnings', () => {
     locale.lang = 'de';
     expect(plate.warnText).toBe('2: Loch weggelassen');
     expect(plate.needsAck).toBe(false);
+  });
+});
+
+describe('a web too thin for the sheet', () => {
+  it('holds the job back on a sheet thicker than the web, not on a thin one', async () => {
+    fake.hole = true;
+    fake.table = [entry('Baustahl', 3), entry('Baustahl', 10)];
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3);
+    plate.add(square(), 'Lasche', 1);
+    plate.move(plate.parts[0]!.id, 20, 20);
+    expect(plate.thinWebs).toEqual([]);
+    expect(plate.blocker).toBeNull();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 10);
+    expect(plate.thinWebs).toEqual([{ name: 'Lasche', w: 6, ids: [plate.parts[0]!.id] }]);
+    expect(plate.blocker).toBe('Lasche: Steg 6 mm ist bei 10 mm Blech zu schmal');
+    expect(plate.planned).toBeNull();
   });
 });

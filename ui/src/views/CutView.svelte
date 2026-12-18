@@ -144,6 +144,8 @@
   const cut = $derived(plate.cut);
   const torches = $derived([...new Set(plate.table.map((c) => c.torch))]);
   const groups = $derived(groupParts(plate.parts));
+  /** Parts of a kind whose web is too thin for this sheet: marked in the list like a layout fault. */
+  const thinIds = $derived(new Set(plate.thinWebs.flatMap((k) => k.ids)));
   /** The operator changed values of this entry (not only marked it checked). */
   const ownValues = $derived(!!plate.cutOverride && Object.keys(plate.cutOverride.values).length > 0);
 
@@ -385,6 +387,14 @@
           <Button variant="primary" onclick={placeAgain}>{m().machine.finished.again}</Button>
         {/if}
       {:else}
+        <!-- A web too thin for this sheet holds the job back: on top, where it is seen without scrolling. -->
+        {#each plate.thinWebs as k (k.ids[0])}
+          {@const text = m().cut.blocker.thinWeb(num(k.w, 1), num(plate.thickness, 1), k.name)}
+          <div class="webbox" role="alert">
+            <p>{text}</p>
+            <Button onclick={ondraw}>{t.parts.toDraw}</Button>
+          </div>
+        {/each}
         <ul class="parts">
           {#each groups as g (g.key)}
             {@const on = plate.selected !== null && g.ids.includes(plate.selected)}
@@ -395,6 +405,7 @@
                 class="pick"
                 class:sel={on}
                 class:clash={broken || g.ids.some((id) => plate.clashes.has(id))}
+                class:thin={g.ids.some((id) => thinIds.has(id))}
                 aria-pressed={on}
                 onclick={() => pickGroup(g)}
               >
@@ -501,7 +512,6 @@
   .bar > :global(*) {
     flex: none;
   }
-  .bar > .dims,
   .bar > .shape {
     flex: 0 1 auto;
     min-width: 0;
@@ -555,6 +565,15 @@
     font-size: 14px;
     line-height: 1.45;
     color: var(--text-2);
+  }
+  /* Below 1400 px the size button says only the numbers ("1000 × 1500"), never cut off. */
+  @media (max-width: 1400px) {
+    .dims .long {
+      display: none;
+    }
+    .dims .short {
+      display: inline;
+    }
   }
   @media (max-width: 1180px) {
     .grid {
@@ -688,6 +707,26 @@
   }
   .partsbox .actions {
     flex: none;
+  }
+  /* A web too thin for this sheet: a finding (amber) with the way back to the drawing. */
+  .webbox {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3);
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-m);
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .webbox p {
+    margin: 0;
+  }
+  .webbox :global(.btn) {
+    flex: none;
+    white-space: nowrap;
   }
   .seg,
   .chips {
@@ -858,6 +897,9 @@
   }
   .pick.clash {
     border-left: 3px solid var(--danger);
+  }
+  .pick.thin:not(.clash) {
+    border-left: 3px solid var(--warn);
   }
   .step {
     flex: none;

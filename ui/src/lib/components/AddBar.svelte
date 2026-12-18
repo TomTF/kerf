@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * The bottom of a drawing card (sticky unless `sticky` is false): name, count, "Auf die Tafel".
+   * The bottom of a drawing card (sticky unless `sticky` is false): name, count, "Aufs Blech".
    * What happened after a tap shows in the notice line above the status bar.
    */
   import type { Snippet } from 'svelte';

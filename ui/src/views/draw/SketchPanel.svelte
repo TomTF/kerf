@@ -1,26 +1,39 @@
 <script lang="ts">
+  /**
+   * Z2: the free sketch. Tools above the canvas, the chosen element (or pattern, or copy) at the
+   * right, what is open or wrong in a box over the canvas with its fix, and "Aufs Blech" at the
+   * bottom right: open while a size is missing or a pattern does not fit, locked while there is
+   * no closed shape.
+   */
   import { tick } from 'svelte';
-  import AddBar from '../../lib/components/AddBar.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Card from '../../lib/components/Card.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
-  import SaveChoice from '../../lib/components/SaveChoice.svelte';
+  import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
-  import TextField from '../../lib/components/TextField.svelte';
+  import CopyPanel from './CopyPanel.svelte';
+  import DrawFoot from './DrawFoot.svelte';
+  import PatternPanel from './PatternPanel.svelte';
   import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { between, entity, gap, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent, type GapKind, type Sketch } from '../../lib/sketch/model';
+  import { between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type PatternKind, type Sketch } from '../../lib/sketch/model';
+  import { check, cutSegments, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
+  import { patternLine } from '../../lib/sketch/pattern-text';
+  import { distanceSide, elementKind, hasSize, looseEnds, openOrder } from '../../lib/sketch/hints';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
+  import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   let canvas: SketchCanvas | undefined = $state();
+  /** What the canvas expects next ("Startpunkt antippen · Raster 10 mm"), shown in the status row. */
+  let hint = $state('');
   /** Saving asks first when it would overwrite a library entry. */
   let asking = $state<Question | null>(null);
   /** The size fields, to open one when its size is tapped on the canvas. */
@@ -38,37 +51,76 @@
     origin.sketch = null;
   }
 
-  let cards: HTMLDivElement | undefined = $state();
-
-  /** Selects the next entity that is not fully defined, with its fields in view. */
-  function showFree() {
-    const at = sketch.sel.length === 1 ? sketch.free.indexOf(sketch.sel[0]!) : -1;
-    const next = sketch.free[(at + 1) % sketch.free.length];
-    if (next === undefined) return;
-    sketch.tool = 'select';
-    sketch.pick([next]);
-    cards?.scrollTo({ top: 0 });
-  }
-
   const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc'];
+  const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
   const t = $derived(m().draw.sketch);
 
-  const made = $derived.by(() => {
-    if (!plate.ready || sketch.s.ents.length === 0) return null;
+  type Made = { result: ReturnType<typeof cam.sketch> } | { error: string } | null;
+  let lastMade: Made = null;
+  // Copies of patterns go to the CAM core as contours of their own, left-out ones not at all.
+  // While a point is dragged the last result stands: the part is made again when it is let go.
+  const made = $derived.by((): Made => {
+    if (sketch.dragging) return lastMade;
+    if (!plate.ready || sketch.s.ents.length === 0) return (lastMade = null);
     try {
-      return { result: cam.sketch(toSegments(sketch.s)) };
+      return (lastMade = { result: cam.sketch(cutSegments(sketch.s)) });
     } catch (e) {
-      return { error: e instanceof Error ? e.message : String(e) };
+      return (lastMade = { error: e instanceof Error ? e.message : String(e) });
     }
   });
   const result = $derived(made && 'result' in made ? made.result : null);
   const why = $derived(made && 'error' in made ? made.error : null);
   const name = $derived((sketchOut.name || t.defaultName).trim());
 
+  /** Least material between holes and to the edge: 5 mm, at least the sheet thickness. */
+  const web = $derived(Math.max(WEB, plate.thickness));
+  let lastFindings: Finding[] = [];
+  /** Copies that do not fit (checked when a drag ends, not on every move); the open pattern shows its own in the panel. */
+  const findings = $derived(sketch.dragging ? lastFindings : (lastFindings = check(sketch.s, web)));
+  /** Open elements, the one to point at first in front. */
+  const order = $derived(openOrder(sketch.s, sketch.free));
+  /** The open element the note and the "? mm" point at: the chosen one if it is open, else the first. */
+  const target = $derived(sketch.sel.length === 1 && order.includes(sketch.sel[0]!) ? sketch.sel[0]! : (order[0] ?? null));
+  const targetEnt = $derived(target === null ? undefined : entity(sketch.s, target));
+  /** Loose ends while the CAM core finds no closed shape. */
+  const ends = $derived(why ? looseEnds(sketch.s) : null);
+
   $effect(() => {
     void sketch.s;
     asking = null;
   });
+
+  /** Selects the next open element, with its field in view. */
+  function showFree() {
+    const at = sketch.sel.length === 1 ? order.indexOf(sketch.sel[0]!) : -1;
+    const next = order[(at + 1) % order.length];
+    if (next === undefined) return;
+    sketch.tool = 'select';
+    sketch.pick([next]);
+  }
+
+  function showEnds() {
+    if (!ends?.ents.length) return;
+    sketch.tool = 'select';
+    sketch.setMulti(ends.ents.length > 1);
+    sketch.pick(ends.ents);
+  }
+
+  /** "Aufs Blech" (rule 1): locked without a closed shape, open while a pattern or a size is open. */
+  const next = $derived.by((): NextButton => {
+    if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
+    if (!sketch.s.ents.length) return { state: 'locked', why: t.lockEmpty };
+    if (!result) return { state: 'locked', why: t.lockOpen };
+    if (findings.length) return { state: 'open', why: t.pattern.check };
+    if (sketch.open > 0) return { state: 'open', why: t.openShort(sketch.open) };
+    return { state: 'ready', why: null };
+  });
+
+  function onnext() {
+    if (next.state === 'ready') add();
+    else if (findings[0]) sketch.openPattern(findings[0].pat);
+    else showFree();
+  }
 
   const sel = $derived(sketch.sel.map((id) => entity(sketch.s, id)).filter((e): e is Ent => !!e));
   const one = $derived(sel.length === 1 ? sel[0] : undefined);
@@ -114,11 +166,34 @@
     }
     if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? t.sweepIs(fmt(c.value)) : t.slopeIs(fmt(c.value));
     if (c.kind === 'between') return t.betweenIs(fmt(c.value));
-    if (c.kind === 'distance') return t.distanceIs(gapName(c), fmt(c.value));
+    if (c.kind === 'distance') {
+      const side = distanceSide(sketch.s, c);
+      return side ? t.distanceFrom(side, fmt(c.value)) : t.distanceIs(gapName(c), fmt(c.value));
+    }
     return conName(c.kind);
   }
 
   const has = (k: ConKind) => !!sketch.find(k);
+  /** A size field not set yet looks open ("antippen und eingeben"). */
+  const ask = (e: Ent) => (hasSize(sketch.s, e) ? null : t.askSize);
+
+  /** What the side panel shows: a tapped copy, a pattern's settings, the chosen elements, or help. */
+  const copyPat = $derived(sketch.copy ? sketch.s.pats.find((p) => p.id === sketch.copy?.pat) : undefined);
+  const openPat = $derived(sketch.s.pats.find((p) => p.id === sketch.panel));
+  /** The chosen elements as a template for "Wiederholen", or the pattern they already are the template of. */
+  const template = $derived(repeatable(sketch.s, sketch.sel));
+  const ofPattern = $derived(sel.length ? patternOf(sketch.s, sel[0]!.id) : undefined);
+  const title = $derived(
+    one ? t.element[elementKind(sketch.s, one)] : sel.length === 0 ? t.titleNone : sel.length === 2 ? t.titleTwo : t.titleMany(sel.length),
+  );
+  /** The note over the canvas: an open outline first, then a pattern that does not fit, then open sizes. */
+  const note = $derived.by(() => {
+    if (why) return { kind: 'closed' as const };
+    const f = findings.find((x) => x.pat !== sketch.panel);
+    if (f) return { kind: 'pattern' as const, f };
+    if (sketch.open > 0 && targetEnt) return { kind: 'open' as const };
+    return null;
+  });
 
   function add() {
     if (!result) return;
@@ -147,8 +222,8 @@
   }
 
   /**
-   * What goes to the library: one part with the sketch it was made from, or several parts
-   * without it (one sketch cannot be split between them).
+   * What goes to the library: one part with the sketch it was made from (patterns included), or
+   * several parts without it (one sketch cannot be split between them).
    */
   function pieces(): Piece[] {
     if (!result) return [];
@@ -156,7 +231,14 @@
     return [{ name, template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
   }
 
+  /** Saving waits for a pattern that does not fit: the panel opens on it with the reason. */
   function keep() {
+    const f = findings[0];
+    if (f) {
+      sketch.openPattern(f.pat);
+      notice.show(t.pattern.keepFirst(f.out.length ? t.pattern.out(f.out.length) : t.pattern.tight(f.tight.length)), null, 'warn');
+      return;
+    }
     const ps = pieces();
     if (!ps.length) return;
     asking = question(ps, origin.sketch?.id ?? null);
@@ -164,7 +246,11 @@
   }
 
   /** Saves after the answer: overwrite what was asked about, or save a new part. */
-  function save(how: 'replace' | 'new') {
+  function save(how: 'replace' | 'new' | null) {
+    if (!how) {
+      asking = null;
+      return;
+    }
     const r = keepParts(pieces(), asking, how);
     asking = null;
     notice.show(r.text, null, r.ok ? 'info' : 'warn');
@@ -186,13 +272,13 @@
     } else if (e.ctrlKey && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       sketch.redo();
-    }
+    } else if (e.key === 'Escape') sketch.lineFor = null;
   }
 </script>
 
 <svelte:window onkeydown={key} />
 
-<div class="draw-grid sketch">
+<div class="draw-grid with-foot sketch">
   <section class="board" aria-label={t.label}>
     <div class="bar">
       <div class="draw-seg tools" role="group" aria-label={t.toolLabel}>
@@ -200,148 +286,169 @@
           <button type="button" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} onclick={() => (sketch.tool = tool)}>{t.tool[tool]}</button>
         {/each}
       </div>
-      <div class="actions">
+      <span class="gap"></span>
+      <!-- On a narrow screen a symbol, its name as tooltip: the bar stays one row. -->
+      <button type="button" class="multi" class:on={sketch.multi} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
+        <span class="box" aria-hidden="true">{sketch.multi ? '✓' : ''}</span><span class="long" aria-hidden="true">{t.multi}</span><span class="ico" aria-hidden="true"><Icon name="multi" size={22} /></span>
+      </button>
+      <!-- Symbols with their name as label and tooltip: the bar stays one row down to 1024 px. -->
+      <span class="icons">
         <Button label={m().common.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
         <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
-        <Button onclick={() => canvas?.fit()}>{t.fit}</Button>
-      </div>
+        <Button label={t.fit} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
+      </span>
     </div>
-    <SketchCanvas bind:this={canvas} parts={result?.parts ?? []} onsize={tapSize} />
+    <!-- What is open or wrong, in its own row above the drawing (never over it), its fix in the
+         same box; with nothing to say, what the tool expects next. The row keeps its height. -->
+    <div class="status">
+    {#if note?.kind === 'closed'}
+      <div class="note warn" role="status">
+        <p>{ends?.pts.length ? t.notClosed(ends.pts.length) : why}</p>
+        {#if ends?.pts.length === 2}
+          <Button onclick={() => sketch.closeGap(ends.pts[0]!, ends.pts[1]!)}>{t.closeLine}</Button>
+        {/if}
+        {#if ends?.ents.length}<Button variant="quiet" onclick={showEnds}>{t.showEnds}</Button>{/if}
+      </div>
+    {:else if note?.kind === 'pattern'}
+      {@const f = note.f}
+      <button type="button" class="note warn" onclick={() => sketch.openPattern(f.pat)}>
+        <span>{f.out.length ? t.pattern.out(f.out.length) : t.pattern.tight(f.tight.length)}</span>
+        <span class="go">{t.pattern.check}</span>
+      </button>
+    {:else if note?.kind === 'open' && targetEnt}
+      <button type="button" class="note" onclick={showFree}>
+        <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open, t.elementIn[elementKind(sketch.s, targetEnt)], sketch.sel.includes(targetEnt.id))}</span>
+      </button>
+    {:else}
+      <p class="hintline">{hint}</p>
+    {/if}
+    </div>
+    <div class="stage">
+      <SketchCanvas
+        bind:this={canvas}
+        bind:hint
+        parts={result?.parts ?? []}
+        {findings}
+        ask={targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' ? targetEnt.id : null}
+        onsize={tapSize}
+        onpattern={(id) => sketch.openPattern(id)}
+      />
+    </div>
   </section>
 
   <div class="side">
-  <!-- The cards scroll above the buttons, which never cover them (low screens). -->
-  <div class="scroll" bind:this={cards}>
-  <Card title={sel.length === 0 ? t.titleNone : sel.length === 1 ? t.titleOne : t.titleTwo}>
-    {#if sel.length === 0}
-      <p class="hint">{t.help}</p>
-      {#if sketch.s.ents.length}<Button onclick={clear}>{t.clearAll}</Button>{/if}
+    {#if copyPat && sketch.copy}
+      <CopyPanel p={copyPat} index={sketch.copy.index} />
+    {:else if openPat}
+      <PatternPanel p={openPat} finding={findings.find((f) => f.pat === openPat.id)} {web} />
     {:else}
-      <div class="draw-stack">
-        {#if one?.kind === 'line'}
-          <NumberField bind:this={fields.length} label={t.length} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
-          <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
-        {:else if one?.kind === 'circle'}
-          <NumberField bind:this={fields.diameter} label={t.diameter} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
-        {:else if one?.kind === 'arc'}
-          <NumberField bind:this={fields.radius} label={t.radius} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
-          <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
-        {:else if pair}
-          <NumberField
-            bind:this={fields.between}
-            label={pair.corner ? t.cornerAngle : t.angleBetween}
-            unit="°"
-            value={pair.value}
-            min={0}
-            max={180}
-            onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
-          />
+      <Card {title}>
+        {#if sel.length === 0}
+          <ScrollArea>
+            <p class="hint">{t.help}</p>
+            {#if result?.warnings.length}
+              <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
+            {/if}
+          </ScrollArea>
+          {#if sketch.s.ents.length}<Button variant="quiet" onclick={clear}>{t.clearAll}</Button>{/if}
+        {:else}
+          <ScrollArea>
+            {#if one?.kind === 'line'}
+              <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+              <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+            {:else if one?.kind === 'circle'}
+              <NumberField bind:this={fields.diameter} label={t.diameter} ask={ask(one)} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+            {:else if one?.kind === 'arc'}
+              <NumberField bind:this={fields.radius} label={t.radius} ask={ask(one)} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+              <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+            {:else if pair}
+              <NumberField
+                bind:this={fields.between}
+                label={pair.corner ? t.cornerAngle : t.angleBetween}
+                unit="°"
+                value={pair.value}
+                min={0}
+                max={180}
+                onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
+              />
+            {/if}
+            {#if dist}
+              <NumberField
+                bind:this={fields.distance}
+                label={t.gap[dist.kind]}
+                value={dist.value}
+                min={dist.kind === 'centre-line' ? 0 : 0.1}
+                max={5000}
+                onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
+              />
+            {/if}
+            {#if can.length}
+              <h3>{t.conditions}</h3>
+              <div class="conds">
+                {#each can as k (k)}
+                  <button type="button" class="cond" class:on={has(k)} aria-pressed={has(k)} onclick={() => sketch.toggle(k)}>{conName(k)}{has(k) ? ' ✓' : ''}</button>
+                {/each}
+              </div>
+            {/if}
+            {#if sketch.message === 'conflict'}<p class="draw-why" role="status">{t.conflict}</p>{/if}
+            {#if listed.length}
+              <ul class="list" aria-label={t.setList}>
+                {#each listed as c (c.id)}
+                  <li>
+                    <span>{describe(c)}</span>
+                    <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{t.release}</button>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+            {#if ofPattern}
+              <h3>{t.pattern.label}</h3>
+              <button type="button" class="pline" onclick={() => sketch.openPattern(ofPattern.id)}>
+                <span>{patternLine(sketch.s, ofPattern)}</span>
+                <span class="edit">{t.pattern.edit}</span>
+              </button>
+            {:else if template}
+              <h3>{t.pattern.repeat}</h3>
+              <div class="kinds">
+                {#each KINDS as k (k)}
+                  <Button onclick={() => sketch.repeat(k)}>{t.pattern.kind[k]}</Button>
+                {/each}
+              </div>
+              <p class="hint">{one?.kind === 'circle' ? t.pattern.repeatHint.circle : sel.length > 1 && template.length > 1 ? t.pattern.repeatHint.many : t.pattern.repeatHint.shape}</p>
+            {/if}
+          </ScrollArea>
+          <!-- Pinned below the part that scrolls: always in reach. -->
+          <Button variant="quiet" onclick={() => sketch.removeSelected()}>{sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
         {/if}
-        {#if dist}
-          <NumberField
-            bind:this={fields.distance}
-            label={t.gap[dist.kind]}
-            value={dist.value}
-            min={dist.kind === 'centre-line' ? 0 : 0.1}
-            max={5000}
-            onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
-          />
-        {/if}
-        {#if can.length}
-          <div class="conds">
-            {#each can as k (k)}
-              <button type="button" class="cond" class:on={has(k)} aria-pressed={has(k)} onclick={() => sketch.toggle(k)}>{conName(k)}</button>
-            {/each}
-          </div>
-        {/if}
-        {#if sketch.message === 'conflict'}<p class="draw-why" role="status">{t.conflict}</p>{/if}
-        {#if listed.length}
-          <ul class="list" aria-label={t.setList}>
-            {#each listed as c (c.id)}
-              <li>
-                <span>{describe(c)}</span>
-                <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{t.release}</button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <Button onclick={() => sketch.removeSelected()}>{sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
-      </div>
-    {/if}
-    <div class="state">
-      {#if sketch.s.ents.length === 0}
-        <p>{t.empty}</p>
-      {:else if sketch.open === 0}
-        <p>{t.done}</p>
-      {:else}
-        <p>{t.open(sketch.open)}</p>
-        {#if sketch.free.length}<Button onclick={showFree}>{t.show}</Button>{/if}
-      {/if}
-    </div>
-  </Card>
-  <Card title={t.partsFrom(Math.max(1, result?.parts.length ?? 1))}>
-    <AddBar sticky={false}>
-      {#if result}
-        {#if result.warnings.length}
-          <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
-        {/if}
-      {:else if why}
-        <p class="draw-why">{why}</p>
-      {/if}
-      <TextField label={m().draw.name} bind:value={sketchOut.name} placeholder={t.defaultName} />
-      <NumberField label={m().draw.count} value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
-    </AddBar>
-  </Card>
-  </div>
-  <div class="foot">
-    <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
-    {#if asking}
-      <SaveChoice question={asking} many={(result?.parts.length ?? 0) > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
-    {:else}
-      <Button disabled={!result} onclick={keep}>{m().draw.saveToLibrary}</Button>
+      </Card>
     {/if}
   </div>
-  </div>
+
+  <DrawFoot
+    bind:name={sketchOut.name}
+    placeholder={t.defaultName}
+    count={sketchOut.count}
+    oncount={(v) => (sketchOut.count = v)}
+    canKeep={!!result}
+    onkeep={keep}
+    {asking}
+    many={(result?.parts.length ?? 0) > 1}
+    onanswer={save}
+    {next}
+    {onnext}
+  />
 </div>
 
 <style>
   .sketch {
     grid-template-columns: minmax(0, 1fr) var(--draw-side);
-    grid-template-rows: minmax(0, 1fr);
-    align-items: stretch;
     overflow: hidden;
-  }
-  .side {
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  /* The cards scroll on low screens and keep their height; the scroll ends above the buttons. */
-  .scroll {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    overflow-y: auto;
-    scrollbar-width: auto;
-    scrollbar-color: var(--border-strong) transparent;
-  }
-  .scroll > :global(*) {
-    flex: none;
-  }
-  .foot {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
   }
   .board {
     display: flex;
     flex-direction: column;
-    gap: var(--space-3);
-    min-height: 420px;
+    gap: var(--space-2);
+    min-height: 0;
     min-width: 0;
   }
   .bar {
@@ -352,36 +459,174 @@
   }
   .tools button {
     flex: 0 0 auto;
+    padding: 0 var(--space-3);
   }
-  .actions {
-    display: flex;
+  .gap {
+    flex: 1;
+  }
+  /* A tick box with its words, no frame: lighter than the tools beside it. */
+  .multi {
+    display: inline-flex;
+    align-items: center;
     gap: var(--space-2);
-    margin-left: auto;
+    min-height: var(--touch);
+    padding: 0 var(--space-2);
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-m);
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
   }
-  .hint,
-  .state {
+  .box {
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    border: 1.5px solid var(--text-muted);
+    border-radius: 5px;
+    font-size: 13px;
+  }
+  .multi.on .box {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .ico {
+    display: none;
+  }
+  .icons {
+    display: flex;
+    gap: var(--space-1);
+  }
+  .icons :global(.btn) {
+    min-width: var(--touch);
+    padding: 0;
+  }
+  @media (max-width: 1100px) {
+    .sketch {
+      --draw-side: 300px;
+    }
+    .tools button {
+      padding: 0 var(--space-2);
+    }
+    .bar {
+      flex-wrap: nowrap;
+    }
+    .multi {
+      justify-content: center;
+      min-width: var(--touch);
+      padding: 0;
+      color: var(--text-muted);
+    }
+    .multi .box,
+    .multi .long {
+      display: none;
+    }
+    .multi .ico {
+      display: grid;
+    }
+    .multi.on {
+      background: var(--accent-bg-strong);
+      color: var(--text);
+    }
+  }
+  .stage {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .status {
+    flex: none;
+    min-height: var(--touch);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .hintline {
+    margin: 0;
+    padding: 0 var(--space-2);
+    color: var(--text-muted);
+    font-size: 14px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* What is open or wrong; its fix sits in the same box. */
+  .note {
+    max-width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    min-height: var(--touch);
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+  }
+  .note.warn {
+    border-color: var(--warn);
+  }
+  button.note {
+    cursor: pointer;
+    padding-right: var(--space-4);
+  }
+  .note p {
+    margin: 0;
+  }
+  .dot {
+    color: var(--accent);
+  }
+  .go {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  /* The card fills the column; inside it, a scrolling part and buttons pinned at the bottom. */
+  .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .side > :global(.card) {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  h3 {
+    margin: var(--space-1) 0 0;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+  }
+  .hint {
     margin: 0;
     color: var(--text-2);
     font-size: 14px;
+    line-height: 1.4;
   }
-  .state {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    min-height: var(--touch);
-    color: var(--text);
-    font-size: 15px;
-  }
-  .state p {
-    margin: 0;
-  }
-  .conds {
+  .conds,
+  .kinds {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
   }
+  .kinds > :global(*) {
+    flex: 1;
+    padding: 0 var(--space-2);
+  }
   .cond {
+    flex: 1;
     min-height: var(--touch);
     padding: 0 var(--space-3);
     background: var(--surface-2);
@@ -393,8 +638,30 @@
     cursor: pointer;
   }
   .cond.on {
-    background: var(--accent-bg-strong);
+    background: var(--accent-bg);
     border-color: var(--accent);
+  }
+  .pline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    background: var(--bg);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    color: var(--text);
+    font: inherit;
+    font-weight: 700;
+    text-align: left;
+    cursor: pointer;
+  }
+  .edit {
+    flex: none;
+    color: var(--text-muted);
+    font-weight: 600;
+    font-size: 14px;
   }
   .list {
     list-style: none;

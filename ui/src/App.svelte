@@ -14,9 +14,10 @@
   import DrawView from './views/DrawView.svelte';
   import LibraryView from './views/LibraryView.svelte';
   import { plate } from './lib/cam/plate.svelte';
-  import { draw } from './lib/cam/draw.svelte';
+  import { draw, sketchOut } from './lib/cam/draw.svelte';
   import { sketch } from './lib/sketch/sketch.svelte';
-  import { sampleSketch } from './lib/sketch/model';
+  import { emptySketch } from './lib/sketch/model';
+  import { buildDemo, DEMOS, type DemoName } from './lib/sketch/samples';
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
@@ -161,10 +162,39 @@
     void setup.setThc();
   });
 
-  // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
+  // "Zeichnen" in the browser preview (screenshots), always with `?view=draw`:
+  // - Z1 Vorlage: `?view=draw` (the template tab is the first).
+  // - `&draw=sketch|text|dxf` opens that tab. With `&draw=sketch&demo=<name>` the sketch is
+  //   replaced by a sample (lib/sketch/samples.ts), the panel as in the design:
+  //   Z2 `demo` or `demo=gusset` (one size open, its line chosen), Z2 all sizes set `demo=plate`,
+  //   Z2 with the finding "not closed" `demo=gap`, Z3a `demo=strip`, Z3 row `demo=row`,
+  //   Z3b bolt circle `demo=flange`, Z3c grid with its check `demo=grid`, Z3d copy panel
+  //   `demo=copy`, the pattern finding over the canvas `demo=check`, a grid of 10 000 refused
+  //   as too many `demo=many` (the cap message in the panel).
+  // - Schneiden with a web too thin for the sheet: `?view=cut&demo&web`.
   const drawMode = params.get('draw');
   if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'dxf')) draw.mode = drawMode;
-  if (!isTauri && drawMode === 'sketch' && params.has('demo') && sketch.s.ents.length === 0) sketch.change(sampleSketch, true);
+  const demoName = params.get('demo') || 'gusset';
+  if (!isTauri && drawMode === 'sketch' && params.has('demo') && DEMOS.includes(demoName as DemoName)) showDemo(demoName as DemoName);
+  if (!isTauri && drawMode === 'sketch' && demoName === 'many') {
+    showDemo('grid');
+    const p = sketch.s.pats[0];
+    if (p) sketch.setPattern(p.id, { nx: 100, ny: 100 });
+  }
+
+  /** Loads a sample sketch with its name and opens the panel it is shown with. */
+  function showDemo(name: DemoName) {
+    const s = emptySketch();
+    const v = buildDemo(name, s);
+    sketch.load(s);
+    sketch.tool = 'select';
+    const names = m().demoParts;
+    const title = { strip: names.strip, row: names.strip, copy: names.strip, flange: names.flangeSketch, grid: names.perforated, check: names.perforated, gusset: names.gusset, gap: names.gusset, plate: names.basePlate };
+    sketchOut.name = title[name];
+    if (v.copy) sketch.pickCopy(v.copy.pat, v.copy.index);
+    else if (v.panel !== undefined) sketch.openPattern(v.panel);
+    else sketch.pick(v.sel);
+  }
 
   if (!isTauri && jobParam === 'noprobe') {
     job.load(m().demoParts.noProbeJob, FILE_WITHOUT_PROBE);
@@ -191,6 +221,11 @@
       plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, names.flange, 1);
       plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, names.gusset, 3);
       plate.add({ kind: 'ring', d: 120, dIn: 60 }, names.ring, 2);
+      // `&web`: a plate with 6 mm webs on 10 mm sheet, for the web finding in Schneiden.
+      if (params.has('web')) {
+        plate.add({ kind: 'holePlate', w: 160, h: 80, r: 0, holeD: 12, inset: 12, nx: 4, ny: 2 }, names.holePlate, 1);
+        plate.setCut(plate.torch, plate.material, 10);
+      }
       // On the free shape: arranged inside it, as "Anordnen" does (S3).
       if (formParam === 'taken' || formParam === 'reused') plate.arrange();
       plate.selected = null;
@@ -263,7 +298,7 @@
   <NavRail
     current={view === 'machine' && simulating && simFrom === 'cut' ? 'cut' : view}
     onselect={(v) => {
-      // A notice belongs to the view it came from ("Zur Tafel" from Zeichnen).
+      // A notice belongs to the view it came from ("Zum Blech" from Zeichnen).
       if (v !== view) notice.dismiss();
       view = v;
       simulating = false;

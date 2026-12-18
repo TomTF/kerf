@@ -156,6 +156,8 @@ export const cutDe = {
       less: (name: string) => `${name}: eins weniger`,
       more: (name: string) => `${name}: eins mehr`,
       removeAll: 'Alle entfernen',
+      /** Way back to the drawing from a web too thin for this sheet. */
+      toDraw: 'Zu Zeichnen ›',
     },
 
     /** "Anschnitte und kleine Löcher": the CAM options. */
@@ -197,6 +199,8 @@ export const cutDe = {
       edge: (mm: string) => `Teile zu nah am Rand (mindestens ${mm} mm). Anordnen?`,
       close: (mm: string) => `Teile zu nah beieinander (mindestens ${mm} mm). Anordnen?`,
       used: 'Teile liegen auf einer geschnittenen Fläche. Anordnen?',
+      /** A web of a part too narrow for this sheet (5 mm, at least the thickness). */
+      thinWeb: (mm: string, thickness: string, name: string) => `${name}: Steg ${mm} mm ist bei ${thickness} mm Blech zu schmal`,
     },
 
     /** Name of a placed part drawn as an own shape. */

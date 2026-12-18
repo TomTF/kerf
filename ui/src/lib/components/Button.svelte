@@ -11,7 +11,8 @@
    * `state` gives a "next" button its three looks (next-state.ts, rule 1): `ready` is the variant
    * as given (green Start, blue otherwise); `open` is quiet but tappable, with `why` (what is
    * missing) at its right in blue; `locked` is dashed, with a lock and `why` (the reason), and
-   * cannot be tapped.
+   * cannot be tapped. `stacked` puts `why` on a second line under the label, for a fixed-width
+   * button that must never wrap its label ("Aufs Blech").
    */
   type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet' | 'link';
   let {
@@ -23,6 +24,7 @@
     autofocus = false,
     state = 'ready',
     why = null,
+    stacked = false,
     onclick,
     children,
   }: {
@@ -37,6 +39,7 @@
     autofocus?: boolean;
     state?: NextState;
     why?: string | null;
+    stacked?: boolean;
     onclick?: () => void;
     children: Snippet;
   } = $props();
@@ -49,8 +52,10 @@
   class="btn {variant} {size}"
   class:open={state === 'open'}
   class:locked={state === 'locked'}
+  class:stacked
   disabled={disabled || state === 'locked'}
   aria-label={label}
+  title={label}
   {onclick}
 >
   {@render children()}
@@ -186,5 +191,24 @@
   .lock {
     display: inline-flex;
     color: var(--warn);
+  }
+  /* Label on top, reason below, both on one line each; a long reason ends in "…". */
+  .btn.stacked {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0;
+    white-space: nowrap;
+    line-height: 1.2;
+    overflow: hidden;
+  }
+  .btn.stacked:not(.open):not(.locked) {
+    align-items: center;
+  }
+  .stacked .why {
+    margin-left: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 </style>

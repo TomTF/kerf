@@ -15,6 +15,10 @@
     plus: 'M12 5v14M5 12h14',
     undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
     redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    /** Four corners: fit the drawing into the view ("Einpassen"). */
+    fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
+    /** Two boxes, one behind the other: choose several. */
+    multi: 'M8 8V4h12v12h-4M4 8h12v12H4z',
     globe: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9',
   } as const;
   export type IconName = keyof typeof PATHS;

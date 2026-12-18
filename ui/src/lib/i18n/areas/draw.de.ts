@@ -1,6 +1,6 @@
 /** German texts for: Draw: sketch, text, DXF, templates, catalog. Spread into de.ts; the English twin is draw.en.ts. */
 
-/** What went on the sheet, for the note after "Auf die Tafel". */
+/** What went on the sheet, for the note after "Aufs Blech". */
 export type PlacedWhat = 'part' | 'set' | 'sign' | 'lettering';
 
 /** One, many, and "von n …" (dative) of what was placed. */
@@ -25,19 +25,22 @@ export const drawDe = {
     },
     name: 'Name',
     count: 'Anzahl',
-    toSheet: 'Auf die Tafel',
+    toSheet: 'Aufs Blech',
     /** The button in the notice after placing. */
-    openSheet: 'Zur Tafel',
-    saveToLibrary: 'In Bibliothek speichern',
+    openSheet: 'Zum Blech',
+    saveToLibrary: 'In Bibliothek',
+    /** The − and + beside a count. */
+    less: (what: string) => `${what}: eins weniger`,
+    more: (what: string) => `${what}: eins mehr`,
     preview: (what: string) => `Vorschau ${what}`,
     holes: (n: number) => (n === 1 ? '1 Loch' : `${n} Löcher`),
     parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),
     /** Note after putting things on the sheet. */
     placed: (placed: number, wanted: number, what: PlacedWhat) => {
       const [one, many, of] = NOUN[what];
-      if (placed === wanted) return `${placed === 1 ? `1 ${one}` : `${placed} ${many}`} auf der Tafel.`;
-      if (placed === 0) return 'Auf der Tafel ist kein Platz mehr frei. Tafel vergrößern oder Teile entfernen.';
-      return `${placed} von ${wanted} ${of} auf der Tafel, für ${wanted - placed} ist kein Platz.`;
+      if (placed === wanted) return `${placed === 1 ? `1 ${one}` : `${placed} ${many}`} auf dem Blech.`;
+      if (placed === 0) return 'Auf dem Blech ist kein Platz mehr frei. Blech vergrößern oder Teile entfernen.';
+      return `${placed} von ${wanted} ${of} auf dem Blech, für ${wanted - placed} ist kein Platz.`;
     },
     /** Opening a library entry would replace this. */
     replaceSketch: 'Aktuelle Skizze ersetzen?',
@@ -47,6 +50,8 @@ export const drawDe = {
     templates: {
       title: 'Vorlagen',
       sizes: 'Abmessungen',
+      /** Why "Aufs Blech" cannot be tapped: the numbers do not make a part. */
+      lockBad: 'Maße passen nicht',
       name: {
         rect: 'Rechteck',
         holePlate: 'Lochplatte',
@@ -62,7 +67,7 @@ export const drawDe = {
         height: 'Höhe',
         cornerRadius: 'Eckenradius',
         holeD: 'Lochdurchmesser',
-        inset: 'Randabstand Lochmitte',
+        inset: 'Abstand Loch zum Rand',
         holesX: 'Löcher in X',
         holesY: 'Löcher in Y',
         diameter: 'Durchmesser',
@@ -91,11 +96,43 @@ export const drawDe = {
         circle: 'Kreis',
         arc: 'Bogen',
       },
-      redo: 'Wiederholen',
+      redo: 'Wiederherstellen',
+      /** The switch: a tap adds to the selection instead of replacing it. */
+      multi: 'Mehrere wählen',
       fit: 'Einpassen',
       titleNone: 'Längen und Bedingungen',
-      titleOne: 'Ein Element gewählt',
       titleTwo: 'Zwei Elemente gewählt',
+      titleMany: (n: number) => `${n} Elemente gewählt`,
+      /** The chosen element, as the panel's title and in the open-size note (`in`: inside a sentence). */
+      element: {
+        line: 'Linie',
+        horizontal: 'Waagrechte Linie',
+        vertical: 'Senkrechte Linie',
+        circle: 'Kreis',
+        arc: 'Bogen',
+      },
+      elementIn: {
+        line: 'Linie',
+        horizontal: 'waagrechte Linie',
+        vertical: 'senkrechte Linie',
+        circle: 'Kreis',
+        arc: 'Bogen',
+      },
+      conditions: 'Bedingungen',
+      /** A size not set yet, in its field and on the canvas. */
+      askSize: 'antippen und eingeben',
+      unknownSize: '? mm',
+      /** The note over the canvas: which size is open; a tap shows it. */
+      openAt: (n: number, what: string, chosen: boolean) => `Noch ${n === 1 ? '1 Maß' : `${n} Maße`} offen: ${what}${chosen ? ' (gewählt)' : ''}`,
+      /** "Aufs Blech" while sizes are open (rule 1, state open). */
+      openShort: (n: number) => (n === 1 ? '1 Maß offen ›' : `${n} Maße offen ›`),
+      /** An outline whose lines do not meet (rule 3: the fix in the same box). */
+      notClosed: (n: number) => `Form nicht geschlossen: ${n === 1 ? '1 offenes Ende' : `${n} offene Enden`}.`,
+      closeLine: 'Mit einer Linie schließen',
+      showEnds: 'Offene Enden zeigen',
+      /** Why "Aufs Blech" cannot be tapped. */
+      lockEmpty: 'erst zeichnen',
+      lockOpen: 'Form nicht geschlossen',
       help: 'Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Elemente antippen für Winkel oder Abstand dazwischen.',
       clearAll: 'Alles löschen',
       length: 'Länge',
@@ -133,22 +170,22 @@ export const drawDe = {
       slopeIs: (deg: string) => `Winkel ${deg}° zur Waagrechten`,
       betweenIs: (deg: string) => `Winkel ${deg}°`,
       distanceIs: (name: string, mm: string) => `${name} ${mm} mm`,
+      /** A distance to an upright or level line, by the side it is measured from. */
+      distanceFrom: (side: 'left' | 'right' | 'bottom' | 'top', mm: string) => `Abstand ${{ left: 'von links', right: 'von rechts', bottom: 'von unten', top: 'von oben' }[side]} ${mm} mm`,
       setList: 'Gesetzt',
-      release: 'Lösen',
-      releaseLabel: (what: string) => `${what} lösen`,
+      release: 'Maß aufheben',
+      releaseLabel: (what: string) => `${what} aufheben`,
       deleteOne: 'Element löschen',
       deleteMany: 'Elemente löschen',
-      empty: 'Noch nichts gezeichnet.',
-      done: 'Alle Maße festgelegt.',
-      open: (n: number) => (n === 1 ? 'Noch ein Maß offen.' : `Noch ${n} Maße offen.`),
-      show: 'Zeigen',
-      partsFrom: (n: number) => (n === 1 ? 'Teil aus der Skizze' : `${n} Teile aus der Skizze`),
       /** A change refused because it cannot hold together with the rest. */
       conflict: 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.',
+      tooMany: (n: number) => `Höchstens ${n} Löcher in einem Muster.`,
       apart: (mm: string) => `Einzeln angeordnet: in der Skizze liegen sie enger als ${mm} mm.`,
       /** The line under the canvas: what to tap next with the tool. */
       hint: {
-        select: 'Element antippen zum Auswählen, Punkt ziehen zum Verschieben, Maß antippen zum Ändern',
+        select: 'Antippen wählt ein Element, ein weiteres Antippen ersetzt die Auswahl',
+        selectMulti: 'Antippen wählt weitere Elemente dazu, noch einmal antippen nimmt eines heraus',
+        pickLine: 'Linie antippen, entlang der die Reihe läuft',
         lineStart: 'Startpunkt antippen',
         lineNext: 'Nächsten Punkt antippen · am Startpunkt schließen',
         rectStart: 'Erste Ecke antippen',
@@ -162,6 +199,97 @@ export const drawDe = {
       grid: (mm: string) => `Raster ${mm} mm`,
       canvas: (n: number) => `Skizze, ${n} Elemente`,
       endLine: 'Linie beenden',
+
+      /** Patterns (Design-Konzept 6a): rows, grids and bolt circles of copies of a template. */
+      pattern: {
+        repeat: 'Wiederholen',
+        kind: { row: 'Reihe', grid: 'Raster', circle: 'Lochkreis' },
+        repeatHint: {
+          circle: 'Macht Kopien dieses Kreises. Sie folgen ihm, wenn du ihn änderst.',
+          shape: 'Macht Kopien dieser Form. Sie folgen ihr, wenn du sie änderst.',
+          many: 'Macht Kopien der gewählten Formen. Sie folgen ihnen, wenn du sie änderst.',
+        },
+        /** What the template is; mm come formatted. */
+        look: {
+          hole: (d: string) => `Loch ⌀ ${d}`,
+          square: (w: string, h: string) => `Quadrat ${w} × ${h}`,
+          rect: (w: string, h: string) => `Rechteck ${w} × ${h}`,
+          slot: (w: string, h: string) => `Langloch ${w} × ${h}`,
+          shape: (w: string, h: string) => `Form ${w} × ${h}`,
+          many: (n: number) => `${n} Formen`,
+        },
+        title: (what: string) => `Muster aus ${what}`,
+        holes: (n: number, skipped: number) => (skipped ? `${n - skipped} von ${n} Löchern` : n === 1 ? '1 Loch' : `${n} Löcher`),
+        dir: 'Richtung',
+        alongLine: 'Linie',
+        count: 'Anzahl',
+        spread: 'Verteilen',
+        step: 'Abstand',
+        edges: 'Rand zu Rand',
+        edge: 'Rand',
+        edgeUnit: 'mm bis Lochmitte',
+        /** Edge to edge: the step is not set, it follows. */
+        stepX: 'Abstand →',
+        stepY: 'Abstand ↑',
+        stagger: 'Jede zweite Reihe versetzt',
+        pcd: 'Teilkreis',
+        whole: 'Ganzer Kreis',
+        range: 'Bereich',
+        span: 'Bereich',
+        start: 'Erstes Loch',
+        startHint: '0° ist oben, die Kopien folgen im Uhrzeigersinn.',
+        skipped: (n: number) => (n === 1 ? '1 Loch ausgelassen' : `${n} Löcher ausgelassen`),
+        restore: 'Zurückholen',
+        dissolve: 'Muster auflösen',
+        first: 'Nur erstes Loch',
+        /** A copy tapped (Z3d). */
+        copyTitle: (k: number, n: number) => `Loch ${k} von ${n}`,
+        copyTag: 'Kopie',
+        copyHelp: 'Kopien folgen dem ersten Loch. Größe und Lage änderst du dort, dann ändern sich alle.',
+        toFirst: 'Zum ersten Loch ›',
+        skipThis: 'Dieses Loch auslassen',
+        keepThis: 'Dieses Loch zurückholen',
+        label: 'Muster',
+        edit: 'Bearbeiten ›',
+        /** One line about a pattern: "Reihe · 7 · Rand 20". */
+        rowEdges: (n: number, mm: string) => `Reihe · ${n} · Rand ${mm}`,
+        rowStep: (n: number, mm: string) => `Reihe · ${n} · Abstand ${mm}`,
+        grid: (nx: number, ny: number, dx: string, dy: string) => `Raster · ${nx} × ${ny} · Abstand ${dx} × ${dy}`,
+        circle: (n: number, d: string) => `Lochkreis · ${n} · ⌀ ${d}`,
+        /** On the canvas. */
+        template: 'Vorlage',
+        times: (n: number) => `${n}×`,
+        skippedTag: 'ausgelassen',
+        copyTagAt: (k: number) => `Loch ${k} · Kopie`,
+        outside: (n: number) => `${n} außerhalb`,
+        tooClose: (n: number) => `${n} zu eng`,
+        pcdTag: (d: string) => `⌀ ${d} Teilkreis`,
+        follows: 'Abstand ergibt sich',
+        followHint: 'Erstes Loch ändern: alle folgen.',
+        followEdges: 'Erstes Loch ändern: alle folgen. Blech länger: die Löcher rücken mit.',
+        /** The check (rule 3): what is wrong, and the computed ways out in the same box. */
+        out: (n: number) => (n === 1 ? '1 Loch ragt über den Rand.' : `${n} Löcher ragen über den Rand.`),
+        tight: (n: number) => (n === 1 ? '1 Loch liegt zu eng.' : `${n} Löcher liegen zu eng.`),
+        web: (mm: string) => `Mindestens ${mm} mm Steg.`,
+        noFix: {
+          out: 'Weniger Löcher oder einen kleineren Abstand einstellen.',
+          tight: 'Weniger Löcher oder einen größeren Abstand einstellen.',
+          first: 'Das erste Loch ins Teil ziehen, die Kopien folgen.',
+        },
+        check: 'Muster prüfen ›',
+        keepFirst: (what: string) => `Erst das Muster prüfen: ${what}`,
+        fix: {
+          fewer: (n: number) => `${n} Löcher, mittig`,
+          fewerCircle: (n: number) => `${n} Löcher`,
+          fewerGrid: (nx: number, ny: number) => `${nx} × ${ny} Löcher, mittig`,
+          /** Fewer holes with more room between them, when the spacing alone cannot grow. */
+          fewerWider: (nx: number, ny: number, step: string) => `${nx} × ${ny} Löcher, Abstand ${step}`,
+          step: (step: string) => `Abstand ${step}, mittig`,
+          centre: 'Mittig setzen',
+          edge: (mm: string) => `Rand ${mm} mm`,
+          pcd: (d: string) => `Teilkreis ⌀ ${d}`,
+        },
+      },
     },
 
     /** Text: letters or a sign, the font, and the checks against the kerf. */

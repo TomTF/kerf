@@ -542,14 +542,14 @@ function trace(s: Sketch, e: Ent): XY[] {
 }
 
 /** Whether lines and arcs close up: every end meets an even number of others. Circles are closed. */
-function closed(es: Ent[]): boolean {
+export function closed(es: Ent[]): boolean {
   const ends = new Map<number, number>();
   for (const e of es) if (e.kind !== 'circle') for (const p of [e.a, e.b]) ends.set(p, (ends.get(p) ?? 0) + 1);
   return [...ends.values()].every((k) => k % 2 === 0);
 }
 
 /** Even-odd test of a point against the traced outline: a ray to the right crosses it an odd number of times. */
-function inside(p: XY, traces: XY[][]): boolean {
+export function inside(p: XY, traces: XY[][]): boolean {
   let odd = false;
   for (const t of traces) {
     for (let i = 1; i < t.length; i++) {

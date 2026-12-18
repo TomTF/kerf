@@ -24,6 +24,7 @@
     int = false,
     disabled = false,
     compact = false,
+    ask = null,
     onchange,
   }: {
     label: string;
@@ -35,6 +36,8 @@
     disabled?: boolean;
     /** Only the value in the field (the label names the keypad), e.g. between − and + buttons. */
     compact?: boolean;
+    /** A size not set yet: dashed, this text in place of the value ("antippen und eingeben"). */
+    ask?: string | null;
     onchange: (v: number) => void;
   } = $props();
 
@@ -94,9 +97,13 @@
   const KEYS: Key[] = ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', 'del'];
 </script>
 
-<button type="button" class="field" class:compact {disabled} aria-label={compact ? `${label}: ${show(value)} ${unit}`.trim() : undefined} onclick={start}>
+<button type="button" class="field" class:compact class:ask={!!ask} {disabled} aria-label={compact ? `${label}: ${show(value)} ${unit}`.trim() : undefined} onclick={start}>
   {#if !compact}<span class="label">{label}</span>{/if}
-  <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
+  {#if ask}
+    <span class="asking">{ask}</span>
+  {:else}
+    <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
+  {/if}
 </button>
 
 {#if shown}
@@ -144,6 +151,16 @@
   }
   .field.compact {
     justify-content: center;
+  }
+  .field.ask {
+    border: 1.5px dashed var(--accent);
+    background: var(--accent-bg);
+    color: var(--text);
+  }
+  .asking {
+    color: var(--accent);
+    font-weight: 600;
+    white-space: nowrap;
   }
   .field:hover:not(:disabled) {
     border-color: var(--border-strong);

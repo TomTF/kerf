@@ -122,7 +122,7 @@ export function placedNote(placed: number, wanted: number, what: PlacedWhat = 'p
   return m().draw.placed(placed, wanted, what);
 }
 
-/** Tells what went on the sheet, with "Zur Tafel"; amber when not everything fitted. */
+/** Tells what went on the sheet, with "Zum Blech"; amber when not everything fitted. */
 export function showPlaced(text: string, all: boolean, onopensheet: () => void) {
   notice.show(text, { label: m().draw.openSheet, run: onopensheet }, all ? 'info' : 'warn');
 }

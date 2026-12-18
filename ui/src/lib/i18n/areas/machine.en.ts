@@ -527,5 +527,8 @@ export const machineEn: typeof machineDe = {
     gusset: 'Gusset',
     ring: 'Ring',
     holePlate: 'Hole plate',
+    strip: 'Hole strip 280 × 40',
+    flangeSketch: 'Flange ⌀ 350',
+    perforated: 'Perforated plate 230 × 140',
   },
 };

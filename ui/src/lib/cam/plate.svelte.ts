@@ -9,6 +9,7 @@ import { sheetFingerprint } from './fingerprint';
 import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
+import { thinWeb, webFor } from './web';
 import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
 import { num } from '../i18n/format';
 
@@ -275,6 +276,36 @@ class Plate {
   /** The layout is what holds the job back: "Anordnen" fixes it. */
   arrangeHelps = $derived(this.ready && this.parts.length > 0 && !this.broken.size && !!this.cut && this.clashes.size > 0);
 
+  /** Narrowest webs measured so far, by template and least web: moving parts measures nothing again. */
+  #webs = new Map<string, number | null>();
+  /**
+   * Kinds of parts whose narrowest web is too thin for this sheet (5 mm, at least its thickness):
+   * checked here because the sheet may be thicker than when the part was drawn.
+   */
+  thinWebs = $derived.by(() => {
+    if (!this.ready) return [];
+    const min = webFor(this.thickness);
+    const out = new Map<string, { name: string; w: number; ids: number[] }>();
+    for (const p of this.parts) {
+      const key = `${JSON.stringify(p.template)}|${min}`;
+      let w = this.#webs.get(key);
+      if (w === undefined) {
+        try {
+          w = thinWeb(cam.shape(p.template), min);
+        } catch {
+          // A part the core cannot build is a fault of its own (`broken`).
+          w = null;
+        }
+        this.#webs.set(key, w);
+      }
+      if (w === null) continue;
+      const kind = out.get(key);
+      if (kind) kind.ids.push(p.id);
+      else out.set(key, { name: p.name, w, ids: [p.id] });
+    }
+    return [...out.values()];
+  });
+
   /** Why no job can be made, or null. */
   blocker = $derived.by(() => {
     const t = m().cut.blocker;
@@ -282,7 +313,9 @@ class Plate {
     if (this.parts.length === 0) return t.noParts;
     if (this.broken.size) return t.broken;
     if (!this.cut) return t.chooseCut;
-    return this.clashes.size ? layoutText(this.layoutFaults, this.clearance) : null;
+    if (this.clashes.size) return layoutText(this.layoutFaults, this.clearance);
+    const thin = this.thinWebs[0];
+    return thin ? t.thinWeb(num(thin.w, 1), num(this.thickness, 1), thin.name) : null;
   });
 
   /** Toolpaths and G-code for the current layout, its comments and warnings in `lang`. */

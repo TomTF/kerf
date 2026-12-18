@@ -1,7 +1,7 @@
 /* Layout shared by the panels of "Zeichnen" (imported once by DrawView). */
 :root {
   /* Width of the right column (sizes, add to sheet) in every panel. */
-  --draw-side: 340px;
+  --draw-side: 330px;
 }
 .draw-grid {
   flex: 1;
@@ -16,7 +16,16 @@
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
-.draw-grid:not(.sketch) > * {
+/* Template and sketch (Z1, Z2): a bottom bar across all columns, with "Aufs Blech" at its right. */
+.draw-grid.with-foot {
+  grid-template-rows: minmax(0, 1fr) auto;
+  align-items: stretch;
+  padding-bottom: var(--space-4);
+}
+.draw-grid.with-foot .draw-preview {
+  min-height: 0;
+}
+.draw-grid:not(.sketch) > :not(.foot) {
   max-height: 100%;
   overflow-x: hidden;
   overflow-y: auto;
