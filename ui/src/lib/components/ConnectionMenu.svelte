@@ -2,7 +2,8 @@
   import Button from './Button.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
   import LinkState from './LinkState.svelte';
-  import { chipLabel, hostOf, LOSS_NOTE, menuActions, menuJobNote, runAction, type MenuAction } from '../connection';
+  import { chipLabel, hostOf, lossNote, menuActions, menuJobNote, runAction, type MenuAction } from '../connection';
+  import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
   import { thc } from '../thc.svelte';
@@ -32,11 +33,11 @@
   const note = $derived(menuJobNote({ detached: job.run === 'detached', adopted: job.adopted, asking, block }));
   const detail = $derived(
     machine.target?.kind === 'simulator'
-      ? 'Nichts bewegt sich, kein Brenner. Jobs lassen sich gefahrlos ausprobieren.'
+      ? m().connection.simDetail
       : machine.failure
         ? machine.failure.text
         : !open && machine.savedUrl
-          ? `Maschine zuletzt unter ${hostOf(machine.savedUrl)}`
+          ? m().connection.lastAt(hostOf(machine.savedUrl))
           : '',
   );
 
@@ -52,11 +53,11 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
-<button type="button" class="backdrop" aria-label="Menü schließen" onclick={onclose}></button>
-<div class="menu" role="dialog" aria-label="Verbindung">
+<button type="button" class="backdrop" aria-label={m().connection.closeMenu} onclick={onclose}></button>
+<div class="menu" role="dialog" aria-label={m().connection.dialog}>
   <p class="state"><LinkState text={label.text} tone={label.tone} /></p>
   {#if detail}<p class="detail">{detail}</p>{/if}
-  {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{LOSS_NOTE}</p>{/if}
+  {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{lossNote()}</p>{/if}
   {#if note.head}<p class="detail">{note.head}</p>{/if}
   <p class="thc">{thcSummary(thc)}</p>
   <div class="actions">

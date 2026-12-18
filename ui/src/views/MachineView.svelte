@@ -14,7 +14,7 @@
   import { jogBlock, probeTest, probeZero, probeZeroBlock, type Axis } from '../lib/jog';
   import { plate } from '../lib/cam/plate.svelte';
   import { machine } from '../lib/machine.svelte';
-  import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
+  import { lossNote, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
   import SpotTarget from '../lib/components/SpotTarget.svelte';
   import { formatMm } from '../lib/machine-format';
@@ -139,7 +139,7 @@
   <!-- One compact line, so the job panel below stays in view. -->
   <div class="banner loss" role="status">
     <strong>{lossText(machine.reconnect)}</strong>
-    {#if machine.targetKind === 'controller'}<span class="note">{LOSS_NOTE}</span>{/if}
+    {#if machine.targetKind === 'controller'}<span class="note">{lossNote()}</span>{/if}
     <span class="banner-actions">
       <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
     </span>

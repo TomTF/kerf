@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { ThcStatus } from './backend/types';
-import { ARC_GAP, ARC_UNKNOWN, arcAlarm, type ArcFacts } from './arc-alarm';
+import { arcAlarm, type ArcFacts } from './arc-alarm';
+import { m } from './i18n/i18n.svelte';
+
+const ARC_GAP = m().arc.gap;
+const ARC_UNKNOWN = m().arc.unknown;
 
 const status = (over: Partial<ThcStatus> = {}): ThcStatus => ({
   state: 'AKTIV',

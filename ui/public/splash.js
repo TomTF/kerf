@@ -2,6 +2,21 @@
 // drawn while the spark passes over it: the spark moves at an even speed along all strokes,
 // so a stroke starts at its share of the total length.
 (() => {
+  // The language as ui/src/lib/i18n/i18n.svelte.ts picks it: `?lang`, the saved choice, else the
+  // system's. This screen is painted before that module loads, so the rule is repeated here.
+  let lang = new URLSearchParams(location.search).get('lang');
+  if (lang !== 'de' && lang !== 'en') {
+    try {
+      lang = localStorage.getItem('kerf.lang');
+    } catch {
+      lang = null;
+    }
+  }
+  if (lang !== 'de' && lang !== 'en') lang = (navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en';
+  document.documentElement.lang = lang;
+  const words = document.getElementById('splash-words');
+  if (words && lang === 'en') words.textContent = words.dataset.en || words.textContent;
+
   const START = 0.15;
   const CUT = 1.1;
   const whole = document.getElementById('cut');

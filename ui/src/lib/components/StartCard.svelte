@@ -1,9 +1,11 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
+  import LanguageSwitch from './LanguageSwitch.svelte';
   import { backend } from '../backend';
   import type { Device, Target } from '../backend/types';
-  import { connectBlock, hostOf, place, scanOffer, scanQuestion, type ScanOffer } from '../connection';
+  import { connectBlock, connectingText, hostOf, scanOffer, scanQuestion, type ScanOffer } from '../connection';
+  import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
 
@@ -66,15 +68,19 @@
 
 <div class="start">
   <section class="card" aria-labelledby="start-title">
-    <h2 id="start-title">Womit möchtest du arbeiten?</h2>
+    <!-- The language first thing on the first screen: whoever cannot read this one finds theirs. -->
+    <div class="head">
+      <h2 id="start-title">{m().start.title}</h2>
+      <LanguageSwitch />
+    </div>
 
     {#if detachedOn && !connecting}
       {@const back = detachedOn}
       <div class="fail" role="status">
-        <strong>Auf der Steuerung läuft noch ein Job von der SD-Karte</strong>
-        <p class="muted">Kerf sieht ihn erst wieder nach dem Verbinden. Anhalten nur an der Maschine.</p>
+        <strong>{m().start.detachedTitle}</strong>
+        <p class="muted">{m().start.detachedText}</p>
         <div class="row">
-          <Button variant="primary" onclick={() => connect(back)}>Wieder verbinden</Button>
+          <Button variant="primary" onclick={() => connect(back)}>{m().connection.action.reconnect}</Button>
         </div>
       </div>
     {/if}
@@ -83,45 +89,45 @@
       <div class="busy" role="status">
         <span class="pulse"></span>
         <div>
-          <strong>Verbinde mit {machine.pending ? place(machine.pending) : '…'} …</strong>
-          <p>Kerf liest dabei nur den Zustand. Nichts bewegt sich.</p>
+          <strong>{connectingText(machine.pending)}</strong>
+          <p>{m().start.readOnly}</p>
         </div>
         <!-- Cancelling a connect never stops a file job there (see machine.disconnect). -->
-        <Button onclick={() => machine.disconnect(false)}>Abbrechen</Button>
+        <Button onclick={() => machine.disconnect(false)}>{m().common.cancel}</Button>
       </div>
     {:else if failure}
       <div class="fail" role="alert">
         <strong>{failure.text}</strong>
         <div class="row">
-          <Button variant={offer?.kind === 'one' ? 'secondary' : 'primary'} disabled={blockFor(failure.target) !== null} onclick={() => connect(failure.target)}>Erneut versuchen</Button>
+          <Button variant={offer?.kind === 'one' ? 'secondary' : 'primary'} disabled={blockFor(failure.target) !== null} onclick={() => connect(failure.target)}>{m().connection.action.retry}</Button>
           {#if failure.target.kind === 'controller'}
-            <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
-            <Button variant="sim" disabled={simBlock !== null} onclick={() => connect(SIM)}>Ohne Maschine ausprobieren</Button>
+            <Button disabled={scanning} onclick={scan}>{scanning ? m().common.searching : m().common.searchNetwork}</Button>
+            <Button variant="sim" disabled={simBlock !== null} onclick={() => connect(SIM)}>{m().connection.action.sim}</Button>
           {:else if saved}
-            <Button onclick={() => connect(saved)}>Mit Maschine verbinden</Button>
+            <Button onclick={() => connect(saved)}>{m().connection.action.machine}</Button>
           {/if}
         </div>
         {#if failure.target.kind === 'controller'}
-          <button type="button" class="link" onclick={onaddress}>Adresse ändern</button>
+          <button type="button" class="link" onclick={onaddress}>{m().start.changeAddress}</button>
         {/if}
       </div>
     {:else}
       <div class="choices">
         <div class="choice">
           <button type="button" class="tile machine" disabled={scanning} onclick={connectMachine}>
-            <span class="title"><Icon name="link" size={22} />Mit Maschine verbinden</span>
-            <span class="sub">{saved ? `Zuletzt: ${hostOf(machine.savedUrl)}` : scanning ? 'Suche läuft …' : 'Noch keine Adresse: Kerf sucht im Netz'}</span>
+            <span class="title"><Icon name="link" size={22} />{m().connection.action.machine}</span>
+            <span class="sub">{saved ? m().start.lastUsed(hostOf(machine.savedUrl)) : scanning ? m().common.searching : m().start.noAddress}</span>
           </button>
           <div class="row">
             <!-- Without an address the tile itself searches; a second search button would repeat it. -->
-            {#if saved}<Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>{/if}
-            <Button onclick={onaddress}>Adresse eingeben</Button>
+            {#if saved}<Button disabled={scanning} onclick={scan}>{scanning ? m().common.searching : m().common.searchNetwork}</Button>{/if}
+            <Button onclick={onaddress}>{m().start.enterAddress}</Button>
           </div>
         </div>
         <div class="choice">
           <button type="button" class="tile sim" disabled={simBlock !== null} onclick={() => connect(SIM)}>
-            <span class="title">Ohne Maschine ausprobieren</span>
-            <span class="sub">{simBlock ?? 'Simulator: nichts bewegt sich, kein Brenner'}</span>
+            <span class="title">{m().connection.action.sim}</span>
+            <span class="sub">{simBlock ?? m().start.simSub}</span>
           </button>
         </div>
       </div>
@@ -130,21 +136,21 @@
     {#if offer && !connecting}
       <div class="found" role="status">
         {#if offer.kind === 'none'}
-          <p>Keine Steuerung gefunden. Ist sie eingeschaltet und im selben WLAN?</p>
+          <p>{m().start.noneFound}</p>
         {:else if offer.kind === 'one'}
           {@const d = offer.device}
           <p>
             <strong>{scanQuestion(d)}</strong>
-            {#if offer.moved}<span class="muted">Bisher: {hostOf(known)}</span>{/if}
+            {#if offer.moved}<span class="muted">{m().start.before(hostOf(known))}</span>{/if}
           </p>
-          <Button variant="primary" disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>Verbinden</Button>
+          <Button variant="primary" disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>{m().common.connect}</Button>
         {:else}
-          <p><strong>Mehrere Steuerungen gefunden. Mit welcher verbinden?</strong></p>
+          <p><strong>{m().start.several}</strong></p>
           <ul>
             {#each offer.devices as d (d.url)}
               <li>
                 <span><strong>{d.hostName || 'FluidNC'}</strong> <span class="mono muted">{hostOf(d.url)}</span></span>
-                <Button disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>Verbinden</Button>
+                <Button disabled={blockFor({ kind: 'controller', url: d.url }) !== null} onclick={() => connectFound(d)}>{m().common.connect}</Button>
               </li>
             {/each}
           </ul>
@@ -153,7 +159,7 @@
     {/if}
     {#if scanError}<p class="error">{scanError}</p>{/if}
 
-    <button type="button" class="link draw" onclick={ondraw}>Erst zeichnen</button>
+    <button type="button" class="link draw" onclick={ondraw}>{m().start.drawFirst}</button>
   </section>
 </div>
 
@@ -178,6 +184,13 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-3);
   }
   h2 {
     margin: 0;

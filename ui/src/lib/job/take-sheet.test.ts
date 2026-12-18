@@ -15,6 +15,7 @@ vi.mock('../cam/plate.svelte', () => ({ plate: fakePlate }));
 
 vi.mock('../backend', () => {
   const backend: MachineBackend = {
+    async setLanguage() {},
     async connect() {
       return { session: 1, url: 'ws://127.0.0.1:9000/', name: null };
     },

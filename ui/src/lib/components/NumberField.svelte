@@ -7,10 +7,13 @@
 <script lang="ts">
   /**
    * A number the operator taps to change: opens a keypad (touch first, the hardware keyboard
-   * works too). The value only changes on "Übernehmen" and only within min…max.
+   * works too). The value only changes on "Übernehmen" and only within min…max. Numbers in the
+   * UI language: `2,5` or `2.5`.
    */
   import Button from './Button.svelte';
   import { entryValue, keyOf, press, type Key } from '../keypad';
+  import { decimalSign, num } from '../i18n/format';
+  import { m } from '../i18n/i18n.svelte';
 
   let {
     label,
@@ -35,7 +38,7 @@
     onchange: (v: number) => void;
   } = $props();
 
-  const show = (v: number) => String(Math.round(v * 1000) / 1000).replace('.', ',');
+  const show = (v: number) => num(v, 3);
 
   let shown = $state(false);
   let entry = $state('');
@@ -47,11 +50,11 @@
   const parsed = $derived(entryValue(entry));
   const problem = $derived(
     Number.isNaN(parsed)
-      ? 'Wert eingeben'
+      ? m().keypad.enterValue
       : parsed < min
-        ? `Mindestens ${show(min)} ${unit}`.trim()
+        ? m().keypad.atLeast(show(min), unit)
         : parsed > max
-          ? `Höchstens ${show(max)} ${unit}`.trim()
+          ? m().keypad.atMost(show(max), unit)
           : null,
   );
 
@@ -68,7 +71,7 @@
   }
 
   function key(k: Key) {
-    const next = press({ text: entry, fresh }, k, { int, signed });
+    const next = press({ text: entry, fresh }, k, { int, signed, sep: decimalSign() });
     entry = next.text;
     fresh = next.fresh;
   }
@@ -80,7 +83,7 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    const k = keyOf(e.key);
+    const k = keyOf(e.key, decimalSign());
     if (k) key(k);
     else if (e.key === 'Enter') take();
     else if (e.key === 'Escape') shown = false;
@@ -103,20 +106,20 @@
     <div class="pad" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
       <div class="head">{label}</div>
       <output class="entry" class:fresh>{entry || ' '}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</output>
-      <p class="hint" class:bad={!!problem && !fresh}>{problem && !fresh ? problem : `${show(min)} bis ${show(max)} ${unit}`.trim()}</p>
+      <p class="hint" class:bad={!!problem && !fresh}>{problem && !fresh ? problem : m().keypad.range(show(min), show(max), unit)}</p>
       <div class="keys">
         {#each KEYS as k (k)}
-          <button type="button" class="key" disabled={k === ',' && int} aria-label={k === 'del' ? 'Löschen' : k === ',' ? 'Komma' : k} onclick={() => key(k)}>
-            {k === 'del' ? '⌫' : k}
+          <button type="button" class="key" disabled={k === ',' && int} aria-label={k === 'del' ? m().keypad.del : k === ',' ? m().keypad.decimal : k} onclick={() => key(k)}>
+            {k === 'del' ? '⌫' : k === ',' ? decimalSign() : k}
           </button>
         {/each}
         {#if signed}
-          <button type="button" class="key sign" aria-label="Vorzeichen wechseln" onclick={() => key('±')}>+/−</button>
+          <button type="button" class="key sign" aria-label={m().keypad.sign} onclick={() => key('±')}>+/−</button>
         {/if}
       </div>
       <div class="actions">
-        <Button onclick={() => (shown = false)}>Abbrechen</Button>
-        <Button variant="primary" disabled={!!problem} onclick={take}>Übernehmen</Button>
+        <Button onclick={() => (shown = false)}>{m().common.cancel}</Button>
+        <Button variant="primary" disabled={!!problem} onclick={take}>{m().common.apply}</Button>
       </div>
     </div>
   </div>

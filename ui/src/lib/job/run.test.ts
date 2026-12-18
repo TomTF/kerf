@@ -344,6 +344,8 @@ describe('resume after a stop', () => {
 describe('reason at a locked resume button', () => {
   it('is said once: not again below "Verbindung getrennt"', () => {
     expect(blockLine('Nicht verbunden', 'Verbindung getrennt')).toBeNull();
+    // The backend's end reason in English (set_language).
+    expect(blockLine('Nicht verbunden', 'Connection lost')).toBeNull();
     expect(blockLine('Nicht verbunden', 'Gestoppt')).toBe('Nicht verbunden');
     expect(blockLine('Erst Referenzfahrt', 'Endschalter ausgelöst')).toBe('Erst Referenzfahrt');
     expect(blockLine(null, 'Verbindung getrennt')).toBeNull();

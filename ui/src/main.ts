@@ -14,7 +14,7 @@ import { guardReload } from './lib/reload-guard';
 if (isTauri) guardReload(window);
 
 const target = document.getElementById('app');
-if (!target) throw new Error('#app fehlt in index.html');
+if (!target) throw new Error('index.html has no #app');
 const app = mount(App, { target });
 
 /** The start screen (index.html) plays its cut once, then fades out. `?splash` keeps it (review). */

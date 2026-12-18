@@ -28,6 +28,7 @@ const fake = vi.hoisted(() => {
 
 vi.mock('./backend', () => {
   const backend: MachineBackend = {
+    async setLanguage() {},
     async connect(target: Target): Promise<Connected> {
       fake.connects.push(target);
       if (fake.answer === 'hold') {

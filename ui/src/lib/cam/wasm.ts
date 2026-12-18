@@ -1,10 +1,23 @@
 /**
  * The CAM core (crates/kerf-cam via crates/kerf-wasm) in the web view. Everything crosses as
- * JSON text; an `{error}` answer becomes a thrown `CamError` with the German reason.
+ * JSON text; an `{error}` answer becomes a thrown `CamError` with the reason in the UI language.
  */
-import init, { cutTable, fontName, importDxf, initSync, nestParts, placedShape, planJob, sketchShapes, templateShape, textShapes } from '../wasm/pkg/kerf_wasm.js';
+import init, {
+  cutTable,
+  fontName,
+  importDxf,
+  initSync,
+  nestParts,
+  placedShape,
+  planJob,
+  setLanguage,
+  sketchShapes,
+  templateShape,
+  textShapes,
+} from '../wasm/pkg/kerf_wasm.js';
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
-import type { CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, SketchSeg, Template, TextOptions } from './types';
+import { locale } from '../i18n/i18n.svelte';
+import type { CamOptions, CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, SketchSeg, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -22,7 +35,17 @@ export function loadCamSync(bytes: BufferSource) {
   ready = Promise.resolve();
 }
 
+/**
+ * The core's errors and warnings in the UI language. Set before every call (a store in the
+ * core), so they follow a switch without a hook, and in the tests too. `plan` takes it in its
+ * options as well (`CamOptions.lang`), for the program it writes.
+ */
+function speak() {
+  setLanguage(locale.lang);
+}
+
 function call<T>(fn: (input: string) => string, input: unknown): T {
+  speak();
   const out = JSON.parse(fn(JSON.stringify(input))) as T | { error: string };
   if (out && typeof out === 'object' && 'error' in out && typeof out.error === 'string') throw new CamError(out.error);
   return out as T;
@@ -33,6 +56,7 @@ export const cam = {
   shape: (t: Template): Shape => call<Shape>(templateShape, t),
   /** Parts in a DXF drawing (text of the file). */
   dxf: (text: string): DxfImport => {
+    speak();
     const out = JSON.parse(importDxf(text)) as DxfImport | { error: string };
     if ('error' in out) throw new CamError(out.error);
     return out;
@@ -44,7 +68,9 @@ export const cam = {
   /** The name stored in a font file ('' if unreadable). */
   fontName: (font: Uint8Array): string => fontName(font),
   placed: (p: Placement): Shape => call<Shape>(placedShape, p),
-  plan: (job: { name: string; parts: Placement[]; cut: CutParams; options?: object }): PlannedJob => call<PlannedJob>(planJob, job),
+  /** Without `options.lang` the program, its warnings and part names come in the UI language. */
+  plan: (job: { name: string; parts: Placement[]; cut: CutParams; options?: CamOptions }): PlannedJob =>
+    call<PlannedJob>(planJob, { ...job, options: { ...job.options, lang: job.options?.lang ?? locale.lang } }),
   nest: (shapes: [Shape, string][], sheet: Sheet, rotate: boolean): { placements: Placement[]; left: number[] } =>
     call(nestParts, { shapes, sheet, rotate }),
 };

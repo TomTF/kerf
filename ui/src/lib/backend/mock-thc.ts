@@ -1,4 +1,8 @@
 import type { ThcBackend, ThcEvent, ThcSettings, ThcStatus } from './types';
+import { locale } from '../i18n/i18n.svelte';
+
+/** The backend's texts in the UI language, as the Rust side words them after set_language. */
+const say = (de: string, en: string) => (locale.lang === 'de' ? de : en);
 
 /**
  * Browser-preview THC: reports a cut at about the set point while `cutting`, else off.
@@ -26,7 +30,7 @@ export function createMockThc(opts: { cutting?: boolean; absent?: boolean } = {}
   });
   return {
     async connect() {
-      if (opts.absent) throw new Error('THC nicht erreichbar: keine Antwort von thc-plasma.local');
+      if (opts.absent) throw new Error(say('THC nicht erreichbar: keine Antwort von thc-plasma.local', 'THC not reachable: no answer from thc-plasma.local'));
       clearInterval(timer);
       session += 1;
       timer = setInterval(() => {
@@ -42,7 +46,8 @@ export function createMockThc(opts: { cutting?: boolean; absent?: boolean } = {}
       return { ...settings };
     },
     async set(values) {
-      if (opts.cutting) throw new Error('THC ist nicht aus');
+      // The simulator's refusal; the real firmware answers in German until it speaks English too.
+      if (opts.cutting) throw new Error(say('THC ist nicht aus', 'THC is not off'));
       Object.assign(settings, values);
       return { ...settings };
     },

@@ -8,6 +8,7 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import { notice } from '../notice.svelte';
+  import { m } from '../i18n/i18n.svelte';
 </script>
 
 <div class="slot" role="status" aria-live="polite">
@@ -16,7 +17,7 @@
     <div class="notice {n.tone}">
       <p>{n.text}</p>
       {#if n.action}<Button onclick={() => notice.act()}>{n.action.label}</Button>{/if}
-      <button type="button" class="close" aria-label="Meldung schließen" onclick={() => notice.dismiss()}><Icon name="close" size={20} /></button>
+      <button type="button" class="close" aria-label={m().notice.close} onclick={() => notice.dismiss()}><Icon name="close" size={20} /></button>
     </div>
   {/if}
 </div>

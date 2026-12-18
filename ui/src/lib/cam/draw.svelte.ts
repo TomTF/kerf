@@ -7,6 +7,7 @@ import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
 import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
 import { notice } from '../notice.svelte';
+import { num } from '../i18n/format';
 
 export type DrawMode = 'template' | 'sketch' | 'text' | 'dxf';
 
@@ -121,4 +122,5 @@ export function showPlaced(text: string, all: boolean, onopensheet: () => void) 
   notice.show(text, { label: 'Zur Tafel', run: onopensheet }, all ? 'info' : 'warn');
 }
 
-export const fmt = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+/** A size in the UI language, one decimal at most: `12,5` / `12.5`. */
+export const fmt = (v: number) => num(v, 1);

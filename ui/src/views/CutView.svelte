@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
+  import { dataName } from '../lib/i18n/i18n.svelte';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
@@ -134,7 +135,7 @@
     if (id !== undefined) copy(id);
   }
 
-  const cutName = () => `${plate.material} ${n(plate.thickness)} mm`;
+  const cutName = () => `${dataName(plate.material)} ${n(plate.thickness)} mm`;
 
   function setCut(field: CutField, v: number) {
     plate.setCutValue(field, v);
@@ -204,13 +205,13 @@
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
           <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
-          <span><strong>{cut.material} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {cut.torch}</span>
+          <span><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</span>
           <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· Fuge&nbsp;{n(cut.kerf)}</span>
           <span class="change">Ändern</span>
         </button>
       {:else if cut && adjusting}
         <!-- While adjusting, only the chosen entry and its values: the choice above would push them out of view. -->
-        <p class="entry"><strong>{cut.material} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {cut.torch}</p>
+        <p class="entry"><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</p>
         <div class="fields">
           <NumberField label="Vorschub" unit="mm/min" value={cut.feed} {...fieldRange('feed', cut)} onchange={(v) => setCut('feed', v)} />
           <NumberField label="Sollspannung" unit="V" value={cut.volts} {...fieldRange('volts', cut)} onchange={(v) => setCut('volts', v)} />
@@ -233,13 +234,13 @@
         {#if torches.length > 1}
           <div class="seg" role="group" aria-label="Brenner">
             {#each torches as t (t)}
-              <button type="button" class:sel={plate.torch === t} aria-pressed={plate.torch === t} onclick={() => plate.setCut(t, plate.material, plate.thickness)}>{t}</button>
+              <button type="button" class:sel={plate.torch === t} aria-pressed={plate.torch === t} onclick={() => plate.setCut(t, plate.material, plate.thickness)}>{dataName(t)}</button>
             {/each}
           </div>
         {/if}
         <div class="seg" role="group" aria-label="Material">
-          {#each plate.materials as m (m)}
-            <button type="button" class:sel={plate.material === m} aria-pressed={plate.material === m} onclick={() => plate.setCut(plate.torch, m, plate.thickness)}>{m}</button>
+          {#each plate.materials as mat (mat)}
+            <button type="button" class:sel={plate.material === mat} aria-pressed={plate.material === mat} onclick={() => plate.setCut(plate.torch, mat, plate.thickness)}>{dataName(mat)}</button>
           {/each}
         </div>
         <span class="label">Dicke (mm)</span>
@@ -334,7 +335,7 @@
       {/if}
       {#if plate.warnText}
         <span class="warn">{plate.warnText}</span>
-        {#if plate.needsAck}<Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>{/if}
+        {#if plate.needsAck}<Button onclick={() => plate.ackWarnings()}>Gesehen</Button>{/if}
       {/if}
       <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
       {#if step?.kind !== 'open' && plate.arrangeHelps && startReason === plate.blocker}<Button onclick={arrange}>Anordnen</Button>{/if}

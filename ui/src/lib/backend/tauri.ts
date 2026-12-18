@@ -16,6 +16,7 @@ export const tauriBackend: MachineBackend = {
   sdReady: () => invoke<boolean>('machine_sd_ready'),
   scan: () => invoke<Device[]>('machine_scan'),
   onJobEvent: (handler) => listen<SessionJobEvent>(JOB_EVENT, (e) => handler(e.payload)),
+  setLanguage: (lang) => invoke('set_language', { lang }),
 };
 
 /** Must match `EVENT` in src-tauri/src/thc.rs. */

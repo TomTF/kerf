@@ -2,7 +2,8 @@
 // the start (list "Vor dem Start").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobEnd, MachineBackend, MachineStatus, SessionEvent, SessionJobEvent } from '../backend/types';
-import { connectBlock, DETACHED_BLOCK, detachedEnd, disconnectFlow, disconnectWarning, MAY_RUN_ON, WAIT_FOR_STATUS } from '../connection';
+import { connectBlock, detachedEnd, disconnectFlow, disconnectWarning } from '../connection';
+import { m } from '../i18n/i18n.svelte';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { restTimes } from './preflight';
 
@@ -27,6 +28,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('../backend', () => {
   let session = 0;
   const backend: MachineBackend = {
+    async setLanguage() {},
     async connect() {
       session += 1;
       return { session, url: 'ws://127.0.0.1:9000/', name: null, busy: fake.busy };
@@ -339,7 +341,7 @@ describe('detached SD job', () => {
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
     expect(job.run).toBe('detached');
     const context = { link: 'disconnected', reconnect: null, target: null, jobBusy: job.busy, detachedOn: job.ranOn, state: undefined } as const;
-    expect(connectBlock({ kind: 'simulator' }, context)).toBe(DETACHED_BLOCK);
+    expect(connectBlock({ kind: 'simulator' }, context)).toBe(m().connection.block.detached);
     expect(connectBlock(controller, context)).toBeNull();
     // An idle simulator says nothing about the job on the controller.
     expect(detachedEnd(job.ranOn, { kind: 'simulator' }, machine.status)).toBeNull();
@@ -378,7 +380,7 @@ describe('detached SD job', () => {
     const { job, warned } = await disconnectDetached('stop');
     expect(job.run).toBe('detached');
     expect(job.busy).toBe(true);
-    expect(warned).toEqual([MAY_RUN_ON]);
+    expect(warned).toEqual([m().connection.ask.mayRunOn]);
   });
 
   it('goes on when the operator leaves it running', async () => {
@@ -413,7 +415,7 @@ describe('a job taken over after a reload', () => {
     expect(job.progress).toBeNull();
     expect(job.load('b.nc', PLATE_WITH_HOLE)).toBe(false);
     // No report yet: the choices wait for one.
-    expect(disconnectWarning(facts(job, machine))?.waiting).toBe(WAIT_FOR_STATUS);
+    expect(disconnectWarning(facts(job, machine))?.waiting).toBe(m().connection.ask.waitForStatus);
     report(machine.session, 'run', undefined, { percent: 42, file: 'kerf-job.nc' });
     expect(disconnectWarning(facts(job, machine))?.choices.map((c) => c.label)).toEqual(['Trennen, Job läuft weiter', 'Job anhalten und trennen']);
     const t = Date.now();

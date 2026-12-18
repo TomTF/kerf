@@ -4,18 +4,19 @@
 
 <script lang="ts">
   import Icon, { type IconName } from './Icon.svelte';
+  import { m } from '../i18n/i18n.svelte';
 
   let { current, onselect }: { current: View; onselect: (v: View) => void } = $props();
 
-  const items: { id: View; label: string; icon: IconName }[] = [
-    { id: 'draw', label: 'Zeichnen', icon: 'draw' },
-    { id: 'cut', label: 'Schneiden', icon: 'cut' },
-    { id: 'machine', label: 'Maschine', icon: 'machine' },
-    { id: 'library', label: 'Bibliothek', icon: 'library' },
+  const items: { id: View; icon: IconName }[] = [
+    { id: 'draw', icon: 'draw' },
+    { id: 'cut', icon: 'cut' },
+    { id: 'machine', icon: 'machine' },
+    { id: 'library', icon: 'library' },
   ];
 </script>
 
-<nav aria-label="Hauptbereiche">
+<nav aria-label={m().nav.label}>
   <div class="logo" title="Kerf"><Icon name="logo" color="var(--arc)" /></div>
   {#each items as item (item.id)}
     <button
@@ -25,7 +26,7 @@
       onclick={() => onselect(item.id)}
     >
       <Icon name={item.icon} color={item.id === current ? 'var(--accent)' : 'currentColor'} />
-      {item.label}
+      {m().nav[item.id]}
     </button>
   {/each}
 </nav>

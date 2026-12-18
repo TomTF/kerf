@@ -25,7 +25,7 @@ const entry = (material: string, thickness: number): CutParams => ({
   checked: false,
 });
 
-const fake = vi.hoisted(() => ({ table: [] as CutParams[] }));
+const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false }));
 
 vi.mock('./wasm', () => {
   class CamError extends Error {}
@@ -48,7 +48,12 @@ vi.mock('./wasm', () => {
     cutTable: () => fake.table,
     shape,
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
-    plan: () => ({ gcode: '', warnings: [], toolpaths: [] }),
+    /** With `fake.warn`, one planner warning in the language of the options, as the core words it. */
+    plan: (job: { parts: unknown[]; options?: { lang?: string } }) => ({
+      gcode: '',
+      warnings: fake.warn ? [job.options?.lang === 'en' ? `${job.parts.length}: hole left out` : `${job.parts.length}: Loch weggelassen`] : [],
+      toolpaths: [],
+    }),
     nest: () => ({ placements: [], left: [] }),
   };
   return { cam, CamError, loadCam: async () => {} };
@@ -71,6 +76,7 @@ const square = (w = 50): Template => ({ kind: 'rect', w, h: w, r: 0 });
 
 beforeEach(() => {
   stored.clear();
+  fake.warn = false;
   fake.table = [entry('Baustahl', 2), entry('Baustahl', 3), entry('Baustahl', 5), entry('Edelstahl', 2)];
 });
 
@@ -291,5 +297,29 @@ describe('remove and restore', () => {
     plate.remove(plate.parts[2]!.id);
     plate.placeAt(before);
     expect(plate.spots()).toEqual(before.slice(0, 2));
+  });
+});
+
+describe('planner warnings', () => {
+  it('stay seen across a language switch, and come back when they change', async () => {
+    fake.warn = true;
+    const plate = await loaded();
+    const { locale } = await import('../i18n/i18n.svelte'); // the store's own copy (fresh modules)
+    locale.lang = 'de';
+    plate.add(square(), 'A', 1);
+    expect(plate.warnText).toBe('1: Loch weggelassen');
+    expect(plate.needsAck).toBe(true);
+    plate.ackWarnings();
+    expect(plate.needsAck).toBe(false);
+    locale.lang = 'en';
+    expect(plate.warnText).toBe('1: hole left out');
+    expect(plate.needsAck).toBe(false);
+    plate.add(square(), 'B', 1);
+    expect(plate.needsAck).toBe(true);
+    // Seen in English counts in German too.
+    plate.ackWarnings();
+    locale.lang = 'de';
+    expect(plate.warnText).toBe('2: Loch weggelassen');
+    expect(plate.needsAck).toBe(false);
   });
 });

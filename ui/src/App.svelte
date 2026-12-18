@@ -3,7 +3,7 @@
   import StatusBar from './lib/components/StatusBar.svelte';
   import NoticeBar from './lib/components/NoticeBar.svelte';
   import { notice } from './lib/notice.svelte';
-  import { isTauri } from './lib/backend';
+  import { backend, isTauri } from './lib/backend';
   import { PLATE_WITH_HOLE } from './lib/job/fixtures';
   import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
@@ -24,13 +24,26 @@
   import { previewRun } from './lib/job/run-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
   import { thc } from './lib/thc.svelte';
+  import { locale, m, type Lang } from './lib/i18n/i18n.svelte';
 
-  const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
+  const VIEWS: View[] = ['draw', 'cut', 'machine', 'library'];
+
+  /**
+   * The page and the backend speak the UI language: `<html lang>` for the screen reader and the
+   * hyphenation, the backend for its errors and notices. Before the first connect (its errors come
+   * in this language) and on every switch. A backend without the command keeps German.
+   */
+  function tellLanguage(lang: Lang) {
+    document.documentElement.lang = lang;
+    backend.setLanguage(lang).catch(() => {});
+  }
+  tellLanguage(locale.lang);
+  $effect(() => tellLanguage(locale.lang));
 
   // Browser preview only: `?view=draw` opens a view, `?connect` connects the mock (used for screenshots).
   const params = new URLSearchParams(location.search);
   const startView = params.get('view');
-  let view = $state<View>(!isTauri && startView && startView in TITLES ? (startView as View) : 'machine');
+  let view = $state<View>(!isTauri && VIEWS.includes(startView as View) ? (startView as View) : 'machine');
   if (!isTauri && params.has('connect')) void machine.connect({ kind: 'simulator' });
   // The app connects once to the last target at start. `?start` plays that in the browser against
   // the mock: a controller at the default address that does not answer (`?start=wait`: the attempt
@@ -84,7 +97,7 @@
       plate.selected = null;
     }
     if (jobParam === 'sheet' || jobParam === 'stale') {
-      plate.warningsSeen = plate.warnText;
+      plate.ackWarnings();
       if (!takeSheet()) return;
       if (jobParam === 'stale') job.origin = { kind: 'sheet', key: 'älterer Stand' };
       previewJob();
@@ -97,6 +110,8 @@
 
   // Browser preview only: `?run=…` starts a job against the mock (screenshots, see run-preview).
   previewRun();
+  // `?notice`: the notice after "Job anhalten und trennen" without a reset (screenshots of the notice line).
+  if (!isTauri && params.has('notice')) notice.show(m().connection.ask.mayRunOn, null, 'warn');
 
   $effect(() => {
     // The job line in the status bar asks for Maschine › Job; MachineView opens the tab and clears the request.
@@ -138,7 +153,7 @@
   />
   <div class="main">
     <header>
-      <h1>{view === 'machine' && simulating ? 'Vorschau' : TITLES[view]}</h1>
+      <h1>{view === 'machine' && simulating ? m().nav.preview : m().nav[view]}</h1>
       <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
         <LinkState text={chip.text} tone={chip.tone} />
       </button>

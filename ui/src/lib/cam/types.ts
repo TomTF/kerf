@@ -51,6 +51,11 @@ export interface CamOptions {
   probeStart: number;
   plungeFeed: number;
   probeFeed: number;
+  /**
+   * Language of the G-code comments, plan warnings, default part names and errors. Not stored
+   * with the other options and not part of the sheet's fingerprint: a switch changes no job.
+   */
+  lang?: 'de' | 'en';
 }
 
 export type PathKind = 'outer' | 'hole' | 'smallHole';

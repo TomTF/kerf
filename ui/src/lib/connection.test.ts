@@ -4,14 +4,11 @@ import {
   chipLabel,
   connectBlock,
   connectFailure,
-  DETACHED_BLOCK,
   detachedEnd,
   choiceLocked,
   disconnectFlow,
   disconnectWarning,
   hostOf,
-  MAY_RUN_ON,
-  WAIT_FOR_STATUS,
   WAIT_FOR_STATUS_MS,
   KIND_KEY,
   lossText,
@@ -33,6 +30,11 @@ import {
   type LinkView,
   type MenuAction,
 } from './connection';
+import { m } from './i18n/i18n.svelte';
+
+const DETACHED_BLOCK = m().connection.block.detached;
+const MAY_RUN_ON = m().connection.ask.mayRunOn;
+const WAIT_FOR_STATUS = m().connection.ask.waitForStatus;
 
 function memory(init: Record<string, string> = {}): KeyStore & { data: Record<string, string> } {
   const data = { ...init };

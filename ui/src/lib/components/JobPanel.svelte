@@ -28,6 +28,7 @@
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
   import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
+  import { dataName } from '../i18n/i18n.svelte';
   import { ring } from '../spot.svelte';
 
   /** `onsheet` opens Schneiden, `onthc` the THC tab (both from open points of "Vor dem Start"). */
@@ -105,7 +106,7 @@
   /** The sheet in Schneiden, offered when no job is loaded and checked against a sheet job. */
   const sheetSummary = $derived.by(() => {
     const plan = sheetPlan();
-    return sheetSubtitle(plate.material, plate.thickness, plate.parts.length, plan ? planSummary(plan.gcode) : null);
+    return sheetSubtitle(dataName(plate.material), plate.thickness, plate.parts.length, plan ? planSummary(plan.gcode) : null);
   });
   const takeBlock = $derived(sheetReason());
   const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale');
@@ -220,7 +221,7 @@
   {#if plate.needsAck}
     <div class="ack">
       <span>{plate.warnText}</span>
-      <Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>
+      <Button onclick={() => plate.ackWarnings()}>Gesehen</Button>
     </div>
   {/if}
 {/snippet}

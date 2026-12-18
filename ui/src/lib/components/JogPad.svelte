@@ -1,6 +1,7 @@
 <script lang="ts">
   import { HOLD_MS, STEPS, holdJog, stepJog, type Axis, type Dir } from '../jog';
   import { machine } from '../machine.svelte';
+  import { num } from '../i18n/format';
 
   let { enabled, reason = '' }: { enabled: boolean; /** Why jogging is off, shown under the pad. */ reason?: string } = $props();
 
@@ -82,7 +83,7 @@
   <div class="steps" role="radiogroup" aria-label="Schrittweite">
     {#each STEPS as s (s)}
       <button type="button" role="radio" aria-checked={s === step} class:sel={s === step} onclick={() => (step = s)}>
-        {String(s).replace('.', ',')}
+        {num(s, 3)}
       </button>
     {/each}
     <span class="unit">mm</span>
@@ -110,7 +111,7 @@
         }}
       >{holding && pressed === `${k.axis}${k.dir}` ? 'fährt' : k.label}</button>
     {/each}
-    <span class="center mono" style:grid-area="c">{String(step).replace('.', ',')}</span>
+    <span class="center mono" style:grid-area="c">{num(step, 3)}</span>
   </div>
   <p class="hint" class:static={enabled || !reason}>{enabled || !reason ? 'Tippen: ein Schritt · Halten: Dauerfahrt' : reason}</p>
 </div>

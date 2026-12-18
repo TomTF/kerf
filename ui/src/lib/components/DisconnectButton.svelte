@@ -5,6 +5,7 @@
   import { machine } from '../machine.svelte';
   import { notice } from '../notice.svelte';
   import { thc } from '../thc.svelte';
+  import { m } from '../i18n/i18n.svelte';
 
   /**
    * "Trennen" (or "Nicht mehr versuchen"). While a job runs it asks first: disconnecting stops a
@@ -42,16 +43,16 @@
 </script>
 
 {#if asking && warning}
-  <div class="ask" role="alertdialog" aria-label="Trennen bestätigen">
+  <div class="ask" role="alertdialog" aria-label={m().connection.ask.label}>
     <p>{warning.text}</p>
     {#if warning.waiting}<p class="waiting" role="status">{warning.waiting}</p>{/if}
     <!-- Two ways out are stacked, the one that stops the job last and red. -->
     <div class={warning.choices.length > 1 ? 'stack' : 'pair'}>
-      {#if warning.choices.length === 1}<Button autofocus onclick={() => (asking = false)}>Abbrechen</Button>{/if}
+      {#if warning.choices.length === 1}<Button autofocus onclick={() => (asking = false)}>{m().common.cancel}</Button>{/if}
       {#each warning.choices as c (c.label)}
         <Button variant={c.stop ? 'danger' : 'secondary'} disabled={choiceLocked(warning, c)} onclick={() => disconnect(c)}>{c.label}</Button>
       {/each}
-      {#if warning.choices.length > 1}<Button autofocus onclick={() => (asking = false)}>Abbrechen</Button>{/if}
+      {#if warning.choices.length > 1}<Button autofocus onclick={() => (asking = false)}>{m().common.cancel}</Button>{/if}
     </div>
   </div>
 {:else}

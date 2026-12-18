@@ -2,9 +2,11 @@
   import Button from './Button.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
   import Icon from './Icon.svelte';
+  import LanguageSwitch from './LanguageSwitch.svelte';
   import { backend } from '../backend';
   import type { Device, Target } from '../backend/types';
-  import { connectBlock, DEFAULT_URL, LOSS_NOTE } from '../connection';
+  import { connectBlock, DEFAULT_URL, lossNote } from '../connection';
+  import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
 
@@ -59,22 +61,22 @@
 </script>
 
 <div class="conn">
-  <div class="seg" role="radiogroup" aria-label="Ziel">
+  <div class="seg" role="radiogroup" aria-label={m().connection.panel.target}>
     <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'simulator')}>Simulator</button>
     <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>Corgi</button>
   </div>
   {#if mode === 'controller'}
     <label class="field">
-      <span>Adresse</span>
+      <span>{m().connection.panel.address}</span>
       <input class="mono" bind:value={url} disabled={connected || busy} spellcheck="false" autocomplete="off" />
     </label>
     {#if !connected && !busy}
       <div class="row">
-        <Button disabled={scanning} onclick={scan}>{scanning ? 'Suche läuft …' : 'Im Netz suchen'}</Button>
-        {#if found && !found.length}<span class="hint">Keine Steuerung gefunden.</span>{/if}
+        <Button disabled={scanning} onclick={scan}>{scanning ? m().common.searching : m().common.searchNetwork}</Button>
+        {#if found && !found.length}<span class="hint">{m().connection.panel.noneFound}</span>{/if}
       </div>
       {#if found?.length}
-        <ul class="found" aria-label="Gefundene Steuerungen">
+        <ul class="found" aria-label={m().connection.panel.found}>
           {#each found as d (d.url)}
             <li>
               <button type="button" class:sel={d.url === url} onclick={() => pick(d)}>
@@ -91,14 +93,14 @@
   {/if}
   <div class="row">
     {#if connected}
-      <DisconnectButton label="Trennen" />
+      <DisconnectButton label={m().connection.action.disconnect} />
       <span class="hint mono">{machine.url}</span>
     {:else if machine.reconnect}
       <!-- Shown below the message. -->
     {:else}
       <div class="wide">
         <Button variant="primary" size="l" disabled={block !== null} onclick={connect}>
-          <Icon name="link" size={20} />{machine.link === 'connecting' ? 'Verbindung wird aufgebaut …' : 'Verbinden'}
+          <Icon name="link" size={20} />{machine.link === 'connecting' ? m().connection.panel.connecting : m().common.connect}
         </Button>
       </div>
       {#if block && machine.link !== 'connecting'}<span class="hint">{block}</span>{/if}
@@ -107,13 +109,14 @@
   {#if machine.reconnect}
     <div class="retry" role="status">
       <p>
-        <strong>Verbindung verloren.</strong>
-        {machine.reconnect.inSeconds ? `Neuer Versuch in ${machine.reconnect.inSeconds} s` : 'Verbinde neu …'} (Versuch {machine.reconnect.attempt})
+        <strong>{m().connection.panel.lost}</strong>
+        {machine.reconnect.inSeconds ? m().connection.panel.retryIn(machine.reconnect.inSeconds) : m().connection.panel.reconnecting}
+        {m().connection.panel.attempt(machine.reconnect.attempt)}
       </p>
-      {#if machine.targetKind === 'controller'}<p>{LOSS_NOTE}</p>{/if}
+      {#if machine.targetKind === 'controller'}<p>{lossNote()}</p>{/if}
       <div class="row">
-        <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
-        <DisconnectButton label="Nicht mehr versuchen" />
+        <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>{m().connection.panel.connectNow}</Button>
+        <DisconnectButton label={m().connection.action.giveUp} />
       </div>
     </div>
   {:else if machine.failure}
@@ -121,7 +124,7 @@
     <p class="failure" role="alert">{machine.failure.text}</p>
     {#if machine.error}
       <details class="hint">
-        <summary>Details</summary>
+        <summary>{m().common.details}</summary>
         <span class="mono">{machine.error}</span>
       </details>
     {/if}
@@ -129,14 +132,17 @@
   <!-- The simulator has no SD card and no WLAN: nothing to say about either. -->
   {#if connected && machine.targetKind === 'controller' && machine.sd !== 'unknown'}
     <p class="hint">
-      {machine.sd === 'ready'
-        ? 'Jobs laufen von der SD-Karte: ein WLAN-Aussetzer unterbricht den Schnitt nicht.'
-        : 'SD-Karte nicht lesbar: Jobs gehen Zeile für Zeile über WLAN. Ein Aussetzer stoppt den Job.'}
+      {machine.sd === 'ready' ? m().connection.panel.sdReady : m().connection.panel.sdNone}
     </p>
   {/if}
   {#if mode === 'simulator'}
-    <p class="hint">Der Simulator verhält sich wie der Corgi und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.</p>
+    <p class="hint">{m().connection.panel.simHint}</p>
   {/if}
+  <!-- Settings-like: the language sits with the connection, the one place Maschine has for such choices. -->
+  <div class="setting">
+    <span class="hint">{m().lang.label}</span>
+    <LanguageSwitch />
+  </div>
 </div>
 
 <style>
@@ -170,6 +176,14 @@
   .seg button.sel {
     background: var(--accent-bg-strong);
     color: var(--text);
+  }
+  .setting {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    margin-top: var(--space-3);
+    padding-top: var(--space-4);
+    border-top: 1px solid var(--border);
   }
   .field {
     display: flex;

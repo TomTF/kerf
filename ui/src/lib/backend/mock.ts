@@ -61,6 +61,9 @@ export function createMockBackend(
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
   const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
   let session = 0;
+  /** The language of the backend's own texts, as `setLanguage` set it (the Rust backend's default is German). */
+  let lang: 'de' | 'en' = 'de';
+  const say = (de: string, en: string) => (lang === 'de' ? de : en);
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
   let timer: ReturnType<typeof setInterval> | undefined;
   let dropped = false;
@@ -91,15 +94,15 @@ export function createMockBackend(
       if (away && opts.controller === 'hang') await new Promise(() => {});
       if (away && opts.controller === 'fail') {
         await new Promise((r) => setTimeout(r, 2500));
-        throw new Error(`Keine Verbindung zu ${target.url}: keine Antwort innerhalb von 5 s`);
+        throw new Error(say(`Keine Verbindung zu ${target.url}: keine Antwort innerhalb von 5 s`, `No connection to ${target.url}: no answer within 5 s`));
       }
-      if (dropped) throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
+      if (dropped) throw new Error(say('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s', 'No connection to ws://192.168.0.190/: no answer within 5 s'));
       session += 1;
       if (opts.drop) {
         setTimeout(() => {
           dropped = true;
           clearInterval(timer);
-          emit({ type: 'disconnected', value: 'keine Daten seit 2 s' });
+          emit({ type: 'disconnected', value: say('keine Daten seit 2 s', 'no data for 2 s') });
         }, 800);
       }
       const poll = () => (timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200));
@@ -160,6 +163,9 @@ export function createMockBackend(
     async onJobEvent(handler) {
       jobHandlers.add(handler);
       return () => jobHandlers.delete(handler);
+    },
+    async setLanguage(to) {
+      lang = to;
     },
   };
 

@@ -8,6 +8,7 @@
  */
 import type { ThcStatus } from './backend/types';
 import type { Link } from './connection';
+import { m } from './i18n/i18n.svelte';
 import { DATA_LOST_MS } from './machine-format';
 
 export interface ArcFacts {
@@ -29,9 +30,6 @@ export interface ArcAlarm {
   tone: 'danger' | 'warn';
 }
 
-export const ARC_UNKNOWN = 'Lichtbogen-Stand unbekannt, zuletzt an – Maschine prüfen, im Zweifel Not-Aus';
-export const ARC_GAP = 'Steuerung antwortet nicht – Lichtbogen an';
-
 /** A gap in the machine's reports this long (ms) is worth a word: WLAN gaps of 1–2 s are normal. */
 export const GAP_WARN_MS = 3000;
 /** From here on a silent machine counts as lost: the red line (as the status bar). */
@@ -44,10 +42,8 @@ export function arcAlarm(f: ArcFacts): ArcAlarm | null {
   const fresh = f.thc.link === 'connected' && !f.thc.stale ? f.thc.status : null;
   const on = fresh ? fresh.arcOk || fresh.enable : !!f.thc.last && (f.thc.last.arcOk || f.thc.last.enable);
   if (!on) return null;
-  if (connected && f.machineSilentMs < GAP_LOST_MS) return { text: ARC_GAP, tone: 'warn' };
-  if (!fresh) return { text: ARC_UNKNOWN, tone: 'danger' };
-  return {
-    text: fresh.arcOk ? 'THC meldet Lichtbogen – Not-Aus an der Maschine drücken' : 'THC meldet Brenner-Freigabe – Not-Aus an der Maschine drücken',
-    tone: 'danger',
-  };
+  const t = m().arc;
+  if (connected && f.machineSilentMs < GAP_LOST_MS) return { text: t.gap, tone: 'warn' };
+  if (!fresh) return { text: t.unknown, tone: 'danger' };
+  return { text: fresh.arcOk ? t.arcOn : t.enableOn, tone: 'danger' };
 }

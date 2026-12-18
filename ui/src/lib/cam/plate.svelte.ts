@@ -8,6 +8,8 @@ import { sheetFingerprint } from './fingerprint';
 import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
+import { dataName, locale, type Lang } from '../i18n/i18n.svelte';
+import { num } from '../i18n/format';
 
 export interface Part {
   id: number;
@@ -256,22 +258,27 @@ class Plate {
             : null,
   );
 
-  /** Toolpaths and G-code for the current layout. */
-  planned = $derived.by((): PlannedJob | { error: string } | null => {
+  /** Toolpaths and G-code for the current layout, its comments and warnings in `lang`. */
+  #plan(lang: Lang): PlannedJob | { error: string } | null {
     if (this.blocker || !this.cut) return null;
     try {
       return cam.plan({
         name: this.jobName,
         parts: this.parts.map((p) => ({ shape: cam.shape(p.template), x: p.x, y: p.y, rot: p.rot, name: p.name })),
         cut: this.cut,
-        options: this.options,
+        // Not part of the stored options or the fingerprint: a switch changes no sheet.
+        options: { ...this.options, lang },
       });
     } catch (e) {
       return { error: e instanceof CamError ? e.message : String(e) };
     }
-  });
+  }
 
-  jobName = $derived(`Kerf ${this.material} ${String(this.thickness).replace('.', ',')} mm`);
+  /** Toolpaths and G-code for the current layout, in the UI language. */
+  planned = $derived(this.#plan(locale.lang));
+
+  /** Name of the job file and program, in the UI language: `Kerf Baustahl 3 mm` / `Kerf Mild steel 3 mm`. */
+  jobName = $derived(`Kerf ${dataName(this.material)} ${num(this.thickness, 3)} mm`);
 
   /** Key of the current sheet state; a job from the sheet keeps it to notice later changes. */
   fingerprint = $derived(
@@ -287,9 +294,24 @@ class Plate {
 
   /** Planner warnings (a hole left out …) joined; they must be seen once before the job goes on. */
   warnText = $derived(this.planned && !('error' in this.planned) ? this.planned.warnings.join(' · ') : '');
-  /** The warnings the operator confirmed with "Gesehen". */
+  /**
+   * The warnings in German, whatever the UI shows: "Gesehen" is kept by them, so a language
+   * switch does not ask again. In English the layout is planned a second time, only while there
+   * are warnings.
+   */
+  warnKey = $derived.by(() => {
+    if (!this.warnText || locale.lang === 'de') return this.warnText;
+    const de = this.#plan('de');
+    return de && !('error' in de) ? de.warnings.join(' · ') : this.warnText;
+  });
+  /** The warnings the operator confirmed with "Gesehen" (their `warnKey`). */
   warningsSeen = $state('');
-  needsAck = $derived(this.warnText !== '' && this.warningsSeen !== this.warnText);
+  needsAck = $derived(this.warnText !== '' && this.warningsSeen !== this.warnKey);
+
+  /** "Gesehen": the warnings shown now need no confirmation again, in either language. */
+  ackWarnings() {
+    this.warningsSeen = this.warnKey;
+  }
 
   /** Checks a template; the German reason if it cannot be made. */
   check(t: Template): string | null {

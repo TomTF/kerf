@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { ADOPTED_TEXT, job } from '../job/job.svelte';
+  import { job } from '../job/job.svelte';
   import { barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
@@ -8,6 +8,7 @@
   import { barAlarmed, barState, formatMm } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
+  import { m } from '../i18n/i18n.svelte';
 
   const st = $derived(machine.status);
   const bar = $derived({ link: machine.link, reconnecting: machine.reconnect !== null, state: st?.state ?? null, silentMs: machine.silentMs, alarm: machine.alarm });
@@ -28,7 +29,7 @@
     job.progress
       ? { text: barText(job.progress), tone: 'run' }
       : job.adopted && job.busy
-        ? { text: ADOPTED_TEXT + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
+        ? { text: m().run.adopted + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
         : job.task && job.run === 'running'
         ? { text: job.task, tone: 'frame' }
         : job.outcome && !job.endSeen
@@ -45,7 +46,7 @@
 
 <footer class:alarmed class:sim={simulated} class:withjob={!!jobNote}>
   <span class="state {state.tone}" role="status">
-    <span class="dot"></span>{#if simulated}<span class="simtag">Simulator ·</span>{/if}{state.label}
+    <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{state.label}
   </span>
   {#if jobNote}
     <button type="button" class="job {jobNote.tone}" onclick={openJob}>
@@ -59,19 +60,19 @@
   {/if}
   {#if thc.link === 'connected' && thc.status && !thc.stale}
     <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
-      THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}bereit{:else}{thcPhase(thc.status)}{/if}
-      <span class="soll">· Soll <span class="mono">{formatVolts(thc.status.target)} V</span></span>
+      THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}{m().status.thcReady}{:else}{thcPhase(thc.status)}{/if}
+      <span class="soll">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
     </span>
   {:else if machine.link === 'connected'}
-    <span class="thc lost"><span class="tdot"></span>THC nicht verbunden</span>
+    <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
   {/if}
   <span class="spacer"></span>
   {#if held}
-    <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>Weiter</Button>
+    <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>{m().status.resume}</Button>
   {:else}
-    <Button variant="warn" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>Pause</Button>
+    <Button variant="warn" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
   {/if}
-  <Button variant="danger" size="l" disabled={!connected} onclick={() => machine.realtime('reset')}>Stopp</Button>
+  <Button variant="danger" size="l" disabled={!connected} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
 </footer>
 
 <style>

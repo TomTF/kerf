@@ -123,6 +123,8 @@ export interface MachineBackend {
   /** FluidNC controllers found in the local network. */
   scan(): Promise<Device[]>;
   onJobEvent(handler: (ev: SessionJobEvent) => void): Promise<() => void>;
+  /** The language of the backend's own texts (errors, notices): the UI's, set at start and on every switch. */
+  setLanguage(lang: 'de' | 'en'): Promise<void>;
 }
 
 /** THC status as Kerf passes it on (see crates/kerf-thc `ThcStatus`). */

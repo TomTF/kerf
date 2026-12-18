@@ -13,6 +13,7 @@ const fake = vi.hoisted(() => ({
 vi.mock('./backend', () => {
   let session = 0;
   const backend: MachineBackend = {
+    async setLanguage() {},
     async connect() {
       session += 1;
       return { session, url: 'ws://127.0.0.1:9000/', name: null };

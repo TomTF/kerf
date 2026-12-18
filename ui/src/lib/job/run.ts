@@ -7,6 +7,7 @@
  * by the moves in the planner; they are estimates ("noch ca.").
  */
 import type { JobEnd } from '../backend/types';
+import { m } from '../i18n/i18n.svelte';
 import { errorText } from '../machine-format';
 import { minutesText } from './preflight';
 import type { Program } from './program';
@@ -14,7 +15,7 @@ import type { Program } from './program';
 /** Torch-off line per contour; missing for a contour whose torch stays on to the end. */
 function torchOffLines(p: Program): number[] {
   const out: number[] = [];
-  for (const m of p.marks) if (m.kind === 'torchOff' && m.contour >= 0) out[m.contour] = m.line;
+  for (const mark of p.marks) if (mark.kind === 'torchOff' && mark.contour >= 0) out[mark.contour] = mark.line;
   return out;
 }
 
@@ -132,7 +133,8 @@ export function runProgress(f: RunFacts): RunProgress {
 
 /** For the status bar: `Job 45 % · Kontur 7/12 · noch 1:20`. */
 export function barText(r: RunProgress): string {
-  return [`Job ${r.percent} %`, r.total ? `Kontur ${r.contour}/${r.total}` : '', `noch ${minutesText(r.remaining)}`].filter(Boolean).join(' · ');
+  const t = m().run;
+  return [t.percent(r.percent), r.total ? t.contour(r.contour, r.total) : '', t.left(minutesText(r.remaining))].filter(Boolean).join(' · ');
 }
 
 /** For the run display: `Kontur 7 von 12`. */
@@ -172,7 +174,8 @@ export interface Outcome {
 
 /** The short word for the status bar once the job ended. */
 export function endWord(kind: Outcome['kind']): string {
-  return kind === 'done' ? 'Fertig' : kind === 'stopped' ? 'Gestoppt' : 'Abgebrochen';
+  const t = m().run;
+  return kind === 'done' ? t.done : kind === 'stopped' ? t.stopped : t.aborted;
 }
 
 /** What to show once a job run ended; null while it may still run. */
@@ -257,8 +260,11 @@ export function alarmStepsText(block: string | null): string {
   return block === 'Erst Referenzfahrt' ? 'Nullpunkt bleibt\u00a0· Blech nicht verschieben' : 'Referenzfahrt nötig\u00a0· Nullpunkt bleibt\u00a0· Blech nicht verschieben';
 }
 
-/** The reason line at a locked resume button; none when the stop reason above already says it. */
+/**
+ * The reason line at a locked resume button; none when the stop reason above already says it.
+ * The reason may come from the backend in either language ("Verbindung getrennt" / "Connection lost").
+ */
 export function blockLine(block: string | null, reason: string | null): string | null {
-  if (block === 'Nicht verbunden' && reason?.startsWith('Verbindung')) return null;
+  if (block === 'Nicht verbunden' && /^(Verbindung|Connection)/.test(reason ?? '')) return null;
   return block;
 }
