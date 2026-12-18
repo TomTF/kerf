@@ -4,6 +4,7 @@ import { sheetFingerprint, type SheetState } from './fingerprint';
 import type { CamOptions, CutParams } from './types';
 import { cam, loadCamSync } from './wasm';
 import { MAX_XY_RATE } from '../machine-limits';
+import { locale } from '../i18n/i18n.svelte';
 
 const base: CutParams = {
   torch: 'Maschinenbrenner',
@@ -57,6 +58,14 @@ describe('cut overrides', () => {
     const o = markChecked(setValue(base, undefined, 'volts', 125), day);
     expect(applyOverride(base, o).checked).toBe(true);
     expect(checkedText(o.checkedAt!)).toBe('Geprüft am 12.12.2026');
+    try {
+      locale.lang = 'en';
+      // Year first in English: no doubt which number is the month.
+      expect(checkedText(o.checkedAt!)).toBe('Checked on 2026-12-12');
+      expect(checkedText('kaputt')).toBe('Checked');
+    } finally {
+      locale.lang = 'de';
+    }
     // The same value again is no change.
     expect(setValue(base, o, 'volts', 125)?.checkedAt).toBe(o.checkedAt);
     const changed = setValue(base, o, 'volts', 126);

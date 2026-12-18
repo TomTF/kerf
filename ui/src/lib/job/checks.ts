@@ -1,7 +1,9 @@
 /**
- * Checks before a job runs. Errors block the start; hints only inform.
- * Texts are German because they go straight to the operator.
+ * Checks before a job runs. Errors block the start; hints only inform. The texts are made in the
+ * current language; `job.checks` is derived, so they follow a switch.
  */
+import { minus, num } from '../i18n/format';
+import { m } from '../i18n/i18n.svelte';
 import { TRAVEL } from '../machine-limits';
 import { arcPoints, arcTolerance, type Box, type Contour, type Program, type Vec3 } from './program';
 
@@ -26,8 +28,6 @@ export function zeroZAtTop(wcoZ: number): boolean {
   return wcoZ > TRAVEL.z[1] - Z_TOP_ROOM;
 }
 
-const PROBE_HERE = 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.';
-
 export interface Finding {
   level: 'error' | 'hint';
   text: string;
@@ -49,10 +49,11 @@ export interface CheckResult {
 }
 
 export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
+  const t = m().checks;
   const findings: Finding[] = [];
 
   for (const pr of p.problems) findings.push({ level: 'error', text: pr.text, line: pr.line, fix: 'sheet' });
-  if (!p.moves.length) findings.push({ level: 'error', text: 'Der Job enthält keine Bewegungen.', fix: 'sheet' });
+  if (!p.moves.length) findings.push({ level: 'error', text: t.noMoves, fix: 'sheet' });
 
   // 1. Inside the machine travel.
   const travel = checkTravel(p, wco);
@@ -60,17 +61,17 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
 
   // 2. Every pierce probed first, THC off before torch off, torch off at the end.
   for (const c of p.contours) {
-    if (!c.probed) findings.push({ level: 'error', text: `Kontur ${c.index + 1}: Zündung ohne vorheriges Antasten.`, line: c.firstLine, contour: c.index, fix: 'sheet' });
+    if (!c.probed) findings.push({ level: 'error', text: t.notProbed(c.index + 1), line: c.firstLine, contour: c.index, fix: 'sheet' });
   }
-  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: `Kontur ${c + 1}: THC ist beim Abschalten des Brenners noch an.`, contour: c, fix: 'sheet' });
-  if (p.torchOnAtEnd) findings.push({ level: 'error', text: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).', fix: 'sheet' });
+  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: t.thcOnAtTorchOff(c + 1), contour: c, fix: 'sheet' });
+  if (p.torchOnAtEnd) findings.push({ level: 'error', text: t.torchOnAtEnd, fix: 'sheet' });
   for (const a of p.arcsAfterProbe) {
     // The start is off by up to half a step on X and Y. Within the arc tolerance it cannot fail;
     // beyond it, it fails or not depending on where the probe stopped.
     if (PROBE_SNAP <= arcTolerance(a.radius)) continue;
     findings.push({
       level: 'error',
-      text: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung kann ihn ablehnen (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
+      text: t.arcAfterProbe,
       line: a.line,
       fix: 'sheet',
     });
@@ -89,10 +90,10 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
     findings,
     xyTravelOk: travel.every((f) => f.fix === 'zeroZ'),
     summary: [
-      { label: wco ? 'Alle Bahnen im Verfahrweg' : 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)', ok: travel.length === 0, level: 'error' },
-      { label: 'Vor jedem Zünden Höhe gemessen, Höhenregelung vor Brenner aus beendet', ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
-      { label: 'Innenkonturen vor Außenkonturen', ok: order.length === 0, level: 'hint' },
-      { label: 'Kein Eilgang über geschnittene Teile', ok: rapids.length === 0, level: 'hint' },
+      { label: wco ? t.summary.travel : t.summary.fits, ok: travel.length === 0, level: 'error' },
+      { label: t.summary.process, ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
+      { label: t.summary.order, ok: order.length === 0, level: 'hint' },
+      { label: t.summary.rapids, ok: rapids.length === 0, level: 'hint' },
     ],
   };
 }
@@ -104,12 +105,13 @@ function checkTravel(p: Program, wco: Vec3 | null): Finding[] {
   const h = b.maxY - b.minY;
   // A job larger than the table needs another program; one that fits needs another zero.
   const fits = w <= TRAVEL.x[1] - TRAVEL.x[0] && h <= TRAVEL.y[1] - TRAVEL.y[0];
-  if (!wco) return fits ? [] : [{ level: 'error', text: `Der Job ist ${fmt(w)} × ${fmt(h)} mm groß und passt nicht auf den Tisch.`, fix: 'sheet' }];
+  const t = m().checks;
+  if (!wco) return fits ? [] : [{ level: 'error', text: t.tooBig(fmt(w), fmt(h)), fix: 'sheet' }];
   const out: Finding[] = [];
   const axis = (name: string, lo: number, hi: number, [min, max]: readonly [number, number], fix: Fix) => {
     if (lo < min - 1e-6 || hi > max + 1e-6) {
-      const then = fix === 'zero' ? 'Nullpunkt X/Y neu setzen.' : 'Der Job ist größer als der Tisch.';
-      out.push({ level: 'error', text: `${name} verlässt den Verfahrweg (${fmt(lo)} … ${fmt(hi)} mm, erlaubt ${fmt(min)} … ${fmt(max)}). ${then}`, fix });
+      const then = fix === 'zero' ? t.thenZero : t.thenBigger;
+      out.push({ level: 'error', text: `${t.outOfTravel(name, fmt(lo), fmt(hi), fmt(min), fmt(max))} ${then}`, fix });
     }
   };
   const xy = fits ? 'zero' : 'sheet';
@@ -126,14 +128,13 @@ function checkTravel(p: Program, wco: Vec3 | null): Finding[] {
  */
 function checkZ([lo, hi]: [number, number], wcoZ: number): Finding | null {
   const [min, max] = TRAVEL.z;
-  const error = (text: string): Finding => ({ level: 'error', text: `${text} ${PROBE_HERE}`, fix: 'zeroZ' });
+  const t = m().checks;
+  const error = (text: string): Finding => ({ level: 'error', text: `${text} ${t.probeHere}`, fix: 'zeroZ' });
   if (hi + wcoZ > max + 1e-6) {
-    if (zeroZAtTop(wcoZ)) return error('Z-Nullpunkt liegt nicht auf dem Blech.');
-    return error(`Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z ${fmt(hi)} mm, über dem Nullpunkt ist nur Platz bis Z ${fmt(max - wcoZ)} mm.`);
+    if (zeroZAtTop(wcoZ)) return error(t.zNotOnSheet);
+    return error(t.zTooHigh(fmt(hi), fmt(max - wcoZ)));
   }
-  if (lo + wcoZ < min - 1e-6) {
-    return error(`Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z ${fmt(lo)} mm, unter dem Nullpunkt ist nur Platz bis Z ${fmt(min - wcoZ)} mm.`);
-  }
+  if (lo + wcoZ < min - 1e-6) return error(t.zTooLow(fmt(lo), fmt(min - wcoZ)));
   return null;
 }
 
@@ -148,7 +149,7 @@ function checkOrder(p: Program): Finding[] {
     if (late) {
       out.push({
         level: 'hint',
-        text: `Kontur ${late.index + 1} liegt innerhalb von Kontur ${outer.index + 1}, wird aber danach geschnitten. Das Teil kann sich vorher lösen.`,
+        text: m().checks.innerLate(late.index + 1, outer.index + 1),
         contour: late.index,
       });
     }
@@ -209,7 +210,7 @@ function checkRapidsOverParts(p: Program): Finding[] {
     if (crossing) {
       out.push({
         level: 'hint',
-        text: `Ein Eilgang nach Kontur ${part.index + 1} führt über das schon geschnittene Teil. Kippt es hoch, kann der Brenner hängen bleiben.`,
+        text: m().checks.rapidOverPart(part.index + 1),
         line: crossing.line,
         contour: part.index,
       });
@@ -248,6 +249,7 @@ function segmentCrossesBox(a: Vec3, b: Vec3, box: Box): boolean {
   return true;
 }
 
+/** One decimal at most, real minus sign: `−12,5`. */
 function fmt(v: number): string {
-  return (Math.round(v * 10) / 10).toString().replace('-', '−').replace('.', ',');
+  return minus(num(v, 1));
 }

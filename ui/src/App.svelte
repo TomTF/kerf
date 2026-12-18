@@ -90,10 +90,11 @@
   void plate.load().then(() => {
     if (isTauri) return;
     if (params.has('demo') && !plate.parts.length) {
-      plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, 'Fußplatte', 2);
-      plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, 'Flansch DN80', 1);
-      plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, 'Knotenblech', 3);
-      plate.add({ kind: 'ring', d: 120, dIn: 60 }, 'Ring', 2);
+      const names = m().demoParts;
+      plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, names.basePlate, 2);
+      plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, names.flange, 1);
+      plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, names.gusset, 3);
+      plate.add({ kind: 'ring', d: 120, dIn: 60 }, names.ring, 2);
       plate.selected = null;
     }
     if (jobParam === 'sheet' || jobParam === 'stale') {

@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { checkText, holeFault, holeSize, letterGaps, minBridge, polygon, quoted, segmentGap, smallCounters, spacingFor } from './textcheck';
 import type { Contour, ImportedPart, TextOptions } from './types';
 import { cam, loadCamSync } from './wasm';
+import { locale } from '../i18n/i18n.svelte';
 
 const square = (x: number, y: number, a = 10): ImportedPart => ({
   shape: {
@@ -149,6 +150,21 @@ describe('hints for the panel', () => {
     expect(r.widen).toBe(true);
     expect(r.hints[0]).toContain('Abstand erhöhen');
     expect(r.hints[1]).toBe('Stege zu schmal für den Schnittspalt, mindestens 2,8 mm.');
+  });
+
+  it('speaks English, with its decimal point and quotes', () => {
+    locale.lang = 'en';
+    try {
+      const r = checkText({ ...base, bridge: 1, layout: (s) => [square(0, 0), square(10.5 + s, 0)] });
+      expect(r.hints).toEqual([
+        'Letters too close for the kerf (1.4 mm). Increase the spacing or make the text larger.',
+        'Bridges too narrow for the kerf, at least 2.8 mm.',
+        'Inner shapes of "e" smaller than the kerf, they will not be cut.',
+        'Inner shapes of "a" too small, they will not come out clean.',
+      ]);
+    } finally {
+      locale.lang = 'de';
+    }
   });
 
   it('rounds the narrowest bridge up to a tenth', () => {

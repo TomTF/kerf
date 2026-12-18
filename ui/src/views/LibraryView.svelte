@@ -10,8 +10,11 @@
   import { cam } from '../lib/cam/wasm';
   import { editItem, placedNote, replacesWork } from '../lib/cam/draw.svelte';
   import { notice } from '../lib/notice.svelte';
+  import { m } from '../lib/i18n/i18n.svelte';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
+
+  const t = $derived(m().library);
 
   let selectedId = $state<number | null>(null);
   let count = $state(1);
@@ -27,10 +30,13 @@
 
   function kindName(i: LibraryItem): string {
     if (i.template.kind !== 'custom') return templateInfo(i.template.kind).name;
-    const k = i.source?.kind;
-    return k === 'sketch' ? 'Skizze' : k === 'text' ? 'Schild mit Text' : k === 'dxf' ? 'DXF-Datei' : 'Eigene Form';
+    return t.kind[i.source?.kind ?? 'own'];
   }
-  const date = (iso: string) => (iso ? new Date(iso).toLocaleDateString('de-AT') : '');
+  /** The day of the last save; nothing for an entry without a readable date. */
+  function date(iso: string): string {
+    const d = new Date(iso);
+    return iso && !Number.isNaN(d.getTime()) ? m().cut.day(d) : '';
+  }
 
   /** Asked before "Bearbeiten" replaces work in "Zeichnen". */
   let replacing = $state<string | null>(null);
@@ -44,7 +50,7 @@
   function add() {
     if (!sel) return;
     const missing = plate.add($state.snapshot(sel.template), sel.name, count);
-    notice.show(placedNote(count - missing, count), { label: 'Zur Tafel', run: onopensheet }, missing ? 'warn' : 'info');
+    notice.show(placedNote(count - missing, count), { label: t.goToSheet, run: onopensheet }, missing ? 'warn' : 'info');
   }
 
   function edit() {
@@ -64,8 +70,8 @@
     if (!r) return;
     // The neighbour gets the selection, so the card does not jump to the top of the list.
     selectedId = (library.items[r.index] ?? library.items[r.index - 1])?.id ?? null;
-    notice.show(`„${r.item.name}“ gelöscht.`, {
-      label: 'Rückgängig',
+    notice.show(t.removed(r.item.name), {
+      label: m().cut.undo,
       run: () => {
         library.restore(r);
         selectedId = r.item.id;
@@ -75,12 +81,12 @@
 </script>
 
 <div class="grid">
-  <section class="list" aria-label="Gespeicherte Teile">
+  <section class="list" aria-label={t.label}>
     {#if library.items.length === 0}
       <div class="empty">
-        <p>Noch keine Teile gespeichert.</p>
-        <p class="muted">In „Zeichnen“ ein Teil anlegen und „In Bibliothek speichern“ tippen.</p>
-        <Button variant="primary" size="l" onclick={ondraw}>Teil zeichnen</Button>
+        <p>{t.empty}</p>
+        <p class="muted">{t.emptyHint}</p>
+        <Button variant="primary" size="l" onclick={ondraw}>{t.drawPart}</Button>
       </div>
     {:else}
       <ul class="tiles">
@@ -91,7 +97,7 @@
               {#if v}
                 <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
               {:else}
-                <span class="broken">nicht berechenbar</span>
+                <span class="broken">{t.broken}</span>
               {/if}
               <span class="name">{i.name}</span>
               <span class="size">{templateSize(i.template)} mm</span>
@@ -109,36 +115,36 @@
         {#if v}
           <svg viewBox={v.box} role="img" aria-label="{sel.name} {templateSize(sel.template)} mm"><path d={v.d} transform="scale(1 -1)" /></svg>
         {:else}
-          <p class="broken">Dieses Teil lässt sich mit dem aktuellen Stand nicht mehr berechnen.</p>
+          <p class="broken">{t.brokenLong}</p>
         {/if}
       </div>
       <dl>
-        <dt>Art</dt><dd>{kindName(sel)}</dd>
-        <dt>Größe</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
-        {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>Schrift</dt><dd>{sel.source.text.fontName}</dd>{/if}
-        {#if v}<dt>Löcher</dt><dd class="mono">{v.holes}</dd>{/if}
-        <dt>Gespeichert</dt><dd>{date(sel.saved)}</dd>
+        <dt>{t.type}</dt><dd>{kindName(sel)}</dd>
+        <dt>{t.size}</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
+        {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>{t.font}</dt><dd>{sel.source.text.fontName}</dd>{/if}
+        {#if v}<dt>{t.holes}</dt><dd class="mono">{v.holes}</dd>{/if}
+        <dt>{t.saved}</dt><dd>{date(sel.saved)}</dd>
       </dl>
-      <NumberField label="Anzahl" value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
-      <Button variant="primary" size="l" disabled={!v} onclick={add}>Auf die Tafel</Button>
+      <NumberField label={t.count} value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
+      <Button variant="primary" size="l" disabled={!v} onclick={add}>{t.toSheet}</Button>
       {#if replacing}
         <ConfirmBox label={replacing} oncancel={() => (replacing = null)}>
-          <p>{replacing} Was in „Zeichnen“ offen ist, wird durch „{sel.name}“ ersetzt.</p>
+          <p>{replacing} {t.replaceNote(sel.name)}</p>
           <div class="pair">
-            <Button onclick={() => (replacing = null)}>Abbrechen</Button>
-            <Button variant="primary" onclick={open}>Ersetzen</Button>
+            <Button onclick={() => (replacing = null)}>{m().common.cancel}</Button>
+            <Button variant="primary" onclick={open}>{t.replace}</Button>
           </div>
         </ConfirmBox>
       {:else}
         <div class="pair">
-          <Button disabled={!editable(sel)} onclick={edit}>Bearbeiten</Button>
-          <Button onclick={remove}>Löschen</Button>
+          <Button disabled={!editable(sel)} onclick={edit}>{t.edit}</Button>
+          <Button onclick={remove}>{t.remove}</Button>
         </div>
       {/if}
       {#if sel.source?.kind === 'dxf'}
-        <p class="muted">Teile aus einer DXF-Datei lassen sich hier nicht ändern: in „Zeichnen“ die Datei{sel.source.file ? ` „${sel.source.file}“` : ''} neu öffnen.</p>
+        <p class="muted">{t.dxfNote(sel.source.file)}</p>
       {:else if !editable(sel)}
-        <p class="muted">Ohne Skizze oder Text gespeichert, daher hier nicht änderbar: neu zeichnen und wieder speichern.</p>
+        <p class="muted">{t.notEditable}</p>
       {/if}
     </Card>
   {/if}

@@ -25,6 +25,7 @@ import {
   type ZeroStamp,
 } from './job/preflight';
 import type { Axis } from './jog';
+import { m } from './i18n/i18n.svelte';
 import { alarmText, messageText } from './machine-format';
 import { notice } from './notice.svelte';
 
@@ -38,9 +39,6 @@ export interface LogLine {
 const LOG_LIMIT = 200;
 /** Status is polled every 200 ms; older than this and the shown values are not trustworthy. */
 const STALE_AFTER_MS = 1500;
-
-/** A connect cancelled too late found a job running there and was kept (see #connect). */
-export const KEPT_FOR_JOB = 'Auf der Maschine läuft ein Job. Kerf bleibt verbunden, damit du ihn siehst und anhalten kannst.';
 
 /** Longest wait for a new work offset to show in the status (ms). */
 const OFFSET_WAIT_MS = 6000;
@@ -103,7 +101,10 @@ class MachineStore {
   stale = $state(false);
   /** While stale: how long (ms) no report came, in steps of the watchdog (500 ms); 0 otherwise. */
   silentMs = $state(0);
-  alarm = $state<string | null>(null);
+  /** Code of the alarm the controller reported, until the machine is idle again. */
+  alarmCode = $state<number | null>(null);
+  /** That alarm in words, in the current language (made when read, so it follows a switch). */
+  alarm = $derived(this.alarmCode === null ? null : alarmText(this.alarmCode));
   error = $state<string | null>(null);
   log = $state<LogLine[]>([]);
 
@@ -181,7 +182,7 @@ class MachineStore {
     this.#dropOffsetChange();
     this.status = null;
     this.sd = 'unknown';
-    this.alarm = null;
+    this.alarmCode = null;
     try {
       this.#listening ??= backend.onEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
         this.#listening = null; // try to listen again with the next connect
@@ -203,7 +204,7 @@ class MachineStore {
         // file job would go on with nobody watching. Kerf keeps the connection and shows the
         // job, with Stopp at hand; "Trennen" then asks as usual.
         this.#attempt = attempt;
-        notice.show(KEPT_FOR_JOB, null, 'warn');
+        notice.show(m().jobRun.keptForJob, null, 'warn');
       }
       this.#session = c.session;
       this.url = c.url;
@@ -439,28 +440,28 @@ class MachineStore {
     if (session !== this.#session) return; // late event of an earlier connection
     switch (event.type) {
       case 'message': {
-        const m = event.value;
-        if (m.type === 'status') {
-          this.status = m.value;
-          this.#setHoming(homingStep(this.#homing, m.value.state.kind));
-          if (m.value.overrides) this.feedOverride = m.value.overrides.feed;
-          if (this.offsetPending && m.value.wco && wcoKey(m.value.wco) !== this.#offsetBefore) this.#offsetSettled();
+        const msg = event.value;
+        if (msg.type === 'status') {
+          this.status = msg.value;
+          this.#setHoming(homingStep(this.#homing, msg.value.state.kind));
+          if (msg.value.overrides) this.feedOverride = msg.value.overrides.feed;
+          if (this.offsetPending && msg.value.wco && wcoKey(msg.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
           this.stale = false;
           this.silentMs = 0;
-          if (this.#sdPending === session && sdCheckAllowed(m.value)) {
+          if (this.#sdPending === session && sdCheckAllowed(msg.value)) {
             this.#sdPending = 0;
             void this.#checkSd(session);
           }
           // An alarm stays visible until the machine is idle again (after unlock or homing).
-          if (m.value.state.kind === 'idle') this.alarm = null;
+          if (msg.value.state.kind === 'idle') this.alarmCode = null;
           return;
         }
-        if (m.type === 'alarm') this.alarm = alarmText(m.value);
-        if (m.type === 'ok' || m.type === 'error' || m.type === 'alarm') this.#setHoming(homingReply(this.#homing, m.type));
+        if (msg.type === 'alarm') this.alarmCode = msg.value;
+        if (msg.type === 'ok' || msg.type === 'error' || msg.type === 'alarm') this.#setHoming(homingReply(this.#homing, msg.type));
         // A restarted controller (power dip, plasma noise) has lost its position.
-        if (m.type === 'other' && isStartupBanner(m.value)) this.#setHoming(NOT_HOMED);
-        this.#push({ dir: 'in', text: messageText(m) });
+        if (msg.type === 'other' && isStartupBanner(msg.value)) this.#setHoming(NOT_HOMED);
+        this.#push({ dir: 'in', text: messageText(msg) });
         return;
       }
       case 'unparsed':
@@ -471,7 +472,7 @@ class MachineStore {
         if (!/^(PING|currentID|CURRENT_ID)/i.test(event.value)) this.#push({ dir: 'in', text: `[WebUI] ${event.value}` });
         return;
       case 'disconnected':
-        this.#reset(`Verbindung getrennt: ${event.value}`);
+        this.#reset(m().machine.lost(event.value));
         this.#startReconnect();
     }
   }

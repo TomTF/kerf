@@ -16,6 +16,7 @@
   import { tooClose } from '../../lib/cam/layout';
   import { between, entity, gap, legs, length, possible, radius, slope, sweep, toSegments, type Con, type ConKind, type Ent, type GapKind, type Sketch } from '../../lib/sketch/model';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
+  import { m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -25,10 +26,10 @@
   /** The size fields, to open one when its size is tapped on the canvas. */
   const fields = $state<Partial<Record<SizeField, NumberField>>>({});
 
-  async function tapSize(t: SizeTap) {
-    sketch.pick(t.ids);
+  async function tapSize(tap: SizeTap) {
+    sketch.pick(tap.ids);
     await tick();
-    fields[t.field]?.open();
+    fields[tap.field]?.open();
   }
 
   /** A new start: saving no longer offers to overwrite the library entry. */
@@ -49,13 +50,8 @@
     side?.scrollTo({ top: 0 });
   }
 
-  const TOOLS: { tool: Tool; name: string }[] = [
-    { tool: 'select', name: 'Auswählen' },
-    { tool: 'line', name: 'Linie' },
-    { tool: 'rect', name: 'Rechteck' },
-    { tool: 'circle', name: 'Kreis' },
-    { tool: 'arc', name: 'Bogen' },
-  ];
+  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc'];
+  const t = $derived(m().draw.sketch);
 
   const made = $derived.by(() => {
     if (!plate.ready || sketch.s.ents.length === 0) return null;
@@ -67,7 +63,7 @@
   });
   const result = $derived(made && 'result' in made ? made.result : null);
   const why = $derived(made && 'error' in made ? made.error : null);
-  const name = $derived((sketchOut.name || 'Skizze').trim());
+  const name = $derived((sketchOut.name || t.defaultName).trim());
 
   $effect(() => {
     void sketch.s;
@@ -89,33 +85,19 @@
     const g = sel.length === 2 && e && f ? gap(sketch.s, e, f) : null;
     return g && e && f ? { e, f, ...g } : null;
   });
-  const GAP_NAME: Record<GapKind, string> = { centres: 'Abstand der Mitten', 'centre-line': 'Abstand Mitte–Linie', lines: 'Abstand' };
   /** What a distance condition measures, by the kinds of its elements. */
   function gapName(c: Con): string {
     const e = entity(sketch.s, c.e);
     const f = 'f' in c ? entity(sketch.s, c.f) : undefined;
     const lines = (e?.kind === 'line' ? 1 : 0) + (f?.kind === 'line' ? 1 : 0);
-    return GAP_NAME[lines === 0 ? 'centres' : lines === 1 ? 'centre-line' : 'lines'];
+    const kind: GapKind = lines === 0 ? 'centres' : lines === 1 ? 'centre-line' : 'lines';
+    return t.gap[kind];
   }
-  const deg = (v: number) => `${fmt(v)}°`;
   /** Two lines meeting at a corner can only be parallel by folding onto each other: not offered. */
   const can = $derived(possible(sketch.s, sketch.sel).filter((k) => !(k === 'parallel' && pair?.corner)));
   const rounds = $derived(sel.length > 0 && sel.every((e) => e.kind !== 'line'));
 
-  const conName = (k: ConKind): string =>
-    ({
-      horizontal: 'Waagrecht',
-      vertical: 'Senkrecht',
-      length: 'Länge',
-      radius: 'Radius',
-      angle: 'Winkel',
-      between: 'Winkel',
-      equal: rounds ? 'Gleich groß' : 'Gleich lang',
-      parallel: 'Parallel',
-      perpendicular: 'Rechtwinklig',
-      tangent: 'Berührend',
-      distance: 'Abstand',
-    })[k];
+  const conName = (k: ConKind): string => (k === 'equal' ? (rounds ? t.con.equalSize : t.con.equalLength) : t.con[k]);
 
   /** Conditions on the selected elements. */
   const onSel = $derived(sketch.s.cons.filter((c) => sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f))));
@@ -125,14 +107,14 @@
   const covered = (c: Con) => sketch.sel.includes(c.e) && (!('f' in c) || sketch.sel.includes(c.f));
 
   function describe(c: Con): string {
-    if (c.kind === 'length') return `Länge ${fmt(c.value)} mm`;
+    if (c.kind === 'length') return t.lengthIs(fmt(c.value));
     if (c.kind === 'radius') {
       const e = entity(sketch.s, c.e);
-      return e?.kind === 'circle' ? `Durchmesser ${fmt(c.value * 2)} mm` : `Radius ${fmt(c.value)} mm`;
+      return e?.kind === 'circle' ? t.diameterIs(fmt(c.value * 2)) : t.radiusIs(fmt(c.value));
     }
-    if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? `Öffnungswinkel ${deg(c.value)}` : `Winkel ${deg(c.value)} zur Waagrechten`;
-    if (c.kind === 'between') return `Winkel ${deg(c.value)}`;
-    if (c.kind === 'distance') return `${gapName(c)} ${fmt(c.value)} mm`;
+    if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? t.sweepIs(fmt(c.value)) : t.slopeIs(fmt(c.value));
+    if (c.kind === 'between') return t.betweenIs(fmt(c.value));
+    if (c.kind === 'distance') return t.distanceIs(gapName(c), fmt(c.value));
     return conName(c.kind);
   }
 
@@ -147,7 +129,7 @@
       let placed = 0;
       parts.forEach((p, i) => (placed += sketchOut.count - plate.add({ kind: 'custom', shape: p.shape }, `${name} ${i + 1}`, sketchOut.count)));
       const wanted = parts.length * sketchOut.count;
-      showPlaced(`${placedNote(placed, wanted)} Einzeln angeordnet: in der Skizze liegen sie enger als ${fmt(plate.clearance)} mm.`, placed === wanted, onopensheet);
+      showPlaced(`${placedNote(placed, wanted)} ${t.apart(fmt(plate.clearance))}`, placed === wanted, onopensheet);
       return;
     }
     const missing =
@@ -160,7 +142,7 @@
     const text =
       parts.length === 1
         ? placedNote(sketchOut.count - missing, sketchOut.count)
-        : placedNote(sketchOut.count - missing, sketchOut.count, 'Satz', 'Sätze', 'Sätzen');
+        : placedNote(sketchOut.count - missing, sketchOut.count, 'set');
     showPlaced(text, missing === 0, onopensheet);
   }
 
@@ -192,8 +174,8 @@
   }
 
   function key(e: KeyboardEvent) {
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.closest('[role="dialog"]'))) return;
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('[role="dialog"]'))) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && sketch.sel.length) {
       e.preventDefault();
       sketch.removeSelected();
@@ -211,17 +193,17 @@
 <svelte:window onkeydown={key} />
 
 <div class="draw-grid sketch">
-  <section class="board" aria-label="Skizze">
+  <section class="board" aria-label={t.label}>
     <div class="bar">
-      <div class="draw-seg tools" role="group" aria-label="Werkzeug">
-        {#each TOOLS as t (t.tool)}
-          <button type="button" class:sel={sketch.tool === t.tool} aria-pressed={sketch.tool === t.tool} onclick={() => (sketch.tool = t.tool)}>{t.name}</button>
+      <div class="draw-seg tools" role="group" aria-label={t.toolLabel}>
+        {#each TOOLS as tool (tool)}
+          <button type="button" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} onclick={() => (sketch.tool = tool)}>{t.tool[tool]}</button>
         {/each}
       </div>
       <div class="actions">
-        <Button label="Rückgängig" disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
-        <Button label="Wiederholen" disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
-        <Button onclick={() => canvas?.fit()}>Einpassen</Button>
+        <Button label={t.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
+        <Button onclick={() => canvas?.fit()}>{t.fit}</Button>
       </div>
     </div>
     <SketchCanvas bind:this={canvas} parts={result?.parts ?? []} onsize={tapSize} />
@@ -229,26 +211,24 @@
 
   <div class="side" bind:this={side}>
   <div class="scroll">
-  <Card title={sel.length === 0 ? 'Längen und Bedingungen' : sel.length === 1 ? 'Ein Element gewählt' : 'Zwei Elemente gewählt'}>
+  <Card title={sel.length === 0 ? t.titleNone : sel.length === 1 ? t.titleOne : t.titleTwo}>
     {#if sel.length === 0}
-      <p class="hint">
-        Mit „Auswählen“ eine Linie antippen für Länge und Winkel, einen Kreis für den Durchmesser. Zwei Elemente antippen für Winkel oder Abstand dazwischen.
-      </p>
-      {#if sketch.s.ents.length}<Button onclick={clear}>Alles löschen</Button>{/if}
+      <p class="hint">{t.help}</p>
+      {#if sketch.s.ents.length}<Button onclick={clear}>{t.clearAll}</Button>{/if}
     {:else}
       <div class="draw-stack">
         {#if one?.kind === 'line'}
-          <NumberField bind:this={fields.length} label="Länge" value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
-          <NumberField bind:this={fields.slope} label="Winkel zur Waagrechten" unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+          <NumberField bind:this={fields.length} label={t.length} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+          <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
         {:else if one?.kind === 'circle'}
-          <NumberField bind:this={fields.diameter} label="Durchmesser" value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+          <NumberField bind:this={fields.diameter} label={t.diameter} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
         {:else if one?.kind === 'arc'}
-          <NumberField bind:this={fields.radius} label="Radius" value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
-          <NumberField bind:this={fields.sweep} label="Öffnungswinkel" unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+          <NumberField bind:this={fields.radius} label={t.radius} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+          <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
         {:else if pair}
           <NumberField
             bind:this={fields.between}
-            label={pair.corner ? 'Winkel an der Ecke' : 'Winkel dazwischen'}
+            label={pair.corner ? t.cornerAngle : t.angleBetween}
             unit="°"
             value={pair.value}
             min={0}
@@ -259,7 +239,7 @@
         {#if dist}
           <NumberField
             bind:this={fields.distance}
-            label={GAP_NAME[dist.kind]}
+            label={t.gap[dist.kind]}
             value={dist.value}
             min={dist.kind === 'centre-line' ? 0 : 0.1}
             max={5000}
@@ -273,33 +253,33 @@
             {/each}
           </div>
         {/if}
-        {#if sketch.message}<p class="draw-why" role="status">{sketch.message}</p>{/if}
+        {#if sketch.message === 'conflict'}<p class="draw-why" role="status">{t.conflict}</p>{/if}
         {#if listed.length}
-          <ul class="list" aria-label="Gesetzt">
+          <ul class="list" aria-label={t.setList}>
             {#each listed as c (c.id)}
               <li>
                 <span>{describe(c)}</span>
-                <button type="button" class="x" aria-label="{describe(c)} lösen" onclick={() => sketch.removeCon(c.id)}>Lösen</button>
+                <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{t.release}</button>
               </li>
             {/each}
           </ul>
         {/if}
-        <Button onclick={() => sketch.removeSelected()}>{sel.length === 1 ? 'Element löschen' : 'Elemente löschen'}</Button>
+        <Button onclick={() => sketch.removeSelected()}>{sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
       </div>
     {/if}
     <div class="state">
       {#if sketch.s.ents.length === 0}
-        <p>Noch nichts gezeichnet.</p>
+        <p>{t.empty}</p>
       {:else if sketch.open === 0}
-        <p>Alle Maße festgelegt.</p>
+        <p>{t.done}</p>
       {:else}
-        <p>Noch {sketch.open === 1 ? 'ein Maß' : `${sketch.open} Maße`} offen.</p>
-        {#if sketch.free.length}<Button onclick={showFree}>Zeigen</Button>{/if}
+        <p>{t.open(sketch.open)}</p>
+        {#if sketch.free.length}<Button onclick={showFree}>{t.show}</Button>{/if}
       {/if}
     </div>
   </Card>
   </div>
-  <Card title={result && result.parts.length > 1 ? `${result.parts.length} Teile aus der Skizze` : 'Teil aus der Skizze'}>
+  <Card title={t.partsFrom(Math.max(1, result?.parts.length ?? 1))}>
     <AddBar sticky={false}>
       {#if result}
         {#if result.warnings.length}
@@ -308,17 +288,17 @@
       {:else if why}
         <p class="draw-why">{why}</p>
       {/if}
-      <TextField label="Name" bind:value={sketchOut.name} placeholder="Skizze" />
-      <NumberField label="Anzahl" value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
+      <TextField label={m().draw.name} bind:value={sketchOut.name} placeholder={t.defaultName} />
+      <NumberField label={m().draw.count} value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
     </AddBar>
   </Card>
   <!-- Stays at the bottom of the column while the cards above scroll (low screens). -->
   <div class="foot">
-    <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
+    <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
     {#if asking}
       <SaveChoice question={asking} many={(result?.parts.length ?? 0) > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
     {:else}
-      <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+      <Button disabled={!result} onclick={keep}>{m().draw.saveToLibrary}</Button>
     {/if}
   </div>
   </div>

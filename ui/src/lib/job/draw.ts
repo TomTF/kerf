@@ -4,6 +4,7 @@
  */
 import { arcPoints, positionAt, type Box, type Move, type Program, type Vec3 } from './program';
 import { TRAVEL } from '../machine-limits';
+import { m } from '../i18n/i18n.svelte';
 
 export interface DrawOptions {
   /** Simulation time; moves before it count as done. `Infinity` draws everything as done. */
@@ -135,7 +136,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     // Not in the small picture of the job tab: the hatch says enough there.
     const spot = h >= 160 ? outsideSpot(w, h, r) : null;
     if (spot) {
-      const text = 'außerhalb des Verfahrwegs';
+      const text = m().jobPreview.outside;
       ctx.font = `13px ${getComputedStyle(canvas).fontFamily}`;
       const tw = ctx.measureText(text).width;
       ctx.fillStyle = c.bg;

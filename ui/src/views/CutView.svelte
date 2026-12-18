@@ -2,7 +2,8 @@
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
-  import { dataName } from '../lib/i18n/i18n.svelte';
+  import { dataName, m } from '../lib/i18n/i18n.svelte';
+  import { num } from '../lib/i18n/format';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
@@ -21,6 +22,8 @@
 
   /** `onsimulate` opens the preview of the job just taken; `onmachine` only goes to Maschine. */
   let { onsimulate, onmachine, ondraw }: { onsimulate: () => void; onmachine: () => void; ondraw: () => void } = $props();
+
+  const t = $derived(m().cut);
 
   let showPaths = $state(true);
   let materialOpen = $state(false);
@@ -45,8 +48,8 @@
       for (const x of plate.boxes.values()) {
         b = { minX: 0, minY: 0, maxX: Math.max(b.maxX, x.maxX), maxY: Math.max(b.maxY, x.maxY) };
       }
-      const m = Math.max(b.maxX, b.maxY) * 0.25;
-      focus = { minX: 0, minY: 0, maxX: Math.min(plate.sheet.w, b.maxX + m), maxY: Math.min(plate.sheet.h, b.maxY + m) };
+      const room = Math.max(b.maxX, b.maxY) * 0.25;
+      focus = { minX: 0, minY: 0, maxX: Math.min(plate.sheet.w, b.maxX + room), maxY: Math.min(plate.sheet.h, b.maxY + room) };
     });
   });
 
@@ -88,11 +91,11 @@
       const before = plate.spots();
       const left = plate.arrange();
       refit++;
-      const undo = { label: 'Rückgängig', run: () => plate.placeAt(before) };
-      if (left) notice.show(`${left} ${left === 1 ? 'Teil passt' : 'Teile passen'} nicht mehr auf die Tafel.`, undo, 'warn');
-      else notice.show('Teile neu angeordnet.', undo);
+      const undo = { label: t.undo, run: () => plate.placeAt(before) };
+      if (left) notice.show(t.notice.notFit(left), undo, 'warn');
+      else notice.show(t.notice.arranged, undo);
     } catch (e) {
-      notice.show(`Anordnen nicht möglich: ${e instanceof Error ? e.message : String(e)}`, null, 'warn');
+      notice.show(t.notice.arrangeFailed(e instanceof Error ? e.message : String(e)), null, 'warn');
     }
   }
 
@@ -103,21 +106,21 @@
 
   /** Takes parts off the sheet; no question first, "Rückgängig" puts them back. */
   function offerUndo(text: string, removed: Removed | Removed[]) {
-    notice.show(text, { label: 'Rückgängig', run: () => plate.restore(removed) });
+    notice.show(text, { label: t.undo, run: () => plate.restore(removed) });
   }
 
   function remove(id: number) {
     const r = plate.remove(id);
-    if (r) offerUndo(`${r.part.name} entfernt.`, r);
+    if (r) offerUndo(t.notice.removed(r.part.name), r);
   }
 
   function clearAll() {
     const r = plate.clear();
-    if (r.length) offerUndo(r.length === 1 ? '1 Teil entfernt.' : `Alle ${r.length} Teile entfernt.`, r);
+    if (r.length) offerUndo(t.notice.removedAll(r.length), r);
   }
 
   function copy(id: number) {
-    if (!plate.duplicate(id)) notice.show('Für ein weiteres Teil ist kein Platz frei. Tafel vergrößern oder anordnen.', null, 'warn');
+    if (!plate.duplicate(id)) notice.show(t.notice.noRoom, null, 'warn');
   }
 
   /** A tap on the row selects a piece of the kind; the next tap the next piece. */
@@ -143,32 +146,33 @@
 
   function checked() {
     const r = plate.markCutChecked();
-    if (r) notice.show(`${cutName()}: als geprüft gespeichert.`, { label: 'Rückgängig', run: () => plate.restoreCut(r) });
+    if (r) notice.show(t.notice.checked(cutName()), { label: t.undo, run: () => plate.restoreCut(r) });
   }
 
   function resetCut() {
     const r = plate.resetCut();
-    if (r) notice.show(`${cutName()}: zurück auf Richtwerte.`, { label: 'Rückgängig', run: () => plate.restoreCut(r) });
+    if (r) notice.show(t.notice.reset(cutName()), { label: t.undo, run: () => plate.restoreCut(r) });
   }
 
-  const n = (v: number) => String(v).replace('.', ',');
+  /** A cut value or size as the table has it (up to 3 decimals), in the UI's number format. */
+  const n = (v: number) => num(v, 3);
 </script>
 
 <div class="grid">
-  <section class="board" aria-label="Tafel">
+  <section class="board" aria-label={t.board.label}>
     <div class="bar">
-      <div class="seg" role="group" aria-label="Ausschnitt">
-        <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => (whole = false)}>Teile</button>
-        <button type="button" class:sel={whole} aria-pressed={whole} onclick={() => (whole = true)}>Ganze Tafel</button>
+      <div class="seg" role="group" aria-label={t.board.view}>
+        <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => (whole = false)}>{t.board.parts}</button>
+        <button type="button" class:sel={whole} aria-pressed={whole} onclick={() => (whole = true)}>{t.board.whole}</button>
       </div>
-      <button type="button" class="dims" aria-label="Tafelmaße ändern" aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
-        Tafel {n(plate.sheet.w)} × {n(plate.sheet.h)} mm
+      <button type="button" class="dims" aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
+        {t.board.size(n(plate.sheet.w), n(plate.sheet.h))}
       </button>
       <span class="spacer"></span>
-      <button type="button" class="toggle" aria-pressed={showPaths} aria-label="Schneidbahnen zeigen" onclick={() => (showPaths = !showPaths)}>
-        <span class="box" aria-hidden="true">{showPaths ? '✓' : ''}</span>Bahnen
+      <button type="button" class="toggle" aria-pressed={showPaths} aria-label={t.board.showPaths} onclick={() => (showPaths = !showPaths)}>
+        <span class="box" aria-hidden="true">{showPaths ? '✓' : ''}</span>{t.board.paths}
       </button>
-      <Button disabled={!plate.ready || plate.parts.length === 0} label="Automatisch anordnen" onclick={arrange}>Anordnen</Button>
+      <Button disabled={!plate.ready || plate.parts.length === 0} label={t.board.arrangeLabel} onclick={arrange}>{t.board.arrange}</Button>
     </div>
     <div class="canvas">
       <SheetView
@@ -184,98 +188,98 @@
       />
       {#if plate.ready && plate.parts.length === 0}
         <div class="empty">
-          <p>Noch keine Teile auf der Tafel.</p>
-          <Button variant="primary" onclick={ondraw}>Teil zeichnen</Button>
+          <p>{t.board.empty}</p>
+          <Button variant="primary" onclick={ondraw}>{t.board.drawPart}</Button>
         </div>
       {/if}
     </div>
     {#if sel}
       <div class="selbar">
         <span class="selname">{sel.name} <small>{templateSize(sel.template)}{sel.rot ? ` · ${sel.rot}°` : ''}</small></span>
-        <Button onclick={() => plate.rotate(sel.id)}>Drehen 90°</Button>
-        <Button onclick={() => copy(sel.id)}>Kopie</Button>
-        <Button onclick={() => remove(sel.id)}>Entfernen</Button>
+        <Button onclick={() => plate.rotate(sel.id)}>{t.board.rotate}</Button>
+        <Button onclick={() => copy(sel.id)}>{t.board.copy}</Button>
+        <Button onclick={() => remove(sel.id)}>{t.board.remove}</Button>
       </div>
     {/if}
     {#if sheetOpen}<SheetDialog onclose={() => (sheetOpen = false)} />{/if}
   </section>
 
   <aside class="side">
-    <Card title="Material">
+    <Card title={t.material.title}>
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
           <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
           <span><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</span>
-          <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· Fuge&nbsp;{n(cut.kerf)}</span>
-          <span class="change">Ändern</span>
+          <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· {t.material.kerfShort}&nbsp;{n(cut.kerf)}</span>
+          <span class="change">{t.material.change}</span>
         </button>
       {:else if cut && adjusting}
         <!-- While adjusting, only the chosen entry and its values: the choice above would push them out of view. -->
         <p class="entry"><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</p>
         <div class="fields">
-          <NumberField label="Vorschub" unit="mm/min" value={cut.feed} {...fieldRange('feed', cut)} onchange={(v) => setCut('feed', v)} />
-          <NumberField label="Sollspannung" unit="V" value={cut.volts} {...fieldRange('volts', cut)} onchange={(v) => setCut('volts', v)} />
-          <NumberField label="Fuge" value={cut.kerf} {...fieldRange('kerf', cut)} onchange={(v) => setCut('kerf', v)} />
-          <NumberField label="Einstechzeit" unit="s" value={cut.pierceDelay} {...fieldRange('pierceDelay', cut)} onchange={(v) => setCut('pierceDelay', v)} />
-          <NumberField label="Zündhöhe" value={cut.pierceHeight} {...fieldRange('pierceHeight', cut)} onchange={(v) => setCut('pierceHeight', v)} />
-          <NumberField label="Schnitthöhe" value={cut.cutHeight} {...fieldRange('cutHeight', cut)} onchange={(v) => setCut('cutHeight', v)} />
+          <NumberField label={t.material.feed} unit="mm/min" value={cut.feed} {...fieldRange('feed', cut)} onchange={(v) => setCut('feed', v)} />
+          <NumberField label={t.material.volts} unit="V" value={cut.volts} {...fieldRange('volts', cut)} onchange={(v) => setCut('volts', v)} />
+          <NumberField label={t.material.kerf} value={cut.kerf} {...fieldRange('kerf', cut)} onchange={(v) => setCut('kerf', v)} />
+          <NumberField label={t.material.pierceDelay} unit="s" value={cut.pierceDelay} {...fieldRange('pierceDelay', cut)} onchange={(v) => setCut('pierceDelay', v)} />
+          <NumberField label={t.material.pierceHeight} value={cut.pierceHeight} {...fieldRange('pierceHeight', cut)} onchange={(v) => setCut('pierceHeight', v)} />
+          <NumberField label={t.material.cutHeight} value={cut.cutHeight} {...fieldRange('cutHeight', cut)} onchange={(v) => setCut('cutHeight', v)} />
         </div>
-        <p class="muted">Strom {n(cut.current)} A, am Powermax einstellen.</p>
+        <p class="muted">{t.material.setCurrent(n(cut.current))}</p>
         <!-- Once tapped, "geprüft" turns into a line of the same height: a second tap (gloves) hits
              nothing. The reset sits apart, after "Fertig". -->
         {#if !cut.checked}
-          <Button onclick={checked}>Nach Probeschnitt geprüft</Button>
+          <Button onclick={checked}>{t.material.markChecked}</Button>
         {:else}
-          <p class="checkedline">✓ Geprüft</p>
+          <p class="checkedline">✓ {t.material.checked}</p>
         {/if}
-        <Button onclick={() => ((adjusting = false), (materialOpen = false))}>Fertig</Button>
-        {#if plate.cutOverride}<Button onclick={resetCut}>Auf Richtwerte zurücksetzen</Button>{/if}
+        <Button onclick={() => ((adjusting = false), (materialOpen = false))}>{t.material.done}</Button>
+        {#if plate.cutOverride}<Button onclick={resetCut}>{t.material.reset}</Button>{/if}
       {:else}
         {#if torches.length > 1}
-          <div class="seg" role="group" aria-label="Brenner">
-            {#each torches as t (t)}
-              <button type="button" class:sel={plate.torch === t} aria-pressed={plate.torch === t} onclick={() => plate.setCut(t, plate.material, plate.thickness)}>{dataName(t)}</button>
+          <div class="seg" role="group" aria-label={t.material.torch}>
+            {#each torches as torch (torch)}
+              <button type="button" class:sel={plate.torch === torch} aria-pressed={plate.torch === torch} onclick={() => plate.setCut(torch, plate.material, plate.thickness)}>{dataName(torch)}</button>
             {/each}
           </div>
         {/if}
-        <div class="seg" role="group" aria-label="Material">
+        <div class="seg" role="group" aria-label={t.material.title}>
           {#each plate.materials as mat (mat)}
             <button type="button" class:sel={plate.material === mat} aria-pressed={plate.material === mat} onclick={() => plate.setCut(plate.torch, mat, plate.thickness)}>{dataName(mat)}</button>
           {/each}
         </div>
-        <span class="label">Dicke (mm)</span>
-        <div class="chips" role="group" aria-label="Blechdicke in mm">
-          {#each plate.thicknesses as t (t)}
-            <button type="button" class:sel={plate.thickness === t} aria-pressed={plate.thickness === t} onclick={() => plate.setCut(plate.torch, plate.material, t)}>{n(t)}</button>
+        <span class="label">{t.material.thickness}</span>
+        <div class="chips" role="group" aria-label={t.material.thicknessLabel}>
+          {#each plate.thicknesses as th (th)}
+            <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
           {/each}
         </div>
         {#if cut}
           <dl>
-            <dt>Strom</dt><dd>{n(cut.current)} A</dd>
-            <dt>Vorschub</dt><dd>{n(cut.feed)} mm/min</dd>
-            <dt>Sollspannung</dt><dd>{n(cut.volts)} V</dd>
-            <dt>Fuge</dt><dd>{n(cut.kerf)} mm</dd>
-            <dt>Zündhöhe / Schnitthöhe</dt><dd>{n(cut.pierceHeight)} / {n(cut.cutHeight)} mm</dd>
-            <dt>Einstechzeit</dt><dd>{n(cut.pierceDelay)} s</dd>
+            <dt>{t.material.current}</dt><dd>{n(cut.current)} A</dd>
+            <dt>{t.material.feed}</dt><dd>{n(cut.feed)} mm/min</dd>
+            <dt>{t.material.volts}</dt><dd>{n(cut.volts)} V</dd>
+            <dt>{t.material.kerf}</dt><dd>{n(cut.kerf)} mm</dd>
+            <dt>{t.material.heights}</dt><dd>{n(cut.pierceHeight)} / {n(cut.cutHeight)} mm</dd>
+            <dt>{t.material.pierceDelay}</dt><dd>{n(cut.pierceDelay)} s</dd>
           </dl>
           <div class="pair">
-            <Button onclick={() => (adjusting = true)}>Werte anpassen</Button>
-            <Button onclick={() => (materialOpen = false)}>Fertig</Button>
+            <Button onclick={() => (adjusting = true)}>{t.material.adjust}</Button>
+            <Button onclick={() => (materialOpen = false)}>{t.material.done}</Button>
           </div>
         {/if}
       {/if}
       {#if cut?.checked}
-        <p class="muted">{ownValues ? 'Eigene Werte · ' : ''}{plate.cutOverride?.checkedAt ? checkedText(plate.cutOverride.checkedAt) : 'Geprüft'}</p>
+        <p class="muted">{ownValues ? t.material.ownPrefix : ''}{plate.cutOverride?.checkedAt ? checkedText(plate.cutOverride.checkedAt) : t.material.checked}</p>
       {:else if cut && ownValues}
-        <p class="guide"><strong>Eigene Werte.</strong> Nach einem Probeschnitt als geprüft markieren.</p>
+        <p class="guide"><strong>{t.material.ownTitle}</strong> {t.material.ownHint}</p>
       {:else if cut}
-        <p class="guide"><strong>Richtwerte.</strong> Vor dem ersten Schnitt mit dem Handbuch des Powermax 45 SYNC abgleichen.</p>
+        <p class="guide"><strong>{t.material.guideTitle}</strong> {t.material.guideHint}</p>
       {/if}
     </Card>
 
-    <Card title="Teile ({plate.parts.length})">
+    <Card title={t.parts.title(plate.parts.length)}>
       {#if plate.parts.length === 0}
-        <p class="muted">Noch keine Teile.</p>
+        <p class="muted">{t.parts.none}</p>
       {:else}
         <ul class="parts">
           {#each groups as g (g.key)}
@@ -292,63 +296,63 @@
               >
                 <span class="ptext">
                   <span class="pname">{g.name}</span>
-                  <span class="psize">{g.variant ? `Variante ${g.variant} · ` : ''}{broken ? 'nicht berechenbar' : templateSize(g.template)}</span>
+                  <span class="psize">{g.variant ? t.parts.variant(g.variant) : ''}{broken ? t.parts.broken : templateSize(g.template)}</span>
                 </span>
                 <span class="pcount">×{g.ids.length}</span>
               </button>
-              <button type="button" class="step" aria-label="{g.name}: eins weniger" onclick={() => less(g)}><Icon name="minus" size={22} /></button>
-              <button type="button" class="step" aria-label="{g.name}: eins mehr" disabled={broken} onclick={() => more(g)}><Icon name="plus" size={22} /></button>
+              <button type="button" class="step" aria-label={t.parts.less(g.name)} onclick={() => less(g)}><Icon name="minus" size={22} /></button>
+              <button type="button" class="step" aria-label={t.parts.more(g.name)} disabled={broken} onclick={() => more(g)}><Icon name="plus" size={22} /></button>
             </li>
           {/each}
         </ul>
       {/if}
       <div class="actions">
-        <Button onclick={ondraw}>Teil zeichnen</Button>
-        {#if plate.parts.length}<Button onclick={clearAll}>Alle entfernen</Button>{/if}
+        <Button onclick={ondraw}>{t.board.drawPart}</Button>
+        {#if plate.parts.length}<Button onclick={clearAll}>{t.parts.removeAll}</Button>{/if}
       </div>
     </Card>
 
     <details class="more">
-      <summary>Anschnitte und kleine Löcher</summary>
+      <summary>{t.options.title}</summary>
       <div class="two">
-        <NumberField label="Anschnitt Radius" value={plate.options.leadIn} min={0.5} max={20} onchange={(v) => plate.setOptions({ leadIn: v })} />
-        <NumberField label="Abfahrt Radius" value={plate.options.leadOut} min={0} max={20} onchange={(v) => plate.setOptions({ leadOut: v })} />
-        <NumberField label="Kleines Loch unter × Dicke" value={plate.options.holeFactor} unit="" min={0} max={10} onchange={(v) => plate.setOptions({ holeFactor: v })} />
-        <NumberField label="Vorschub kleine Löcher" value={plate.options.holeFeedPct} unit="%" min={20} max={100} onchange={(v) => plate.setOptions({ holeFeedPct: v })} />
-        <NumberField label="Overburn" value={plate.options.overburn} min={0} max={10} onchange={(v) => plate.setOptions({ overburn: v })} />
-        <NumberField label="Schaltweg Antasten" value={plate.options.probeOffset} min={0} max={10} onchange={(v) => plate.setOptions({ probeOffset: v })} />
-        <NumberField label="Antasten ab" value={plate.options.probeStart} min={3} max={plate.options.safeZ} onchange={(v) => plate.setOptions({ probeStart: v })} />
+        <NumberField label={t.options.leadIn} value={plate.options.leadIn} min={0.5} max={20} onchange={(v) => plate.setOptions({ leadIn: v })} />
+        <NumberField label={t.options.leadOut} value={plate.options.leadOut} min={0} max={20} onchange={(v) => plate.setOptions({ leadOut: v })} />
+        <NumberField label={t.options.holeFactor} value={plate.options.holeFactor} unit="" min={0} max={10} onchange={(v) => plate.setOptions({ holeFactor: v })} />
+        <NumberField label={t.options.holeFeed} value={plate.options.holeFeedPct} unit="%" min={20} max={100} onchange={(v) => plate.setOptions({ holeFeedPct: v })} />
+        <NumberField label={t.options.overburn} value={plate.options.overburn} min={0} max={10} onchange={(v) => plate.setOptions({ overburn: v })} />
+        <NumberField label={t.options.probeOffset} value={plate.options.probeOffset} min={0} max={10} onchange={(v) => plate.setOptions({ probeOffset: v })} />
+        <NumberField label={t.options.probeStart} value={plate.options.probeStart} min={3} max={plate.options.safeZ} onchange={(v) => plate.setOptions({ probeStart: v })} />
       </div>
     </details>
   </aside>
 
   <footer class="go">
     {#if question}
-      <ConfirmBox label="Job ersetzen" row oncancel={() => (question = null)}>
+      <ConfirmBox label={t.go.replaceLabel} row oncancel={() => (question = null)}>
         <p>{question}</p>
-        <Button autofocus onclick={() => (question = null)}>Abbrechen</Button>
-        <Button variant="primary" disabled={!!startReason} onclick={replace}>Ersetzen</Button>
+        <Button autofocus onclick={() => (question = null)}>{m().common.cancel}</Button>
+        <Button variant="primary" disabled={!!startReason} onclick={replace}>{t.go.replace}</Button>
       </ConfirmBox>
     {:else}
       {#if summary}
-        <span class="sum"><strong>{summary.pierces}</strong> Zündungen · <strong>{summary.length}</strong> m Schnitt · ca. <strong>{minutesText(summary.duration)}</strong> min</span>
+        <span class="sum"><strong>{summary.pierces}</strong> {t.go.pierces} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
       {/if}
       {#if plate.warnText}
         <span class="warn">{plate.warnText}</span>
-        {#if plate.needsAck}<Button onclick={() => plate.ackWarnings()}>Gesehen</Button>{/if}
+        {#if plate.needsAck}<Button onclick={() => plate.ackWarnings()}>{t.go.seen}</Button>{/if}
       {/if}
       <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
-      {#if step?.kind !== 'open' && plate.arrangeHelps && startReason === plate.blocker}<Button onclick={arrange}>Anordnen</Button>{/if}
+      {#if step?.kind !== 'open' && plate.arrangeHelps && startReason === plate.blocker}<Button onclick={arrange}>{t.board.arrange}</Button>{/if}
       <div class="goal">
         {#if step?.kind === 'open'}
-          <Button variant="primary" size="l" onclick={toMachine}>Zur Maschine</Button>
+          <Button variant="primary" size="l" onclick={toMachine}>{t.go.toMachine}</Button>
         {:else}
-          <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>Prüfen und an die Maschine</Button>
+          <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>{t.go.checkAndSend}</Button>
         {/if}
         {#if match === 'current'}
-          <span class="at">An der Maschine: dieser Stand</span>
+          <span class="at">{t.go.atMachine}</span>
         {:else if match === 'stale'}
-          <span class="at stale">An der Maschine liegt ein älterer Stand</span>
+          <span class="at stale">{t.go.atMachineOld}</span>
         {/if}
       </div>
     {/if}

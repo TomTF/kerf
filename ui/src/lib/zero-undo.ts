@@ -4,6 +4,7 @@
  * The flow (notice, waiting for the controller) is in zeroing.svelte.ts.
  */
 import type { Position } from './backend/types';
+import { m } from './i18n/i18n.svelte';
 import type { ZeroStamp } from './job/preflight';
 import type { JobStamps } from './job/sheet-job';
 import type { Axis } from './jog';
@@ -77,10 +78,11 @@ export interface UndoFacts {
  * situation: after a job (which probes and moves the Z zero), another zero, or on another connection.
  */
 export function undoBlock(u: ZeroUndo, f: UndoFacts): string | null {
-  if (f.session !== u.session) return 'die Verbindung wurde inzwischen neu aufgebaut';
-  if (f.starts !== u.starts) return 'inzwischen lief ein Job';
-  if (!f.idle) return 'die Maschine muss stehen';
-  if (!u.after || !f.wco || !same(u.after, f.wco)) return 'der Nullpunkt wurde inzwischen geändert';
+  const t = m().machine.zeroing.undoBlock;
+  if (f.session !== u.session) return t.session;
+  if (f.starts !== u.starts) return t.job;
+  if (!f.idle) return t.idle;
+  if (!u.after || !f.wco || !same(u.after, f.wco)) return t.changed;
   return null;
 }
 
@@ -90,22 +92,25 @@ export function backAtBefore(u: ZeroUndo, wco: Position | null | undefined): boo
 }
 
 /** The notice after "Z antasten". */
-export const PROBED_TEXT = 'Z auf Blechoberfläche gesetzt.';
+export function probedText(): string {
+  return m().machine.zeroing.probed;
+}
 
 /** "Z antasten" ended early, `why` as the job store says ("Gestoppt", the alarm …). */
 export function probeFailedText(why: string): string {
-  return `Z antasten abgebrochen${why ? ` (${why})` : ''}. Z-Nullpunkt prüfen.`;
+  return m().machine.zeroing.probeFailed(why);
 }
 
-/** "X auf null gesetzt.", "X und Y auf null gesetzt." */
+/** "X auf null gesetzt.", "X und Y auf null gesetzt." (English: "X and Y set to zero."). */
 export function undoText(axes: Axis[]): string {
-  return `${axisList(axes)} auf null gesetzt.`;
+  return m().machine.zeroing.done(axisList(axes));
 }
 
-/** `X`, `X und Y`, `X, Y und Z`. */
+/** `X`, `X und Y`, `X, Y und Z` (English: `X, Y and Z`). */
 export function axisList(axes: Axis[]): string {
   const names = axes.map((a) => a.toUpperCase());
-  return names.length > 1 ? `${names.slice(0, -1).join(', ')} und ${names.at(-1)}` : (names[0] ?? '');
+  const and = m().machine.zeroing.and;
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} ${and} ${names.at(-1)}` : (names[0] ?? '');
 }
 
 /**

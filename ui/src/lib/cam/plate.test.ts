@@ -25,7 +25,7 @@ const entry = (material: string, thickness: number): CutParams => ({
   checked: false,
 });
 
-const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false }));
+const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false }));
 
 vi.mock('./wasm', () => {
   class CamError extends Error {}
@@ -56,7 +56,10 @@ vi.mock('./wasm', () => {
     }),
     nest: () => ({ placements: [], left: [] }),
   };
-  return { cam, CamError, loadCam: async () => {} };
+  const loadCam = async () => {
+    if (fake.loadFails) throw new Error('wasm fehlt');
+  };
+  return { cam, CamError, loadCam };
 });
 
 async function fresh() {
@@ -77,6 +80,7 @@ const square = (w = 50): Template => ({ kind: 'rect', w, h: w, r: 0 });
 beforeEach(() => {
   stored.clear();
   fake.warn = false;
+  fake.loadFails = false;
   fake.table = [entry('Baustahl', 2), entry('Baustahl', 3), entry('Baustahl', 5), entry('Edelstahl', 2)];
 });
 
@@ -297,6 +301,36 @@ describe('remove and restore', () => {
     plate.remove(plate.parts[2]!.id);
     plate.placeAt(before);
     expect(plate.spots()).toEqual(before.slice(0, 2));
+  });
+});
+
+describe('in English', () => {
+  it('says why the job is held back, with the clearance in English numbers', async () => {
+    const plate = await loaded();
+    const { locale } = await import('../i18n/i18n.svelte'); // the store's own copy (fresh modules)
+    expect(plate.blocker).toBe('Noch keine Teile auf der Tafel');
+    locale.lang = 'en';
+    expect(plate.blocker).toBe('No parts on the sheet yet');
+    plate.add(square(), 'A', 1);
+    plate.add(square(), 'B', 1);
+    plate.setOptions({ leadIn: 4.5 });
+    const [a, b] = plate.parts;
+    plate.move(a!.id, 10, 20);
+    plate.move(b!.id, 65, 20);
+    expect(plate.blocker).toBe('Parts too close together (at least 7.5 mm). Arrange?');
+    locale.lang = 'de';
+    expect(plate.blocker).toBe('Teile zu nah beieinander (mindestens 7,5 mm). Anordnen?');
+  });
+
+  it('keeps the reason a load failed, and words it in the language shown', async () => {
+    fake.loadFails = true;
+    const plate = await loaded();
+    const { locale } = await import('../i18n/i18n.svelte');
+    expect(plate.blocker).toBe('CAM-Kern nicht geladen: wasm fehlt');
+    locale.lang = 'en';
+    expect(plate.loadError).toBe('CAM core not loaded: wasm fehlt');
+    expect(plate.blocker).toBe(plate.loadError);
+    locale.lang = 'de';
   });
 });
 

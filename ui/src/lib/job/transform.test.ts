@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { checkProgram } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
-import { edgeAngle, restFrom, rotateProgram } from './transform';
+import { locale } from '../i18n/i18n.svelte';
+import { edgeAngle, edgeErrorText, restFrom, rotateProgram } from './transform';
 
 describe('restFrom', () => {
   const p = readProgram(PLATE_WITH_HOLE);
@@ -97,7 +98,20 @@ describe('rotateProgram', () => {
 describe('edgeAngle', () => {
   it('measures the edge and rejects poor points', () => {
     expect(edgeAngle([100, 100], [400, 100 + 300 * Math.tan(Math.PI / 90)]).deg).toBeCloseTo(2, 6);
-    expect(edgeAngle([100, 100], [120, 100]).error).toMatch(/zu nah/);
-    expect(edgeAngle([100, 100], [100, 400]).error).toMatch(/schräg/);
+    const close = edgeAngle([100, 100], [120.04, 100]).error!;
+    expect(close).toEqual({ kind: 'close', mm: expect.closeTo(20.04, 6) });
+    expect(edgeErrorText(close)).toBe('Punkte zu nah beieinander (20 mm, mindestens 50 mm)');
+    const steep = edgeAngle([100, 100], [100, 400]).error!;
+    expect(edgeErrorText(steep)).toMatch(/^Kante steht 90° schräg/);
+  });
+
+  it('keeps the refusal as a fact, so its text follows the language', () => {
+    const steep = edgeAngle([100, 100], [200, 128]).error!;
+    locale.lang = 'en';
+    try {
+      expect(edgeErrorText(steep)).toMatch(/^Edge is 15\.6° off; more than 15° /);
+    } finally {
+      locale.lang = 'de';
+    }
   });
 });

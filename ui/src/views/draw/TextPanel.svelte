@@ -24,6 +24,7 @@
   import { checkText, spacingFor } from '../../lib/cam/textcheck';
   import type { ImportedPart } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
+  import { m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -31,12 +32,14 @@
   let fontsRead = $state(false);
   /** Bytes of the chosen font, once read. */
   let font = $state<Uint8Array | null>(null);
-  let fontError = $state<string | null>(null);
+  /** Why the font cannot be used: a file that is no font, or a read that failed (with the reason). */
+  let fontError = $state<{ notAFont: string } | { unreadable: string } | null>(null);
   let fileInput: HTMLInputElement | undefined = $state();
   /** Saving asks first when it would overwrite a library entry. */
   let asking = $state<Question | null>(null);
   /** A text from the library got another font than it was saved with. */
-  let fontNote = $state<string | null>(null);
+  let fontNote = $state<{ was: string; now: string } | null>(null);
+  const t = $derived(m().draw.text);
 
   $effect(() => {
     void systemFonts().then((list) => {
@@ -57,7 +60,7 @@
       const was = fontWanted.name;
       lettering.font = hit.file;
       forget();
-      if (was && was.toLowerCase() !== hit.name.toLowerCase()) fontNote = `Statt „${was}“ wird „${hit.name}“ verwendet.`;
+      if (was && was.toLowerCase() !== hit.name.toLowerCase()) fontNote = { was, now: hit.name };
     }
   });
   /** The saved font is not looked for any more (found, or another one chosen). */
@@ -94,7 +97,7 @@
         }
       },
       (e: unknown) => {
-        if (!stale) fontError = `Schrift nicht lesbar: ${e instanceof Error ? e.message : String(e)}`;
+        if (!stale) fontError = { unreadable: e instanceof Error ? e.message : String(e) };
       },
     );
     return () => {
@@ -110,7 +113,7 @@
     const b = new Uint8Array(await file.arrayBuffer());
     const name = cam.fontName(b);
     if (!name) {
-      fontError = `„${file.name}“ ist keine lesbare Schrift-Datei.`;
+      fontError = { notAFont: file.name };
       return;
     }
     const key = `datei:${file.name}`;
@@ -149,7 +152,7 @@
 
   const made = $derived.by(() => {
     if (!plate.ready || !font) return null;
-    if (!lettering.text.trim()) return { error: 'Text eingeben' };
+    if (!lettering.text.trim()) return { empty: true };
     try {
       let result = cam.text(font, options);
       // Single letters need room for the lead-ins between them: widen the spacing if not.
@@ -168,7 +171,7 @@
   });
   const widened = $derived(made && 'widened' in made ? (made.widened ?? 0) : 0);
   const result = $derived(made && 'result' in made ? made.result : null);
-  const why = $derived(made && 'error' in made ? made.error : null);
+  const why = $derived(made && 'error' in made ? made.error : made && 'empty' in made ? t.enterText : null);
 
   /** Spacing the shown letters are laid out with. */
   const laid = $derived(options.spacing + widened);
@@ -210,7 +213,7 @@
     const f = font;
     if (!f || kerf === undefined) return;
     const s = spacingFor((x) => lettersAt(f, x), laid, kerf);
-    if (s === null) notice.show('Mit mehr Abstand allein reicht es nicht. Größer schreiben.', null, 'warn');
+    if (s === null) notice.show(t.spacingNotEnough, null, 'warn');
     else lettering.spacing = s;
   }
 
@@ -224,7 +227,7 @@
     return `${fmt(b.maxX - b.minX)} × ${fmt(b.maxY - b.minY)} mm`;
   });
 
-  const name = $derived((lettering.name || lettering.text.split('\n')[0] || 'Text').trim().slice(0, 40));
+  const name = $derived((lettering.name || lettering.text.split('\n')[0] || t.defaultName).trim().slice(0, 40));
 
   $effect(() => {
     void options;
@@ -242,8 +245,8 @@
           );
     const text =
       lettering.mode === 'plate'
-        ? placedNote(lettering.count - missing, lettering.count, 'Schild', 'Schilder', 'Schildern')
-        : placedNote(lettering.count - missing, lettering.count, 'Schriftzug', 'Schriftzüge', 'Schriftzügen');
+        ? placedNote(lettering.count - missing, lettering.count, 'sign')
+        : placedNote(lettering.count - missing, lettering.count, 'lettering');
     showPlaced(text, missing === 0, onopensheet);
   }
 
@@ -281,45 +284,43 @@
 <input bind:this={fileInput} type="file" accept=".ttf,.otf,.ttc" hidden onchange={openFont} />
 
 <div class="draw-grid">
-  <Card title="Text und Schrift">
-    <textarea bind:value={lettering.text} rows="3" maxlength="200" spellcheck="false" aria-label="Text"></textarea>
+  <Card title={t.title}>
+    <textarea bind:value={lettering.text} rows="3" maxlength="200" spellcheck="false" aria-label={t.text}></textarea>
     <div class="draw-stack">
-      <span class="label">Schrift</span>
+      <span class="label">{t.font}</span>
       {#if fonts.length || opened.length}
-        <select bind:value={lettering.font} aria-label="Schrift" onchange={forget}>
-          {#if !lettering.font}<option value={null} disabled>Schrift wählen</option>{/if}
-          {#each opened as f (f.file)}<option value={f.file}>{f.name} (geöffnet)</option>{/each}
+        <select bind:value={lettering.font} aria-label={t.font} onchange={forget}>
+          {#if !lettering.font}<option value={null} disabled>{t.chooseFont}</option>{/if}
+          {#each opened as f (f.file)}<option value={f.file}>{t.openedFont(f.name)}</option>{/each}
           {#each fonts as f (f.file)}<option value={f.file}>{f.name}</option>{/each}
         </select>
       {/if}
       {#if missing}
         <p class="draw-why">
           {isOpenedFont(fontWanted.font ?? '')
-            ? `Gespeichert mit der Schrift „${missingName}“ aus der Datei „${(fontWanted.font ?? '').replace(/^datei:/, '')}“. Die Datei bitte erneut öffnen.`
-            : `Die Schrift „${missingName}“ ist hier nicht installiert. Eine andere wählen oder eine Schrift-Datei öffnen.`}
+            ? t.missingFile(missingName, (fontWanted.font ?? '').replace(/^datei:/, ''))
+            : t.missingInstalled(missingName)}
         </p>
       {/if}
       <Button variant={missing || !(font || fonts.length) ? 'primary' : 'secondary'} onclick={() => fileInput?.click()}>
-        {missing && isOpenedFont(fontWanted.font ?? '') ? 'Schrift-Datei erneut öffnen' : 'Schrift-Datei öffnen'}
+        {missing && isOpenedFont(fontWanted.font ?? '') ? t.openFontAgain : t.openFont}
       </Button>
-      {#if fontError}<p class="draw-why">{fontError}</p>{/if}
-      {#if fontNote}<p class="hint">{fontNote}</p>{/if}
+      {#if fontError}<p class="draw-why">{'notAFont' in fontError ? t.notAFont(fontError.notAFont) : t.unreadable(fontError.unreadable)}</p>{/if}
+      {#if fontNote}<p class="hint">{t.insteadOf(fontNote.was, fontNote.now)}</p>{/if}
     </div>
     <div class="draw-stack">
-      <span class="label">Form</span>
-      <div class="draw-seg" role="group" aria-label="Form">
-        <button type="button" class:sel={lettering.mode === 'letters'} aria-pressed={lettering.mode === 'letters'} onclick={() => (lettering.mode = 'letters')}>Buchstaben</button>
-        <button type="button" class:sel={lettering.mode === 'plate'} aria-pressed={lettering.mode === 'plate'} onclick={() => (lettering.mode = 'plate')}>Schild</button>
+      <span class="label">{t.shape}</span>
+      <div class="draw-seg" role="group" aria-label={t.shape}>
+        <button type="button" class:sel={lettering.mode === 'letters'} aria-pressed={lettering.mode === 'letters'} onclick={() => (lettering.mode = 'letters')}>{t.letters}</button>
+        <button type="button" class:sel={lettering.mode === 'plate'} aria-pressed={lettering.mode === 'plate'} onclick={() => (lettering.mode = 'plate')}>{t.sign}</button>
       </div>
       <p class="hint">
-        {lettering.mode === 'letters'
-          ? 'Jeder Buchstabe wird ein Teil.'
-          : 'Der Text wird aus einer Platte ausgeschnitten. Stege halten die Innenformen von O, A, B …'}
+        {lettering.mode === 'letters' ? t.lettersHint : t.signHint}
       </p>
     </div>
   </Card>
 
-  <section class="draw-preview" aria-label="Vorschau Text">
+  <section class="draw-preview" aria-label={t.previewLabel}>
     {#if result}
       <!-- Over the preview: the side column is full with a sign's fields on a laptop screen. -->
       {#if check?.hints.length}
@@ -327,34 +328,34 @@
           {#each check.hints as h, i (h)}
             <p class="draw-why">{h}</p>
             <!-- The first hint is the one about the spacing. -->
-            {#if i === 0 && check.widen}<Button onclick={fitSpacing}>Abstand anpassen</Button>{/if}
+            {#if i === 0 && check.widen}<Button onclick={fitSpacing}>{t.fitSpacing}</Button>{/if}
           {/each}
         </div>
       {/if}
-      <PartsView parts={result.parts} label="Text {lettering.text}" badges={false} />
-      <p class="draw-size">{size}{lettering.mode === 'letters' ? ` · ${result.parts.length} Teile` : ''}</p>
+      <PartsView parts={result.parts} label={t.partsLabel(lettering.text)} badges={false} />
+      <p class="draw-size">{size}{lettering.mode === 'letters' ? ` · ${m().draw.parts(result.parts.length)}` : ''}</p>
     {:else if missing}
-      <p class="draw-size">Schrift „{missingName}“ fehlt.</p>
+      <p class="draw-size">{t.fontMissing(missingName)}</p>
     {:else if !font}
-      <p class="draw-size">{fonts.length || opened.length ? 'Schrift wird gelesen …' : 'Eine Schrift-Datei öffnen (TTF oder OTF).'}</p>
+      <p class="draw-size">{fonts.length || opened.length ? t.readingFont : t.noFont}</p>
     {:else if why}
       <p class="problem">{why}</p>
     {:else}
-      <p class="draw-size">{plate.loadError ?? 'CAM-Kern lädt …'}</p>
+      <p class="draw-size">{plate.loadError ?? m().draw.camLoading}</p>
     {/if}
   </section>
 
-  <Card title="Höhe und Abstand">
+  <Card title={t.sizes}>
     <div class="draw-stack">
-      <NumberField label="Höhe der Großbuchstaben" value={lettering.height} min={5} max={1000} onchange={(v) => (lettering.height = v)} />
-      <NumberField label="Buchstabenabstand" value={lettering.spacing} min={-20} max={200} onchange={(v) => (lettering.spacing = v)} />
+      <NumberField label={t.height} value={lettering.height} min={5} max={1000} onchange={(v) => (lettering.height = v)} />
+      <NumberField label={t.spacing} value={lettering.spacing} min={-20} max={200} onchange={(v) => (lettering.spacing = v)} />
       {#if lettering.mode === 'plate'}
-        <NumberField label="Rand um den Text" value={lettering.margin} min={0} max={500} onchange={(v) => (lettering.margin = v)} />
-        <NumberField label="Eckenradius" value={lettering.radius} min={0} max={200} onchange={(v) => (lettering.radius = v)} />
-        <NumberField label="Stegbreite" value={lettering.bridge} min={1} max={50} onchange={(v) => (lettering.bridge = v)} />
+        <NumberField label={t.margin} value={lettering.margin} min={0} max={500} onchange={(v) => (lettering.margin = v)} />
+        <NumberField label={t.cornerRadius} value={lettering.radius} min={0} max={200} onchange={(v) => (lettering.radius = v)} />
+        <NumberField label={t.bridge} value={lettering.bridge} min={1} max={50} onchange={(v) => (lettering.bridge = v)} />
       {/if}
       {#if widened > 0}
-        <p class="hint">Buchstaben um {fmt(widened)} mm weiter auseinander, damit zwischen ihnen Platz für die Anschnitte ist (mindestens {fmt(plate.clearance)} mm).</p>
+        <p class="hint">{t.widened(fmt(widened), fmt(plate.clearance))}</p>
       {/if}
       {#if result?.warnings.length}
         <ul class="draw-warnings">
@@ -363,14 +364,14 @@
       {/if}
     </div>
     <AddBar>
-      <TextField label="Name" bind:value={lettering.name} placeholder={name} />
-      <NumberField label="Anzahl" value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
-      <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
+      <TextField label={m().draw.name} bind:value={lettering.name} placeholder={name} />
+      <NumberField label={m().draw.count} value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
+      <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
       {#if lettering.mode === 'plate'}
         {#if asking}
           <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
         {:else}
-          <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+          <Button disabled={!result} onclick={keep}>{m().draw.saveToLibrary}</Button>
         {/if}
       {/if}
     </AddBar>

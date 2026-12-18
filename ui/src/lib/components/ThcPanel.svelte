@@ -2,7 +2,8 @@
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import NumberField from './NumberField.svelte';
-  import { formatSeconds } from '../machine-format';
+  import { num } from '../i18n/format';
+  import { m } from '../i18n/i18n.svelte';
   import { machine } from '../machine.svelte';
   import { DEFAULT_THC_URL, thc } from '../thc.svelte';
   import { formatOffset, formatVolts, signalText, thcFaults, thcPhase } from '../thc-format';
@@ -10,6 +11,7 @@
   const st = $derived(thc.stale ? null : thc.status);
   const faults = $derived(st ? thcFaults(st) : []);
   const simulated = $derived(machine.targetKind === 'simulator');
+  const t = $derived(m().thcPanel);
 
   // Edited values; reset to the THC's whenever it sends new settings.
   let volts = $state(120);
@@ -22,13 +24,13 @@
   const canEdit = $derived(thc.editable && !!thc.settings);
   const lockReason = $derived(
     !thc.settings
-      ? 'Einstellungen nicht gelesen'
+      ? t.notRead
       : thc.status?.enable && thc.status.code === 0
-        ? 'Gesperrt, THC meldet Störung'
+        ? t.lockFault
         : !thc.off
-          ? 'Gesperrt, Schnitt läuft'
+          ? t.lockCut
           : !thc.editable
-            ? 'Gesperrt, Job läuft'
+            ? t.lockJob
             : null,
   );
   let saving = $state(false);
@@ -54,77 +56,77 @@
     <div class="off" class:lost={thc.link === 'off' && machine.link === 'connected'} role="status">
       <p class="head">
         <span class="dot"></span>
-        <strong>{thc.link === 'connecting' ? 'Verbinde mit dem THC …' : 'THC nicht verbunden'}</strong>
+        <strong>{thc.link === 'connecting' ? t.connecting : t.notConnected}</strong>
       </p>
       {#if machine.link !== 'connected'}
-        <p>Zuerst die Maschine verbinden.</p>
+        <p>{t.machineFirst}</p>
       {:else if thc.link === 'off'}
-        <p>Keine Antwort vom THC. Neuer Versuch alle 5 s.</p>
+        <p>{t.noAnswer}</p>
       {/if}
-      <p class="hint">Der THC regelt trotzdem weiter. Kerf zeigt nur keine Spannung an und kann nichts einstellen.</p>
+      <p class="hint">{t.stillRegulates}</p>
       {#if thc.error && thc.link === 'off'}<p class="hint detail">{thc.error}</p>{/if}
       {#if thc.link === 'off' && machine.link === 'connected'}
-        <div><Button onclick={() => thc.retryNow()}>Jetzt verbinden</Button></div>
+        <div><Button onclick={() => thc.retryNow()}>{t.connectNow}</Button></div>
       {/if}
     </div>
   {:else}
     <div class="live">
       <div class="big">
-        <span class="label">Lichtbogenspannung</span>
+        <span class="label">{t.arcVolts}</span>
         {#if st?.arcOk}
           <span class="mono volts">{formatVolts(st.volts)}<small> V</small></span>
         {:else}
-          <span class="volts none">kein Lichtbogen</span>
+          <span class="volts none">{t.noArc}</span>
         {/if}
-        <span class="phase">{thc.stale ? 'Keine Daten vom THC' : st ? thcPhase(st) : '…'}</span>
+        <span class="phase">{thc.stale ? t.noData : st ? thcPhase(st) : '…'}</span>
       </div>
       <!-- Whether the arc stands, the big line above says (volts or "kein Lichtbogen"). -->
       <dl>
-        <div><dt>Soll</dt><dd class="mono">{formatVolts(st?.target)} V</dd></div>
-        <div><dt>Korrektur</dt><dd>{formatOffset(st?.offset)}</dd></div>
-        <div><dt>Freigabe</dt><dd>{st ? (st.enable ? 'an' : 'aus') : '–'}</dd></div>
-        {#if !simulated}<div><dt>WLAN</dt><dd>{st ? signalText(st.rssi) : '–'}</dd></div>{/if}
+        <div><dt>{t.target}</dt><dd class="mono">{formatVolts(st?.target)} V</dd></div>
+        <div><dt>{t.offset}</dt><dd>{formatOffset(st?.offset)}</dd></div>
+        <div><dt>{t.enable}</dt><dd>{st ? (st.enable ? t.on : t.off) : '–'}</dd></div>
+        {#if !simulated}<div><dt>{t.wifi}</dt><dd>{st ? signalText(st.rssi) : '–'}</dd></div>{/if}
       </dl>
     </div>
     {#each faults as f (f)}<p class="fault" role="alert">{f}</p>{/each}
 
-    <section class="set" class:locked={!canEdit} aria-label="Einstellungen">
+    <section class="set" class:locked={!canEdit} aria-label={t.settings}>
       <div class="sethead">
-        <span class="label">Einstellungen</span>
+        <span class="label">{t.settings}</span>
         {#if lockReason}<span class="why"><Icon name="lock" size={16} />{lockReason}</span>{/if}
       </div>
       {#if thc.settingsError}
         <div class="row">
-          <p class="fault">Einstellungen nicht lesbar: {thc.settingsError}</p>
-          <Button onclick={() => thc.loadSettings()}>Neu lesen</Button>
+          <p class="fault">{t.unreadable(thc.settingsError)}</p>
+          <Button onclick={() => thc.loadSettings()}>{t.reload}</Button>
         </div>
       {/if}
       <div class="field">
-        <span>Soll-Spannung</span>
+        <span>{t.targetVolts}</span>
         <div class="step">
-          <Button disabled={!canEdit} label="0,5 V weniger" onclick={() => (volts = clamp(volts - 0.5, 50, 220))}><Icon name="minus" size={22} /></Button>
+          <Button disabled={!canEdit} label={t.less(num(0.5), 'V')} onclick={() => (volts = clamp(volts - 0.5, 50, 220))}><Icon name="minus" size={22} /></Button>
           <!-- A tap on the value opens the keypad; − and + step by 0,5 V. -->
           <span class="val" class:pending={volts !== thc.settings?.targetVolts}>
-            <NumberField compact label="Soll-Spannung" unit="V" value={volts} min={50} max={220} disabled={!canEdit} onchange={(v) => (volts = clamp(v, 50, 220))} />
+            <NumberField compact label={t.targetVolts} unit="V" value={volts} min={50} max={220} disabled={!canEdit} onchange={(v) => (volts = clamp(v, 50, 220))} />
           </span>
-          <Button disabled={!canEdit} label="0,5 V mehr" onclick={() => (volts = clamp(volts + 0.5, 50, 220))}><Icon name="plus" size={22} /></Button>
+          <Button disabled={!canEdit} label={t.more(num(0.5), 'V')} onclick={() => (volts = clamp(volts + 0.5, 50, 220))}><Icon name="plus" size={22} /></Button>
         </div>
       </div>
       <!-- Not the material's "Einstechzeit" (the machine waits that, in the job): the THC only
            holds the height this long after the arc stands, then it regulates. Seconds like there. -->
       <div class="field">
-        <span>THC wartet nach dem Zünden<small class="sub">dann regelt er die Höhe</small></span>
+        <span>{t.pierceWait}<small class="sub">{t.pierceWaitSub}</small></span>
         <div class="step">
-          <Button disabled={!canEdit} label="0,05 s weniger" onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
+          <Button disabled={!canEdit} label={t.less(num(0.05), 's')} onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
           <span class="val" class:pending={pierce !== thc.settings?.pierceDelayMs}>
-            <NumberField compact label="THC wartet nach dem Zünden" unit="s" value={pierce / 1000} min={0} max={5} disabled={!canEdit} onchange={(v) => (pierce = Math.round(v * 1000))} />
+            <NumberField compact label={t.pierceWait} unit="s" value={pierce / 1000} min={0} max={5} disabled={!canEdit} onchange={(v) => (pierce = Math.round(v * 1000))} />
           </span>
-          <Button disabled={!canEdit} label="0,05 s mehr" onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
+          <Button disabled={!canEdit} label={t.more(num(0.05), 's')} onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
         </div>
       </div>
       <div class="row">
-        <Button variant="primary" disabled={!canEdit || !changed || saving} onclick={save}>{saving ? 'Wird gesendet …' : 'Am THC übernehmen'}</Button>
-        {#if canEdit}<span class="hint">{changed ? 'Geändert, noch nicht am THC' : 'Keine Änderung'}</span>{/if}
+        <Button variant="primary" disabled={!canEdit || !changed || saving} onclick={save}>{saving ? t.sending : t.send}</Button>
+        {#if canEdit}<span class="hint">{changed ? t.changed : t.unchanged}</span>{/if}
       </div>
       {#if saveError}<p class="fault" role="alert">{saveError}</p>{/if}
     </section>
@@ -132,14 +134,14 @@
 
   {#if machine.targetKind !== 'simulator'}
     <label class="addr">
-      <span>Adresse des THC</span>
+      <span>{t.address}</span>
       <div class="row">
         <input class="mono" bind:value={url} placeholder={DEFAULT_THC_URL} spellcheck="false" autocomplete="off" />
-        <Button disabled={url.trim() === thc.url} onclick={() => thc.setUrl(url)}>Speichern</Button>
+        <Button disabled={url.trim() === thc.url} onclick={() => thc.setUrl(url)}>{t.save}</Button>
       </div>
     </label>
   {:else}
-    <p class="hint">THC im Simulator, kein echtes Gerät angeschlossen.</p>
+    <p class="hint">{t.simulated}</p>
   {/if}
 </div>
 

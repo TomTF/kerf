@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale } from './i18n/i18n.svelte';
 import { NO_ZERO } from './job/preflight';
 import { axisList, backAtBefore, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult } from './zero-undo';
 
@@ -8,6 +9,18 @@ const wpos = { x: 446.147, y: 207.698, z: 3.8 };
 const take = (axes: ('x' | 'y' | 'z')[] = ['x'], at = wpos) => takeUndo(axes, before, at, NO_ZERO, null, 3, 1);
 
 describe('zero undo', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('speaks English', () => {
+    locale.lang = 'en';
+    expect(undoText(['x', 'y'])).toBe('X and Y set to zero.');
+    expect(axisList(['x', 'y', 'z'])).toBe('X, Y and Z');
+    expect(probeFailedText('Stopped')).toBe('Probe Z aborted (Stopped). Check the Z zero.');
+    expect(undoBlock(take(), { wco: after, idle: true, starts: 3, session: 2 })).toBe('the connection was set up again since');
+  });
+
   it('sets the old offset of the zeroed axes back, without a move', () => {
     expect(undoLine(take(['x']))).toBe('G10 L2 P1 X5.853');
     expect(undoLine(take(['x', 'y']))).toBe('G10 L2 P1 X5.853 Y25.802');

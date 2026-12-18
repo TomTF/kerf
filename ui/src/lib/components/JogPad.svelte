@@ -2,6 +2,7 @@
   import { HOLD_MS, STEPS, holdJog, stepJog, type Axis, type Dir } from '../jog';
   import { machine } from '../machine.svelte';
   import { num } from '../i18n/format';
+  import { m } from '../i18n/i18n.svelte';
 
   let { enabled, reason = '' }: { enabled: boolean; /** Why jogging is off, shown under the pad. */ reason?: string } = $props();
 
@@ -80,7 +81,7 @@
 </script>
 
 <div class="jog">
-  <div class="steps" role="radiogroup" aria-label="Schrittweite">
+  <div class="steps" role="radiogroup" aria-label={m().machine.jog.steps}>
     {#each STEPS as s (s)}
       <button type="button" role="radio" aria-checked={s === step} class:sel={s === step} onclick={() => (step = s)}>
         {num(s, 3)}
@@ -97,7 +98,7 @@
         class:moving={holding && pressed === `${k.axis}${k.dir}`}
         style:grid-area={k.area}
         disabled={!enabled}
-        aria-label="{k.label} fahren"
+        aria-label={m().machine.jog.move(k.label)}
         onpointerdown={(e) => down(e, k.axis, k.dir)}
         onpointerup={() => up(k.axis, k.dir)}
         onpointercancel={cancel}
@@ -109,11 +110,11 @@
             machine.send(stepJog(k.axis, k.dir, step));
           }
         }}
-      >{holding && pressed === `${k.axis}${k.dir}` ? 'fährt' : k.label}</button>
+      >{holding && pressed === `${k.axis}${k.dir}` ? m().machine.jog.moving : k.label}</button>
     {/each}
     <span class="center mono" style:grid-area="c">{num(step, 3)}</span>
   </div>
-  <p class="hint" class:static={enabled || !reason}>{enabled || !reason ? 'Tippen: ein Schritt · Halten: Dauerfahrt' : reason}</p>
+  <p class="hint" class:static={enabled || !reason}>{enabled || !reason ? m().machine.jog.hint : reason}</p>
 </div>
 
 <style>

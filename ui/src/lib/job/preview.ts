@@ -1,7 +1,5 @@
-/**
- * The next step offered under the preview, and when the preview counts as seen.
- * Texts are German because they go straight to the operator.
- */
+/** The next step offered under the preview, and when the preview counts as seen. */
+import { m } from '../i18n/i18n.svelte';
 import type { Finding } from './checks';
 
 /**
@@ -23,7 +21,7 @@ export function errorLine(errors: Finding[]): string {
   const first = errors[0];
   if (!first) return '';
   const more = errors.length - 1;
-  return more ? `${first.text} (und ${more} ${more === 1 ? 'weiterer Fehler' : 'weitere Fehler'})` : first.text;
+  return more ? m().jobPreview.moreErrors(first.text, more) : first.text;
 }
 
 /** The playhead reached the end (played or dragged there). A program without contours counts as seen then. */
@@ -55,8 +53,8 @@ export function watchStep(
 /** "Bis zum Ende abspielen, …" while the preview is not seen yet; null once it is. */
 export function watchHint(seen: number, total: number, done: boolean): string | null {
   if (done) return null;
-  const part = total > 1 && seen > 0 ? ` (${seen} von ${total} Konturen gesehen)` : '';
-  return `Bis zum Ende abspielen, dann gilt sie als angesehen${part}.`;
+  const t = m().jobPreview;
+  return total > 1 && seen > 0 ? t.watchPart(seen, total) : t.watch;
 }
 
 /**

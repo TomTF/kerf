@@ -4,6 +4,7 @@
  */
 import type { MachineState, Position } from './backend/types';
 import type { RunState } from './job/job.svelte';
+import { m } from './i18n/i18n.svelte';
 import { TRAVEL } from './machine-limits';
 
 export type Axis = 'x' | 'y' | 'z';
@@ -55,13 +56,14 @@ export interface JogFacts {
   state: MachineState['kind'] | undefined;
 }
 
-/** Why the jog pad (and zero and probe test) is locked; null when the machine is ready. */
+/** Why the jog pad (and zero and probe test) is locked, in the UI language; null when the machine is ready. */
 export function jogBlock(f: JogFacts): string | null {
-  if (!f.connected) return 'Nicht verbunden';
-  if (f.run === 'running' || f.run === 'detached') return 'Ein Job läuft';
-  if (f.state === 'alarm') return 'Erst entsperren oder Referenzfahrt';
-  if (f.stale) return 'Keine Daten von der Steuerung';
-  if (f.state !== 'idle' && f.state !== 'jog') return 'Maschine ist nicht bereit';
+  const t = m().machine.block;
+  if (!f.connected) return t.notConnected;
+  if (f.run === 'running' || f.run === 'detached') return t.job;
+  if (f.state === 'alarm') return t.alarm;
+  if (f.stale) return t.noData;
+  if (f.state !== 'idle' && f.state !== 'jog') return t.notReady;
   return null;
 }
 
@@ -81,9 +83,10 @@ export interface ProbeZeroFacts {
  */
 export function probeZeroBlock(f: ProbeZeroFacts): string | null {
   if (f.jog) return f.jog;
-  if (!f.homed) return 'Erst Referenzfahrt';
-  if (f.resumed) return 'Fortsetzung geladen';
-  if (f.noRoom) return 'Z steht ganz unten';
+  const t = m().machine.block;
+  if (!f.homed) return t.homeFirst;
+  if (f.resumed) return t.resumed;
+  if (f.noRoom) return t.zBottom;
   return null;
 }
 

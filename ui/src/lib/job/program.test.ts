@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { checkProgram } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
-import { arcExtremes, arcTolerance, BEYOND_ASCII, beyondAscii, parseLine, positionAt, readProgram, sendableLine, sendableLines, type Vec3 } from './program';
+import { locale, m as messages } from '../i18n/i18n.svelte';
+import { arcExtremes, arcTolerance, beyondAscii, parseLine, positionAt, readProgram, sendableLine, sendableLines, type Vec3 } from './program';
 
 describe('readProgram', () => {
   const p = readProgram(PLATE_WITH_HOLE);
@@ -99,7 +100,7 @@ describe('readProgram', () => {
     // "ſ" reads as S, yet would go out as two bytes from 0x80 up.
     expect(beyondAscii('G1 X5 ſ100')).toBe(true);
     const p = readProgram('G90 G21\nG0 X1 Y1\nG1 X5 F100 ſ100');
-    expect(p.problems).toEqual([{ line: 3, text: BEYOND_ASCII }]);
+    expect(p.problems).toEqual([{ line: 3, text: messages().jobProgram.beyondAscii }]);
   });
 });
 
@@ -339,5 +340,21 @@ describe('arcs right after a probe', () => {
     expect(findings(job('G0 X100 Y100 Z3.8', 'G2 X100 Y100 I4 J0 F2500'))).toEqual([]);
     // A straight move with X and Y before the arc does it too.
     expect(findings(job('G0 Z3.8', 'G1 X101 Y100 F2500\nG2 X101 Y100 I4 J0'))).toEqual([]);
+  });
+});
+
+describe('findings in English', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('come from the same checks, with a decimal point', () => {
+    locale.lang = 'en';
+    const texts = checkProgram(readProgram('G0 X-50.3 Y0\nM3\nG1 X10 F1000\nG4 G28\nM5'), [0, 0, 0]).findings.map((f) => f.text);
+    expect(texts).toContain('G28 is not supported');
+    expect(texts).toContain('Contour 1: pierce without probing first.');
+    expect(texts).toContain('X leaves the travel (−50.3 … 10 mm, allowed 0 … 1000). Set the X/Y zero again.');
+    const arc = readProgram('G0 X0 Y0\nG2 X10 Y0.5 I5 J0 F500').problems.map((pr) => pr.text);
+    expect(arc[0]).toMatch(/^Arc does not end on the circle \(0\.\d{3} mm off\)/);
   });
 });

@@ -8,6 +8,7 @@
   import { machine } from '../machine.svelte';
   import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, thcFaults, thcPhase } from '../thc-format';
+  import { m } from '../i18n/i18n.svelte';
 
   /**
    * The machine view while a job runs: where the job stands, the arc voltage and the feed
@@ -23,45 +24,46 @@
   const st = $derived(thc.link === 'connected' && !thc.stale ? thc.status : null);
   const faults = $derived(st ? thcFaults(st) : []);
   const simulated = $derived(machine.targetKind === 'simulator');
+  const t = $derived(m().runView);
 </script>
 
 {#if p && r}
-  <section class="runview" aria-label="Job läuft">
+  <section class="runview" aria-label={t.label}>
     <div class="stage">
-      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} label="Job auf der Maschine, aktuelle Kontur hervorgehoben" />
+      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} label={t.picture} />
     </div>
     <div class="info">
       <div class="where" role="status">
         <span class="label">
-          {#if simulated}<span class="sim">Simulator ·</span>{/if}
-          {job.run === 'detached' ? 'Läuft von der SD-Karte weiter' : 'Job läuft'}
+          {#if simulated}<span class="sim">{m().status.simTag}</span>{/if}
+          {job.run === 'detached' ? t.fromSd : t.running}
           <span class="name" title={job.name}>{job.name}</span>
         </span>
         <strong class="contour">{contourText(r)}</strong>
-        <span class="time">noch ca. <span class="mono">{minutesText(r.remaining)}</span> · {r.percent} %</span>
+        <span class="time">{t.left} <span class="mono">{minutesText(r.remaining)}</span> · {r.percent} %</span>
         <div class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></div>
       </div>
       <div class="thc" aria-label="THC">
         {#if st}
           <div class="val main">
-            <span class="k">Lichtbogen</span>
+            <span class="k">{t.arc}</span>
             {#if st.arcOk}<strong class="mono">{formatVolts(st.volts)} V</strong>{:else}<strong class="phase">{thcPhase(st)}</strong>{/if}
           </div>
-          <div class="val"><span class="k">Soll</span><span class="mono">{formatVolts(st.target)} V</span></div>
-          <div class="val"><span class="k">Korrektur</span><span>{formatOffset(st.offset)}</span></div>
+          <div class="val"><span class="k">{t.target}</span><span class="mono">{formatVolts(st.target)} V</span></div>
+          <div class="val"><span class="k">{t.offset}</span><span>{formatOffset(st.offset)}</span></div>
           {#each faults as f (f)}<p class="fault">{f}</p>{/each}
         {:else}
-          <p class="muted">THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung.</p>
+          <p class="muted">{t.thcOff}</p>
         {/if}
       </div>
     </div>
-    <div class="feed" role="group" aria-label="Vorschub">
-      <span class="k">Vorschub</span>
+    <div class="feed" role="group" aria-label={t.feed}>
+      <span class="k">{t.feed}</span>
       <strong class="mono pct" class:changed={machine.feedOverride !== 100}>{machine.feedOverride} %</strong>
       <div class="three">
-        <Button size="l" label="Vorschub minus 10 Prozent" disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
-        <Button size="l" label="Vorschub zurück auf 100 Prozent" disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
-        <Button size="l" label="Vorschub plus 10 Prozent" disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
+        <Button size="l" label={t.feedMinus} disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
+        <Button size="l" label={t.feedReset} disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
+        <Button size="l" label={t.feedPlus} disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
       </div>
     </div>
   </section>

@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale } from '../i18n/i18n.svelte';
 import { checkProgram, type Finding } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { errorLine, previewNext, reachedEnd, resumeOffer, watchHint, watchStep } from './preview';
@@ -133,5 +134,18 @@ describe('resume offer', () => {
     expect(resumeOffer({ ...base, contour: 0, resumedAt: 3 })).toBe('plain');
     expect(resumeOffer({ ...base, running: true })).toBeNull();
     expect(resumeOffer({ ...base, contour: undefined })).toBeNull();
+  });
+});
+
+describe('in English', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('counts the further errors and the contours seen', () => {
+    locale.lang = 'en';
+    expect(errorLine([travel, probe, zTop])).toBe('X verlässt den Verfahrweg (and 2 more errors)');
+    expect(errorLine([travel, probe])).toBe('X verlässt den Verfahrweg (and 1 more error)');
+    expect(watchHint(1, 3, false)).toBe('Play it to the end, then it counts as viewed (1 of 3 contours seen).');
   });
 });

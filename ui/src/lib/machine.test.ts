@@ -618,6 +618,22 @@ describe('alarm text', () => {
     expect(machine.alarm).toBeNull();
   });
 
+  it('keeps the code: the text follows a language switch', async () => {
+    const machine = await freshMachine();
+    const { locale } = await import('./i18n/i18n.svelte');
+    await machine.connect(CONTROLLER);
+    report(machine, 'idle');
+    fake.handler?.({ session: machine.session, event: { type: 'message', value: { type: 'alarm', value: 1 } } });
+    expect(machine.alarmCode).toBe(1);
+    expect(machine.alarm).toBe('Endschalter ausgelöst');
+    try {
+      locale.lang = 'en';
+      expect(machine.alarm).toBe('Limit switch triggered');
+    } finally {
+      locale.lang = 'de';
+    }
+  });
+
   it('and the last status and SD card go with a new connect: they belong to the old one', async () => {
     const machine = await freshMachine();
     const { alarmText } = await import('./machine-format');

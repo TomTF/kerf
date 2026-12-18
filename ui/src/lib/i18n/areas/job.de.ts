@@ -1,3 +1,333 @@
 /** German texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Spread into de.ts; the English twin is job.en.ts. */
 export const jobDe = {
+  /** How a job run ended or stands (job store, run.ts): the result box, the run line, notices. */
+  jobRun: {
+    /** End texts; most start with "Abgebrochen:" (abortedWith). */
+    end: {
+      abortedWith: (why: string) => `Abgebrochen: ${why}`,
+      /** A line the controller rejected: what, then its error. */
+      rejected: (what: string, code: number, text: string) => `${what} (error:${code} – ${text})`,
+      rejectedStep: (n: number) => `Befehl ${n} abgelehnt`,
+      rejectedLine: (n: number) => `Zeile ${n} abgelehnt`,
+      rejectedPreamble: 'Vorbereitung vor dem Job abgelehnt',
+      rejectedFrom: (n: number) => `Zeile ${n} oder eine spätere abgelehnt`,
+      rejectedAtStart: 'Job gleich am Anfang abgelehnt',
+      disconnected: 'Verbindung getrennt',
+      dropped: 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.',
+      detached: (why: string) => `Verbindung unterbrochen (${why}). Der Job läuft auf der Steuerung weiter.`,
+      stoppedOnDisconnect: 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.',
+      detachedAlarm: 'Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.',
+      detachedDone: 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.',
+      detachedLost: (pct: number) => `Job während der Unterbrechung beendet oder abgebrochen (zuletzt ${pct} % gelesen). Werkstück prüfen.`,
+      /** A job taken over after a reload ("von vorher"). */
+      adoptedLink: 'Der Job von vorher wurde mit der Verbindung beendet. Werkstück prüfen.',
+      adoptedAlarm: 'Der Job von vorher wurde abgebrochen (Alarm). Werkstück prüfen.',
+      adoptedDone: 'Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.',
+      adoptedAborted: 'Der Job von vorher wurde abgebrochen. Werkstück prüfen.',
+    },
+    /** Title and reason of the result box; `word` is Fertig / Gestoppt / Abgebrochen (run.*). */
+    outcome: {
+      cut: (n: number) => (n === 1 ? '1 Kontur geschnitten' : `${n} Konturen geschnitten`),
+      notStarted: 'Nicht gestartet',
+      afterLast: (word: string) => `${word} nach der letzten Kontur`,
+      inContour: (word: string, n: number, total: number) => `${word} in Kontur ${n} von ${total}`,
+    },
+    /** The run display. */
+    contourOf: (n: number, total: number) => `Kontur ${n} von ${total}`,
+    noContour: 'Keine Kontur',
+    /** The run line in "Job"; `line` is a number or "–". */
+    side: {
+      sent: (line: string) => `Läuft · gesendet bis Zeile ${line}`,
+      read: (line: string) => `Läuft von der SD-Karte · gelesen bis Zeile ${line}`,
+      fileRead: (pct: number) => `${pct} % der Datei gelesen`,
+    },
+    /** Under "Ein Job läuft (von vorher)". */
+    adopted: {
+      sd: 'Von der SD-Karte.',
+      sdRead: (pct: number) => `Von der SD-Karte, ${pct} % der Datei gelesen.`,
+      stream: 'Kerf sendet ihn weiter, zeigt aber keinen Fortschritt.',
+      stop: 'Anhalten: Stopp in der Statusleiste.',
+    },
+    /** Why "Ab Kontur N fortsetzen" is locked. */
+    block: {
+      offline: 'Nicht verbunden',
+      alarm: 'Erst Referenzfahrt',
+    },
+    /** The steps after an alarm, joined by " · ". */
+    alarmSteps: {
+      homing: 'Referenzfahrt nötig',
+      zeroStays: 'Nullpunkt bleibt',
+      keepSheet: 'Blech nicht verschieben',
+    },
+    resumeAt: (n: number) => `Ab Kontur ${n} fortsetzen`,
+    pickOther: 'Andere Kontur wählen',
+    /** What an outline run or probe test does while it runs (status bar, run line). */
+    task: {
+      frame: 'Umriss läuft',
+      probeTest: 'Antasten wird getestet …',
+    },
+    notice: {
+      framed: 'Umriss abgefahren.',
+      frameStopped: (why: string) => `Umriss abfahren abgebrochen (${why}).`,
+      probeTested: 'Antasten getestet: Der Schwimmer hat ausgelöst.',
+      probeTestStopped: (why: string) => `Antasten testen abgebrochen (${why}).`,
+    },
+    /** Why the job store refuses a step. */
+    refuse: {
+      stillRunning: 'Job läuft noch',
+      noJob: 'Kein Job geladen',
+      jobRuns: 'Ein Job läuft',
+    },
+    /** A connect cancelled too late found a job running there and was kept (machine.svelte.ts). */
+    keptForJob: 'Auf der Maschine läuft ein Job. Kerf bleibt verbunden, damit du ihn siehst und anhalten kannst.',
+  },
+
+  /** The machine view while a job runs (RunView). */
+  runView: {
+    label: 'Job läuft',
+    picture: 'Job auf der Maschine, aktuelle Kontur hervorgehoben',
+    running: 'Job läuft',
+    fromSd: 'Läuft von der SD-Karte weiter',
+    /** Before the time left: "noch ca. 1:20". */
+    left: 'noch ca.',
+    arc: 'Lichtbogen',
+    target: 'Soll',
+    offset: 'Korrektur',
+    thcOff: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung.',
+    feed: 'Vorschub',
+    feedMinus: 'Vorschub minus 10 Prozent',
+    feedReset: 'Vorschub zurück auf 100 Prozent',
+    feedPlus: 'Vorschub plus 10 Prozent',
+  },
+
+  /** Maschine › Job (JobPanel). */
+  jobPanel: {
+    seen: 'Gesehen',
+    noJob: 'Noch kein Job geladen.',
+    fromSheet: 'Von der Tafel holen',
+    arrange: 'Teile auf der Tafel anordnen',
+    openFile: 'G-Code-Datei öffnen',
+    fileHint: 'Fertige Programme, etwa aus Fusion (Plasma-Post), kommen als Datei. Vor dem Start lässt sich jeder Job in der Vorschau abspielen.',
+    otherJob: 'Anderer Job',
+    sheetChanged: 'Tafel wurde geändert',
+    sheetBefore: 'Hier liegt noch der Stand von vorher.',
+    takeAgain: 'Neu holen',
+    replace: 'Job ersetzen',
+    dropAndTake: 'Verwerfen und holen',
+    resumedFrom: (n: number) => `Fortsetzung ab Kontur ${n}`,
+    resumedNote: 'Nullpunkt und Drehung nicht ändern, sonst landet der Rest an der falschen Stelle.',
+    loadWhole: 'Ganzen Job laden',
+    facts: {
+      contours: 'Konturen',
+      contoursOf: (n: number, total: number) => `${n} von ${total}`,
+      duration: 'Dauer ca.',
+      size: 'Größe',
+      transfer: 'Übertragung',
+      transferSim: 'Simulator (kein WLAN)',
+      transferSd: 'SD-Karte',
+      transferWifi: 'WLAN, Zeile für Zeile',
+      rotated: 'Gedreht',
+      /** `deg` formatted, without sign; `ccw` counter-clockwise. */
+      rotation: (deg: string, ccw: boolean) => `${deg}° ${ccw ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`,
+      check: 'Prüfung',
+      errors: (n: number) => `${n} Fehler`,
+      hints: (n: number) => (n === 1 ? '1 Hinweis' : `${n} Hinweise`),
+      ok: 'in Ordnung',
+    },
+    preview: 'Vorschau ansehen',
+    frame: 'Umriss abfahren',
+    frameWhy: (why: string) => `Umriss abfahren: ${why}`,
+    before: 'Vor dem Start',
+    /** The line above Start while the list is out of view: "2 Punkte offen (Vor dem Start)". */
+    openBefore: (open: string) => `${open} (Vor dem Start)`,
+    confirmLabel: 'Start bestätigen',
+    thc: {
+      off: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.',
+      reports: (what: string) => `THC meldet: ${what}`,
+      notOff: (phase: string) => `THC ist nicht aus (${phase}). Freigabe vom letzten Job noch an?`,
+      differs: (job: string, set: string) => `Job erwartet ${job} V, THC steht auf ${set} V.`,
+      locked: 'Sollwert lässt sich gerade nicht setzen: Maschine muss stehen und der THC aus sein.',
+      notSet: (why: string) => `Nicht gesetzt: ${why}`,
+      /** `wait`: pierce delay in s, formatted; null when not known. */
+      ready: (volts: string, asJob: boolean, wait: string | null) =>
+        `THC bereit: Soll ${volts} V${asJob ? ' wie im Job' : ''}${wait !== null ? `, wartet nach dem Zünden ${wait} s` : ''}.`,
+      setting: 'Sollwert wird gesetzt …',
+      readBack: (volts: string) => `THC meldet ${volts} V zurück`,
+    },
+    start: 'Start',
+    startFrom: (n: number) => `Start ab Kontur ${n}`,
+    startOver: 'Von vorn starten',
+    /** The line under Start. */
+    hint: {
+      errors: (n: number) => `${n} Fehler – erst in der Vorschau ansehen`,
+      offline: 'Nicht verbunden',
+      notReady: 'Maschine nicht bereit (entsperren oder Referenzfahrt)',
+      zeroPending: 'Neuer Nullpunkt wird übernommen …',
+    },
+    noWco: 'Werkstück-Nullpunkt der Maschine noch unbekannt.',
+  },
+
+  /** The list "Vor dem Start" and the start confirmation (preflight.ts). */
+  preflight: {
+    home: {
+      label: 'Referenzfahrt',
+      done: 'erledigt',
+      notYet: 'noch nicht seit dem Verbinden',
+      open: 'keine Referenzfahrt seit dem Verbinden',
+    },
+    zero: {
+      label: 'Nullpunkt für dieses Blech',
+      setAt: (time: string) => `gesetzt ${time}`,
+      zMissing: 'Z-Nullpunkt fehlt',
+      /** Why X/Y is open, in a few words. */
+      moved: 'seit dem Abbruch geändert',
+      cut: 'schon geschnitten',
+      old: 'von früher',
+      unknown: 'unbekannt',
+      check: (why: string) => `${why}, prüfen`,
+      xyAndZ: (xy: string) => `X/Y ${xy}, Z fehlt`,
+      /** For the start confirmation. */
+      openMoved: 'Nullpunkt seit dem Abbruch geändert',
+      openCut: 'Nullpunkt schon geschnitten',
+      openOld: 'Nullpunkt von früher',
+    },
+    preview: {
+      label: 'Vorschau angesehen',
+      yes: 'ja',
+      notYet: 'noch nicht',
+      open: 'Vorschau nicht angesehen',
+    },
+    frame: {
+      label: 'Umriss abgefahren',
+      at: (time: string) => `um ${time}`,
+      beforeZero: 'vor dem neuen Nullpunkt',
+      beforeCut: 'vor dem letzten Schnitt',
+      notYet: 'noch nicht',
+      open: 'Umriss nicht abgefahren',
+    },
+    thc: {
+      label: 'THC-Soll wie im Job',
+      volts: (v: string) => `${v} V`,
+      differs: (job: string, set: string) => `Job ${job} V, THC ${set} V`,
+      open: 'THC-Soll weicht ab',
+    },
+    openCount: (n: number) => (n === 1 ? '1 Punkt offen' : `${n} Punkte offen`),
+    doneCount: (n: number, total: number) => `${n} von ${total} erledigt`,
+    /** Why "Umriss abfahren" is locked. */
+    frameBlock: {
+      offline: 'Nicht verbunden',
+      running: 'Ein Job läuft',
+      zeroPending: 'Neuer Nullpunkt wird übernommen …',
+      notReady: 'Maschine nicht bereit',
+      travel: 'Der Job verlässt den Verfahrweg: erst Nullpunkt X/Y prüfen',
+    },
+    restZeroMoved: 'Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt',
+    /** The two start buttons when the THC set point differs (volts formatted). */
+    thcStart: {
+      set: (v: string, sim: boolean) => `Auf ${v} V setzen und ${sim ? 'im Simulator starten' : 'starten'}`,
+      keep: (v: string, sim: boolean) => `Mit ${v} V ${sim ? 'im Simulator starten' : 'starten'}`,
+    },
+    ago: {
+      now: 'gerade eben',
+      min: (n: number) => `vor ${n} min`,
+      h: (n: number) => `vor ${n} h`,
+    },
+    confirm: {
+      titleSim: 'Im Simulator starten?',
+      titleFrom: (n: number) => `Ab Kontur ${n} starten?`,
+      title: 'Job starten?',
+      noteSim: 'Nichts bewegt sich, kein Brenner. Der Simulator fährt den Job nur nach.',
+      note: 'Der Brenner zündet. Blech aufgelegt, Schutzausrüstung an?',
+      pierces: (n: number, time: string) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} · ca. ${time} min`,
+      zero: (x: string, y: string, when: string) => `Nullpunkt X ${x} · Y ${y}, ${when}`,
+      zeroUnknown: 'Nullpunkt unbekannt',
+      zeroOld: 'von früher',
+      open: (list: string) => `Offen: ${list}.`,
+      cutAgain: (ago: string) => `Dieser Job wurde mit diesem Nullpunkt schon geschnitten (${ago}).`,
+      startSim: 'Im Simulator starten',
+      start: 'Starten',
+    },
+  },
+
+  /** Findings before a job runs (checks.ts): in the preview and the job panel. Numbers formatted. */
+  checks: {
+    noMoves: 'Der Job enthält keine Bewegungen.',
+    notProbed: (n: number) => `Kontur ${n}: Zündung ohne vorheriges Antasten.`,
+    thcOnAtTorchOff: (n: number) => `Kontur ${n}: THC ist beim Abschalten des Brenners noch an.`,
+    torchOnAtEnd: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).',
+    arcAfterProbe: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung kann ihn ablehnen (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
+    tooBig: (w: string, h: string) => `Der Job ist ${w} × ${h} mm groß und passt nicht auf den Tisch.`,
+    outOfTravel: (axis: string, lo: string, hi: string, min: string, max: string) =>
+      `${axis} verlässt den Verfahrweg (${lo} … ${hi} mm, erlaubt ${min} … ${max}).`,
+    thenZero: 'Nullpunkt X/Y neu setzen.',
+    thenBigger: 'Der Job ist größer als der Tisch.',
+    probeHere: 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.',
+    zNotOnSheet: 'Z-Nullpunkt liegt nicht auf dem Blech.',
+    zTooHigh: (hi: string, room: string) => `Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z ${hi} mm, über dem Nullpunkt ist nur Platz bis Z ${room} mm.`,
+    zTooLow: (lo: string, room: string) => `Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z ${lo} mm, unter dem Nullpunkt ist nur Platz bis Z ${room} mm.`,
+    innerLate: (inner: number, outer: number) =>
+      `Kontur ${inner} liegt innerhalb von Kontur ${outer}, wird aber danach geschnitten. Das Teil kann sich vorher lösen.`,
+    rapidOverPart: (n: number) => `Ein Eilgang nach Kontur ${n} führt über das schon geschnittene Teil. Kippt es hoch, kann der Brenner hängen bleiben.`,
+    /** The checklist in the preview. */
+    summary: {
+      travel: 'Alle Bahnen im Verfahrweg',
+      fits: 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)',
+      process: 'Vor jedem Zünden Höhe gemessen, Höhenregelung vor Brenner aus beendet',
+      order: 'Innenkonturen vor Außenkonturen',
+      rapids: 'Kein Eilgang über geschnittene Teile',
+    },
+  },
+
+  /** Problems reading or rewriting a program (program.ts, transform.ts); `code` is a G or M word. */
+  jobProgram: {
+    beyondAscii: 'Zeichen wie Umlaute außerhalb eines Kommentars; die Steuerung liest sie als Sofortbefehl',
+    unreadable: 'Zeile nicht lesbar',
+    unsupported: (code: string) => `${code} wird nicht unterstützt`,
+    pause: (code: string) => `${code} hält das Programm an; im Job nicht unterstützt`,
+    afterEnd: 'Zeile nach dem Programmende (M2/M30)',
+    rapidTorchOn: 'Eilgang bei brennendem Brenner',
+    g53Motion: 'G53 nur mit G0 oder G1',
+    noFeed: 'Vorschub fehlt (F)',
+    arcRadius: 'Bogen mit unmöglichem Radius',
+    arcNoCentre: 'Bogen ohne I/J oder R',
+    arcOff: (mm: string) => `Bogen endet nicht auf dem Kreis (${mm} mm daneben); die Steuerung lehnt ihn ab (error:33)`,
+    rotateFixed: 'X/Y in Maschinen- oder Nullpunktbefehl; gedreht nicht möglich',
+    rotateOneAxis: 'Nur X oder Y, bevor beide bekannt sind; gedreht nicht möglich',
+    /** Why a rest job cannot be made. */
+    rest: {
+      first: 'Ab der ersten Kontur: den ganzen Job starten',
+      noTorchOff: 'Vor dieser Kontur geht der Brenner nicht aus',
+      noTravel: 'Keine Fahrt zwischen den Konturen gefunden',
+      relative: 'Programm fährt relativ (G91); Fortsetzen nicht möglich',
+      /** G-code comment on top of a rest job (the parentheses come from the caller). */
+      head: (n: number, total: number) => `Kerf: Fortsetzung ab Kontur ${n} von ${total}`,
+    },
+    /** The sheet edge measurement. */
+    edge: {
+      tooClose: (d: string, min: number) => `Punkte zu nah beieinander (${d} mm, mindestens ${min} mm)`,
+      tooSteep: (deg: string, max: number) =>
+        `Kante steht ${deg}° schräg; mehr als ${max}° ist vermutlich falsch gemessen (Punkt 2 entlang der unteren Kante, rechts von Punkt 1)`,
+    },
+  },
+
+  /** Under the preview (preview.ts) and in its picture (draw.ts). */
+  jobPreview: {
+    label: 'Vorschau des Jobs',
+    moreErrors: (first: string, more: number) => `${first} (und ${more} ${more === 1 ? 'weiterer Fehler' : 'weitere Fehler'})`,
+    watch: 'Bis zum Ende abspielen, dann gilt sie als angesehen.',
+    watchPart: (seen: number, total: number) => `Bis zum Ende abspielen, dann gilt sie als angesehen (${seen} von ${total} Konturen gesehen).`,
+    outside: 'außerhalb des Verfahrwegs',
+  },
+
+  /** Taking the sheet from Schneiden as the job (sheet-job.ts, take-sheet.ts). */
+  sheetJob: {
+    dropRest: (n: number) => `Die Fortsetzung ab Kontur ${n} verwerfen und die Tafel laden?`,
+    replaceFile: (name: string) => `An der Maschine liegt „${name}“ aus einer Datei. Durch die Tafel ersetzen?`,
+    material: (name: string, mm: string) => `${name} ${mm} mm`,
+    parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),
+    time: (t: string) => `ca. ${t} min`,
+    busy: 'An der Maschine läuft gerade ein Job',
+    ack: 'Hinweise erst bestätigen',
+    noPlan: 'Kein Job berechnet',
+  },
 };

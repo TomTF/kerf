@@ -6,22 +6,18 @@
   import SketchPanel from './draw/SketchPanel.svelte';
   import TemplatePanel from './draw/TemplatePanel.svelte';
   import TextPanel from './draw/TextPanel.svelte';
+  import { m } from '../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
-  const MODES: { mode: DrawMode; name: string }[] = [
-    { mode: 'template', name: 'Vorlage' },
-    { mode: 'sketch', name: 'Skizze' },
-    { mode: 'text', name: 'Text' },
-    { mode: 'dxf', name: 'DXF-Datei' },
-  ];
+  const MODES: DrawMode[] = ['template', 'sketch', 'text', 'dxf'];
 </script>
 
 <div class="draw">
   <div class="top">
-    <div class="draw-seg" role="group" aria-label="Art der Zeichnung">
-      {#each MODES as m (m.mode)}
-        <button type="button" class:sel={draw.mode === m.mode} aria-pressed={draw.mode === m.mode} onclick={() => (draw.mode = m.mode)}>{m.name}</button>
+    <div class="draw-seg" role="group" aria-label={m().draw.modes.label}>
+      {#each MODES as mode (mode)}
+        <button type="button" class:sel={draw.mode === mode} aria-pressed={draw.mode === mode} onclick={() => (draw.mode = mode)}>{m().draw.modes[mode]}</button>
       {/each}
     </div>
   </div>

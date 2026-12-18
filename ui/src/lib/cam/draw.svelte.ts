@@ -8,6 +8,8 @@ import type { LibraryItem, TextSource } from './library.svelte';
 import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
 import { notice } from '../notice.svelte';
 import { num } from '../i18n/format';
+import { m, type Lang } from '../i18n/i18n.svelte';
+import type { PlacedWhat } from '../i18n/areas/draw.de';
 
 export type DrawMode = 'template' | 'sketch' | 'text' | 'dxf';
 
@@ -17,9 +19,14 @@ export const draw = $state<{ mode: DrawMode }>({ mode: 'template' });
 export const drafts = $state<Partial<Record<TemplateKind, Template>>>({});
 export const current = $state<{ kind: TemplateKind; name: string; count: number }>({ kind: 'rect', name: '', count: 1 });
 
-/** An opened DXF drawing. */
-export const drawing = $state<{ file: string | null; result: DxfImport | null; on: boolean[]; count: number }>({
+/**
+ * An opened DXF drawing. `source` is the file's text and `lang` the language `result` was read
+ * in: its warnings and unit come from the CAM core, so the panel reads it again after a switch.
+ */
+export const drawing = $state<{ file: string | null; source: string | null; lang: Lang | null; result: DxfImport | null; on: boolean[]; count: number }>({
   file: null,
+  source: null,
+  lang: null,
   result: null,
   on: [],
   count: 1,
@@ -74,10 +81,10 @@ export function replacesWork(i: LibraryItem): string | null {
   if (i.template.kind !== 'custom') return null;
   if (i.source?.kind === 'sketch' && sketch.s.ents.length > 0) {
     const same = origin.sketch?.id === i.id && sketch.unchanged(i.source.sketch);
-    return same ? null : 'Aktuelle Skizze ersetzen?';
+    return same ? null : m().draw.replaceSketch;
   }
   if (i.source?.kind === 'text' && (Object.keys(TEXT_START) as (keyof typeof TEXT_START)[]).some((k) => lettering[k] !== TEXT_START[k])) {
-    return 'Aktuellen Text ersetzen?';
+    return m().draw.replaceText;
   }
   return null;
 }
@@ -110,16 +117,14 @@ export function editTemplate(t: Exclude<Template, { kind: 'custom' }>, name: str
   draw.mode = 'template';
 }
 
-/** Note after putting parts on the sheet; `one`/`many`/`of` name what was placed. */
-export function placedNote(placed: number, wanted: number, one = 'Teil', many = 'Teile', of = 'Teilen'): string {
-  if (placed === wanted) return `${placed === 1 ? `1 ${one}` : `${placed} ${many}`} auf der Tafel.`;
-  if (placed === 0) return 'Auf der Tafel ist kein Platz mehr frei. Tafel vergrößern oder Teile entfernen.';
-  return `${placed} von ${wanted} ${of} auf der Tafel, für ${wanted - placed} ist kein Platz.`;
+/** Note after putting parts on the sheet; `what` names what was placed (parts, sets, signs …). */
+export function placedNote(placed: number, wanted: number, what: PlacedWhat = 'part'): string {
+  return m().draw.placed(placed, wanted, what);
 }
 
 /** Tells what went on the sheet, with "Zur Tafel"; amber when not everything fitted. */
 export function showPlaced(text: string, all: boolean, onopensheet: () => void) {
-  notice.show(text, { label: 'Zur Tafel', run: onopensheet }, all ? 'info' : 'warn');
+  notice.show(text, { label: m().draw.openSheet, run: onopensheet }, all ? 'info' : 'warn');
 }
 
 /** A size in the UI language, one decimal at most: `12,5` / `12.5`. */

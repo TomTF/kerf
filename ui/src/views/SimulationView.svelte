@@ -6,6 +6,8 @@
   import { minutesText } from '../lib/job/preflight';
   import { errorLine, previewNext, reachedEnd, resumeOffer, watchHint, watchStep } from '../lib/job/preview';
   import type { Program } from '../lib/job/program';
+  import { num } from '../lib/i18n/format';
+  import { m } from '../lib/i18n/i18n.svelte';
   import { formatMm } from '../lib/machine-format';
   import { ring } from '../lib/spot.svelte';
 
@@ -21,6 +23,7 @@
   let highlight = $state<number | null>(null);
 
   const p = $derived(job.program);
+  const tx = $derived(m().sim);
   // Never past the end (a shorter program after a turn): the time and the Z marker stay on the chart.
   const t = $derived(p ? Math.min(job.playhead, p.duration) : job.playhead);
   const head = $derived(p ? headAt(p, t) : null);
@@ -28,18 +31,19 @@
   const contour = $derived(p?.contours.findLast((c) => c.t0 <= t + 1e-9));
   const phase = $derived.by(() => {
     if (!p) return '';
-    if (t >= p.duration) return 'Fertig';
-    if (!move) return 'Durchstechen (Verweilzeit)';
-    if (job.resumedAt && job.fileLine(move.line) === 0) return 'Anfahrt für die Fortsetzung';
+    const ph = tx.phase;
+    if (t >= p.duration) return ph.done;
+    if (!move) return ph.dwell;
+    if (job.resumedAt && job.fileLine(move.line) === 0) return ph.resumeLeadIn;
     switch (move.kind) {
       case 'rapid':
-        return 'Eilgang, Brenner aus';
+        return ph.rapid;
       case 'probe':
-        return 'Antasten';
+        return ph.probe;
       case 'travel':
-        return 'Fahren, Brenner aus';
+        return ph.travel;
       case 'cut':
-        return move.arc || move.from[0] !== move.to[0] || move.from[1] !== move.to[1] ? 'Schneiden' : 'Auf Schnitthöhe';
+        return move.arc || move.from[0] !== move.to[0] || move.from[1] !== move.to[1] ? ph.cut : ph.cutHeight;
     }
   });
 
@@ -53,7 +57,7 @@
     return p.moves.map((mv, i) => `${i ? 'L' : 'M'}${x(mv.t0)} ${y(mv.from[2])} L${x(mv.t1)} ${y(mv.to[2])}`).join(' ');
   });
 
-  const fmtZ = (z: number | undefined) => (z === undefined ? '' : (Math.round(z * 10) / 10).toLocaleString('de-AT'));
+  const fmtZ = (z: number | undefined) => (z === undefined ? '' : num(z, 1));
 
   // Seen once the playback, or a drag along the timeline, passed every contour (list "Vor dem
   // Start"). A jump to the end does not count. A new program (another rotation) starts over.
@@ -144,71 +148,71 @@
 
 {#if !p}
   <div class="none">
-    <p>Kein Job geladen.</p>
-    <Button variant="primary" onclick={onmachine}>Zur Maschine</Button>
+    <p>{tx.noJob}</p>
+    <Button variant="primary" onclick={onmachine}>{tx.toMachine}</Button>
   </div>
 {:else}
   <div class="sim">
     <div class="top">
       {#if from === 'cut'}
-        <Button onclick={onsheet}>‹ Zur Tafel</Button>
+        <Button onclick={onsheet}>{tx.toSheet}</Button>
       {:else}
-        <Button onclick={onmachine}>‹ Zurück</Button>
+        <Button onclick={onmachine}>{tx.back}</Button>
       {/if}
       <div class="title">
         <strong title={job.name}>{job.name}</strong>
         <span>
           {[
-            job.resumedAt ? `Fortsetzung ab Kontur ${job.resumedAt}` : '',
-            p.contours.length === 1 ? '1 Kontur' : `${p.contours.length} Konturen`,
-            job.rotation ? `gedreht ${job.rotation.toLocaleString('de-AT', { maximumFractionDigits: 2 })}°` : '',
-            'gezeigt wird genau das Programm, das die Maschine bekommt',
+            job.resumedAt ? tx.resumedFrom(job.resumedAt) : '',
+            tx.contours(p.contours.length),
+            job.rotation ? tx.rotated(num(job.rotation, 2)) : '',
+            tx.exact,
           ]
             .filter(Boolean)
             .join(' · ')}
         </span>
       </div>
-      <button type="button" class="chip" class:bad={job.errors.length} disabled={!job.errors.length} onclick={() => showFindings('error')}>{job.errors.length} Fehler</button>
+      <button type="button" class="chip" class:bad={job.errors.length} disabled={!job.errors.length} onclick={() => showFindings('error')}>{tx.errors(job.errors.length)}</button>
       <button type="button" class="chip" class:warn={job.hints.length} disabled={!job.hints.length} onclick={() => showFindings('hint')}>
-        {job.hints.length} Hinweis{job.hints.length === 1 ? '' : 'e'}
+        {tx.hints(job.hints.length)}
       </button>
     </div>
 
     <div class="body">
       <div class="stage">
-        <JobPreview program={p} {t} wco={job.wco} head {highlight} ghost={job.fullProgram} label="Vorschau des Jobs" />
-        <ul class="legend" aria-label="Legende">
-          {#if job.fullProgram}<li><span class="sw before"></span>schon geschnitten</li>{/if}
-          <li><span class="sw done"></span>geschnitten</li>
-          <li><span class="sw arc"></span>Brenner an</li>
-          <li><span class="sw open"></span>offen</li>
-          <li><span class="sw rapid"></span>Eilgang</li>
-          <li><span class="dot"></span>Zündpunkt</li>
+        <JobPreview program={p} {t} wco={job.wco} head {highlight} ghost={job.fullProgram} label={tx.preview} />
+        <ul class="legend" aria-label={tx.legend}>
+          {#if job.fullProgram}<li><span class="sw before"></span>{tx.cutBefore}</li>{/if}
+          <li><span class="sw done"></span>{tx.cut}</li>
+          <li><span class="sw arc"></span>{tx.torchOn}</li>
+          <li><span class="sw open"></span>{tx.open}</li>
+          <li><span class="sw rapid"></span>{tx.rapid}</li>
+          <li><span class="dot"></span>{tx.pierce}</li>
         </ul>
       </div>
 
       <aside>
         <div class="scroll">
-        <section class="now" aria-label="Jetzt">
-          <span class="label">Jetzt</span>
-          <strong>{contour ? `Kontur ${contour.index + 1} / ${p.contours.length}` : 'Vor der ersten Kontur'}</strong>
+        <section class="now" aria-label={tx.now}>
+          <span class="label">{tx.now}</span>
+          <strong>{contour ? tx.contour(contour.index + 1, p.contours.length) : tx.beforeFirst}</strong>
           <span class="phase">{phase}</span>
           {#if head}
             <dl class="mono">
               <div><dt>X</dt><dd>{formatMm(head[0])}</dd></div>
               <div><dt>Y</dt><dd>{formatMm(head[1])}</dd></div>
               <div><dt>Z</dt><dd>{formatMm(head[2])}</dd></div>
-              <div><dt>THC</dt><dd>{move?.thc ? 'an' : 'aus'}</dd></div>
+              <div><dt>THC</dt><dd>{move?.thc ? tx.on : tx.off}</dd></div>
             </dl>
           {/if}
           {#if offer && contour}
-            <Button onclick={resume}>Ab Kontur {contour.index + (job.resumedAt || 1)} fortsetzen</Button>
-            {#if offer === 'stop'}<p class="small">Lädt den Job ab dieser Kontur, mit Antasten und Zünden wie im Original.</p>{/if}
+            <Button onclick={resume}>{tx.resumeAt(contour.index + (job.resumedAt || 1))}</Button>
+            {#if offer === 'stop'}<p class="small">{tx.resumeNote}</p>{/if}
           {/if}
           {#if resumeError}<p class="small err">{resumeError}</p>{/if}
         </section>
-        <section class="checks" aria-label="Prüfungen" bind:this={checksEl}>
-          <span class="label">Prüfungen</span>
+        <section class="checks" aria-label={tx.checks} bind:this={checksEl}>
+          <span class="label">{tx.checks}</span>
           <ul>
             {#each job.checks?.summary ?? [] as s (s.label)}
               <li class:ok={s.ok} class:bad={!s.ok && s.level === 'error'} class:warn={!s.ok && s.level === 'hint'}>
@@ -218,24 +222,24 @@
           </ul>
           {#each job.findings as f, i (i)}
             <button type="button" class="finding {f.level}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
-              {f.text}{#if f.line}{' '}<span class="line">(Zeile {f.line})</span>{/if}
+              {f.text}{#if f.line}{' '}<span class="line">{tx.line(f.line)}</span>{/if}
             </button>
           {/each}
         </section>
         </div>
-        <section class="next" aria-label="Nächster Schritt">
+        <section class="next" aria-label={tx.next}>
           {#if hint && next === 'go'}<p class="small">{hint}</p>{/if}
           {#if next === 'go'}
-            <Button variant="primary" size="l" onclick={onmachine}>Weiter zur Maschine</Button>
+            <Button variant="primary" size="l" onclick={onmachine}>{tx.onToMachine}</Button>
           {:else}
             <p class="small err">{errorLine(job.errors)}</p>
             {#if next === 'zero'}
-              <Button variant="primary" size="l" onclick={() => toZero('zero')}>Zur Maschine, Nullpunkt X/Y setzen</Button>
+              <Button variant="primary" size="l" onclick={() => toZero('zero')}>{tx.toZeroXY}</Button>
             {:else if next === 'zeroZ'}
-              <Button variant="primary" size="l" onclick={() => toZero('zeroZ')}>Zur Maschine, Z antasten</Button>
+              <Button variant="primary" size="l" onclick={() => toZero('zeroZ')}>{tx.toZeroZ}</Button>
             {:else}
-              {#if next === 'sheet'}<Button variant="primary" size="l" onclick={onsheet}>Zurück zur Tafel</Button>{/if}
-              <Button size="l" disabled onclick={onmachine}>Weiter zur Maschine</Button>
+              {#if next === 'sheet'}<Button variant="primary" size="l" onclick={onsheet}>{tx.backToSheet}</Button>{/if}
+              <Button size="l" disabled onclick={onmachine}>{tx.onToMachine}</Button>
             {/if}
           {/if}
         </section>
@@ -243,16 +247,16 @@
     </div>
 
     <div class="timeline">
-      <Button variant="primary" size="l" label={playing ? 'Vorschau anhalten' : 'Vorschau abspielen'} onclick={toggle}>
-        {playing ? '❚❚ Anhalten' : t >= p.duration ? '▶ Nochmal' : '▶ Abspielen'}
+      <Button variant="primary" size="l" label={playing ? tx.pauseLabel : tx.playLabel} onclick={toggle}>
+        {playing ? tx.pause : t >= p.duration ? tx.again : tx.play}
       </Button>
       <div class="track">
         {#if zPath}
-          <svg class="zprof" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label="Z-Verlauf über die Zeit">
+          <svg class="zprof" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label={tx.zProfile}>
             <path d={zPath} />
             <line x1={(1000 * t) / Math.max(p.duration, 1e-9)} x2={(1000 * t) / Math.max(p.duration, 1e-9)} y1="0" y2="40" />
           </svg>
-          <span class="zlabel" aria-hidden="true"><span>Höhe Z (mm)</span><span class="mono">{fmtZ(p.zRange?.[1])}</span><span class="mono">{fmtZ(p.zRange?.[0])}</span></span>
+          <span class="zlabel" aria-hidden="true"><span>{tx.zHeight}</span><span class="mono">{fmtZ(p.zRange?.[1])}</span><span class="mono">{fmtZ(p.zRange?.[0])}</span></span>
         {/if}
         <input
           type="range"
@@ -260,7 +264,7 @@
           max={p.duration}
           step="0.01"
           value={t}
-          aria-label="Zeitpunkt der Vorschau"
+          aria-label={tx.time}
           oninput={(e) => {
             playing = false;
             job.playhead = Number((e.currentTarget as HTMLInputElement).value);
@@ -271,7 +275,7 @@
         </div>
       </div>
       <span class="mono time">{minutesText(t)} / {minutesText(p.duration)}</span>
-      <div class="speeds" role="radiogroup" aria-label="Tempo">
+      <div class="speeds" role="radiogroup" aria-label={tx.speed}>
         {#each SPEEDS as s (s)}
           <button type="button" role="radio" aria-checked={s === speed} class:sel={s === speed} onclick={() => (speed = s)}>{s}×</button>
         {/each}
@@ -368,7 +372,10 @@
     padding: 6px 10px;
     list-style: none;
     display: flex;
-    gap: var(--space-3);
+    /* A narrow stage (1024 px, with "schon geschnitten") takes a second row instead of clipping. */
+    flex-wrap: wrap;
+    max-width: calc(100% - 2 * var(--space-3));
+    gap: 2px var(--space-3);
     font-size: 13px;
     color: var(--text-2);
     background: color-mix(in srgb, var(--bg) 85%, transparent);
@@ -378,6 +385,7 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    white-space: nowrap;
   }
   .sw {
     width: 16px;

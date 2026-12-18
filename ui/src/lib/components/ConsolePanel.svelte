@@ -5,6 +5,7 @@
   import RiskTag from './RiskTag.svelte';
   import { isTauri } from '../backend';
   import { explain, suggest, type Command } from '../gcode-help';
+  import { m } from '../i18n/i18n.svelte';
   import { machine } from '../machine.svelte';
 
   let { locked = false }: { /** A job is running: the console only shows. */ locked?: boolean } = $props();
@@ -16,9 +17,10 @@
   let logEl: HTMLElement | undefined = $state();
   let inputEl: HTMLInputElement | undefined = $state();
   const suggestions = $derived(suggest(command));
-  // While the text is only part of a German word, the suggestions speak; no "unknown format" warning.
+  // While the text is only part of a word of a label, the suggestions speak; no "unknown format" warning.
   const explanation = $derived(suggestions.length && !/^[gm$]/i.test(command.trim()) ? null : explain(command));
   const enabled = $derived(machine.link === 'connected' && !locked);
+  const t = $derived(m().console);
 
   function pick(c: Command) {
     command = c.code;
@@ -41,9 +43,9 @@
 
 <div class="console">
   <div class="bar">
-    {#if locked}<span class="note">Während der Job läuft, ist die Eingabe gesperrt.</span>{/if}
+    {#if locked}<span class="note">{t.locked}</span>{/if}
     <Button onclick={() => (picking = !picking)}>
-      <Icon name={picking ? 'close' : 'list'} size={18} />{picking ? 'Schließen' : 'Befehle'}
+      <Icon name={picking ? 'close' : 'list'} size={18} />{picking ? t.close : t.commands}
     </Button>
   </div>
   {#if picking}
@@ -53,16 +55,16 @@
       {#each machine.log as line, i (i)}
         <li class={line.dir}>{line.dir === 'out' ? '› ' : ''}{line.text}</li>
       {:else}
-        <li class="empty">Noch keine Meldungen. Unter „Befehle“ stehen die häufigsten Befehle mit Erklärung.</li>
+        <li class="empty">{t.empty}</li>
       {/each}
     </ol>
   {/if}
   {#if suggestions.length && !picking}
-    <div class="suggest" aria-label="Vorschläge">
+    <div class="suggest" aria-label={t.suggestions}>
       {#each suggestions as s (s.code)}
         <button type="button" onclick={() => pick(s)}>
           <span class="dot" class:moves={s.risk === 'moves'}></span>
-          {#if s.risk === 'moves'}<span class="sr">Maschine bewegt sich:</span>{/if}
+          {#if s.risk === 'moves'}<span class="sr">{t.moves}</span>{/if}
           <span class="label">{s.label}</span>
           <span class="mono">{s.code}</span>
         </button>
@@ -73,9 +75,9 @@
     {#if explanation}<RiskTag risk={explanation.risk} />{explanation.text}{/if}
   </p>
   <form class="cmd" onsubmit={submit}>
-    <label class="sr" for="cmd">Befehl</label>
-    <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder="Befehl eingeben" disabled={!enabled} spellcheck="false" autocomplete="off" />
-    <Button type="submit" variant="primary" label="Senden" disabled={!enabled || !command.trim()}><Icon name="send" size={18} /></Button>
+    <label class="sr" for="cmd">{t.command}</label>
+    <input id="cmd" class="mono" bind:this={inputEl} bind:value={command} placeholder={t.placeholder} disabled={!enabled} spellcheck="false" autocomplete="off" />
+    <Button type="submit" variant="primary" label={t.send} disabled={!enabled || !command.trim()}><Icon name="send" size={18} /></Button>
   </form>
 </div>
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { drawProgram } from '../job/draw';
   import type { Program, Vec3 } from '../job/program';
+  import { m } from '../i18n/i18n.svelte';
 
   let {
     program,
@@ -11,7 +12,7 @@
     ghost = null,
     current = null,
     torch = null,
-    label = 'Vorschau des Jobs',
+    label,
   }: {
     program: Program;
     t?: number;
@@ -41,7 +42,7 @@
   });
 </script>
 
-<div class="wrap" role="img" aria-label={label}><canvas bind:this={canvas}></canvas></div>
+<div class="wrap" role="img" aria-label={label ?? m().jobPreview.label}><canvas bind:this={canvas}></canvas></div>
 
 <style>
   .wrap {

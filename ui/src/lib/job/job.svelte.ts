@@ -2,14 +2,14 @@ import { untrack } from 'svelte';
 import { backend } from '../backend';
 import type { JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
 import { detachedEnd } from '../connection';
-import { alarmText } from '../machine-format';
+import { m } from '../i18n/i18n.svelte';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
 import { checkProgram, type Finding } from './checks';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
-import { endReason, lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
+import { endReason, endText, lineEnds, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind, type RunNote } from './run';
 import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
@@ -30,9 +30,6 @@ const FRAME_TOP_MARGIN = 1;
  * command may have left others (G91, G20, G55 …) active on the controller.
  */
 export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
-
-/** A job found running on a session taken over after the window was reloaded. */
-export const ADOPTED_TEXT = 'Ein Job läuft (von vorher)';
 
 /** The loaded job, its checks, and the run on the machine. */
 class JobStore {
@@ -82,9 +79,17 @@ class JobStore {
    * How the last job run ended, for the panel. An outline run or a sequence leaves it alone: they
    * say how they ended in a notice, so nothing reads as a job that ran.
    */
-  result = $state<string | null>(null);
+  note = $state<RunNote | null>(null);
+  /** `note` as the panel shows it, in the current language. */
+  get result(): string | null {
+    return this.note && endText(this.note);
+  }
+  /** Makes the text of the outline run or sequence under way, so it follows a language switch. */
+  #task = $state<(() => string) | null>(null);
   /** What the outline run or sequence under way does ("Umriss läuft", "Z wird angetastet …"); null otherwise. */
-  task = $state<string | null>(null);
+  get task(): string | null {
+    return this.#task?.() ?? null;
+  }
   /** Simulation playhead in seconds; shared by the preview and the simulation view. */
   playhead = $state(0);
 
@@ -98,7 +103,7 @@ class JobStore {
    * How the last job run ended (not a frame or probe test, which may follow it): kept until the
    * next job run or another job is loaded, so the resume point survives homing and an outline run.
    */
-  #lastJob = $state<{ end: EndKind; line: number; result: string } | null>(null);
+  #lastJob = $state<{ end: EndKind; line: number; note: RunNote } | null>(null);
   /** The end of the last job run was taken note of (the status bar keeps it until then). */
   endSeen = $state(true);
   /** Job runs started so far (a zero's undo is void after one). */
@@ -186,7 +191,7 @@ class JobStore {
     this.#lastJob && !this.#jobBusy && !this.adopted && this.program
       ? runOutcome({
           end: this.#lastJob.end,
-          result: this.#lastJob.result,
+          note: this.#lastJob.note,
           program: this.program,
           full: this.fullProgram,
           resumedAt: this.resumedAt,
@@ -238,7 +243,7 @@ class JobStore {
     this.#lastJob = null;
     this.acked = 0;
     this.total = 0;
-    this.result = null;
+    this.note = null;
     this.playhead = 0;
   }
 
@@ -250,16 +255,16 @@ class JobStore {
   connectionLost(dropped: boolean) {
     // A job taken over that the backend sends stops with the session: the reset on purpose, the
     // stream with a dropped link. A file job goes on, as a detached one does.
-    if (this.run === 'detached' && this.adopted === 'stream') return this.#adoptedEnded(false, 'Der Job von vorher wurde mit der Verbindung beendet. Werkstück prüfen.');
+    if (this.run === 'detached' && this.adopted === 'stream') return this.#adoptedEnded(false, { kind: 'adoptedEnd', how: 'link' });
     if (this.run !== 'running') return;
     // Disconnecting on purpose resets the controller (see src-tauri machine.rs `close`).
     if (this.via === 'sd' && dropped) {
       this.run = 'detached';
       this.#atRest.reset();
-      this.result = 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.';
+      this.note = { kind: 'dropped' };
       return;
     }
-    this.#ended('failed', 'lost', 'Abgebrochen: Verbindung getrennt');
+    this.#ended('failed', 'lost', { kind: 'disconnected' });
   }
 
   /**
@@ -277,23 +282,23 @@ class JobStore {
     this.ranOn = c.target;
     this.#runSession = c.session;
     this.#sdPercent = 0;
-    this.result = ADOPTED_TEXT;
+    this.note = { kind: 'adopted' };
     // A job the backend sends reports its end as a job event of that session.
     this.#listen().catch(() => {});
   }
 
   /** The job taken over has ended; the loaded job's stamps and result stay as they were. */
-  #adoptedEnded(ok: boolean, result: string) {
+  #adoptedEnded(ok: boolean, note: RunNote) {
     this.run = ok ? 'done' : 'failed';
     this.adopted = null;
-    this.result = result;
+    this.note = note;
   }
 
   /** "Job anhalten und trennen": the reset on disconnect stopped the detached SD job. */
   stoppedOnDisconnect() {
     if (this.run !== 'detached') return;
-    if (this.adopted) return this.#adoptedEnded(false, 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
-    this.#ended('failed', 'cancelled', 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+    if (this.adopted) return this.#adoptedEnded(false, { kind: 'stoppedOnDisconnect' });
+    this.#ended('failed', 'cancelled', { kind: 'stoppedOnDisconnect' });
   }
 
   /** Reports at rest in a row, before a job Kerf does not follow counts as ended. */
@@ -317,30 +322,20 @@ class JobStore {
   detachedEnded(alarm: boolean) {
     if (this.run !== 'detached') return;
     if (this.adopted) {
-      return this.#adoptedEnded(
-        !alarm,
-        alarm ? 'Der Job von vorher wurde abgebrochen (Alarm). Werkstück prüfen.' : 'Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.',
-      );
+      return this.#adoptedEnded(!alarm, { kind: 'adoptedEnd', how: alarm ? 'alarm' : 'done' });
     }
     // Idle without the SD field also follows a controller restart (e.g. plasma noise): only a
     // file read to its end counts as done.
     const complete = !alarm && this.sdPercent >= 99.5;
-    this.#ended(
-      complete ? 'done' : 'failed',
-      alarm ? 'alarm' : complete ? 'done' : 'lost',
-      alarm
-        ? 'Steuerung steht im Alarm; der Job wurde während der Unterbrechung abgebrochen.'
-        : complete
-          ? 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.'
-          : `Job während der Unterbrechung beendet oder abgebrochen (zuletzt ${Math.round(this.sdPercent)} % gelesen). Werkstück prüfen.`,
-    );
+    const how = alarm ? 'alarm' : complete ? 'done' : 'lost';
+    this.#ended(complete ? 'done' : 'failed', how, { kind: 'detachedEnd', how, pct: this.sdPercent });
   }
 
-  #ended(run: 'done' | 'failed', end: EndKind, result: string) {
+  #ended(run: 'done' | 'failed', end: EndKind, note: RunNote) {
     this.run = run;
-    if (this.kind !== 'job') return this.#sideEnded(run === 'done' ? null : endReason(result));
-    this.result = result;
-    this.#lastJob = { end, line: this.currentLine, result };
+    if (this.kind !== 'job') return this.#sideEnded(run === 'done' ? null : endReason(note));
+    this.note = note;
+    this.#lastJob = { end, line: this.currentLine, note };
     this.endSeen = false;
     // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
     // new start from the top. A refused start cut nothing.
@@ -352,8 +347,8 @@ class JobStore {
    * loss. Works on the file as loaded, so the rotation is applied on top as usual.
    */
   resumeFrom(index: number): string | null {
-    if (this.busy) return 'Job läuft noch';
-    if (!this.name) return 'Kein Job geladen';
+    if (this.busy) return m().jobRun.refuse.stillRunning;
+    if (!this.name) return m().jobRun.refuse.noJob;
     const base = this.full ?? { name: this.name, text: this.text };
     // `index` counts in the loaded program; a rest job starts at contour resumedAt of the whole.
     const at = this.full ? index + this.resumedAt - 1 : index;
@@ -409,7 +404,7 @@ class JobStore {
     this.origin = null;
     this.run = 'idle';
     this.#lastJob = null;
-    this.result = null;
+    this.note = null;
   }
 
   /** Starts the loaded job on the machine; refused unless connected, idle and the report is fresh. */
@@ -433,13 +428,14 @@ class JobStore {
    * outline run says so in a notice; a sequence's caller does (see sequence).
    */
   #sideEnded(why: string | null) {
-    this.task = null;
+    this.#task = null;
     const waiters = this.#endWaiters;
     this.#endWaiters = [];
     for (const done of waiters) done(why);
     if (this.kind !== 'frame') return;
-    if (why === null) notice.show('Umriss abgefahren.');
-    else notice.show(`Umriss abfahren abgebrochen (${why}).`, null, 'warn');
+    const t = m().jobRun.notice;
+    if (why === null) notice.show(t.framed);
+    else notice.show(t.frameStopped(why), null, 'warn');
   }
 
   /** Moves around the job's outline at safe height, torch off: does the sheet fit? */
@@ -459,32 +455,34 @@ class JobStore {
       `G0 X${n(b.minX)}`,
       `G0 Y${n(b.minY)}`,
     ];
-    await this.#send(lines, lines.map(() => 0), 'stream', 'frame', 'Umriss läuft');
+    await this.#send(lines, lines.map(() => 0), 'stream', 'frame', () => m().jobRun.task.frame);
   }
 
   /**
    * Short command sequences that must not interleave with the console (probe test, "Z antasten").
-   * `task` shows while it runs. Resolves once it ended: null when the controller took every line,
-   * else why it stopped ("Gestoppt", the alarm …). The caller tells the operator.
+   * `task` shows while it runs; give it as a function (`() => m().….probing`) so it follows a
+   * language switch. Resolves once it ended: null when the controller took every line, else why
+   * it stopped ("Gestoppt", the alarm …). The caller tells the operator.
    */
-  async sequence(lines: string[], task: string): Promise<string | null> {
-    if (this.busy) return 'Ein Job läuft';
+  async sequence(lines: string[], task: string | (() => string)): Promise<string | null> {
+    if (this.busy) return m().jobRun.refuse.jobRuns;
     const ended = new Promise<string | null>((done) => this.#endWaiters.push(done));
-    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence', task);
+    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence', typeof task === 'string' ? () => task : task);
     return ended;
   }
 
   /** "Antasten testen": down until the float switch triggers, then back up (see probeTest). */
   async testProbe(lines: string[]) {
-    const why = await this.sequence(lines, 'Antasten wird getestet …');
-    if (why === null) notice.show('Antasten getestet: Der Schwimmer hat ausgelöst.');
-    else notice.show(`Antasten testen abgebrochen (${why}).`, null, 'warn');
+    const why = await this.sequence(lines, () => m().jobRun.task.probeTest);
+    const t = m().jobRun.notice;
+    if (why === null) notice.show(t.probeTested);
+    else notice.show(t.probeTestStopped(why), null, 'warn');
   }
 
   /** Waiting for the end of the sequence under way (see sequence). */
   #endWaiters: ((why: string | null) => void)[] = [];
 
-  async #send(lines: string[], sourceLine: number[], via: Via, kind: RunKind, task: string | null = null) {
+  async #send(lines: string[], sourceLine: number[], via: Via, kind: RunKind, task: (() => string) | null = null) {
     // Claimed before the first await, so a double tap cannot start a second run.
     if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
@@ -503,15 +501,15 @@ class JobStore {
     this.ranOn = machine.target;
     this.acked = 0;
     this.total = lines.length;
-    this.task = task;
-    if (kind === 'job') this.result = null;
+    this.#task = task;
+    if (kind === 'job') this.note = null;
     try {
       await this.#listen();
       await backend.jobStart(lines, via === 'sd');
       // Only a job the controller took counts as started (the next load is for a new plate).
       if (kind === 'job') this.stamps = { ...this.stamps, started: true };
     } catch (e) {
-      this.#ended('failed', 'refused', String(e));
+      this.#ended('failed', 'refused', { kind: 'refused', error: String(e) });
     }
   }
 
@@ -527,7 +525,7 @@ class JobStore {
     if (this.adopted && this.run === 'detached' && session === this.#runSession) {
       if (event.type !== 'end') return;
       const ok = event.value.kind === 'done';
-      this.#adoptedEnded(ok, ok ? 'Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.' : 'Der Job von vorher wurde abgebrochen. Werkstück prüfen.');
+      this.#adoptedEnded(ok, { kind: 'adoptedEnd', how: ok ? 'done' : 'aborted' });
       return;
     }
     if (this.run !== 'running' || session !== this.#runSession) return;
@@ -540,33 +538,23 @@ class JobStore {
     if (end.kind === 'detached') {
       this.run = 'detached';
       this.#atRest.reset();
-      this.result = this.#endText(end);
+      this.note = end;
       return;
     }
-    this.#ended(end.kind === 'done' ? 'done' : 'failed', end.kind, this.#endText(end));
+    this.#ended(end.kind === 'done' ? 'done' : 'failed', end.kind, this.#endNote(end));
   }
 
-  #endText(end: JobEnd): string {
-    switch (end.kind) {
-      case 'done':
-        return 'Fertig';
-      case 'rejected':
-        // An SD job reports the lines surely done before the error, not the line itself.
-        return rejectedText({
-          line: this.fileLine(this.#sourceLine[end.index] ?? 0),
-          code: end.code,
-          exact: this.via !== 'sd',
-          step: this.kind === 'job' ? undefined : end.index + 1,
-        });
-      case 'alarm':
-        return `Abgebrochen: ${alarmText(end.code)}`;
-      case 'cancelled':
-        return 'Gestoppt';
-      case 'lost':
-        return `Abgebrochen: ${end.reason}`;
-      case 'detached':
-        return `Verbindung unterbrochen (${end.reason}). Der Job läuft auf der Steuerung weiter.`;
-    }
+  /** The controller's end as a note; a rejected line is named in the opened file. */
+  #endNote(end: Exclude<JobEnd, { kind: 'detached' }>): RunNote {
+    if (end.kind !== 'rejected') return end;
+    // An SD job reports the lines surely done before the error, not the line itself.
+    return {
+      kind: 'rejected',
+      line: this.fileLine(this.#sourceLine[end.index] ?? 0),
+      code: end.code,
+      exact: this.via !== 'sd',
+      step: this.kind === 'job' ? undefined : end.index + 1,
+    };
   }
 }
 

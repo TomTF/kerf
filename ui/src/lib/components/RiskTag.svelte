@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Risk } from '../gcode-help';
+  import { m } from '../i18n/i18n.svelte';
 
   let { risk }: { risk: Risk } = $props();
-  const TEXT: Record<Risk, string> = { none: '', moves: 'Maschine bewegt sich', offset: 'setzt Nullpunkt', mode: 'ändert Modus' };
 </script>
 
-{#if risk !== 'none'}<span class="tag {risk}">{TEXT[risk]}</span>{/if}
+{#if risk !== 'none'}<span class="tag {risk}">{m().console.risk[risk]}</span>{/if}
 
 <style>
   .tag {

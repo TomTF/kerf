@@ -1,6 +1,7 @@
 import { untrack } from 'svelte';
 import { thcBackend } from './backend';
 import type { MachineStatus, ThcSettings, ThcStatus, ThcTarget } from './backend/types';
+import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
 import { RestWatch } from './rest-watch';
@@ -14,6 +15,8 @@ const LOST_AFTER_MS = 5000;
 const RETRY_MS = 5000;
 
 type Link = 'off' | 'connecting' | 'connected';
+/** The connection ended because the THC went silent (Kerf's own reason, worded when shown). */
+const SILENT = Symbol('silent');
 
 /** Tauri rejects with a string, the preview with an `Error`. */
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -45,8 +48,12 @@ class ThcStore {
   /** Why the settings could not be read (shown while connected). */
   settingsError = $state<string | null>(null);
   url = $state(readUrl());
-  /** Why the last connect failed or the connection ended. */
-  error = $state<string | null>(null);
+  /** Why the last connect failed or the connection ended: the backend's words, or SILENT. */
+  #error = $state<string | typeof SILENT | null>(null);
+  /** That reason in words, in the current language. */
+  get error(): string | null {
+    return this.#error === SILENT ? m().thc.summary.silent : this.#error;
+  }
 
   #session = 0;
   /** Bumped per connect and close: an answer for an older attempt is ignored. */
@@ -132,7 +139,7 @@ class ThcStore {
 
   /** Sends only the given values; returns the THC's reason when refused. */
   async set(values: ThcSettings): Promise<string | null> {
-    if (!this.editable) return 'Nur möglich, solange der THC aus ist und kein Job läuft';
+    if (!this.editable) return m().thcPanel.onlyWhenOff;
     try {
       this.settings = await thcBackend.set(values);
       return null;
@@ -147,7 +154,7 @@ class ThcStore {
     const attempt = ++this.#attempt;
     this.#session = 0;
     this.link = 'connecting';
-    this.error = null;
+    this.#error = null;
     try {
       const { session } = await thcBackend.connect(target);
       if (attempt !== this.#attempt) return; // the machine or the address moved on meanwhile
@@ -163,13 +170,13 @@ class ThcStore {
   }
 
   /** The connection failed or ended: show it and try again later. */
-  #lost(reason: string) {
+  #lost(reason: string | typeof SILENT) {
     clearInterval(this.#watchdog);
     this.#session = 0;
     this.link = 'off';
     this.status = null;
     this.stale = false;
-    this.error = reason;
+    this.#error = reason;
     clearTimeout(this.#retry);
     this.#retry = setTimeout(() => this.retryNow(), RETRY_MS);
   }
@@ -184,7 +191,7 @@ class ThcStore {
     this.stale = false;
     this.settings = null;
     this.settingsError = null;
-    this.error = null;
+    this.#error = null;
     await thcBackend.disconnect();
   }
 
@@ -209,7 +216,7 @@ class ThcStore {
       })
       .catch((e) => {
         this.#listening = null;
-        this.error = errorText(e);
+        this.#error = errorText(e);
       });
   }
 
@@ -222,7 +229,7 @@ class ThcStore {
       if (silent > LOST_AFTER_MS) {
         // The backend should have said so; do not rely on it.
         void thcBackend.disconnect();
-        this.#lost('THC sendet nichts mehr');
+        this.#lost(SILENT);
       }
     }, 500);
   }

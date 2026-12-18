@@ -3,29 +3,31 @@
   import Button from './Button.svelte';
   import NumberField from './NumberField.svelte';
   import { plate } from '../cam/plate.svelte';
+  import { m } from '../i18n/i18n.svelte';
+  import { num } from '../i18n/format';
 
   let { onclose }: { onclose: () => void } = $props();
 
-  const n = (v: number) => String(v).replace('.', ',');
+  const t = $derived(m().cut.sheet);
 </script>
 
 <!-- The keypad of a field handles its own Escape first. -->
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !e.defaultPrevented && onclose()} />
 
-<button type="button" class="backdrop" aria-label="Tafelmaße schließen" onclick={onclose}></button>
-<div class="dialog" role="dialog" aria-label="Tafel">
-  <h2>Tafel</h2>
+<button type="button" class="backdrop" aria-label={t.close} onclick={onclose}></button>
+<div class="dialog" role="dialog" aria-label={t.title}>
+  <h2>{t.title}</h2>
   <div class="two">
-    <NumberField label="Breite (X)" value={plate.sheet.w} min={50} max={1000} onchange={(v) => plate.setSheet({ w: v })} />
-    <NumberField label="Höhe (Y)" value={plate.sheet.h} min={50} max={1500} onchange={(v) => plate.setSheet({ h: v })} />
-    <NumberField label="Rand" value={plate.sheet.margin} min={0} max={100} onchange={(v) => plate.setSheet({ margin: v })} />
-    <NumberField label="Abstand" value={plate.sheet.gap} min={2} max={100} onchange={(v) => plate.setSheet({ gap: v })} />
+    <NumberField label={t.width} value={plate.sheet.w} min={50} max={1000} onchange={(v) => plate.setSheet({ w: v })} />
+    <NumberField label={t.height} value={plate.sheet.h} min={50} max={1500} onchange={(v) => plate.setSheet({ h: v })} />
+    <NumberField label={t.margin} value={plate.sheet.margin} min={0} max={100} onchange={(v) => plate.setSheet({ margin: v })} />
+    <NumberField label={t.gap} value={plate.sheet.gap} min={2} max={100} onchange={(v) => plate.setSheet({ gap: v })} />
   </div>
   {#if plate.sheet.margin < plate.clearance || plate.sheet.gap < plate.clearance}
-    <p>Rand und Abstand gelten mit mindestens {n(plate.clearance)} mm: so weit reicht der Anschnitt mit Fuge über das Teil hinaus.</p>
+    <p>{t.clearance(num(plate.clearance))}</p>
   {/if}
-  <p>Nullpunkt ist die Ecke links vorne. Beim Einrichten X und Y dort nullen.</p>
-  <Button onclick={onclose}>Fertig</Button>
+  <p>{t.zeroNote}</p>
+  <Button onclick={onclose}>{t.done}</Button>
 </div>
 
 <style>

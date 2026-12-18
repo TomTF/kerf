@@ -1,17 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale } from '../i18n/i18n.svelte';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
 import {
   adoptedNote,
   alarmStepsText,
   blockLine,
+  blockText,
   resumeBlock,
   barText,
   contourText,
   endWord,
   lineEnds,
   openContour,
-  rejectedText,
+  endText,
   remainingSeconds,
   runOutcome,
   sideRun,
@@ -21,6 +23,7 @@ import {
   sdLinesDone,
   timeAtLine,
   type OutcomeFacts,
+  type RunNote,
 } from './run';
 import { sendableLines } from './program';
 import { restFrom } from './transform';
@@ -114,7 +117,7 @@ describe('runProgress', () => {
 });
 
 describe('runOutcome', () => {
-  const base: OutcomeFacts = { end: 'cancelled', result: 'Gestoppt', program: p, full: null, resumedAt: 0, line: 20, alarm: false, homed: true };
+  const base: OutcomeFacts = { end: 'cancelled', note: { kind: 'cancelled' }, program: p, full: null, resumedAt: 0, line: 20, alarm: false, homed: true };
 
   it('offers to go on from the contour the stop hit', () => {
     expect(runOutcome(base)).toEqual({
@@ -123,13 +126,14 @@ describe('runOutcome', () => {
       reason: null,
       resume: { index: 1, number: 2 },
       alarmSteps: false,
+      linkLost: false,
     });
     // Stopped before the hole's torch-off: the hole is not cut completely.
     expect(runOutcome({ ...base, line: 14 })?.resume).toEqual({ index: 0, number: 1 });
   });
 
   it('names the alarm and lists what to do after it', () => {
-    const alarm = { ...base, end: 'alarm', result: 'Abgebrochen: Endschalter ausgelöst', line: 12, homed: false } as const;
+    const alarm = { ...base, end: 'alarm', note: { kind: 'alarm', code: 1 }, line: 12, homed: false } as const;
     expect(runOutcome(alarm)).toMatchObject({ kind: 'aborted', title: 'Abgebrochen in Kontur 1 von 2', reason: 'Endschalter ausgelöst', alarmSteps: true });
     // Homed again: the steps are done.
     expect(runOutcome({ ...alarm, homed: true })?.alarmSteps).toBe(false);
@@ -145,7 +149,7 @@ describe('runOutcome', () => {
 
   it('has nothing to resume when all contours are cut or the job never started', () => {
     expect(runOutcome({ ...base, line: 33 })).toMatchObject({ title: 'Gestoppt nach der letzten Kontur', resume: null });
-    expect(runOutcome({ ...base, end: 'refused', result: 'SD-Karte nicht beschreibbar' })).toMatchObject({
+    expect(runOutcome({ ...base, end: 'refused', note: { kind: 'refused', error: 'SD-Karte nicht beschreibbar' } })).toMatchObject({
       kind: 'aborted',
       title: 'Nicht gestartet',
       reason: 'SD-Karte nicht beschreibbar',
@@ -154,17 +158,18 @@ describe('runOutcome', () => {
   });
 
   it('says done, and nothing while a detached job may still cut', () => {
-    expect(runOutcome({ ...base, end: 'done', result: 'Fertig', line: 35 })).toEqual({
+    expect(runOutcome({ ...base, end: 'done', note: { kind: 'done' }, line: 35 })).toEqual({
       kind: 'done',
       title: 'Fertig',
       reason: '2 Konturen geschnitten',
       resume: null,
       alarmSteps: false,
+      linkLost: false,
     });
     expect(runOutcome({ ...base, end: 'detached' })).toBeNull();
     // Done while the link was down: the controller's words, not a count Kerf did not see.
     const seen = 'Job auf der Steuerung beendet. Was während der Unterbrechung geschah, hat Kerf nicht gesehen.';
-    expect(runOutcome({ ...base, end: 'done', result: seen })?.reason).toBe(seen);
+    expect(runOutcome({ ...base, end: 'done', note: { kind: 'detachedEnd', how: 'done', pct: 100 } })?.reason).toBe(seen);
   });
 
   it('has one word for the status bar', () => {
@@ -172,7 +177,9 @@ describe('runOutcome', () => {
   });
 });
 
-describe('rejectedText', () => {
+describe('rejected line', () => {
+  const rejectedText = (f: { line: number; code: number; exact: boolean; step?: number }) => endText({ kind: 'rejected', ...f });
+
   it('names the line of the opened file for a streamed job', () => {
     expect(rejectedText({ line: 27, code: 20, exact: true })).toBe('Abgebrochen: Zeile 27 abgelehnt (error:20 – G-Code wird nicht unterstützt)');
   });
@@ -298,28 +305,78 @@ describe('sdLinesDone', () => {
 });
 
 describe('endReason', () => {
-  it('drops the "Abgebrochen:" of an end text', () => {
-    expect(endReason('Abgebrochen: Antasten: kein Blech gefunden')).toBe('Antasten: kein Blech gefunden');
-    expect(endReason('Gestoppt')).toBe('Gestoppt');
+  it('is the end text without its "Abgebrochen:"', () => {
+    expect(endText({ kind: 'alarm', code: 5 })).toBe('Abgebrochen: Antasten: kein Blech gefunden');
+    expect(endReason({ kind: 'alarm', code: 5 })).toBe('Antasten: kein Blech gefunden');
+    expect(endReason({ kind: 'cancelled' })).toBe('Gestoppt');
+    expect(endReason({ kind: 'lost', reason: 'Steuerung antwortet nicht' })).toBe('Steuerung antwortet nicht');
+    expect(endText({ kind: 'disconnected' })).toBe('Abgebrochen: Verbindung getrennt');
+    expect(endText({ kind: 'refused', error: 'Error: SD-Karte nicht beschreibbar' })).toBe('Error: SD-Karte nicht beschreibbar');
+  });
+
+  it('has a text for every end Kerf keeps, none of them parsed back', () => {
+    const notes: RunNote[] = [
+      { kind: 'done' },
+      { kind: 'detached', reason: 'WLAN weg' },
+      { kind: 'dropped' },
+      { kind: 'stoppedOnDisconnect' },
+      { kind: 'detachedEnd', how: 'lost', pct: 59.6 },
+      { kind: 'adopted' },
+      { kind: 'adoptedEnd', how: 'link' },
+    ];
+    expect(notes.map(endText)).toEqual([
+      'Fertig',
+      'Verbindung unterbrochen (WLAN weg). Der Job läuft auf der Steuerung weiter.',
+      'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.',
+      'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.',
+      'Job während der Unterbrechung beendet oder abgebrochen (zuletzt 60 % gelesen). Werkstück prüfen.',
+      'Ein Job läuft (von vorher)',
+      'Der Job von vorher wurde mit der Verbindung beendet. Werkstück prüfen.',
+    ]);
+  });
+});
+
+describe('in English', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('says how a run ended, from the same facts', () => {
+    locale.lang = 'en';
+    expect(endText({ kind: 'rejected', line: 27, code: 20, exact: true })).toBe('Aborted: Line 27 rejected (error:20 – G-code not supported)');
+    expect(endText({ kind: 'cancelled' })).toBe('Stopped');
+    const o = runOutcome({ end: 'cancelled', note: { kind: 'cancelled' }, program: p, full: null, resumedAt: 0, line: 20, alarm: false, homed: true });
+    expect(o).toMatchObject({ title: 'Stopped in contour 2 of 2', reason: null });
+    expect(runOutcome({ end: 'done', note: { kind: 'done' }, program: p, full: null, resumedAt: 0, line: 35, alarm: false, homed: true })?.reason).toBe('2 contours cut');
+    expect(contourText({ contour: 7, total: 12, percent: 45, remaining: 80 })).toBe('Contour 7 of 12');
+    expect(alarmStepsText('alarm')).toBe('Zero stays\u00a0· Do not move the sheet');
+    expect(sideRun({ kind: 'job', running: true, task: null, via: 'sd', fileLine: 0, note: null, detachedPct: null })?.text).toBe('Running from the SD card · read up to line –');
+  });
+
+  it('switches a kept end with the language', () => {
+    const note: RunNote = { kind: 'alarm', code: 1 };
+    expect(endText(note)).toBe('Abgebrochen: Endschalter ausgelöst');
+    locale.lang = 'en';
+    expect(endText(note)).toBe('Aborted: Limit switch triggered');
   });
 });
 
 describe('run line beside the run display', () => {
-  const base = { kind: 'frame' as const, running: true, task: 'Umriss läuft', via: 'stream' as const, fileLine: 4, result: null, detachedPct: null };
+  const base = { kind: 'frame' as const, running: true, task: 'Umriss läuft', via: 'stream' as const, fileLine: 4, note: null, detachedPct: null };
 
   it('names an outline run or a probe while it runs, without a progress bar, and leaves nothing behind', () => {
     expect(sideRun(base)).toEqual({ text: 'Umriss läuft', bar: false });
     expect(sideRun({ ...base, kind: 'sequence', task: 'Z wird angetastet …' })).toEqual({ text: 'Z wird angetastet …', bar: false });
     // Its end is a notice; a job's result from before is not its own.
     expect(sideRun({ ...base, running: false })).toBeNull();
-    expect(sideRun({ ...base, kind: 'sequence', running: false, result: 'Gestoppt' })).toBeNull();
+    expect(sideRun({ ...base, kind: 'sequence', running: false, note: { kind: 'cancelled' } })).toBeNull();
   });
 
   it('shows a job with its progress and its end', () => {
     expect(sideRun({ ...base, kind: 'job', task: null })).toEqual({ text: 'Läuft · gesendet bis Zeile 4', bar: true });
     expect(sideRun({ ...base, kind: 'job', running: false })).toBeNull();
     expect(sideRun({ ...base, kind: 'job', via: 'sd', fileLine: 0 })).toEqual({ text: 'Läuft von der SD-Karte · gelesen bis Zeile –', bar: true });
-    expect(sideRun({ ...base, kind: 'job', running: false, result: 'Fertig', detachedPct: 99.6 })).toEqual({ text: 'Fertig · 100 % der Datei gelesen', bar: true });
+    expect(sideRun({ ...base, kind: 'job', running: false, note: { kind: 'done' }, detachedPct: 99.6 })).toEqual({ text: 'Fertig · 100 % der Datei gelesen', bar: true });
   });
 });
 
@@ -333,21 +390,27 @@ describe('a job taken over after a reload', () => {
 
 describe('resume after a stop', () => {
   it('is locked without a link or in an alarm, and says why once', () => {
-    expect(resumeBlock({ connected: false, alarm: false })).toBe('Nicht verbunden');
-    expect(resumeBlock({ connected: true, alarm: true })).toBe('Erst Referenzfahrt');
+    expect(resumeBlock({ connected: false, alarm: false })).toBe('offline');
+    expect(resumeBlock({ connected: true, alarm: true })).toBe('alarm');
     expect(resumeBlock({ connected: true, alarm: false })).toBeNull();
-    expect(alarmStepsText('Erst Referenzfahrt')).toBe('Nullpunkt bleibt\u00a0· Blech nicht verschieben');
+    expect(blockText('offline')).toBe('Nicht verbunden');
+    expect(blockText('alarm')).toBe('Erst Referenzfahrt');
+    expect(alarmStepsText('alarm')).toBe('Nullpunkt bleibt\u00a0· Blech nicht verschieben');
     expect(alarmStepsText(null)).toBe('Referenzfahrt nötig\u00a0· Nullpunkt bleibt\u00a0· Blech nicht verschieben');
   });
 });
 
 describe('reason at a locked resume button', () => {
+  const ended = (note: RunNote) =>
+    runOutcome({ end: 'lost', note, program: p, full: null, resumedAt: 0, line: 20, alarm: false, homed: true })!;
+
   it('is said once: not again below "Verbindung getrennt"', () => {
-    expect(blockLine('Nicht verbunden', 'Verbindung getrennt')).toBeNull();
-    // The backend's end reason in English (set_language).
-    expect(blockLine('Nicht verbunden', 'Connection lost')).toBeNull();
-    expect(blockLine('Nicht verbunden', 'Gestoppt')).toBe('Nicht verbunden');
-    expect(blockLine('Erst Referenzfahrt', 'Endschalter ausgelöst')).toBe('Erst Referenzfahrt');
-    expect(blockLine(null, 'Verbindung getrennt')).toBeNull();
+    expect(blockLine('offline', ended({ kind: 'disconnected' }))).toBeNull();
+    // The backend's end reason, in either language (set_language).
+    expect(blockLine('offline', ended({ kind: 'lost', reason: 'Verbindung getrennt' }))).toBeNull();
+    expect(blockLine('offline', ended({ kind: 'lost', reason: 'Connection lost' }))).toBeNull();
+    expect(blockLine('offline', ended({ kind: 'cancelled' }))).toBe('Nicht verbunden');
+    expect(blockLine('alarm', ended({ kind: 'alarm', code: 1 }))).toBe('Erst Referenzfahrt');
+    expect(blockLine(null, ended({ kind: 'disconnected' }))).toBeNull();
   });
 });

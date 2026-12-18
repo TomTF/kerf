@@ -3,6 +3,7 @@
  * "checked after a test cut", per torch, material and thickness. They go into the job exactly
  * like the table values (`applyOverride`), so they also change the sheet fingerprint.
  */
+import { m } from '../i18n/i18n.svelte';
 import { MAX_XY_RATE } from '../machine-limits';
 import type { CutParams } from './types';
 
@@ -84,12 +85,11 @@ function tidy(o: CutOverride): CutOverride | undefined {
   return Object.keys(o.values).length || o.checkedAt ? o : undefined;
 }
 
-/** "Geprüft am 12.12.2026", in the operator's local date. */
+/** "Geprüft am 12.12.2026" / "Checked on 2026-12-12", in the operator's local date. */
 export function checkedText(iso: string): string {
   const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return 'Geprüft';
-  const two = (n: number) => String(n).padStart(2, '0');
-  return `Geprüft am ${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}`;
+  const t = m().cut;
+  return Number.isNaN(d.getTime()) ? t.material.checked : t.material.checkedOn(t.day(d));
 }
 
 /** Stored overrides may come from an older version or be damaged: keeps only what is valid. */

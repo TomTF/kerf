@@ -13,6 +13,7 @@
   import { plate } from '../../lib/cam/plate.svelte';
   import type { Template, TemplateKind } from '../../lib/cam/types';
   import { cam } from '../../lib/cam/wasm';
+  import { m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -74,7 +75,7 @@
 </script>
 
 <div class="draw-grid">
-  <Card title="Vorlagen">
+  <Card title={m().draw.templates.title}>
     <div class="tiles">
       {#each TEMPLATES as t (t.kind)}
         {@const v = plate.ready ? (view(drafts[t.kind] ?? t.start) ?? view(t.start)) : null}
@@ -90,10 +91,10 @@
     </div>
   </Card>
 
-  <section class="draw-preview" aria-label="Vorschau {info.name}">
+  <section class="draw-preview" aria-label={m().draw.preview(info.name)}>
     {#if shape && preview}
       <svg viewBox={preview.box} role="img" aria-label="{info.name} {templateSize(template)} mm"><path d={preview.d} transform="scale(1 -1)" /></svg>
-      <p class="draw-size">{info.name} · {templateSize(template)} mm{shape.holes.length ? ` · ${shape.holes.length} ${shape.holes.length === 1 ? 'Loch' : 'Löcher'}` : ''}</p>
+      <p class="draw-size">{info.name} · {templateSize(template)} mm{shape.holes.length ? ` · ${m().draw.holes(shape.holes.length)}` : ''}</p>
     {:else if problem}
       {#if lastGood}
         <svg class="stale" viewBox={lastGood.box} aria-hidden="true"><path d={lastGood.d} transform="scale(1 -1)" /></svg>
@@ -101,11 +102,11 @@
         <p class="problem">{problem}</p>
       {/if}
     {:else}
-      <p class="draw-size">{plate.loadError ?? 'CAM-Kern lädt …'}</p>
+      <p class="draw-size">{plate.loadError ?? m().draw.camLoading}</p>
     {/if}
   </section>
 
-  <Card title="Abmessungen">
+  <Card title={m().draw.templates.sizes}>
     <div class="draw-stack">
       {#each info.fields as f (current.kind + f.key)}
         <NumberField
@@ -120,14 +121,14 @@
       {/each}
     </div>
     <AddBar>
-      <TextField label="Name" bind:value={current.name} placeholder={info.name} />
-      <NumberField label="Anzahl" value={current.count} unit="" min={1} max={200} int onchange={(v) => (current.count = v)} />
+      <TextField label={m().draw.name} bind:value={current.name} placeholder={info.name} />
+      <NumberField label={m().draw.count} value={current.count} unit="" min={1} max={200} int onchange={(v) => (current.count = v)} />
       {#if problem}<p class="draw-why">{problem}</p>{/if}
-      <Button variant="primary" size="l" disabled={!shape} onclick={add}>Auf die Tafel</Button>
+      <Button variant="primary" size="l" disabled={!shape} onclick={add}>{m().draw.toSheet}</Button>
       {#if asking}
         <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
       {:else}
-        <Button disabled={!shape} onclick={keep}>In Bibliothek speichern</Button>
+        <Button disabled={!shape} onclick={keep}>{m().draw.saveToLibrary}</Button>
       {/if}
     </AddBar>
   </Card>

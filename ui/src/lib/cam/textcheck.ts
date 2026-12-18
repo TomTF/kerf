@@ -5,6 +5,8 @@
  */
 import { contourBox, type Box } from './layout';
 import type { Contour, ImportedPart } from './types';
+import { m } from '../i18n/i18n.svelte';
+import { num } from '../i18n/format';
 
 type Pt = [number, number];
 
@@ -166,13 +168,13 @@ export function spacingFor(layout: (spacing: number) => ImportedPart[], spacing:
   return null;
 }
 
-/** A list of characters for a hint: „e“, „a“ and at most six. */
+/** A list of characters for a hint: „e“, „a“ (quoted as the UI language does) and at most six. */
 export function quoted(chars: string[]): string {
-  const q = chars.slice(0, 6).map((c) => `„${c}“`);
+  const q = chars.slice(0, 6).map(m().draw.text.quote);
   return q.join(', ') + (chars.length > 6 ? ' …' : '');
 }
 
-const mm = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+const mm = (v: number) => num(v, 1);
 
 /**
  * Narrowest bridge of a sign that holds (mm): the cuts on both sides of it bring their heat and
@@ -205,14 +207,15 @@ export function checkText(t: {
   layout: (spacing: number) => ImportedPart[];
   holesOf: (ch: string) => Contour[];
 }): TextCheck {
+  const say = m().draw.text.check;
   const hints: string[] = [];
   const gaps = letterGaps(t.layout(t.spacing), t.kerf);
   const widen = gaps.side < t.kerf;
-  if (widen) hints.push(`Buchstaben liegen zu eng für den Schnittspalt (${mm(t.kerf)} mm). Abstand erhöhen oder größer schreiben.`);
-  else if (gaps.other < t.kerf) hints.push(`Teile der Buchstaben liegen zu eng für den Schnittspalt (${mm(t.kerf)} mm), etwa der Punkt auf dem i. Größer schreiben.`);
-  if (t.bridge !== undefined && t.bridge < minBridge(t.kerf)) hints.push(`Stege zu schmal für den Schnittspalt, mindestens ${mm(minBridge(t.kerf))} mm.`);
+  if (widen) hints.push(say.tooClose(mm(t.kerf)));
+  else if (gaps.other < t.kerf) hints.push(say.piecesClose(mm(t.kerf)));
+  if (t.bridge !== undefined && t.bridge < minBridge(t.kerf)) hints.push(say.bridge(mm(minBridge(t.kerf))));
   const small = smallCounters(t.text, t.holesOf, t.kerf, t.thickness);
-  if (small.lost.length) hints.push(`Innenformen von ${quoted(small.lost)} kleiner als der Schnittspalt, werden nicht ausgeschnitten.`);
-  if (small.rough.length) hints.push(`Innenformen von ${quoted(small.rough)} zu klein, werden nicht sauber.`);
+  if (small.lost.length) hints.push(say.lost(quoted(small.lost)));
+  if (small.rough.length) hints.push(say.rough(quoted(small.rough)));
   return { hints, widen };
 }

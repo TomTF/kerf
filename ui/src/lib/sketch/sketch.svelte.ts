@@ -37,8 +37,8 @@ class SketchStore {
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
   free = $state<number[]>([]);
-  /** Last refusal, for the operator. */
-  message = $state<string | null>(null);
+  /** Last refusal, for the operator: 'conflict' when a change would break a size or condition. */
+  message = $state<'conflict' | null>(null);
   canUndo = $state(false);
   canRedo = $state(false);
   /** Counts jumps of the whole sketch (undo, redo, clearing): a tool in progress starts over. */
@@ -98,7 +98,7 @@ class SketchStore {
     fn(draft);
     const r = solve(draft, { count: false });
     if (!r.ok && !force) {
-      this.message = 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.';
+      this.message = 'conflict';
       return false;
     }
     this.message = null;

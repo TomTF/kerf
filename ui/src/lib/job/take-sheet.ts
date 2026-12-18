@@ -3,6 +3,7 @@
  * Shared by Schneiden and the job tab, so both load the same thing in the same way.
  */
 import { plate } from '../cam/plate.svelte';
+import { m } from '../i18n/i18n.svelte';
 import type { PlannedJob } from '../cam/types';
 import { job } from './job.svelte';
 import { takeReason, takeStep, type TakeStep } from './sheet-job';
@@ -19,7 +20,7 @@ export function sheetReason(): string | null {
   return takeReason({
     busy: job.busy,
     blocker: plate.blocker,
-    planError: p && 'error' in p ? p.error : p ? null : 'Kein Job berechnet',
+    planError: p && 'error' in p ? p.error : p ? null : m().sheetJob.noPlan,
     needsAck: plate.needsAck,
   });
 }

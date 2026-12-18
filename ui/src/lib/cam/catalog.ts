@@ -1,10 +1,17 @@
-/** The part templates as the operator sees them: German names, fields, start values. */
+/** The part templates as the operator sees them: names, fields, start values. */
 import { contourBox } from './layout';
 import type { Template, TemplateKind } from './types';
+import { m } from '../i18n/i18n.svelte';
+import { num } from '../i18n/format';
+import type { Messages } from '../i18n/de';
+
+type FieldName = keyof Messages['draw']['templates']['field'];
+type Kind = Exclude<TemplateKind, 'custom'>;
 
 export interface Field {
   key: string;
-  label: string;
+  /** In the UI language (a getter: it follows a switch). */
+  readonly label: string;
   /** Whole numbers only (counts). */
   int?: boolean;
   min: number;
@@ -13,86 +20,64 @@ export interface Field {
 
 export interface TemplateInfo {
   kind: TemplateKind;
-  name: string;
+  /** In the UI language (a getter: it follows a switch). */
+  readonly name: string;
   fields: Field[];
   start: Template;
 }
 
-const mm = (key: string, label: string, min = 0.5, max = 1500): Field => ({ key, label, min, max });
-const count = (key: string, label: string, max: number): Field => ({ key, label, int: true, min: 1, max });
+const field = (key: string, name: FieldName, f: Omit<Field, 'key' | 'label'>): Field => ({
+  key,
+  get label() {
+    return m().draw.templates.field[name];
+  },
+  ...f,
+});
+const mm = (key: string, name: FieldName, min = 0.5, max = 1500): Field => field(key, name, { min, max });
+const count = (key: string, name: FieldName, max: number): Field => field(key, name, { int: true, min: 1, max });
+const template = (kind: Kind, fields: Field[], start: Template): TemplateInfo => ({
+  kind,
+  get name() {
+    return m().draw.templates.name[kind];
+  },
+  fields,
+  start,
+});
 
 export const TEMPLATES: TemplateInfo[] = [
-  {
-    kind: 'rect',
-    name: 'Rechteck',
-    fields: [mm('w', 'Breite'), mm('h', 'Höhe'), mm('r', 'Eckenradius', 0)],
-    start: { kind: 'rect', w: 200, h: 100, r: 0 },
-  },
-  {
-    kind: 'holePlate',
-    name: 'Lochplatte',
-    fields: [
-      mm('w', 'Breite'),
-      mm('h', 'Höhe'),
-      mm('r', 'Eckenradius', 0),
-      mm('holeD', 'Lochdurchmesser'),
-      mm('inset', 'Randabstand Lochmitte'),
-      count('nx', 'Löcher in X', 50),
-      count('ny', 'Löcher in Y', 50),
+  template('rect', [mm('w', 'width'), mm('h', 'height'), mm('r', 'cornerRadius', 0)], { kind: 'rect', w: 200, h: 100, r: 0 }),
+  template(
+    'holePlate',
+    [
+      mm('w', 'width'),
+      mm('h', 'height'),
+      mm('r', 'cornerRadius', 0),
+      mm('holeD', 'holeD'),
+      mm('inset', 'inset'),
+      count('nx', 'holesX', 50),
+      count('ny', 'holesY', 50),
     ],
-    start: { kind: 'holePlate', w: 150, h: 150, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 },
-  },
-  {
-    kind: 'circle',
-    name: 'Ronde',
-    fields: [mm('d', 'Durchmesser')],
-    start: { kind: 'circle', d: 100 },
-  },
-  {
-    kind: 'ring',
-    name: 'Ring',
-    fields: [mm('d', 'Außendurchmesser'), mm('dIn', 'Innendurchmesser')],
-    start: { kind: 'ring', d: 120, dIn: 60 },
-  },
-  {
-    kind: 'flange',
-    name: 'Flansch',
-    fields: [
-      mm('d', 'Außendurchmesser'),
-      mm('dIn', 'Bohrung (0 = keine)', 0),
-      mm('pcd', 'Lochkreis'),
-      mm('holeD', 'Lochdurchmesser'),
-      count('n', 'Anzahl Löcher', 64),
-    ],
-    start: { kind: 'flange', d: 200, dIn: 60, n: 6, pcd: 150, holeD: 14 },
-  },
-  {
-    kind: 'slot',
-    name: 'Langloch',
-    fields: [mm('l', 'Länge'), mm('w', 'Breite')],
-    start: { kind: 'slot', l: 120, w: 40 },
-  },
-  {
-    kind: 'gusset',
-    name: 'Knotenblech',
-    fields: [mm('a', 'Schenkel waagrecht'), mm('b', 'Schenkel senkrecht'), mm('c', 'Eckausschnitt', 0)],
-    start: { kind: 'gusset', a: 150, b: 150, c: 15 },
-  },
-  {
-    kind: 'angle',
-    name: 'Winkel',
-    fields: [mm('a', 'Schenkel waagrecht'), mm('b', 'Schenkel senkrecht'), mm('t', 'Breite')],
-    start: { kind: 'angle', a: 150, b: 100, t: 40 },
-  },
+    { kind: 'holePlate', w: 150, h: 150, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 },
+  ),
+  template('circle', [mm('d', 'diameter')], { kind: 'circle', d: 100 }),
+  template('ring', [mm('d', 'outerD'), mm('dIn', 'innerD')], { kind: 'ring', d: 120, dIn: 60 }),
+  template(
+    'flange',
+    [mm('d', 'outerD'), mm('dIn', 'bore', 0), mm('pcd', 'pcd'), mm('holeD', 'holeD'), count('n', 'holeCount', 64)],
+    { kind: 'flange', d: 200, dIn: 60, n: 6, pcd: 150, holeD: 14 },
+  ),
+  template('slot', [mm('l', 'length'), mm('w', 'width')], { kind: 'slot', l: 120, w: 40 }),
+  template('gusset', [mm('a', 'legX'), mm('b', 'legY'), mm('c', 'notch', 0)], { kind: 'gusset', a: 150, b: 150, c: 15 }),
+  template('angle', [mm('a', 'legX'), mm('b', 'legY'), mm('t', 'width')], { kind: 'angle', a: 150, b: 100, t: 40 }),
 ];
 
 export function templateInfo(kind: TemplateKind): TemplateInfo {
   return TEMPLATES.find((t) => t.kind === kind)!;
 }
 
-/** Short size text for lists, e.g. "200 × 100" or "⌀ 120". */
+/** Short size text for lists, e.g. "200 × 100" or "⌀ 120", decimals as the UI language writes them. */
 export function templateSize(t: Template): string {
-  const n = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+  const n = (v: number) => num(v, 1);
   switch (t.kind) {
     case 'circle':
       return `⌀ ${n(t.d)}`;

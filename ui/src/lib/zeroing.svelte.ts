@@ -1,8 +1,9 @@
+import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { probeZero, zeroHere, type Axis } from './jog';
 import { machine } from './machine.svelte';
 import { notice } from './notice.svelte';
-import { axisList, backAtBefore, PROBED_TEXT, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult, type ZeroUndo } from './zero-undo';
+import { axisList, backAtBefore, probedText, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult, type ZeroUndo } from './zero-undo';
 
 /**
  * After "Z antasten" the controller took the G10 (the sequence ended without error): the new
@@ -43,7 +44,7 @@ class Zeroing {
     if (!u || seq !== this.#seq || session !== machine.session) return;
     const result = zeroResult(u, wco, false);
     if (result === 'taken') this.#offer(settle(u, wco!));
-    else if (result === 'refused') notice.show(`Nullpunkt ${axisList(axes)} nicht übernommen. Meldung in der Konsole prüfen.`, null, 'warn');
+    else if (result === 'refused') notice.show(m().machine.zeroing.refused(axisList(axes)), null, 'warn');
   }
 
   /**
@@ -62,7 +63,7 @@ class Zeroing {
     const u = { ...takeUndo(['z'], st.wco, st.wpos, $state.snapshot(machine.zero), null, job.starts, session), already: true };
     this.probing = true;
     try {
-      const why = await job.sequence(lines, 'Z wird angetastet …');
+      const why = await job.sequence(lines, m().machine.probingZ);
       if (seq !== this.#seq || session !== machine.session) return;
       if (why !== null) {
         notice.show(probeFailedText(why), null, 'warn');
@@ -72,8 +73,8 @@ class Zeroing {
       const wco = await machine.whenOffsetSettled();
       if (seq !== this.#seq || session !== machine.session) return;
       const result = zeroResult(u, wco, false);
-      if (result === 'taken') this.#offer(settle(u, wco!), PROBED_TEXT);
-      else notice.show(PROBED_TEXT);
+      if (result === 'taken') this.#offer(settle(u, wco!), probedText());
+      else notice.show(probedText());
     } finally {
       this.probing = false;
     }
@@ -84,7 +85,7 @@ class Zeroing {
     this.#offered = null;
     const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts, session: machine.session });
     if (why) {
-      notice.show(`Nicht zurückgenommen: ${why}.`, null, 'warn');
+      notice.show(m().machine.zeroing.notUndone(why), null, 'warn');
       return;
     }
     const seq = ++this.#seq;
@@ -92,7 +93,7 @@ class Zeroing {
     const wco = await machine.whenOffsetSettled();
     await sent;
     if (seq !== this.#seq || u.session !== machine.session) return;
-    if (!backAtBefore(u, wco)) notice.show('Alter Nullpunkt nicht übernommen. Nullpunkt prüfen.', null, 'warn');
+    if (!backAtBefore(u, wco)) notice.show(m().machine.zeroing.oldNotTaken, null, 'warn');
     else if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
   }
 
@@ -116,7 +117,7 @@ class Zeroing {
   }
 
   #offer(u: ZeroUndo, text = undoText(u.axes)) {
-    notice.show(text, { label: 'Rückgängig', run: () => void this.undo(u) });
+    notice.show(text, { label: m().machine.zeroing.undo, run: () => void this.undo(u) });
     this.#offered = notice.current?.id ?? null;
   }
 

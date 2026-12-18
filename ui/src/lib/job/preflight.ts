@@ -1,9 +1,10 @@
 /**
  * The list "Vor dem Start" and the start confirmation. The list only informs: the start stays
  * possible under the same conditions as without it, and nothing in it moves the machine.
- * Texts are German because they go straight to the operator.
  */
 import type { MachineState } from '../backend/types';
+import { fixed, minus, num } from '../i18n/format';
+import { m } from '../i18n/i18n.svelte';
 import type { Axis } from '../jog';
 
 /** Homing seen since connecting. */
@@ -52,9 +53,9 @@ export function isStartupBanner(text: string): boolean {
 
 /** Axes a "zero here" line sets: `G10 L20 P1 X0 Y0` → x, y. */
 export function zeroAxes(line: string): Axis[] {
-  const m = /^\s*G10\s*L20\s*P1\b(.*)$/i.exec(line);
-  if (!m) return [];
-  return (['x', 'y', 'z'] as const).filter((a) => new RegExp(`${a}\\s*[-+]?[\\d.]`, 'i').test(m[1]!));
+  const found = /^\s*G10\s*L20\s*P1\b(.*)$/i.exec(line);
+  if (!found) return [];
+  return (['x', 'y', 'z'] as const).filter((a) => new RegExp(`${a}\\s*[-+]?[\\d.]`, 'i').test(found[1]!));
 }
 
 /** When the work zero was last set in Kerf (ms), per axis. Z by "Z antasten" or "Null". */
@@ -141,7 +142,7 @@ export function zeroForJob(z: ZeroTimes, loadedAt: number): boolean {
   return z.x !== null && z.y !== null && Math.min(z.x, z.y) >= loadedAt;
 }
 
-const volts = (v: number) => `${v.toLocaleString('de-AT', { maximumFractionDigits: 1 })} V`;
+const volts = (v: number) => m().preflight.thc.volts(num(v, 1));
 
 /** Points of the list count from the load, or from the end of the last run of this job. */
 function countsFrom(loadedAt: number, doneAt: number | null): number {
@@ -176,8 +177,6 @@ export function restTimes(doneAt: number | null, rest: RestMade | null): { doneA
   return { doneAt: own, restAfter: own === null ? rest.after : null };
 }
 
-export const REST_ZERO_MOVED = 'Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt';
-
 /** A rest job whose X or Y zero was set after the interrupted run ended: it would cut offset. */
 export function restZeroMoved(zero: ZeroTimes, restAfter: number | null | undefined): boolean {
   if (restAfter === null || restAfter === undefined) return false;
@@ -196,9 +195,9 @@ export function zeroZForJob(f: Pick<PreflightFacts, 'zTop' | 'zero' | 'loadedAt'
   return probed || ran;
 }
 
-const Z_MISSING = 'Z-Nullpunkt fehlt';
-
 export function preflight(f: PreflightFacts): PreflightItem[] {
+  const t = m().preflight;
+  const z = t.zero;
   const since = countsFrom(f.loadedAt, f.doneAt);
   const moved = restZeroMoved(f.zero, f.restAfter);
   const xyOk = zeroForJob(f.zero, since) && !moved;
@@ -207,59 +206,63 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
   const zeroAt = xyZeroAt(f.zero);
   const usedZero = cutBefore(f.zero, f.doneAt) && zeroForJob(f.zero, f.loadedAt);
   /** Why X/Y is open, in a few words; `check` adds "prüfen" where it stands alone. */
-  const xyState = (check: boolean) =>
-    moved ? 'seit dem Abbruch geändert' : usedZero ? `schon geschnitten${check ? ', prüfen' : ''}` : f.wcoKnown ? `von früher${check ? ', prüfen' : ''}` : 'unbekannt';
-  const xyOpen = moved ? 'Nullpunkt seit dem Abbruch geändert' : usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher';
+  const xyState = (check: boolean) => {
+    if (moved) return z.moved;
+    if (!usedZero && !f.wcoKnown) return z.unknown;
+    const why = usedZero ? z.cut : z.old;
+    return check ? z.check(why) : why;
+  };
+  const xyOpen = moved ? z.openMoved : usedZero ? z.openCut : z.openOld;
   // An outline run before the latest zero went around a different place.
   const lastZero = Math.max(f.zero.x ?? 0, f.zero.y ?? 0);
   const framedOk = f.framedAt !== null && f.framedAt >= since && f.framedAt >= lastZero;
   const items: PreflightItem[] = [
     {
       id: 'home',
-      label: 'Referenzfahrt',
+      label: t.home.label,
       ok: f.homed,
-      state: f.homed ? 'erledigt' : 'noch nicht seit dem Verbinden',
-      open: 'keine Referenzfahrt seit dem Verbinden',
+      state: f.homed ? t.home.done : t.home.notYet,
+      open: t.home.open,
       warn: false,
     },
     {
       id: 'zero',
-      label: 'Nullpunkt für dieses Blech',
+      label: z.label,
       ok: zeroOk,
       // X/Y first: Z is probed over the sheet once the job's place on it is known.
       state:
         zeroOk && zeroAt !== null
-          ? `gesetzt ${clockTime(zeroAt)}`
+          ? z.setAt(clockTime(zeroAt))
           : xyOk
-            ? Z_MISSING
+            ? z.zMissing
             : zOk || !f.wcoKnown
               ? xyState(true)
-              : `X/Y ${xyState(false)}, Z fehlt`,
-      open: xyOk ? Z_MISSING : zOk ? xyOpen : `${xyOpen}, ${Z_MISSING}`,
+              : z.xyAndZ(xyState(false)),
+      open: xyOk ? z.zMissing : zOk ? xyOpen : `${xyOpen}, ${z.zMissing}`,
       warn: moved || (!zeroOk && f.wcoKnown),
       ...(xyOk && !zOk ? { ring: 'zeroZ' as const } : {}),
     },
     {
       id: 'preview',
-      label: 'Vorschau angesehen',
+      label: t.preview.label,
       ok: f.previewSeen,
-      state: f.previewSeen ? 'ja' : 'noch nicht',
-      open: 'Vorschau nicht angesehen',
+      state: f.previewSeen ? t.preview.yes : t.preview.notYet,
+      open: t.preview.open,
       warn: false,
     },
     {
       id: 'frame',
-      label: 'Umriss abgefahren',
+      label: t.frame.label,
       ok: framedOk,
       state:
         framedOk && f.framedAt !== null
-          ? `um ${clockTime(f.framedAt)}`
+          ? t.frame.at(clockTime(f.framedAt))
           : f.framedAt !== null && f.framedAt >= since
-            ? 'vor dem neuen Nullpunkt'
+            ? t.frame.beforeZero
             : f.framedAt !== null && f.framedAt >= f.loadedAt
-              ? 'vor dem letzten Schnitt'
-              : 'noch nicht',
-      open: 'Umriss nicht abgefahren',
+              ? t.frame.beforeCut
+              : t.frame.notYet,
+      open: t.frame.open,
       warn: false,
     },
   ];
@@ -267,10 +270,10 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     const ok = Math.abs(f.thc.job - f.thc.set) <= 0.05;
     items.push({
       id: 'thc',
-      label: 'THC-Soll wie im Job',
+      label: t.thc.label,
       ok,
-      state: ok ? volts(f.thc.set) : `Job ${volts(f.thc.job)}, THC ${volts(f.thc.set)}`,
-      open: 'THC-Soll weicht ab',
+      state: ok ? volts(f.thc.set) : t.thc.differs(num(f.thc.job, 1), num(f.thc.set, 1)),
+      open: t.thc.open,
       warn: !ok,
     });
   }
@@ -280,12 +283,12 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
 /** Above Start when the list is out of view: "4 Punkte offen"; null when none is. */
 export function openText(items: PreflightItem[]): string | null {
   const n = items.filter((i) => !i.ok).length;
-  return n ? `${n} ${n === 1 ? 'Punkt' : 'Punkte'} offen` : null;
+  return n ? m().preflight.openCount(n) : null;
 }
 
 /** The folded line for the points done: "3 von 5 erledigt". */
 export function doneText(items: PreflightItem[]): string {
-  return `${items.filter((i) => i.ok).length} von ${items.length} erledigt`;
+  return m().preflight.doneCount(items.filter((i) => i.ok).length, items.length);
 }
 
 export interface FrameFacts {
@@ -300,11 +303,12 @@ export interface FrameFacts {
 
 /** Why "Umriss abfahren" is not possible now, or null. */
 export function frameBlock(f: FrameFacts): string | null {
-  if (!f.connected) return 'Nicht verbunden';
-  if (f.running) return 'Ein Job läuft';
-  if (f.offsetPending) return 'Neuer Nullpunkt wird übernommen …';
-  if (!f.idle) return 'Maschine nicht bereit';
-  if (!f.travelOk) return 'Der Job verlässt den Verfahrweg: erst Nullpunkt X/Y prüfen';
+  const t = m().preflight.frameBlock;
+  if (!f.connected) return t.offline;
+  if (f.running) return t.running;
+  if (f.offsetPending) return t.zeroPending;
+  if (!f.idle) return t.notReady;
+  if (!f.travelOk) return t.travel;
   return null;
 }
 
@@ -344,15 +348,16 @@ export interface ConfirmText {
 
 /** The two start buttons when the THC set point differs from the job's (volts already formatted). */
 export function thcStartLabels(simulated: boolean, jobVolts: string, thcVolts: string): { set: string; keep: string } {
-  const where = simulated ? 'im Simulator starten' : 'starten';
-  return { set: `Auf ${jobVolts} V setzen und ${where}`, keep: `Mit ${thcVolts} V ${where}` };
+  const t = m().preflight.thcStart;
+  return { set: t.set(jobVolts, simulated), keep: t.keep(thcVolts, simulated) };
 }
 
 /** `vor 5 min`, `vor 2 h`; under a minute `gerade eben`. */
 export function agoText(ms: number): string {
+  const t = m().preflight.ago;
   const min = Math.floor(ms / 60_000);
-  if (min < 1) return 'gerade eben';
-  return min < 60 ? `vor ${min} min` : `vor ${Math.floor(min / 60)} h`;
+  if (min < 1) return t.now;
+  return min < 60 ? t.min(min) : t.h(Math.floor(min / 60));
 }
 
 /** `m:ss` */
@@ -361,28 +366,28 @@ export function minutesText(s: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
-const mm1 = (v: number) => (Math.round(v * 10) / 10).toLocaleString('de-AT', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace('-', '−');
+const mm1 = (v: number) => minus(fixed(Math.round(v * 10) / 10, 1));
 
 export function confirmText(f: ConfirmFacts): ConfirmText {
+  const t = m().preflight;
+  const c = t.confirm;
   const at = xyZeroAt(f.zero);
-  const zeroWhen = zeroForJob(f.zero, f.loadedAt) && at !== null ? `gesetzt ${clockTime(at)}` : 'von früher';
+  const zeroWhen = zeroForJob(f.zero, f.loadedAt) && at !== null ? t.zero.setAt(clockTime(at)) : c.zeroOld;
   const open = f.items.filter((i) => !i.ok && i.id !== 'thc').map((i) => i.open);
   return {
-    title: f.simulated ? 'Im Simulator starten?' : f.resumedAt ? `Ab Kontur ${f.resumedAt} starten?` : 'Job starten?',
-    note: f.simulated
-      ? 'Nichts bewegt sich, kein Brenner. Der Simulator fährt den Job nur nach.'
-      : 'Der Brenner zündet. Blech aufgelegt, Schutzausrüstung an?',
+    title: f.simulated ? c.titleSim : f.resumedAt ? c.titleFrom(f.resumedAt) : c.title,
+    note: f.simulated ? c.noteSim : c.note,
     facts: [
       f.name,
-      `${f.pierces} ${f.pierces === 1 ? 'Zündung' : 'Zündungen'} · ca. ${minutesText(f.duration)} min`,
-      f.wco ? `Nullpunkt X ${mm1(f.wco[0])} · Y ${mm1(f.wco[1])}, ${zeroWhen}` : 'Nullpunkt unbekannt',
+      c.pierces(f.pierces, minutesText(f.duration)),
+      f.wco ? c.zero(mm1(f.wco[0]), mm1(f.wco[1]), zeroWhen) : c.zeroUnknown,
     ],
-    open: open.length ? `Offen: ${open.join(', ')}.` : null,
+    open: open.length ? c.open(open.join(', ')) : null,
     again: restZeroMoved(f.zero, f.restAfter)
-      ? `${REST_ZERO_MOVED}.`
+      ? `${t.restZeroMoved}.`
       : f.doneAt !== null && cutBefore(f.zero, f.doneAt)
-        ? `Dieser Job wurde mit diesem Nullpunkt schon geschnitten (${agoText(f.now - f.doneAt)}).`
+        ? c.cutAgain(agoText(f.now - f.doneAt))
         : null,
-    start: f.simulated ? 'Im Simulator starten' : 'Starten',
+    start: f.simulated ? c.startSim : c.start,
   };
 }

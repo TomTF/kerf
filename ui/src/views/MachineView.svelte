@@ -18,17 +18,14 @@
   import { nav } from '../lib/nav.svelte';
   import SpotTarget from '../lib/components/SpotTarget.svelte';
   import { formatMm } from '../lib/machine-format';
+  import { m } from '../lib/i18n/i18n.svelte';
   import { zeroing } from '../lib/zeroing.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
   type Tab = 'job' | 'thc' | 'console' | 'conn';
-  const TABS: { id: Tab; label: string }[] = [
-    { id: 'job', label: 'Job' },
-    { id: 'thc', label: 'THC' },
-    { id: 'console', label: 'Konsole' },
-    { id: 'conn', label: 'Verbindung' },
-  ];
+  const TABS: Tab[] = ['job', 'thc', 'console', 'conn'];
+  const t = $derived(m().machine);
   // Browser preview only: `?tab=console` opens a tab (screenshots).
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
   let tab = $state<Tab>(previewTab ?? (machine.link === 'connected' ? 'job' : 'conn'));
@@ -123,11 +120,11 @@
     (['x', 'y', 'z'] as const).map((a) => ({ id: a as Axis, name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
   );
   const inputs = $derived([
-    { label: 'Endschalter X', on: st?.pins.limitX },
-    { label: 'Endschalter Y', on: st?.pins.limitY },
-    { label: 'Endschalter Z', on: st?.pins.limitZ },
-    { label: 'Höhenfühler (Schwimmer)', on: st?.pins.probe },
-    { label: 'Feed-Hold-Taster', on: st?.pins.hold },
+    { id: 'limitX', label: t.limit('X'), on: st?.pins.limitX },
+    { id: 'limitY', label: t.limit('Y'), on: st?.pins.limitY },
+    { id: 'limitZ', label: t.limit('Z'), on: st?.pins.limitZ },
+    { id: 'probe', label: t.probe, on: st?.pins.probe },
+    { id: 'hold', label: t.hold, on: st?.pins.hold },
   ]);
 </script>
 
@@ -141,7 +138,7 @@
     <strong>{lossText(machine.reconnect)}</strong>
     {#if machine.targetKind === 'controller'}<span class="note">{lossNote()}</span>{/if}
     <span class="banner-actions">
-      <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>Jetzt verbinden</Button>
+      <Button variant="primary" disabled={machine.reconnect.inSeconds === 0} onclick={() => machine.retryNow()}>{t.connectNow}</Button>
     </span>
   </div>
 {/if}
@@ -149,13 +146,13 @@
   <div class="banner" class:severe={machine.alarm} role={machine.alarm ? 'alert' : 'status'}>
     {#if machine.alarm}
       <strong>{machine.alarm}</strong>
-      <span>Erst Referenzfahrt, dann weiterarbeiten.</span>
+      <span>{t.alarmNext}</span>
     {:else}
-      <strong>Start-Sperre</strong>
-      <span>Die Maschine kennt ihre Position noch nicht: Referenzfahrt an die Endschalter, oder entsperren ohne.</span>
+      <strong>{t.startLock}</strong>
+      <span>{t.startLockText}</span>
     {/if}
     {#if limitsActive}
-      <span class="limits">Endschalter {limitsActive} melden „ausgelöst“: Referenzfahrt so nicht möglich, Verdrahtung prüfen.</span>
+      <span class="limits">{t.limits(limitsActive)}</span>
     {/if}
   </div>
 {/if}
@@ -166,15 +163,15 @@
     <div class="runarea"><RunView /></div>
   {:else}
   <div class="col">
-    <Card title="Position">
+    <Card title={t.position}>
       <!-- One grid for heading and rows, so the columns line up. -->
       <div class="dro">
-        <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">Werkstück</span><span class="head" aria-hidden="true">Maschine</span><span class="head" aria-hidden="true"></span>
+        <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">{t.work}</span><span class="head" aria-hidden="true">{t.mach}</span><span class="head" aria-hidden="true"></span>
         {#each axes as ax (ax.name)}
           <span class="name">{ax.name}</span>
           <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
           <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-          <Button disabled={!zeroOk || aligning} label="{ax.name} hier auf null setzen" onclick={() => zeroing.zero([ax.id])}>Null</Button>
+          <Button disabled={!zeroOk || aligning} label={t.zeroAxis(ax.name)} onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button>
         {/each}
       </div>
       <!-- A wrong tap on "Null" loses the sheet's zero: the notice bar offers "Rückgängig". -->
@@ -185,52 +182,52 @@
         <div class="zprobe">
           <SpotTarget id="zeroZ">
             <Button disabled={!!probeZReason || aligning || zeroing.probing} onclick={() => zeroing.probeZ(plate.options.probeOffset)}>
-              <span class="moves-dot"></span>Z antasten
+              <span class="moves-dot"></span>{t.probeZ}
             </Button>
           </SpotTarget>
           <span class="zhint" class:busy={zeroing.probing}>
-            {zeroing.probing ? 'Z wird angetastet …' : (probeZReason ?? 'Setzt Z0 hier auf das Blech')}
+            {zeroing.probing ? t.probingZ : (probeZReason ?? t.probeZHint)}
           </span>
         </div>
       </div>
       {#if ready && job.resumedAt}
-        <p class="lock">Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.</p>
+        <p class="lock">{t.resumedLock}</p>
       {/if}
     </Card>
-    <Card title="Eingänge">
+    <Card title={t.inputs}>
       <ul class="inputs">
-        {#each inputs as i (i.label)}
-          <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? 'aktiv' : '–'}</span></li>
+        {#each inputs as i (i.id)}
+          <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? t.active : '–'}</span></li>
         {/each}
       </ul>
     </Card>
   </div>
 
   <div class="col">
-    <Card title="Fahren">
+    <Card title={t.jogCard}>
       <JogPad enabled={ready} reason={jogReason ?? ''} />
     </Card>
-    <Card title="Maschine">
+    <Card title={t.machineCard}>
       <div class="pair">
-        <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked || busy} onclick={() => machine.send('$X')}>Entsperren</Button>
+        <Button variant={locked ? 'primary' : 'secondary'} disabled={!connected || !locked || busy} onclick={() => machine.send('$X')}>{t.unlock}</Button>
         <SpotTarget id="home">
-          <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
+          <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>{t.home}</Button>
         </SpotTarget>
       </div>
-      <Button disabled={!ready || !probeLines} onclick={() => probeLines && job.testProbe(probeLines)}><span class="moves-dot"></span>Antasten testen</Button>
-      <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
+      <Button disabled={!ready || !probeLines} onclick={() => probeLines && job.testProbe(probeLines)}><span class="moves-dot"></span>{t.testProbe}</Button>
+      <p class="legend" class:off={!connected}><span class="moves-dot"></span>{t.moves}</p>
     </Card>
   </div>
   {/if}
 
   <!-- `short`: the job tab shrinks to name and facts while the job runs (see JobPanel). -->
-  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label="Job, THC, Konsole und Verbindung" bind:this={sideEl} bind:clientWidth={sideWidth}>
+  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label={t.side} bind:this={sideEl} bind:clientWidth={sideWidth}>
     <div class="tabs" role="tablist">
-      {#each TABS as t (t.id)}
-        <button type="button" role="tab" aria-selected={tab === t.id} class:sel={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
+      {#each TABS as id (id)}
+        <button type="button" role="tab" aria-selected={tab === id} class:sel={tab === id} onclick={() => (tab = id)}>{t.tabs[id]}</button>
       {/each}
     </div>
-    <div class="panel" role="tabpanel" aria-label={TABS.find((t) => t.id === tab)?.label}>
+    <div class="panel" role="tabpanel" aria-label={t.tabs[tab]}>
       {#if tab === 'job'}
         <JobPanel {onsimulate} {onsheet} onthc={() => (tab = 'thc')} />
       {:else if tab === 'thc'}

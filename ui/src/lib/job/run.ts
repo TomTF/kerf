@@ -8,7 +8,7 @@
  */
 import type { JobEnd } from '../backend/types';
 import { m } from '../i18n/i18n.svelte';
-import { errorText } from '../machine-format';
+import { alarmText, errorText } from '../machine-format';
 import { minutesText } from './preflight';
 import type { Program } from './program';
 
@@ -60,19 +60,94 @@ export function lineEnds(lines: readonly string[]): number[] {
 }
 
 /**
- * The end text for a line the controller rejected. `line`: that line in the opened file (0: a
- * line Kerf put before the job). A streamed job knows the line exactly; an SD job only knows the
- * lines surely done before it, so the rejected one is that line or a later one. `step`: the
- * command (1-based) of an outline run or probe test instead, which come from no file.
+ * How a run ended, or stands while Kerf does not follow it, as facts. The job store keeps this,
+ * not a text: the text is made where it shows (endText), in the language shown then.
+ * - `rejected`: `line` is that line in the opened file (0: a line Kerf put before the job). A
+ *   streamed job knows the line exactly (`exact`); an SD job only the lines surely done before
+ *   it, so the rejected one is that line or a later one. `step`: the command (1-based) of an
+ *   outline run or probe test instead, which come from no file.
+ * - `lost`, `detached`: `reason` comes from the backend, in its language.
+ * - `disconnected`: Kerf lost the link to a streamed job; `dropped`: to an SD job that goes on.
+ * - `detachedEnd`: a detached SD job ended while Kerf did not see it (`pct`: share of the file read).
+ * - `adopted`, `adoptedEnd`: a job taken over after a reload, and how it ended.
  */
-export function rejectedText(f: { line: number; code: number; exact: boolean; step?: number }): string {
-  return `Abgebrochen: ${rejectedWhat(f)} (error:${f.code} – ${errorText(f.code)})`;
-}
+export type RunNote =
+  | { kind: 'done' }
+  | { kind: 'cancelled' }
+  | { kind: 'rejected'; line: number; code: number; exact: boolean; step?: number }
+  | { kind: 'alarm'; code: number }
+  | { kind: 'lost'; reason: string }
+  | { kind: 'disconnected' }
+  | { kind: 'refused'; error: string }
+  | { kind: 'detached'; reason: string }
+  | { kind: 'dropped' }
+  | { kind: 'stoppedOnDisconnect' }
+  | { kind: 'detachedEnd'; how: 'done' | 'alarm' | 'lost'; pct: number }
+  | { kind: 'adopted' }
+  | { kind: 'adoptedEnd'; how: 'done' | 'aborted' | 'alarm' | 'link' };
 
 function rejectedWhat(f: { line: number; exact: boolean; step?: number }): string {
-  if (f.step !== undefined) return `Befehl ${f.step} abgelehnt`;
-  if (f.exact) return f.line > 0 ? `Zeile ${f.line} abgelehnt` : 'Vorbereitung vor dem Job abgelehnt';
-  return f.line > 0 ? `Zeile ${f.line} oder eine spätere abgelehnt` : 'Job gleich am Anfang abgelehnt';
+  const t = m().jobRun.end;
+  if (f.step !== undefined) return t.rejectedStep(f.step);
+  if (f.exact) return f.line > 0 ? t.rejectedLine(f.line) : t.rejectedPreamble;
+  return f.line > 0 ? t.rejectedFrom(f.line) : t.rejectedAtStart;
+}
+
+/**
+ * Why a run ended early, without the "Abgebrochen:" of the end text: the alarm, the rejected
+ * line, "Gestoppt" … For the notice after an outline run or probe and the result box.
+ */
+export function endReason(n: RunNote): string {
+  const t = m().jobRun.end;
+  switch (n.kind) {
+    case 'cancelled':
+      return m().run.stopped;
+    case 'rejected':
+      return t.rejected(rejectedWhat(n), n.code, errorText(n.code));
+    case 'alarm':
+      return alarmText(n.code);
+    case 'lost':
+      return n.reason;
+    case 'disconnected':
+      return t.disconnected;
+    default:
+      return endText(n);
+  }
+}
+
+/** The end text in the job panel: `Fertig`, `Abgebrochen: Endschalter ausgelöst` … */
+export function endText(n: RunNote): string {
+  const t = m().jobRun.end;
+  switch (n.kind) {
+    case 'done':
+      return m().run.done;
+    case 'cancelled':
+      return m().run.stopped;
+    case 'rejected':
+    case 'alarm':
+    case 'lost':
+    case 'disconnected':
+      return t.abortedWith(endReason(n));
+    case 'refused':
+      return n.error;
+    case 'detached':
+      return t.detached(n.reason);
+    case 'dropped':
+      return t.dropped;
+    case 'stoppedOnDisconnect':
+      return t.stoppedOnDisconnect;
+    case 'detachedEnd':
+      return n.how === 'alarm' ? t.detachedAlarm : n.how === 'done' ? t.detachedDone : t.detachedLost(Math.round(n.pct));
+    case 'adopted':
+      return m().run.adopted;
+    case 'adoptedEnd':
+      return { done: t.adoptedDone, aborted: t.adoptedAborted, alarm: t.adoptedAlarm, link: t.adoptedLink }[n.how];
+  }
+}
+
+/** The run ended with the link: Kerf's own word for it, or the backend's (in either language). */
+function isLinkLost(n: RunNote | null): boolean {
+  return n?.kind === 'disconnected' || (n?.kind === 'lost' && /^(Verbindung|Connection)/i.test(n.reason));
 }
 
 /** Program time (s) at the end of the last move up to line `line`. */
@@ -139,7 +214,8 @@ export function barText(r: RunProgress): string {
 
 /** For the run display: `Kontur 7 von 12`. */
 export function contourText(r: RunProgress): string {
-  return r.total ? `Kontur ${r.contour} von ${r.total}` : 'Keine Kontur';
+  const t = m().jobRun;
+  return r.total ? t.contourOf(r.contour, r.total) : t.noContour;
 }
 
 /** How a job run ended: the controller's end, or `refused` when it never took the job. */
@@ -147,8 +223,8 @@ export type EndKind = JobEnd['kind'] | 'refused';
 
 export interface OutcomeFacts {
   end: EndKind;
-  /** The end message of the job store (`Abgebrochen: …`). */
-  result: string | null;
+  /** How the job store saw it end; null when it has no note. */
+  note: RunNote | null;
   program: Program;
   full: Program | null;
   resumedAt: number;
@@ -170,6 +246,8 @@ export interface Outcome {
   resume: { index: number; number: number } | null;
   /** After an alarm, until the next homing: homing needed, the zero stays, the sheet must not move. */
   alarmSteps: boolean;
+  /** It ended with the link: "Nicht verbunden" at the resume button would say it twice. */
+  linkLost: boolean;
 }
 
 /** The short word for the status bar once the job ended. */
@@ -181,28 +259,25 @@ export function endWord(kind: Outcome['kind']): string {
 /** What to show once a job run ended; null while it may still run. */
 export function runOutcome(f: OutcomeFacts): Outcome | null {
   if (f.end === 'detached') return null;
+  const t = m().jobRun.outcome;
   const p = f.program;
   const total = f.full?.contours.length ?? p.contours.length;
+  const linkLost = isLinkLost(f.note);
   if (f.end === 'done') {
     // After a dropped link the controller's end is all Kerf knows; it says so.
-    const counted = total ? `${total === 1 ? '1 Kontur' : `${total} Konturen`} geschnitten` : null;
-    return { kind: 'done', title: 'Fertig', reason: f.result && f.result !== 'Fertig' ? f.result : counted, resume: null, alarmSteps: false };
+    const reason = f.note && f.note.kind !== 'done' ? endText(f.note) : total ? t.cut(total) : null;
+    return { kind: 'done', title: m().run.done, reason, resume: null, alarmSteps: false, linkLost };
   }
   const kind = f.end === 'cancelled' ? 'stopped' : 'aborted';
   const word = endWord(kind);
-  const reason = f.result?.replace(/^Abgebrochen:\s*/, '').replace(/^Gestoppt$/, '') || null;
+  const reason = f.note && f.note.kind !== 'cancelled' ? endReason(f.note) : null;
   const alarmSteps = f.alarm || (f.end === 'alarm' && !f.homed);
   // The controller never took the job: nothing was cut, the start can simply be repeated.
-  if (f.end === 'refused') return { kind, title: 'Nicht gestartet', reason, resume: null, alarmSteps };
+  if (f.end === 'refused') return { kind, title: t.notStarted, reason, resume: null, alarmSteps, linkLost };
   const open = openContour(p, f.line);
-  if (open >= p.contours.length) return { kind, title: `${word} nach der letzten Kontur`, reason, resume: null, alarmSteps };
+  if (open >= p.contours.length) return { kind, title: t.afterLast(word), reason, resume: null, alarmSteps, linkLost };
   const number = open + (f.resumedAt || 1);
-  return { kind, title: `${word} in Kontur ${number} von ${total}`, reason, resume: { index: open, number }, alarmSteps };
-}
-
-/** Why a run ended early, without the "Abgebrochen:" most end texts start with. */
-export function endReason(result: string): string {
-  return result.replace(/^Abgebrochen:\s*/, '');
+  return { kind, title: t.inContour(word, number, total), reason, resume: { index: open, number }, alarmSteps, linkLost };
 }
 
 /** The run line in "Job" beside the run display: an outline run or sequence under way, or a job. */
@@ -220,16 +295,20 @@ export function sideRun(f: {
   via: 'sd' | 'stream' | null;
   /** Last line the controller accepted, in the opened file (0: none yet). */
   fileLine: number;
-  result: string | null;
+  note: RunNote | null;
   /** Share of an SD file read after a reconnect, or null. */
   detachedPct: number | null;
 }): SideRun | null {
   // Their end goes to a notice: nothing stays behind that reads as a job that ran.
   if (f.kind !== 'job') return f.running ? { text: f.task ?? '', bar: false } : null;
-  if (f.running) return { text: `Läuft ${f.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile ${f.fileLine || '–'}`, bar: true };
-  if (!f.result) return null;
-  const read = f.detachedPct !== null ? ` · ${Math.round(f.detachedPct)} % der Datei gelesen` : '';
-  return { text: `${f.result}${read}`, bar: true };
+  const t = m().jobRun.side;
+  if (f.running) {
+    const line = f.fileLine ? String(f.fileLine) : '–';
+    return { text: f.via === 'sd' ? t.read(line) : t.sent(line), bar: true };
+  }
+  if (!f.note) return null;
+  const read = f.detachedPct !== null ? t.fileRead(Math.round(f.detachedPct)) : '';
+  return { text: [endText(f.note), read].filter(Boolean).join(' · '), bar: true };
 }
 
 /**
@@ -237,34 +316,39 @@ export function sideRun(f: {
  * knows of a job it did not start here. `pct`: share of the SD file read, when reported.
  */
 export function adoptedNote(via: 'sd' | 'stream', pct: number | null): string {
-  const how =
-    via === 'sd'
-      ? `Von der SD-Karte${pct !== null ? `, ${Math.round(pct)} % der Datei gelesen` : ''}.`
-      : 'Kerf sendet ihn weiter, zeigt aber keinen Fortschritt.';
-  return `${how} Anhalten: Stopp in der Statusleiste.`;
+  const t = m().jobRun.adopted;
+  const how = via === 'sd' ? (pct !== null ? t.sdRead(Math.round(pct)) : t.sd) : t.stream;
+  return `${how} ${t.stop}`;
 }
 
-/** Why "Ab Kontur N fortsetzen" is locked after a stop or abort; null when it may be used. */
-export function resumeBlock(f: { connected: boolean; alarm: boolean }): string | null {
-  if (!f.connected) return 'Nicht verbunden';
-  if (f.alarm) return 'Erst Referenzfahrt';
+/** Why "Ab Kontur N fortsetzen" is locked after a stop or abort: no link, or the alarm before homing. */
+export type ResumeBlock = 'offline' | 'alarm';
+
+/** Why going on is locked; null when it may be used. Its text: blockText. */
+export function resumeBlock(f: { connected: boolean; alarm: boolean }): ResumeBlock | null {
+  if (!f.connected) return 'offline';
+  if (f.alarm) return 'alarm';
   return null;
+}
+
+/** "Nicht verbunden", "Erst Referenzfahrt". */
+export function blockText(b: ResumeBlock): string {
+  return m().jobRun.block[b];
 }
 
 /**
  * The steps after an alarm in the result box. With "Erst Referenzfahrt" under the locked button
  * the homing is not said a second time.
  */
-export function alarmStepsText(block: string | null): string {
+export function alarmStepsText(block: ResumeBlock | null): string {
+  const t = m().jobRun.alarmSteps;
+  const steps = block === 'alarm' ? [t.zeroStays, t.keepSheet] : [t.homing, t.zeroStays, t.keepSheet];
   // Non-breaking before each dot, so a wrapped line never starts with one.
-  return block === 'Erst Referenzfahrt' ? 'Nullpunkt bleibt\u00a0· Blech nicht verschieben' : 'Referenzfahrt nötig\u00a0· Nullpunkt bleibt\u00a0· Blech nicht verschieben';
+  return steps.join('\u00a0· ');
 }
 
-/**
- * The reason line at a locked resume button; none when the stop reason above already says it.
- * The reason may come from the backend in either language ("Verbindung getrennt" / "Connection lost").
- */
-export function blockLine(block: string | null, reason: string | null): string | null {
-  if (block === 'Nicht verbunden' && /^(Verbindung|Connection)/.test(reason ?? '')) return null;
-  return block;
+/** The reason line at a locked resume button; none when the stop reason above already says it. */
+export function blockLine(block: ResumeBlock | null, outcome: Pick<Outcome, 'linkLost'>): string | null {
+  if (!block || (block === 'offline' && outcome.linkLost)) return null;
+  return blockText(block);
 }

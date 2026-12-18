@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale } from './i18n/i18n.svelte';
 import { holdJog, jogBlock, probeTest, probeZero, probeZeroBlock, stepJog, zeroHere, type JogFacts } from './jog';
 
 describe('jog', () => {
@@ -46,6 +47,18 @@ describe('jog', () => {
 });
 
 describe('jogBlock', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('says why in English, too', () => {
+    locale.lang = 'en';
+    const ready: JogFacts = { connected: true, stale: false, run: 'idle', state: 'idle' };
+    expect(jogBlock({ ...ready, connected: false })).toBe('Not connected');
+    expect(jogBlock({ ...ready, state: 'alarm' })).toBe('Unlock or home first');
+    expect(probeZeroBlock({ jog: null, homed: false, noRoom: false, resumed: false })).toBe('Home first');
+  });
+
   const ready: JogFacts = { connected: true, stale: false, run: 'idle', state: 'idle' };
 
   it('lets an idle or jogging machine move', () => {

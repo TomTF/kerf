@@ -1,7 +1,8 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import { job } from '../job/job.svelte';
-  import { alarmStepsText, blockLine, resumeBlock, type Outcome } from '../job/run';
+  import { alarmStepsText, blockLine, blockText, resumeBlock, type Outcome } from '../job/run';
+  import { m } from '../i18n/i18n.svelte';
   import { machine } from '../machine.svelte';
   import { ring } from '../spot.svelte';
 
@@ -36,14 +37,14 @@
   {#if outcome.reason}<span class="reason" class:alarm={outcome.alarmSteps && machine.alarm === outcome.reason}>{outcome.reason}</span>{/if}
   <!-- Right above the locked button: why it waits, in the line of the steps after an alarm. -->
   {#if outcome.alarmSteps}
-    <p class="steps">{#if outcome.resume && block}<span class="why">{block}</span>&nbsp;·{' '}{/if}{alarmStepsText(outcome.resume ? block : null)}</p>
-  {:else if outcome.resume && blockLine(block, outcome.reason)}
-    <span class="why">{blockLine(block, outcome.reason)}</span>
+    <p class="steps">{#if outcome.resume && block}<span class="why">{blockText(block)}</span>&nbsp;·{' '}{/if}{alarmStepsText(outcome.resume ? block : null)}</p>
+  {:else if outcome.resume && blockLine(block, outcome)}
+    <span class="why">{blockLine(block, outcome)}</span>
   {/if}
   {#if outcome.resume}
     <div class="pair">
-      <Button variant="primary" disabled={block !== null} onclick={resume}>Ab Kontur {outcome.resume.number} fortsetzen</Button>
-      <Button onclick={pick}>Andere Kontur wählen</Button>
+      <Button variant="primary" disabled={block !== null} onclick={resume}>{m().jobRun.resumeAt(outcome.resume.number)}</Button>
+      <Button onclick={pick}>{m().jobRun.pickOther}</Button>
     </div>
   {/if}
   {#if error}<span class="reason err">{error}</span>{/if}

@@ -8,7 +8,7 @@ import { sheetFingerprint } from './fingerprint';
 import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
-import { dataName, locale, type Lang } from '../i18n/i18n.svelte';
+import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
 import { num } from '../i18n/format';
 
 export interface Part {
@@ -66,10 +66,9 @@ const CUTS_KEY = 'kerf.cuts';
 const DEFAULT_SHEET: Sheet = { w: 1000, h: 1500, margin: 10, gap: 10 };
 /** Why the layout holds the job back; "Anordnen" next to it fixes all three. */
 export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number> }, clearance: number): string {
-  const mm = `${String(clearance).replace('.', ',')} mm`;
-  if (f.beyond.size) return 'Teile ragen über die Tafel. Anordnen?';
-  if (f.edge.size) return `Teile zu nah am Rand (mindestens ${mm}). Anordnen?`;
-  return `Teile zu nah beieinander (mindestens ${mm}). Anordnen?`;
+  const t = m().cut.blocker;
+  if (f.beyond.size) return t.beyond;
+  return f.edge.size ? t.edge(num(clearance)) : t.close(num(clearance));
 }
 
 /** Pierce crater allowance beyond the lead-in and kerf (mm). */
@@ -107,7 +106,9 @@ function readCuts(): CutOverrides {
 class Plate {
   /** The WASM core is loaded. */
   ready = $state(false);
-  loadError = $state<string | null>(null);
+  /** Why the WASM core did not load (its own message); `loadError` says it in the UI language. */
+  loadFailure = $state<string | null>(null);
+  loadError = $derived(this.loadFailure === null ? null : m().cut.blocker.loadError(this.loadFailure));
   table = $state<CutParams[]>([]);
 
   parts = $state<Part[]>([]);
@@ -154,7 +155,7 @@ class Plate {
       const torch = this.table.some((c) => c.torch === this.torch) ? this.torch : (this.table[0]?.torch ?? this.torch);
       this.setCut(torch, this.material, this.thickness);
     } catch (e) {
-      this.loadError = `CAM-Kern nicht geladen: ${e instanceof Error ? e.message : String(e)}`;
+      this.loadFailure = e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -244,19 +245,14 @@ class Plate {
   arrangeHelps = $derived(this.ready && this.parts.length > 0 && !this.broken.size && !!this.cut && this.clashes.size > 0);
 
   /** Why no job can be made, or null. */
-  blocker = $derived(
-    !this.ready
-      ? (this.loadError ?? 'CAM-Kern lädt …')
-      : this.parts.length === 0
-        ? 'Noch keine Teile auf der Tafel'
-        : this.broken.size
-          ? 'Ein Teil lässt sich nicht mehr berechnen, bitte entfernen'
-          : !this.cut
-          ? 'Material und Dicke wählen'
-          : this.clashes.size
-            ? layoutText(this.layoutFaults, this.clearance)
-            : null,
-  );
+  blocker = $derived.by(() => {
+    const t = m().cut.blocker;
+    if (!this.ready) return this.loadError ?? t.loading;
+    if (this.parts.length === 0) return t.noParts;
+    if (this.broken.size) return t.broken;
+    if (!this.cut) return t.chooseCut;
+    return this.clashes.size ? layoutText(this.layoutFaults, this.clearance) : null;
+  });
 
   /** Toolpaths and G-code for the current layout, its comments and warnings in `lang`. */
   #plan(lang: Lang): PlannedJob | { error: string } | null {
@@ -313,7 +309,7 @@ class Plate {
     this.warningsSeen = this.warnKey;
   }
 
-  /** Checks a template; the German reason if it cannot be made. */
+  /** Checks a template; the CAM core's reason (in the UI language) if it cannot be made. */
   check(t: Template): string | null {
     try {
       cam.shape(t);
@@ -339,7 +335,7 @@ class Plate {
       }
       taken.push({ minX: spot.x, minY: spot.y, maxX: spot.x + w, maxY: spot.y + h });
       const id = this.#nextId++;
-      this.parts.push({ id, name: name || (template.kind === 'custom' ? 'Form' : templateInfo(template.kind).name), template, x: spot.x, y: spot.y, rot });
+      this.parts.push({ id, name: name || (template.kind === 'custom' ? m().cut.shapeName : templateInfo(template.kind).name), template, x: spot.x, y: spot.y, rot });
       this.selected = id;
     }
     this.save();

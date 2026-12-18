@@ -6,6 +6,8 @@
   import { contourBox, shapePath, svgPath, type Box } from '../cam/layout';
   import { placeLabels } from '../cam/labels';
   import type { Shape, Sheet, Toolpath } from '../cam/types';
+  import { m } from '../i18n/i18n.svelte';
+  import { num } from '../i18n/format';
 
   let {
     sheet,
@@ -56,8 +58,8 @@
   const boxes = $derived(new Map([...parts].map(([id, s]) => [id, contourBox(s.outer)] as const)));
 
   function toSheet(e: PointerEvent): { x: number; y: number } {
-    const m = flip!.getScreenCTM()!.inverse();
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m);
+    const inv = flip!.getScreenCTM()!.inverse();
+    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(inv);
     return { x: p.x, y: p.y };
   }
 
@@ -105,7 +107,7 @@
   class="sheetview"
   {viewBox}
   role="img"
-  aria-label="Tafel {sheet.w} × {sheet.h} mm mit {parts.size} Teilen"
+  aria-label={m().cut.board.image(num(sheet.w), num(sheet.h), parts.size)}
   onclick={() => onselect(null)}
 >
   <defs>
@@ -161,7 +163,7 @@
       <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
     {/each}
   {/if}
-  <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>Nullpunkt</text>
+  <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
 </svg>
 
 <style>

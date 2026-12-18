@@ -6,6 +6,8 @@
  * Both keep one output line per input line where they can, so line numbers in
  * messages and progress still point at the file the operator opened.
  */
+import { num } from '../i18n/format';
+import { m } from '../i18n/i18n.svelte';
 import { TRAVEL } from '../machine-limits';
 import { parseLine, type Program, type Vec3 } from './program';
 
@@ -33,18 +35,19 @@ export interface RestJob {
  * modal state (units, feed, motion mode). Returns the reason when it cannot be done.
  */
 export function restFrom(text: string, program: Program, index: number, wco: Vec3 | null): RestJob | string {
+  const t = m().jobProgram.rest;
   const contour = program.contours[index];
-  if (!contour || index === 0) return 'Ab der ersten Kontur: den ganzen Job starten';
-  const prevOff = program.marks.filter((m) => m.kind === 'torchOff' && m.line < contour.firstLine).at(-1);
-  if (!prevOff) return 'Vor dieser Kontur geht der Brenner nicht aus';
+  if (!contour || index === 0) return t.first;
+  const prevOff = program.marks.filter((mark) => mark.kind === 'torchOff' && mark.line < contour.firstLine).at(-1);
+  if (!prevOff) return t.noTorchOff;
   const first = program.moves.find((mv) => mv.line > prevOff.line);
-  if (!first || first.line > contour.firstLine) return 'Keine Fahrt zwischen den Konturen gefunden';
+  if (!first || first.line > contour.firstLine) return t.noTravel;
   const startLine = first.line;
 
   const lines = text.split(/\r?\n/);
   const state = modalStateBefore(lines, startLine);
   // Relative moves would start from wherever the machine stopped.
-  if (!state.absolute) return 'Programm fährt relativ (G91); Fortsetzen nicht möglich';
+  if (!state.absolute) return t.relative;
   const usesThc = lines.some((l) => /M6[24]\s*P0*(?!\d)/i.test(l.replace(/\(.*?\)/g, '')));
   const top = wco ? TRAVEL.z[1] - 1 - wco[2] : REST_Z;
   const liftZ = Math.min(REST_Z, top);
@@ -69,7 +72,7 @@ export function restFrom(text: string, program: Program, index: number, wco: Vec
     }
   }
   const head = [
-    `(Kerf: Fortsetzung ab Kontur ${index + 1} von ${program.contours.length})`,
+    `(${t.head(index + 1, program.contours.length)})`,
     'M5',
     ...(usesThc ? ['M63 P0'] : []),
     'G90 G21',
@@ -153,7 +156,7 @@ export function rotateProgram(text: string, deg: number): Rotated {
     if (!hasXY && !hasIJ) return raw;
 
     if (g.includes(53) || g.includes(10) || g.includes(28) || g.includes(30) || g.includes(92)) {
-      if (hasXY) problems.push({ line: i + 1, text: 'X/Y in Maschinen- oder Nullpunktbefehl; gedreht nicht möglich' });
+      if (hasXY) problems.push({ line: i + 1, text: m().jobProgram.rotateFixed });
       return raw;
     }
 
@@ -165,7 +168,7 @@ export function rotateProgram(text: string, deg: number): Rotated {
         py = y ?? py;
         if (Number.isNaN(px) || Number.isNaN(py)) {
           // Rotating needs both axes; the other one is wherever the machine happens to stand.
-          problems.push({ line: i + 1, text: 'Nur X oder Y, bevor beide bekannt sind; gedreht nicht möglich' });
+          problems.push({ line: i + 1, text: m().jobProgram.rotateOneAxis });
           return raw;
         }
         [rx, ry] = rot(px, py);
@@ -188,24 +191,27 @@ export function rotateProgram(text: string, deg: number): Rotated {
   return { text: out.join('\n'), problems };
 }
 
+/** Why an edge measurement is refused: points too `close` (distance in mm), or the edge too `steep`. */
+export type EdgeError = { kind: 'close'; mm: number } | { kind: 'steep'; deg: number };
+
 /** Angle (degrees) of the edge from point 1 to point 2, both in machine X/Y. */
-export function edgeAngle(p1: [number, number], p2: [number, number]): { deg: number; error: string | null } {
+export function edgeAngle(p1: [number, number], p2: [number, number]): { deg: number; error: EdgeError | null } {
   const dx = p2[0] - p1[0];
   const dy = p2[1] - p1[1];
   const d = Math.hypot(dx, dy);
-  if (d < MIN_EDGE_DISTANCE) return { deg: 0, error: `Punkte zu nah beieinander (${fmt1(d)} mm, mindestens ${MIN_EDGE_DISTANCE} mm)` };
+  if (d < MIN_EDGE_DISTANCE) return { deg: 0, error: { kind: 'close', mm: d } };
   const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (Math.abs(deg) > MAX_ROTATION_DEG) {
-    return { deg, error: `Kante steht ${fmt1(deg)}° schräg; mehr als ${MAX_ROTATION_DEG}° ist vermutlich falsch gemessen (Punkt 2 entlang der unteren Kante, rechts von Punkt 1)` };
-  }
+  if (Math.abs(deg) > MAX_ROTATION_DEG) return { deg, error: { kind: 'steep', deg } };
   return { deg, error: null };
+}
+
+/** The refusal as the operator reads it, in the current language. */
+export function edgeErrorText(e: EdgeError): string {
+  const t = m().jobProgram.edge;
+  return e.kind === 'close' ? t.tooClose(num(e.mm, 1), MIN_EDGE_DISTANCE) : t.tooSteep(num(e.deg, 1), MAX_ROTATION_DEG);
 }
 
 function fmt(v: number): string {
   const r = Math.round(v * 10000) / 10000;
   return String(Object.is(r, -0) ? 0 : r);
-}
-
-function fmt1(v: number): string {
-  return (Math.round(v * 10) / 10).toLocaleString('de-AT');
 }

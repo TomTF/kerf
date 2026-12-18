@@ -8,6 +8,8 @@
  * Times come from the controller's planner ([`chainTimes`]): moves run on through gentle corners
  * and stop at sharp ones and at every line that waits for them (any M code, G4, G10, a probe).
  */
+import { fixed } from '../i18n/format';
+import { m } from '../i18n/i18n.svelte';
 import { arcBlock, chainTimes, lineBlock, type Block } from './motion';
 
 export type Vec3 = [number, number, number];
@@ -102,6 +104,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   const moves: Move[] = [];
   const marks: Mark[] = [];
   const contours: Contour[] = [];
+  const msg = m().jobProgram;
   const problems: Program['problems'] = [];
   const thcOnAtTorchOff: number[] = [];
   const arcsAfterProbe: Program['arcsAfterProbe'] = [];
@@ -138,33 +141,33 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   lines.forEach((raw, i) => {
     const line = i + 1;
     if (beyondAscii(raw)) {
-      problems.push({ line, text: BEYOND_ASCII });
+      problems.push({ line, text: msg.beyondAscii });
       return;
     }
     const words = parseLine(raw);
     if (words === null) {
-      problems.push({ line, text: 'Zeile nicht lesbar' });
+      problems.push({ line, text: msg.unreadable });
       return;
     }
     if (!words.length) return;
     const get = (l: string) => words.find((w) => w.l === l)?.v;
     const g = words.filter((w) => w.l === 'G').map((w) => w.v);
-    const m = words.filter((w) => w.l === 'M').map((w) => w.v);
+    const mc = words.filter((w) => w.l === 'M').map((w) => w.v);
     const has = (list: number[], code: number) => list.some((v) => Math.abs(v - code) < 1e-6);
 
     // Anything the reader does not model would make the preview and the checks wrong.
-    for (const v of g) if (!G_KNOWN.some((k) => Math.abs(v - k) < 1e-6)) problems.push({ line, text: `G${v} wird nicht unterstützt` });
-    for (const v of m) {
-      if (M_PAUSE.includes(v)) problems.push({ line, text: `M${v} hält das Programm an; im Job nicht unterstützt` });
-      else if (!M_KNOWN.includes(v)) problems.push({ line, text: `M${v} wird nicht unterstützt` });
+    for (const v of g) if (!G_KNOWN.some((k) => Math.abs(v - k) < 1e-6)) problems.push({ line, text: msg.unsupported(`G${v}`) });
+    for (const v of mc) {
+      if (M_PAUSE.includes(v)) problems.push({ line, text: msg.pause(`M${v}`) });
+      else if (!M_KNOWN.includes(v)) problems.push({ line, text: msg.unsupported(`M${v}`) });
     }
     if (ended) {
-      problems.push({ line, text: 'Zeile nach dem Programmende (M2/M30)' });
+      problems.push({ line, text: msg.afterEnd });
       return;
     }
-    if (m.includes(2) || m.includes(30)) ended = true;
+    if (mc.includes(2) || mc.includes(30)) ended = true;
     // These wait for the moves before them; the marks below need the time they start at.
-    if (m.length || has(g, 4) || has(g, 10)) sync();
+    if (mc.length || has(g, 4) || has(g, 10)) sync();
 
     if (has(g, 20)) scale = 25.4;
     if (has(g, 21)) scale = 1;
@@ -177,16 +180,16 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
 
     // THC enable is digital output P0 (M62/M64 on, M63/M65 off).
     const p = get('P');
-    if ((has(m, 62) || has(m, 64)) && (p ?? 0) === 0) {
+    if ((has(mc, 62) || has(mc, 64)) && (p ?? 0) === 0) {
       thc = true;
       mark('thcOn');
     }
-    if ((has(m, 63) || has(m, 65)) && (p ?? 0) === 0) {
+    if ((has(mc, 63) || has(mc, 65)) && (p ?? 0) === 0) {
       thc = false;
       mark('thcOff');
     }
     // The controller switches the spindle (torch) before the motion of the same block.
-    if (has(m, 5) && torch) {
+    if (has(mc, 5) && torch) {
       torch = false;
       if (thc) thcOnAtTorchOff.push(contour);
       const c = contours[contour];
@@ -195,7 +198,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       contour = -1;
       probedSinceOff = false;
     }
-    if (has(m, 3) || has(m, 4)) {
+    if (has(mc, 3) || has(mc, 4)) {
       if (!torch) {
         contour = contours.length;
         contours.push({ index: contour, pierce: [...pos], t0: t, t1: t, firstLine: line, bbox: box(pos), length: 0, probed: probedSinceOff });
@@ -236,10 +239,10 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
         const v = get(a);
         return v === undefined ? pos[k]! : v * scale - wco[k]!;
       }) as Vec3;
-      if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
+      if (motion === 0 && torch) problems.push({ line, text: msg.rapidTorchOn });
       if (motion === 0) push('rapid', to, Infinity);
       else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
-      else problems.push({ line, text: 'G53 nur mit G0 oder G1' });
+      else problems.push({ line, text: msg.g53Motion });
     } else {
       for (const code of [0, 1, 2, 3, 38.2]) if (has(g, code)) motion = code;
       // An arc with I/J but no end point is a full circle back to the start.
@@ -248,7 +251,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       if (to) {
         if (motion === 38.2) xyUnsure = true;
         else if ((motion === 0 || motion === 1) && absolute && get('X') !== undefined && get('Y') !== undefined) xyUnsure = false;
-        if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
+        if (motion === 0 && torch) problems.push({ line, text: msg.rapidTorchOn });
         if (motion === 0) push('rapid', to, Infinity);
         else if (motion === 38.2) {
           // The probe stops on the sheet; without a model of the sheet, assume it flat.
@@ -265,7 +268,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
     /** Adds a move at `rate` mm/min (Infinity for a rapid); its time is set when the chain ends. */
     function push(kind: MoveKind, to: Vec3, rate: number, arc?: Move['arc'], length = dist(pos, to)) {
       if (length < 1e-9) return;
-      if (kind !== 'rapid' && rate <= 0) problems.push({ line, text: 'Vorschub fehlt (F)' });
+      if (kind !== 'rapid' && rate <= 0) problems.push({ line, text: msg.noFeed });
       const r = Math.max(rate, 1);
       const block = arc ? arcBlock(pos, to, arc.cx, arc.cy, arc.ccw, r, length) : lineBlock(pos, to, r);
       const move: Move = { kind, from: [...pos], to, arc, feed: block ? Math.min(r, block.speed * 60) : r, length, t0: t, t1: t, line, contour, thc };
@@ -290,12 +293,12 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       } else if (r !== undefined) {
         const c = centreFromRadius(pos, to, r * scale, ccw);
         if (!c) {
-          problems.push({ line, text: 'Bogen mit unmöglichem Radius' });
+          problems.push({ line, text: msg.arcRadius });
           return;
         }
         [cx, cy] = c;
       } else {
-        problems.push({ line, text: 'Bogen ohne I/J oder R' });
+        problems.push({ line, text: msg.arcNoCentre });
         return;
       }
       const arc = { cx, cy, ccw };
@@ -304,7 +307,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       if (xyUnsure) arcsAfterProbe.push({ line, radius });
       const off = Math.abs(Math.hypot(to[0] - cx, to[1] - cy) - radius);
       if (off > arcTolerance(radius)) {
-        problems.push({ line, text: `Bogen endet nicht auf dem Kreis (${off.toFixed(3).replace('.', ',')} mm daneben); die Steuerung lehnt ihn ab (error:33)` });
+        problems.push({ line, text: msg.arcOff(fixed(off, 3)) });
       }
       const length = Math.hypot(radius * sweep, to[2] - pos[2]);
       push(torch ? 'cut' : 'travel', to, feed, arc, length);
@@ -447,9 +450,6 @@ export function parseLine(raw: string): Word[] | null {
   }
   return words;
 }
-
-/** Why a line with a character beyond ASCII outside its comments cannot go out. */
-export const BEYOND_ASCII = 'Zeichen wie Umlaute außerhalb eines Kommentars; die Steuerung liest sie als Sofortbefehl';
 
 /**
  * FluidNC reads every byte from 0x80 up as a realtime command (overrides, jog cancel, door), and

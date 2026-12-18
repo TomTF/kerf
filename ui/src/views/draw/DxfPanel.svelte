@@ -11,6 +11,7 @@
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
+  import { locale, m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -24,8 +25,11 @@
     if (!file) return;
     error = null;
     try {
-      const result = cam.dxf(await file.text());
+      const source = await file.text();
+      const result = cam.dxf(source);
       drawing.file = file.name.replace(/\.dxf$/i, '');
+      drawing.source = source;
+      drawing.lang = locale.lang;
       drawing.result = result;
       drawing.on = result.parts.map(() => true);
       drawing.count = 1;
@@ -34,9 +38,22 @@
     }
   }
 
+  // The warnings and the unit come in the language the file was read in: read it again after a switch.
+  $effect(() => {
+    if (!drawing.source || !plate.ready || drawing.lang === locale.lang) return;
+    try {
+      drawing.result = cam.dxf(drawing.source);
+    } catch {
+      // Read before, so it reads again; should it not, the old texts stay.
+    }
+    drawing.lang = locale.lang;
+  });
+
   /** Name a part of the drawing gets on the sheet and in the list. */
-  const partName = (i: number) =>
-    drawing.result && drawing.result.parts.length === 1 ? (drawing.file ?? 'Form') : `${drawing.file ?? 'Form'} ${i + 1}`;
+  const partName = (i: number) => {
+    const file = drawing.file ?? m().draw.dxf.defaultName;
+    return drawing.result && drawing.result.parts.length === 1 ? file : `${file} ${i + 1}`;
+  };
 
   const facts = $derived.by(() => {
     const r = drawing.result;
@@ -99,12 +116,12 @@
 
 {#if drawing.result && facts}
   <div class="draw-grid two">
-    <section class="draw-preview" aria-label="Zeichnung {drawing.file}">
-      <PartsView parts={drawing.result.parts} on={drawing.on} label="Zeichnung {drawing.file}" />
-      <p class="draw-size">{drawing.file} · {fmt(facts.w)} × {fmt(facts.h)} mm · Einheit {drawing.result.unit}</p>
+    <section class="draw-preview" aria-label={m().draw.dxf.drawing(drawing.file ?? '')}>
+      <PartsView parts={drawing.result.parts} on={drawing.on} label={m().draw.dxf.drawing(drawing.file ?? '')} />
+      <p class="draw-size">{drawing.file} · {fmt(facts.w)} × {fmt(facts.h)} mm · {m().draw.dxf.unit(drawing.result.unit)}</p>
     </section>
 
-    <Card title="Aus der Zeichnung">
+    <Card title={m().draw.dxf.fromDrawing}>
       {#if drawing.result.warnings.length}
         <ul class="draw-warnings">
           {#each drawing.result.warnings as w (w)}<li>{w}</li>{/each}
@@ -116,30 +133,30 @@
             <button type="button" class:on={drawing.on[it.i]} aria-pressed={drawing.on[it.i]} onclick={() => (drawing.on[it.i] = !drawing.on[it.i])}>
               <span class="check" aria-hidden="true">{drawing.on[it.i] ? '✓' : ''}</span>
               <span class="pname">{partName(it.i)}</span>
-              <span class="psize">{it.size}{it.holes ? ` · ${it.holes} ${it.holes === 1 ? 'Loch' : 'Löcher'}` : ''}</span>
+              <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}</span>
             </button>
           </li>
         {/each}
       </ul>
-      <Button onclick={() => fileInput?.click()}>Andere Datei öffnen</Button>
+      <Button onclick={() => fileInput?.click()}>{m().draw.dxf.openOther}</Button>
       {#if error}<p class="draw-why">{error}</p>{/if}
       <AddBar>
-        <NumberField label="Anzahl je Teil" value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
-        <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>Auf die Tafel</Button>
+        <NumberField label={m().draw.dxf.countEach} value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
+        <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>{m().draw.toSheet}</Button>
         {#if asking}
           <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
         {:else}
-          <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>In Bibliothek speichern</Button>
+          <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>{m().draw.saveToLibrary}</Button>
         {/if}
       </AddBar>
     </Card>
   </div>
 {:else}
   <div class="empty">
-    <p class="lead">Eine Zeichnung aus dem CAD-Programm öffnen.</p>
-    <p class="draw-size">Geschlossene Linien werden zu Teilen. Maßstab und Einheit stehen in der Datei.</p>
+    <p class="lead">{m().draw.dxf.lead}</p>
+    <p class="draw-size">{m().draw.dxf.about}</p>
     <span class="gap" aria-hidden="true"></span>
-    <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>DXF-Datei öffnen</Button>
+    <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>{m().draw.dxf.open}</Button>
     {#if error}<p class="draw-why">{error}</p>{/if}
   </div>
 {/if}

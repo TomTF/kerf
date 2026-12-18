@@ -135,6 +135,23 @@ describe('library round trip', () => {
     expect(library.items.map((i) => i.name)).toEqual(['Halter 1', 'Halter 2', 'Winkel']);
   });
 
+  it('says what was saved in the language shown', async () => {
+    const { library } = await load();
+    const { keepParts } = await import('./keep');
+    const { locale } = await import('../i18n/i18n.svelte'); // the copy keep.ts reads (fresh modules)
+    const piece = (name: string) => ({ name, template: { kind: 'custom' as const, shape } });
+    expect(keepParts([piece('Halter')], null, 'replace').text).toBe('„Halter“ in der Bibliothek gespeichert.');
+    try {
+      locale.lang = 'en';
+      expect(keepParts([piece('Halter')], null, 'replace').text).toBe('"Halter" overwritten in the library.');
+      expect(keepParts([piece('Halter')], null, 'new').text).toBe('"Halter 2" saved as a new part.');
+      expect(keepParts([piece('A'), piece('B')], null, 'replace').text).toBe('2 parts saved in the library.');
+    } finally {
+      locale.lang = 'de';
+    }
+    expect(library.items.map((i) => i.name)).toEqual(['A', 'B', 'Halter', 'Halter 2']);
+  });
+
   it('says so when storage is full, and changes nothing', async () => {
     const { library } = await load();
     const { keepParts } = await import('./keep');

@@ -866,6 +866,24 @@ describe('connection lost during a run', () => {
     expect(job.outcome).toMatchObject({ kind: 'aborted', reason: 'Verbindung getrennt' });
   });
 
+  it('keeps the end as a fact, so its text follows a language switch', async () => {
+    const { machine, job } = await fresh();
+    const { locale } = await import('../i18n/i18n.svelte');
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    job.connectionLost(true);
+    expect(job.note).toEqual({ kind: 'disconnected' });
+    locale.lang = 'en';
+    try {
+      expect(job.result).toBe('Aborted: Connection closed');
+      expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Aborted in contour 1 of 2', reason: 'Connection closed', linkLost: true });
+    } finally {
+      locale.lang = 'de';
+    }
+  });
+
   it('an SD job goes on when the link dropped, not when Kerf disconnected', async () => {
     const { machine, job } = await fresh();
     fake.sd = true;

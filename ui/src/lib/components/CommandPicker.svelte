@@ -1,20 +1,22 @@
 <script lang="ts">
-  import { COMMANDS, GROUPS, type Command } from '../gcode-help';
+  import { commands, GROUPS, type Command } from '../gcode-help';
+  import { m } from '../i18n/i18n.svelte';
   import RiskTag from './RiskTag.svelte';
 
   let { onpick }: { onpick: (c: Command) => void } = $props();
 
   let group = $state(GROUPS[0]!);
-  const items = $derived(COMMANDS.filter((c) => c.group === group));
+  const items = $derived(commands().filter((c) => c.group === group));
+  const t = $derived(m().console);
 </script>
 
 <div class="picker">
-  <div class="tabs" role="tablist" aria-label="Befehlsgruppen">
+  <div class="tabs" role="tablist" aria-label={t.groupsLabel}>
     {#each GROUPS as g (g)}
-      <button type="button" role="tab" aria-selected={g === group} class:sel={g === group} onclick={() => (group = g)}>{g}</button>
+      <button type="button" role="tab" aria-selected={g === group} class:sel={g === group} onclick={() => (group = g)}>{t.groups[g]}</button>
     {/each}
   </div>
-  <div class="panel" role="tabpanel" aria-label={group}><ul>
+  <div class="panel" role="tabpanel" aria-label={t.groups[group]}><ul>
     {#each items as c (c.code)}
       <li>
         <button type="button" onclick={() => onpick(c)}>

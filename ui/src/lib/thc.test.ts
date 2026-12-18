@@ -215,6 +215,11 @@ describe('a silent THC', () => {
     await vi.advanceTimersByTimeAsync(3600);
     expect(thc.link).toBe('off');
     expect(thc.error).toBe('THC sendet nichts mehr');
+    // Kerf's own reason is worded when shown: it follows a language switch.
+    const { locale } = await import('./i18n/i18n.svelte');
+    locale.lang = 'en';
+    expect(thc.error).toBe('THC stopped sending');
+    locale.lang = 'de';
     expect(thc.status).toBeNull();
     expect(fake.thcConnects).toBe(1);
     await vi.advanceTimersByTimeAsync(5000);

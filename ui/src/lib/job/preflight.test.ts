@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale, m as messages } from '../i18n/i18n.svelte';
 import {
   clockTime,
   confirmText,
@@ -15,7 +16,6 @@ import {
   openText,
   NOT_HOMED,
   preflight,
-  REST_ZERO_MOVED,
   restTimes,
   restZeroMoved,
   xyZeroAt,
@@ -365,7 +365,7 @@ describe('rest job', () => {
   });
 
   it('warns when the zero was set after the interrupted run ended', () => {
-    expect(REST_ZERO_MOVED).toBe('Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt');
+    expect(messages().preflight.restZeroMoved).toBe('Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt');
     expect(restZeroMoved({ x: at(10, 42), y: at(10, 42), z: at(10, 42) }, at(10, 50))).toBe(false);
     expect(restZeroMoved({ x: at(10, 42), y: at(10, 55), z: at(10, 55) }, at(10, 50))).toBe(true);
     expect(restZeroMoved({ x: at(10, 55), y: null, z: null }, at(10, 50))).toBe(true);
@@ -395,5 +395,37 @@ describe('rest job', () => {
     const zero = { x: at(10, 42), y: at(10, 42), z: at(10, 42) };
     const items = preflight(facts({ homed: true, zero, restAfter: at(10, 50) }));
     expect(items.find((i) => i.id === 'zero')).toMatchObject({ ok: true, state: 'gesetzt 10:42' });
+  });
+});
+
+describe('in English', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('writes the list and the confirmation with English words and decimal points', () => {
+    locale.lang = 'en';
+    const zero = { x: at(10, 42), y: at(10, 42), z: at(10, 42) };
+    const items = preflight(facts({ homed: true, zero, thc: { job: 127.5, set: 120 } }));
+    expect(items.map((i) => i.label)).toEqual(['Homing', 'Zero for this sheet', 'Preview viewed', 'Outline traced', 'THC target as in the job']);
+    expect(items.find((i) => i.id === 'thc')?.state).toBe('job 127.5 V, THC 120 V');
+    expect(openText(items)).toBe('3 points open');
+    expect(doneText(items)).toBe('2 of 5 done');
+    const c = confirmText({
+      simulated: false,
+      name: 'part.nc',
+      pierces: 1,
+      duration: 125,
+      wco: [107.853, -85.802, -15.8],
+      zero,
+      loadedAt: at(10, 30),
+      resumedAt: 3,
+      doneAt: null,
+      now: at(11, 0),
+      items,
+    });
+    expect(c.title).toBe('Start from contour 3?');
+    expect(c.facts.slice(1)).toEqual(['1 pierce · approx. 2:05 min', 'Zero X 107.9 · Y −85.8, set 10:42']);
+    expect(thcStartLabels(true, '127.0', '120.0')).toEqual({ set: 'Set 127.0 V and start in the simulator', keep: 'Start with 120.0 V in the simulator' });
   });
 });

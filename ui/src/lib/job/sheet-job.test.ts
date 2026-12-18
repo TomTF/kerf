@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { locale } from '../i18n/i18n.svelte';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
 import { nextStamps, planSummary, sheetMatch, sheetSubtitle, takeReason, takeStep, type JobStamps, type LoadedJob, type TakeState } from './sheet-job';
@@ -99,5 +100,19 @@ describe('takeReason', () => {
     expect(takeReason({ ...ok, blocker: 'Material und Dicke wählen', needsAck: true })).toBe('Material und Dicke wählen');
     expect(takeReason({ ...ok, planError: 'Kontur offen' })).toBe('Kontur offen');
     expect(takeReason({ ...ok, needsAck: true })).toBe('Hinweise erst bestätigen');
+  });
+});
+
+describe('in English', () => {
+  afterEach(() => {
+    locale.lang = 'de';
+  });
+
+  it('writes the sheet line and the question with a decimal point', () => {
+    locale.lang = 'en';
+    expect(sheetSubtitle('Mild steel', 1.5, 8, { pierces: 30, length: '4.10', duration: 192 })).toBe('Mild steel 1.5 mm · 8 parts · approx. 3:12 min');
+    expect(planSummary(PLATE_WITH_HOLE).length).toMatch(/^0\.\d\d$/);
+    const cur: TakeState = { origin: { kind: 'file' }, name: 'a.nc', text: '', resumedAt: 2 };
+    expect(takeStep(cur, 'k', 'x')).toEqual({ kind: 'ask', question: 'Discard the resume from contour 2 and load the sheet?' });
   });
 });

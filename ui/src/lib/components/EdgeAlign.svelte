@@ -3,9 +3,11 @@
   import SpotTarget from './SpotTarget.svelte';
   import { isTauri } from '../backend';
   import { job } from '../job/job.svelte';
-  import { edgeAngle, MIN_EDGE_DISTANCE } from '../job/transform';
+  import { edgeAngle, edgeErrorText, MIN_EDGE_DISTANCE, type EdgeError } from '../job/transform';
   import { zeroHere } from '../jog';
   import { machine } from '../machine.svelte';
+  import { num } from '../i18n/format';
+  import { m } from '../i18n/i18n.svelte';
 
   /**
    * `ready`: jogging and zeroing are allowed (machine idle, connected, no job).
@@ -23,11 +25,12 @@
   const previewStep = Number(isTauri ? 0 : new URLSearchParams(location.search).get('edge'));
   let step = $state<0 | 1 | 2>(previewStep === 1 ? 1 : previewStep >= 2 ? 2 : 0);
   let p1 = $state<[number, number] | null>(previewStep === 2 ? [180, 120] : previewStep === 3 ? [440, 230] : null);
-  let error = $state<string | null>(null);
+  let error = $state<EdgeError | null>(null);
 
   const here = $derived<[number, number] | null>(machine.status?.mpos ? [machine.status.mpos.x, machine.status.mpos.y] : null);
   const distance = $derived(p1 && here ? Math.hypot(here[0] - p1[0], here[1] - p1[1]) : 0);
-  const deg = (v: number) => Math.abs(v).toLocaleString('de-AT', { maximumFractionDigits: 2 });
+  const deg = (v: number) => num(Math.abs(v), 2);
+  const t = $derived(m().machine.edge);
   const tooClose = $derived(step === 2 && distance < MIN_EDGE_DISTANCE);
   $effect(() => {
     active = step !== 0;
@@ -64,33 +67,33 @@
 
 {#if step === 0}
   <div class="pair">
-    <SpotTarget id="zero"><Button disabled={!ready} onclick={onzero}>Nullpunkt X/Y</Button></SpotTarget>
-    <Button disabled={!ready} onclick={open}>Blech ausrichten</Button>
+    <SpotTarget id="zero"><Button disabled={!ready} onclick={onzero}>{t.zeroXY}</Button></SpotTarget>
+    <Button disabled={!ready} onclick={open}>{t.align}</Button>
   </div>
   {#if job.rotation}
     <div class="rot">
-      <span>Gedreht <strong>{deg(job.rotation)}°</strong> {job.rotation > 0 ? 'gegen Uhrzeigersinn' : 'im Uhrzeigersinn'}</span>
-      <Button disabled={job.busy} label="Drehung löschen" onclick={() => job.setRotation(0)}>Löschen</Button>
+      <span>{t.rotated} <strong>{deg(job.rotation)}°</strong> {job.rotation > 0 ? t.ccw : t.cw}</span>
+      <Button disabled={job.busy} label={t.clearLabel} onclick={() => job.setRotation(0)}>{t.clear}</Button>
     </div>
   {/if}
 {:else}
-  <div class="flow" role="group" aria-label="Blechkante ausrichten">
-    <span class="title">Blechkante · Schritt {step} von 2</span>
+  <div class="flow" role="group" aria-label={t.flow}>
+    <span class="title">{t.step(step)}</span>
     {#if step === 1}
-      <p>Brenner genau auf die Blechecke unten links fahren (zum Schluss mit 0,1 mm). Punkt 1 wird zum Nullpunkt X/Y.</p>
+      <p>{t.step1(num(0.1))}</p>
     {:else}
-      <p>Entlang der unteren Kante nach rechts, bis der Brenner wieder genau auf der Kante steht. Mindestens {MIN_EDGE_DISTANCE} mm, besser 300 mm.</p>
+      <p>{t.step2(MIN_EDGE_DISTANCE)}</p>
       <p class="dist">
-        Abstand zu Punkt 1: <span class="mono">{Math.round(distance)} mm</span>{#if tooClose}<span class="note">&nbsp;· noch zu nah</span>{/if}
+        {t.distance} <span class="mono">{Math.round(distance)} mm</span>{#if tooClose}<span class="note">&nbsp;· {t.tooClose}</span>{/if}
       </p>
     {/if}
-    {#if error}<p class="err">{error}</p>{/if}
+    {#if error}<p class="err">{edgeErrorText(error)}</p>{/if}
     <div class="pair">
-      <Button onclick={() => (step = 0)}>Abbrechen</Button>
+      <Button onclick={() => (step = 0)}>{m().common.cancel}</Button>
       {#if step === 1}
-        <Button variant="primary" disabled={!ready || !here} onclick={takeFirst}>Punkt 1 setzen</Button>
+        <Button variant="primary" disabled={!ready || !here} onclick={takeFirst}>{t.point1}</Button>
       {:else}
-        <Button variant="primary" disabled={!ready || !here || machine.offsetPending || tooClose} onclick={takeSecond}>Punkt 2 setzen</Button>
+        <Button variant="primary" disabled={!ready || !here || machine.offsetPending || tooClose} onclick={takeSecond}>{t.point2}</Button>
       {/if}
     </div>
   </div>

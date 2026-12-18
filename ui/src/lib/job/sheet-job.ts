@@ -1,7 +1,6 @@
-/**
- * Where the loaded job came from, and whether it still matches the sheet in Schneiden.
- * Texts are German because they go straight to the operator.
- */
+/** Where the loaded job came from, and whether it still matches the sheet in Schneiden. */
+import { fixed, num } from '../i18n/format';
+import { m } from '../i18n/i18n.svelte';
 import { minutesText } from './preflight';
 import { readProgram } from './program';
 
@@ -38,8 +37,9 @@ export type TakeStep = { kind: 'open' } | { kind: 'ask'; question: string } | { 
 
 export function takeStep(cur: TakeState, sheetKey: string, planText: string): TakeStep {
   if (cur.origin?.kind === 'sheet' && cur.origin.key === sheetKey && cur.text === planText) return { kind: 'open' };
-  if (cur.resumedAt > 0) return { kind: 'ask', question: `Die Fortsetzung ab Kontur ${cur.resumedAt} verwerfen und die Tafel laden?` };
-  if (cur.origin?.kind === 'file') return { kind: 'ask', question: `An der Maschine liegt „${cur.name ?? ''}“ aus einer Datei. Durch die Tafel ersetzen?` };
+  const t = m().sheetJob;
+  if (cur.resumedAt > 0) return { kind: 'ask', question: t.dropRest(cur.resumedAt) };
+  if (cur.origin?.kind === 'file') return { kind: 'ask', question: t.replaceFile(cur.name ?? '') };
   return { kind: 'load' };
 }
 
@@ -84,7 +84,7 @@ export function nextStamps(prev: LoadedJob | null, origin: JobOrigin, text: stri
 
 export interface PlanSummary {
   pierces: number;
-  /** Cut length in metres, German decimal comma. */
+  /** Cut length in metres, two decimals in the current language. */
   length: string;
   /** Estimated time (s), the same estimate as in the job tab and the preview. */
   duration: number;
@@ -94,16 +94,13 @@ export interface PlanSummary {
 export function planSummary(gcode: string): PlanSummary {
   const p = readProgram(gcode);
   const length = p.contours.reduce((sum, c) => sum + c.length, 0);
-  return { pierces: p.contours.length, length: (length / 1000).toFixed(2).replace('.', ','), duration: p.duration };
+  return { pierces: p.contours.length, length: fixed(length / 1000, 2), duration: p.duration };
 }
 
 /** "Baustahl 3 mm · 8 Teile · ca. 2:05 min", under "Von der Tafel holen". */
 export function sheetSubtitle(material: string, thickness: number, parts: number, summary: PlanSummary | null): string {
-  return [
-    `${material} ${String(thickness).replace('.', ',')} mm`,
-    parts === 1 ? '1 Teil' : `${parts} Teile`,
-    summary ? `ca. ${minutesText(summary.duration)} min` : '',
-  ]
+  const t = m().sheetJob;
+  return [t.material(material, num(thickness, 3)), t.parts(parts), summary ? t.time(minutesText(summary.duration)) : '']
     .filter(Boolean)
     .join(' · ');
 }
@@ -121,6 +118,6 @@ export interface TakeFacts {
 
 /** Why the sheet cannot go to the machine now, or null. A running job is never replaced. */
 export function takeReason(f: TakeFacts): string | null {
-  if (f.busy) return 'An der Maschine läuft gerade ein Job';
-  return f.blocker ?? f.planError ?? (f.needsAck ? 'Hinweise erst bestätigen' : null);
+  if (f.busy) return m().sheetJob.busy;
+  return f.blocker ?? f.planError ?? (f.needsAck ? m().sheetJob.ack : null);
 }

@@ -5,6 +5,8 @@
   import { sketch, type SizeTap } from '../sketch/sketch.svelte';
   import { fitView } from '../sketch/view';
   import Button from './Button.svelte';
+  import { m } from '../i18n/i18n.svelte';
+  import { num } from '../i18n/format';
 
   /** `onsize`: a size label was tapped (select the entities, open their field). */
   let { parts = [], onsize }: { parts?: ImportedPart[]; onsize?: (t: SizeTap) => void } = $props();
@@ -147,14 +149,14 @@
       return;
     }
     if (t === 'arc' && all.length === 3) {
-      const [a, b, m] = all as [Snap, Snap, Snap];
-      const c = centre(a, b, m);
+      const [a, b, mid] = all as [Snap, Snap, Snap];
+      const c = centre(a, b, mid);
       pending = [];
       if (!c) return;
       // Counter-clockwise from start to end, unless the middle tap lies the other way round.
       const ang = (p: Snap) => Math.atan2(p.y - c.y, p.x - c.x);
       const ccw = (from: number, to: number) => (to - from + 4 * Math.PI) % (2 * Math.PI);
-      const through = ccw(ang(a), ang(m)) < ccw(ang(a), ang(b));
+      const through = ccw(ang(a), ang(mid)) < ccw(ang(a), ang(b));
       sketch.change((s) => {
         const ia = resolve(s, a);
         const ib = resolve(s, b);
@@ -332,7 +334,8 @@
     view = { k, cx: at.x - (at.x - view.cx) * (view.k / k), cy: at.y - (at.y - view.cy) * (view.k / k) };
   }
 
-  const n = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',');
+  /** A size on the canvas, one decimal at most, in the UI language. */
+  const n = (v: number) => num(v, 1);
 
   /** SVG path of an entity in screen coordinates. */
   function entPath(e: Ent): string {
@@ -380,8 +383,8 @@
       if (c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance') continue;
       if (c.kind === 'length' || c.kind === 'radius') {
         // Lines: beside the middle, outwards; arcs and circles: above the top.
-        let m = middle(s, e);
-        if (e.kind === 'circle') m = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
+        let mid = middle(s, e);
+        if (e.kind === 'circle') mid = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
         let ox = 0;
         let oy = -14;
         if (e.kind === 'line') {
@@ -391,7 +394,7 @@
         }
         const text = c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`;
         const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
-        out.push({ key: c.id, x: sx(m.x) + ox, y: sy(m.y) + oy, text, kind: 'size', tap: { ids: [e.id], field } });
+        out.push({ key: c.id, x: sx(mid.x) + ox, y: sy(mid.y) + oy, text, kind: 'size', tap: { ids: [e.id], field } });
       } else {
         // Small signs beside the line: ↔ horizontal, ↕ vertical, = equal, ∥ parallel, ⊥ perpendicular, ⌒ tangent.
         // U+FE0E: draw the arrows as text, not as coloured emoji.
@@ -403,7 +406,7 @@
     for (const [id, syms] of marks) {
       const e = s.ents.find((x) => x.id === id);
       if (!e) continue;
-      const m = middle(s, e);
+      const mid = middle(s, e);
       let ox = 0;
       let oy = 16;
       if (e.kind === 'line') {
@@ -411,7 +414,7 @@
         ox = -n.x * 16;
         oy = -n.y * 16;
       }
-      out.push({ key: -id, x: sx(m.x) + ox, y: sy(m.y) + oy, text: syms.join(' '), kind: 'mark' });
+      out.push({ key: -id, x: sx(mid.x) + ox, y: sy(mid.y) + oy, text: syms.join(' '), kind: 'mark' });
     }
     return out;
   });
@@ -441,10 +444,10 @@
       on = sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f));
       tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
       if (c.kind === 'angle' && e?.kind === 'arc') {
-        const m = middle(s, e);
+        const mid = middle(s, e);
         const o = point(s, e.c);
-        const l = Math.hypot(m.x - o.x, m.y - o.y) || 1;
-        out.push({ key: c.id, d: '', ref: '', x: sx(m.x) - ((m.x - o.x) / l) * 18, y: sy(m.y) + ((m.y - o.y) / l) * 18, text: `${n(c.value)}°`, sel: on, tap });
+        const l = Math.hypot(mid.x - o.x, mid.y - o.y) || 1;
+        out.push({ key: c.id, d: '', ref: '', x: sx(mid.x) - ((mid.x - o.x) / l) * 18, y: sy(mid.y) + ((mid.y - o.y) / l) * 18, text: `${n(c.value)}°`, sel: on, tap });
       } else if (c.kind === 'angle' && e?.kind === 'line') {
         let a = point(s, e.a);
         let b = point(s, e.b);
@@ -540,15 +543,18 @@
     return '';
   });
 
-  const hint = $derived(
-    {
-      select: 'Element antippen zum Auswählen, Punkt ziehen zum Verschieben, Maß antippen zum Ändern',
-      line: pending.length ? 'Nächsten Punkt antippen · am Startpunkt schließen' : 'Startpunkt antippen',
-      rect: pending.length ? 'Gegenüberliegende Ecke antippen' : 'Erste Ecke antippen',
-      circle: pending.length ? 'Punkt auf dem Kreis antippen' : 'Mittelpunkt antippen',
-      arc: pending.length === 0 ? 'Anfang des Bogens antippen' : pending.length === 1 ? 'Ende des Bogens antippen' : 'Punkt auf dem Bogen antippen',
-    }[sketch.tool],
-  );
+  const say = $derived(m().draw.sketch);
+  const hint = $derived.by(() => {
+    const h = say.hint;
+    const next = pending.length > 0;
+    return {
+      select: h.select,
+      line: next ? h.lineNext : h.lineStart,
+      rect: next ? h.rectEnd : h.rectStart,
+      circle: next ? h.circleEdge : h.circleCentre,
+      arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
+    }[sketch.tool];
+  });
 </script>
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && finish()} />
@@ -558,7 +564,7 @@
     bind:this={el}
     class="canvas"
     role="application"
-    aria-label="Skizze, {sketch.s.ents.length} Elemente"
+    aria-label={say.canvas(sketch.s.ents.length)}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -594,15 +600,15 @@
     {#if hover && sketch.tool !== 'select'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
-    {#each dims as m (m.key)}
-      {#if m.ext}<path class="angle ref" class:on={m.sel} d={m.ext} />{/if}
-      <path class="dim" class:on={m.sel} d={m.d} />
-      <text class="size" class:on={m.sel} x={m.x} y={m.y}>{m.text}</text>
+    {#each dims as dim (dim.key)}
+      {#if dim.ext}<path class="angle ref" class:on={dim.sel} d={dim.ext} />{/if}
+      <path class="dim" class:on={dim.sel} d={dim.d} />
+      <text class="size" class:on={dim.sel} x={dim.x} y={dim.y}>{dim.text}</text>
     {/each}
-    {#each angleMarks as m (m.key)}
-      {#if m.ref}<path class="angle ref" class:on={m.sel} d={m.ref} />{/if}
-      {#if m.d}<path class="angle" class:on={m.sel} d={m.d} />{/if}
-      <text class="size" class:on={m.sel} x={m.x} y={m.y}>{m.text}</text>
+    {#each angleMarks as am (am.key)}
+      {#if am.ref}<path class="angle ref" class:on={am.sel} d={am.ref} />{/if}
+      {#if am.d}<path class="angle" class:on={am.sel} d={am.d} />{/if}
+      <text class="size" class:on={am.sel} x={am.x} y={am.y}>{am.text}</text>
     {/each}
     {#each labels as l (l.key)}
       <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
@@ -611,9 +617,9 @@
       <rect class="hit" class:live={sketch.tool === 'select'} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
     {/each}
   </svg>
-  <p class="hint">{hint} · Raster {n(grid)} mm</p>
+  <p class="hint">{hint} · {say.grid(n(grid))}</p>
   {#if sketch.tool === 'line' && pending.length}
-    <div class="done"><Button variant="primary" onclick={finish}>Linie beenden</Button></div>
+    <div class="done"><Button variant="primary" onclick={finish}>{say.endLine}</Button></div>
   {/if}
 </div>
 
