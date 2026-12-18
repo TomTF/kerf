@@ -104,8 +104,6 @@ enum Kind {
     /// `G4`, or the wait for arc OK after the torch switched on: stands, reports `Idle` and
     /// answers the held line when over.
     Dwell,
-    /// A full circle: it ends where it starts, so only its time passes.
-    Circle,
     /// Switches an output when the queue reaches it (M3/M5, M62/M63 are synchronised).
     Output(Output),
 }
@@ -572,25 +570,31 @@ impl Machine {
             if self.out_of_travel(&arc_box(arc, start, target, ccw)) {
                 return Ok(self.soft_limit_alarm());
             }
-            let len = arc.radius * sweep(arc, start, target, ccw);
-            let chord = (target[0] - start[0]).hypot(target[1] - start[1]);
-            if chord < 1e-9 {
-                // Full circle: the position does not change, so wait for the arc's time.
+            // Like Grbl's `mc_arc`: short straight segments whose chord stays within the arc
+            // tolerance, so the head follows the circle (and a full circle goes round).
+            let swept = sweep(arc, start, target, ccw);
+            let a0 = (start[1] - arc.center[1]).atan2(start[0] - arc.center[0]);
+            let n = arc_segments(arc.radius, swept);
+            let dir = if ccw { 1.0 } else { -1.0 };
+            for k in 1..=n {
+                let point = if k == n {
+                    target
+                } else {
+                    let f = k as f64 / n as f64;
+                    let theta = a0 + dir * swept * f;
+                    [
+                        arc.center[0] + arc.radius * theta.cos(),
+                        arc.center[1] + arc.radius * theta.sin(),
+                        start[2] + (target[2] - start[2]) * f,
+                    ]
+                };
                 self.enqueue(Motion {
-                    target,
-                    mm_per_min: 0.0,
-                    kind: Kind::Circle,
-                    wait: len / self.feed * 60.0,
+                    target: point,
+                    mm_per_min: self.feed,
+                    kind: Kind::Feed,
+                    wait: 0.0,
                 });
-                return Ok(vec!["ok".into()]);
             }
-            // The arc moves straight to its end here, at a speed that keeps the arc's duration.
-            self.enqueue(Motion {
-                target,
-                mm_per_min: self.feed * chord / len.max(chord),
-                kind: Kind::Feed,
-                wait: 0.0,
-            });
             return Ok(vec!["ok".into()]);
         }
         if self.out_of_travel(&[start, target]) {
@@ -820,7 +824,7 @@ impl Machine {
             // FluidNC dwells after the planner ran empty: the machine stands, so it is idle.
             match self.current.map(|m| m.kind) {
                 Some(Kind::Dwell) if self.state == State::Run => self.state = State::Idle,
-                Some(Kind::Feed | Kind::Probe(_) | Kind::Circle) if self.state == State::Idle => {
+                Some(Kind::Feed | Kind::Probe(_)) if self.state == State::Idle => {
                     self.state = State::Run;
                 }
                 _ => {}
@@ -845,7 +849,7 @@ impl Machine {
             self.current = None;
             return out;
         }
-        if matches!(m.kind, Kind::Dwell | Kind::Circle) {
+        if m.kind == Kind::Dwell {
             m.wait -= dt;
             self.current = (m.wait > 0.0).then_some(m);
             if self.current.is_none() && m.kind == Kind::Dwell {
@@ -871,6 +875,14 @@ impl Machine {
                     out.append(&mut self.outbox);
                 }
                 Kind::Probe(Probe::Contact) => self.release(),
+                // The rest of the tick goes on into the next feed move, as the planner blends
+                // them: without it, every short arc segment would lose up to one tick.
+                Kind::Feed if speed > 0.0 => {
+                    let rest = dt - dist / speed;
+                    if rest > 1e-9 && self.queue.front().is_some_and(|n| n.kind == Kind::Feed) {
+                        out.extend(self.tick(rest));
+                    }
+                }
                 _ => {}
             }
         } else {
@@ -1025,6 +1037,18 @@ fn arc_geometry(words: &[Word], start: [f64; 3], end: [f64; 3], ccw: bool) -> Re
         center: [start[0] + f64::from(i), start[1] + f64::from(j)],
         radius: f64::from(r),
     })
+}
+
+/// FluidNC's default `arc_tolerance_mm`: how far a segment's chord may stray from the circle.
+const ARC_TOLERANCE_MM: f64 = 0.002;
+
+/// Number of straight segments for an arc of `radius` sweeping `swept` radians (at least one).
+fn arc_segments(radius: f64, swept: f64) -> usize {
+    let step = 2.0 * (1.0 - ARC_TOLERANCE_MM / radius.max(ARC_TOLERANCE_MM)).acos();
+    if step <= 0.0 || !step.is_finite() {
+        return 1;
+    }
+    ((swept / step).ceil() as usize).clamp(1, 10_000)
 }
 
 /// Swept angle (radians, positive) from start to end, like Grbl's `mc_arc`: equal points are a
@@ -1382,6 +1406,44 @@ mod tests {
         assert_eq!(answer(&mut m, "G3 X100 Y100 R-5"), "ok");
         settle(&mut m);
         assert!((m.mpos[0] - 100.0).abs() < 1e-9 && m.state == State::Idle);
+    }
+
+    /// An arc is followed on its circle, not cut straight across: every reported position on
+    /// the way lies on the circle (within the segment tolerance), for G2, G3 and a full circle.
+    #[test]
+    fn arcs_follow_the_circle() {
+        for (line, end) in [
+            ("G2 X110 Y100 I5 J0 F600", [110.0, 100.0]),
+            ("G3 X110 Y100 I5 J0 F600", [110.0, 100.0]),
+            ("G2 X100 Y100 I5 J0 F600", [100.0, 100.0]),
+        ] {
+            let mut m = unlocked();
+            m.execute("G0 X100 Y100");
+            settle(&mut m);
+            assert_eq!(m.execute(line).join(" "), "ok");
+            let mut far = 0.0_f64;
+            let mut steps = 0;
+            while m.busy() && steps < 100_000 {
+                m.tick(0.01);
+                steps += 1;
+                let r = (m.mpos[0] - 105.0).hypot(m.mpos[1] - 100.0);
+                assert!(
+                    (r - 5.0).abs() < 0.01,
+                    "{line}: off the circle at {:?}",
+                    m.mpos
+                );
+                far = far.max((m.mpos[1] - 100.0).abs());
+            }
+            assert!(far > 4.9, "{line}: never left the chord ({far})");
+            assert!((m.mpos[0] - end[0]).abs() < 1e-9 && (m.mpos[1] - end[1]).abs() < 1e-9);
+            // Duration: half circle = 15.7 mm at 600 mm/min = 1.57 s, full circle twice that.
+            let want = if end[0] > 105.0 { 0.5 } else { 1.0 } * std::f64::consts::TAU * 5.0 / 10.0;
+            let got = steps as f64 * 0.01;
+            assert!(
+                (got - want).abs() < 0.05,
+                "{line}: took {got} s, want {want} s"
+            );
+        }
     }
 
     /// FluidNC's tolerance: |end radius − start radius| up to max(0.005 mm, 0.1 % of r), and

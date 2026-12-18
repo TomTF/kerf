@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Button from './Button.svelte';
   import JobPreview from './JobPreview.svelte';
   import type { Vec3 } from '../job/program';
@@ -9,6 +10,7 @@
   import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
+  import { lerp3, snaps, SMOOTH_MS } from '../smooth';
 
   /**
    * The machine view while a job runs: where the job stands, the arc voltage and the feed
@@ -20,7 +22,23 @@
   const r = $derived(job.progress);
   const current = $derived(p ? openContour(p, job.currentLine) : null);
   const wpos = $derived(machine.stale ? null : machine.status?.wpos);
-  const torch = $derived<Vec3 | null>(wpos ? [wpos.x, wpos.y, wpos.z] : null);
+  const reported = $derived<Vec3 | null>(wpos ? [wpos.x, wpos.y, wpos.z] : null);
+  /** The marker glides from where it is shown to each new report (see smooth.ts). */
+  let torch = $state<Vec3 | null>(null);
+  $effect(() => {
+    const to = reported;
+    const from = untrack(() => $state.snapshot(torch)) as Vec3 | null;
+    if (!to || snaps(from, to)) {
+      torch = to;
+      return;
+    }
+    const start = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      torch = lerp3(from as Vec3, to, (now - start) / SMOOTH_MS);
+      if (now - start < SMOOTH_MS) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const st = $derived(thc.link === 'connected' && !thc.stale ? thc.status : null);
   const faults = $derived(st ? thcFaults(st) : []);
   const simulated = $derived(machine.targetKind === 'simulator');
