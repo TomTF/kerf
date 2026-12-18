@@ -13,7 +13,8 @@ import { machine } from './machine.svelte';
 import { sheetZero } from './next-sheet';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
-import { setupSteps } from './setup';
+import { setupSteps, type FormFacts } from './setup';
+import { sheetForm } from './sheet-form.svelte';
 import { thc } from './thc.svelte';
 import { jobThcTarget } from './thc-format';
 import { zeroing } from './zeroing.svelte';
@@ -176,6 +177,21 @@ class SetupState {
         })
       : null,
   );
+  /** The free sheet shape for the step "Blech"; null while it is set to Rechteck. */
+  form = $derived.by((): FormFacts | null => {
+    const f = sheetForm;
+    if (!f.free) return null;
+    return {
+      points: f.points.length,
+      closed: f.closed,
+      crossing: f.crossing !== null,
+      taken: f.taken !== null,
+      check: f.check,
+      margin: f.margin,
+      outside: f.outsideCount,
+      probeInside: f.probeInside,
+    };
+  });
   /** Errors of the file itself (another file fixes them); the travel errors belong to the sheet. */
   fileErrors = $derived(job.errors.filter((f) => (f.fix ?? 'sheet') === 'sheet').length);
   current = $derived.by(() => {
@@ -202,6 +218,7 @@ class SetupState {
         noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
         noRoomTest: !probeTest(machine.status?.mpos),
         way: phase.choice?.way === 'more' ? null : (phase.choice?.way ?? null),
+        form: this.form,
       },
       {
         name: job.program ? (job.name ?? '') : null,
@@ -229,8 +246,13 @@ class SetupState {
   }
 
   /** "Oberfläche antasten" at the current X/Y; its undo stays on the point's line (no notice). */
-  probeZ() {
-    void zeroing.probeZ(plate.options.probeOffset, true);
+  async probeZ() {
+    // Where it probes (probing moves Z only): on a free shape the surface counts only when that
+    // lies on the sheet, and only once the probe gave the Z zero.
+    const p = machine.status?.mpos;
+    const at: [number, number] | null = p ? [p.x, p.y] : null;
+    const r = await zeroing.probeZ(plate.options.probeOffset, true);
+    if (r && at) sheetForm.probed(at);
   }
 
   /** "Ecke hier": the front left corner is the X/Y zero; its undo stays on the point's line (no notice). */

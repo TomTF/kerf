@@ -68,3 +68,62 @@ function withoutProbe(): string {
   out.push('G0 X0 Y0', 'M30', '%');
   return `${out.join('\n')}\n`;
 }
+
+/**
+ * A bracket from another CAM (an L of 650 × 485 with a hole), for the free sheet shape it does not
+ * fit (M9d, `?job=wide`): too big for PREVIEW_SHAPE even turned, a 5 mm margin would do.
+ */
+export const WIDE_BRACKET = `%
+(Halter 650x485)
+G90 G21
+G0 Z15
+(Loch)
+G0 X200 Y130
+G38.2 Z-50 F1000
+G10 L20 P1 Z-1.5
+G0 X200 Y130 Z3.8
+M3 S1000
+G4 P0.5
+G1 Z1.5 F500
+M62 P0
+G2 X200 Y130 I0 J20 F2500
+M63 P0
+M5
+G0 Z15
+(Aussenkontur)
+G0 X0 Y0
+G38.2 Z-50 F1000
+G10 L20 P1 Z-1.5
+G0 X0 Y0 Z3.8
+M3 S1000
+G4 P0.5
+G1 Z1.5 F500
+M62 P0
+G1 X650 Y0 F2500
+G1 X650 Y265
+G1 X405 Y265
+G1 X405 Y485
+G1 X0 Y485
+G1 X0 Y0
+M63 P0
+M5
+G0 Z15
+G0 X0 Y0
+%
+`;
+
+/**
+ * A rest piece traced at the mock machine (machine X/Y, mm), for the screenshots of the free sheet
+ * shape (`?form=…`): six points clockwise from the back left; the mock's torch stands near where
+ * point 5 goes.
+ */
+export const PREVIEW_SHAPE: [number, number][] = [
+  [180, 860],
+  [700, 900],
+  [960, 620],
+  [860, 200],
+  [452, 234],
+  [180, 420],
+];
+/** The same four points and a fifth whose line crosses line 1–2 (M9c). */
+export const PREVIEW_CROSSING: [number, number][] = [...PREVIEW_SHAPE.slice(0, 4), [400, 980]];

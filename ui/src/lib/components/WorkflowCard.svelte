@@ -100,7 +100,9 @@
   function keepNext() {
     const el = list?.querySelector<HTMLElement>('.step.next');
     if (!list || !el) return;
-    const top = el.offsetTop - list.offsetTop;
+    // The folded done line stays at the top (sticky): the step's head goes below it.
+    const stuck = list.querySelector<HTMLElement>('.step.fold')?.offsetHeight ?? 0;
+    const top = el.offsetTop - list.offsetTop - stuck;
     // Its head first: when the step is higher than the list, the head stays in view.
     if (top < list.scrollTop || el.offsetHeight > list.clientHeight) list.scrollTop = top;
     else if (top + el.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = top + el.offsetHeight - list.clientHeight;
@@ -112,11 +114,17 @@
   });
   /** The list is higher than its room (it scrolls): only then the shade at its edges. */
   let overflows = $state(false);
+  /** More steps lie below the list's edge: it fades out there, so a cut row reads as "scrolls". */
+  let below = $state(false);
+  function edge() {
+    if (list) below = list.scrollTop + list.clientHeight < list.scrollHeight - 1;
+  }
   /** Measured after each change of the steps: gives way one more level while the list overflows. */
   function fit() {
     if (!list) return;
     const over = list.scrollHeight > list.clientHeight + 1;
     overflows = over;
+    edge();
     if (squeeze < 3 && over) {
       squeeze += 1;
       squeezedAt = list.clientHeight;
@@ -165,7 +173,7 @@
   });
   /**
    * Folded later steps in red or amber sit above Start instead of in the list, with the folded
-   * steps after them, so the numbers stay in order. The cut voltage has its own line anyway.
+   * steps after them (the cut voltage with its button), so the numbers stay in order.
    */
   const flagged = (st: SetupStep) => st.id !== 'thc' && !st.done && !isOpen(st.id) && (st.bad || st.warn);
   const firstFlag = $derived(setup.steps.findIndex((st) => flagged(st)));
@@ -177,7 +185,8 @@
     const at = setup.steps.indexOf(next);
     return setup.steps
       .map((st, i) => ({ st, i }))
-      .filter(({ st, i }) => i > at && !st.done && !isOpen(st.id) && !isPinned(st, i))
+      // The cut voltage keeps its line with its button ("Auf 127 V", rule 3): it does not fold.
+      .filter(({ st, i }) => i > at && st.id !== 'thc' && !st.done && !isOpen(st.id) && !isPinned(st, i))
       .map(({ st }) => st.id);
   });
   const toggle = (id: StepId) => (opened = opened.includes(id) ? opened.filter((o) => o !== id) : [...opened, id]);
@@ -306,14 +315,14 @@
 <div class="workflow" class:tight class:squeeze2={squeeze >= 2}>
   <Card title={head ? t.title : undefined} aside={head ? count : undefined}>
     {#if !confirming}
-      <ol class="steps" class:overflows bind:this={list}>
+      <ol class="steps" class:overflows class:below bind:this={list} onscroll={edge}>
         {#each setup.steps as step, i (step.id)}
           {@const label = t.stepLabel(i + 1, setup.steps.length, t.steps[step.id], step.state)}
           {@const variant = step.primary ? 'primary' : 'secondary'}
           {#if folded$.includes(step.id)}
             {#if step.id === folded$[0]}
               <!-- No room: the done steps before the open one in one line (Design-Konzept 4a "Platz"). -->
-              <li class="step line done" aria-label={folded$.map((id) => t.steps[id]).join(', ')}>
+              <li class="step line done fold" aria-label={folded$.map((id) => t.steps[id]).join(', ')}>
                 <span class="badge" aria-hidden="true">✓</span>
                 <span class="name fold">{t.doneList(folded$.map((id) => t.steps[id]).join(', '))}</span>
                 <Button variant="quiet" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
@@ -328,7 +337,8 @@
               </li>
             {/if}
           {:else if step.id === 'thc'}
-            {@render thcLine(step, i + 1)}
+            <!-- Pinned above Start with the flagged steps before it, so the numbers stay in order. -->
+            {#if !isPinned(step, i)}{@render thcLine(step, i + 1)}{/if}
           {:else if isOpen(step.id)}
             <li class="step" class:done={step.done} class:next={step.next} aria-label={label}>
               <span class="badge" aria-hidden="true">{step.done ? '✓' : i + 1}</span>
@@ -364,7 +374,7 @@
                 {:else if step.id === 'job'}
                   {@render jobBody(step, variant)}
                 {:else}
-                  <SheetStep sheet={setup.sheet} />
+                  <SheetStep sheet={setup.sheet} {onsheet} />
                 {/if}
               </div>
             </li>
@@ -394,7 +404,7 @@
           <!-- Later steps in red or amber: always in view, right above Start. -->
           <ol class="pinned">
             {#each pinned as { st, n } (st.id)}
-              {@render folded(st, n)}
+              {#if st.id === 'thc'}{@render thcLine(st, n)}{:else}{@render folded(st, n)}{/if}
             {/each}
           </ol>
         {/if}
@@ -438,6 +448,10 @@
       radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.5), transparent) top / 100% 10px no-repeat scroll,
       radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.5), transparent) bottom / 100% 10px no-repeat scroll;
   }
+  /* The open step's own background hides the shade: the rows fade out at the edge instead. */
+  .steps.below {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  }
   /* Number on the left; name and state, what it does, then its buttons. */
   .step {
     display: grid;
@@ -460,6 +474,13 @@
   }
   .step.next:not(.line) + .step {
     border-top: none;
+  }
+  /* The folded done steps stay in view at the top while the list scrolls ("Öffnen" in reach). */
+  .step.fold {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
   }
   /* A folded step: one line; a done one has its quiet button (48 px) at the end. */
   .step.line {

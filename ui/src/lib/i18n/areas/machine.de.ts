@@ -318,6 +318,113 @@ export const machineDe = {
         changed: 'der Nullpunkt wurde inzwischen geändert',
       },
     },
+    /** The free sheet shape (Design-Konzept 4a, M9, M9b, M9c, M9d): traced with the laser crosshair. */
+    form: {
+      choice: 'Form des Blechs',
+      rect: 'Rechteck',
+      free: 'Freie Form',
+      how: 'Laserkreuz an die nächste Blechecke fahren, dann „Punkt hier“. Gerade Kanten: nur die Endpunkte.',
+      pointHere: (n: number) => `Punkt ${n} hier`,
+      removeLast: 'Letzten löschen',
+      close: 'Form schließen',
+      minPoints: 'mindestens 3 Punkte',
+      crossFirst: 'erst Kreuzung lösen',
+      /** M9c: `Linie 4–5 kreuzt Linie 1–2.` */
+      crosses: (a: string, b: string) => `Linie ${a} kreuzt Linie ${b}.`,
+      removePoint: (n: number) => `Punkt ${n} löschen`,
+      /** What follows the shape, while it is not done. */
+      later: 'Danach: Oberfläche',
+      outlineRecommended: 'empfohlen',
+      /** 4a "Umriss": the point's name on a free shape, short for the one line. */
+      outlineRec: 'Umriss empfohlen',
+      /** The point "Form" of the step, in place of the corner. */
+      shape: 'Form',
+      points: (n: number) => (n === 1 ? '1 Punkt' : `${n} Punkte`),
+      open: 'Form noch offen',
+      crossing: 'Linien kreuzen sich',
+      closed: 'Form geschlossen',
+      shapeLine: (n: number, margin: string) => `${n} Punkte, Rand ${margin} mm`,
+      /** The done line of the step. */
+      doneLine: (n: number) => `Form · ${n} Punkte`,
+      again: 'Neu abfahren',
+      take: 'Form übernehmen',
+      takeSub: 'Kerf legt den Nullpunkt an die Form, Schneiden nimmt sie als Blech.',
+      checkState: 'Punkt 1 prüfen',
+      zeroGone: 'Nullpunkt verstellt – neu übernehmen',
+      takeAgain: 'Neu übernehmen',
+      /** The check of a shape taken before the last homing, or reused (Gültigkeit). */
+      checkTitle: 'Laser steht auf Punkt 1?',
+      checkText:
+        'Die Motoren melden ihre Lage nicht zurück. Kerf fährt Punkt 1 an: Steht das Laserkreuz genau auf der Blechecke, bestätigst du. Sonst neu abfahren.',
+      goPoint1: 'Zu Punkt 1 fahren',
+      onPoint1: 'Steht auf Punkt 1',
+      notOnPoint1: 'erst zu Punkt 1 fahren',
+      moving: 'Fährt …',
+      stillMoving: 'Maschine fährt noch',
+      /** The laser offset changed while there are traced points. */
+      laserChanged: 'Laserversatz geändert',
+      laserChangedText: 'Der Laserversatz wurde geändert, die Punkte passen nicht mehr zusammen. Form neu abfahren.',
+      /** M9c and 4a: a point tapped in the picture. */
+      pick: 'Im Bild wählen',
+      pickHint: 'Einen Punkt im Bild antippen.',
+      pointN: (n: number) => `Punkt ${n}`,
+      goThere: 'Hinfahren',
+      remove: 'Löschen',
+      /** Rule 7: the traced points cost time. */
+      discardAsk: (n: number) => `Form mit ${n === 1 ? '1 Punkt' : `${n} Punkten`} verwerfen?`,
+      discardText: 'Das Abfahren hat Zeit gekostet. Verwerfen nimmt die Punkte und das Blech in Schneiden weg.',
+      keep: 'Behalten',
+      discard: 'Verwerfen',
+      /** M9b: parts of a job from Schneiden over the margin. */
+      outsideState: (n: number) => (n === 1 ? '1 Teil ragt über den Rand' : `${n} Teile ragen über den Rand`),
+      outsideParts: (n: number) => (n === 1 ? '1 Teil ragt über den Rand.' : `${n} Teile ragen über den Rand.`),
+      rearrange: 'Neu anordnen',
+      /** M9d: a finished G-code file. */
+      fileOutside: 'Die Datei passt so nicht auf diese Form.',
+      findFit: 'Passende Lage suchen',
+      otherSheet: 'Anderes Blech',
+      fitFound: (deg: number) => (deg ? `Passt um ${deg}° gedreht und verschoben.` : 'Passt verschoben.'),
+      fitApply: 'Lage übernehmen',
+      fitNote: 'Danach die Vorschau nochmal ansehen.',
+      fitShown: 'Vorschlag im Bild gestrichelt.',
+      noFit: (mm: number) => `Die Datei passt nicht auf diese Form, auch nicht gedreht. Es fehlen etwa ${mm} mm.`,
+      smallMargin: (mm: number) => `Rand auf ${mm} mm`,
+      /** The surface on a free shape. */
+      toProbe: 'Zum Antastpunkt',
+      probedOutside: 'neben dem Blech angetastet – nochmal',
+      /** The panel beside it (Job tab) and its picture. */
+      title: 'Blech · freie Form',
+      openNote: (margin: string) =>
+        `Die Form schließt sich auch, wenn du Punkt 1 wieder anfährst. Kerf zieht danach einen Rand von ${margin} mm nach innen ab.`,
+      crossNote: 'Einen Punkt löschen und anders setzen, dann weiter.',
+      closedNote: 'Liegt die gestrichelte Linie überall auf dem Blech? Dann „Form übernehmen“.',
+      laser: 'Gemessen mit Laserkreuz · Kerf rechnet den Versatz zum Brenner ein',
+      noLaser: 'Gemessen mit der Brennerspitze · kein Laserversatz eingestellt',
+      change: 'Ändern',
+      margin: 'Rand zur Blechkante',
+      marginWhat: 'deckt Messfehler und die unsaubere Kante eines Reststücks ab',
+      inTravel: 'passt in den Verfahrweg',
+      outsideContours: (n: number) => (n === 1 ? '1 Kontur außerhalb der Form' : `${n} Konturen außerhalb der Form`),
+      /** For people parts count, contours second (4a "Zählen"). */
+      partsContours: (parts: number, contours: number) => `${parts === 1 ? '1 Teil' : `${parts} Teile`} · ${contours === 1 ? '1 Kontur' : `${contours} Konturen`}`,
+      contours: (n: number) => (n === 1 ? '1 Kontur' : `${n} Konturen`),
+      allInside: 'alles innerhalb der Form',
+      fitLine: (deg: number) => `Gefundene Lage: um ${deg}° gedreht`,
+      picture: 'Blech mit gemessener Form',
+      legendEdge: 'Blechkante',
+      legendMargin: (mm: string) => `Rand ${mm} mm`,
+      laserCross: 'Laserkreuz',
+      closesTo: 'schließt zu Punkt 1',
+      crossMark: 'kreuzt',
+      probeSpot: 'Antastpunkt',
+      over: (mm: number) => `ragt ca. ${mm} mm über`,
+      /** The setting under Verbindung. */
+      laserSetting: 'Laserkreuz am Brenner',
+      laserX: 'Versatz X',
+      laserY: 'Versatz Y',
+      laserHow:
+        'Einmal einmessen: mit dem Brenner einen Punkt ankörnen, dann das Laserkreuz genau darauf fahren. Versatz = Position beim Ankörnen minus Position jetzt. 0 und 0: ohne Laser, mit der Brennerspitze messen.',
+    },
     /** "Ausrichten" (EdgeAlign): the corner is point 1, a second point on the front edge gives the rotation. */
     edge: {
       flow: 'Blech ausrichten',

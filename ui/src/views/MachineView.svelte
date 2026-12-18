@@ -5,6 +5,7 @@
   import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
+  import FormPanel from '../lib/components/FormPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import WorkflowCard from '../lib/components/WorkflowCard.svelte';
   import InterruptedCard from '../lib/components/InterruptedCard.svelte';
@@ -27,6 +28,7 @@
   import { setup } from '../lib/setup-state.svelte';
   import { phase } from '../lib/phase-state.svelte';
   import { finish } from '../lib/finish-state.svelte';
+  import { sheetForm } from '../lib/sheet-form.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -88,6 +90,13 @@
     if (!nav.connectionTab) return;
     nav.connectionTab = false;
     askAddress();
+  });
+  // "Ändern" beside the laser offset: the connection tab, which holds the settings.
+  $effect(() => {
+    if (!nav.settingsTab) return;
+    nav.settingsTab = false;
+    manual = true;
+    tab = 'conn';
   });
   // The job progress in the status bar was tapped.
   $effect(() => {
@@ -169,8 +178,15 @@
   const alarmBanner = $derived(machine.alarm !== null && !interrupted);
   /** A banner takes room above the cards: they get as tight as on a low screen, so they still fit. */
   const bannered = $derived(alarmBanner || machine.reconnect !== null);
+  /** A free shape not taken yet: there is no X/Y zero, so Werkstück shows a dash (4a "Fahren"). */
+  const noXY = $derived(sheetForm.free && !sheetForm.taken);
   const axes = $derived(
-    (['x', 'y', 'z'] as const).map((a) => ({ id: a as Axis, name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
+    (['x', 'y', 'z'] as const).map((a) => ({
+      id: a as Axis,
+      name: a.toUpperCase(),
+      work: noXY && a !== 'z' ? undefined : st?.wpos?.[a],
+      mach: st?.mpos?.[a],
+    })),
   );
   const inputs = $derived([
     { id: 'limitX', label: t.limit('X'), short: 'X', on: st?.pins.limitX },
@@ -179,6 +195,13 @@
     { id: 'probe', label: t.probe, short: t.short.probe, on: st?.pins.probe },
     { id: 'hold', label: t.hold, short: t.short.hold, on: st?.pins.hold },
   ]);
+  /**
+   * A free sheet shape being traced or checked (4a): the Job tab shows the shape large instead of
+   * the job, until the step "Blech" is done.
+   */
+  const formView = $derived(
+    sheetForm.free && phase.current === 'setup' && !job.runDisplay && !(setup.current.steps.find((s) => s.id === 'sheet')?.done ?? true),
+  );
   /** Inputs that are on: a dot on their tab. */
   const activeInputs = $derived(inputs.filter((i) => i.on).map((i) => i.short));
 </script>
@@ -297,6 +320,8 @@
         {@render phaseCard()}
       {:else if shown === 'inputs'}
         <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
+      {:else if shown === 'job' && formView}
+        <FormPanel />
       {:else if shown === 'job'}
         <JobPanel {onsimulate} />
       {:else if shown === 'thc'}

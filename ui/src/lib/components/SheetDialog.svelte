@@ -1,12 +1,15 @@
 <script lang="ts">
-  /** Size, margin and gap of the sheet, opened from the size button above the sheet in Schneiden. */
+  /**
+   * Size, margin and gap of the sheet, opened from the size button above the sheet in Schneiden.
+   * `onnew`: "Neues Blech …" from here, for the narrow screen where its own button gives way.
+   */
   import Button from './Button.svelte';
   import NumberField from './NumberField.svelte';
   import { plate } from '../cam/plate.svelte';
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
 
-  let { onclose }: { onclose: () => void } = $props();
+  let { onclose, onnew, newBlock = null }: { onclose: () => void; onnew?: () => void; newBlock?: string | null } = $props();
 
   const t = $derived(m().cut.sheet);
 </script>
@@ -27,7 +30,10 @@
     <p>{t.clearance(num(plate.clearance))}</p>
   {/if}
   <p>{t.zeroNote}</p>
-  <Button onclick={onclose}>{t.done}</Button>
+  <div class="buttons">
+    {#if onnew}<Button variant="quiet" state={newBlock ? 'locked' : 'ready'} why={newBlock} onclick={onnew}>{m().cut.newSheet.open}</Button>{/if}
+    <Button onclick={onclose}>{t.done}</Button>
+  </div>
 </div>
 
 <style>
@@ -73,5 +79,10 @@
     font-size: 13px;
     line-height: 1.45;
     color: var(--text-muted);
+  }
+  .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
   }
 </style>

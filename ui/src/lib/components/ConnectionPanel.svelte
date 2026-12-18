@@ -3,12 +3,14 @@
   import DisconnectButton from './DisconnectButton.svelte';
   import Icon from './Icon.svelte';
   import LanguageSwitch from './LanguageSwitch.svelte';
+  import NumberField from './NumberField.svelte';
   import { backend } from '../backend';
   import type { Device, Target } from '../backend/types';
   import { connectBlock, DEFAULT_URL, lossNote } from '../connection';
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
+  import { sheetForm } from '../sheet-form.svelte';
 
   /** `start`: the side to show first (the start card asks for an address); else the one that failed or was used last. */
   let { start }: { start?: 'simulator' | 'controller' } = $props();
@@ -143,6 +145,15 @@
     <span class="hint">{m().lang.label}</span>
     <LanguageSwitch />
   </div>
+  <!-- The laser crosshair for tracing a free sheet shape: a point is the torch position plus this offset. -->
+  <div class="setting">
+    <span class="hint">{m().machine.form.laserSetting}</span>
+    <div class="two">
+      <NumberField label={m().machine.form.laserX} value={sheetForm.laser.x} min={-300} max={300} onchange={(v) => sheetForm.setLaser(v, sheetForm.laser.y)} />
+      <NumberField label={m().machine.form.laserY} value={sheetForm.laser.y} min={-300} max={300} onchange={(v) => sheetForm.setLaser(sheetForm.laser.x, v)} />
+    </div>
+    <span class="hint">{m().machine.form.laserHow}</span>
+  </div>
 </div>
 
 <style>
@@ -176,6 +187,11 @@
   .seg button.sel {
     background: var(--accent-bg-strong);
     color: var(--text);
+  }
+  .two {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
   }
   .setting {
     display: flex;

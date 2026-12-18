@@ -36,8 +36,10 @@ class Zeroing {
    * corner again keeps it too. `inline`: set from "Ablauf", which offers the undo itself (no notice).
    * Resolves true once the controller shows the zero here (new, or already there); false when it
    * was refused or dropped.
+   * `at`: the X/Y zero goes on that machine position instead of here (G10 L2, nothing moves), and
+   * the sheet takes the rotation `at.rot` (the corner of a free sheet shape, a found place).
    */
-  async zero(axes: Axis[], inline = false): Promise<boolean> {
+  async zero(axes: Axis[], inline = false, at: { x: number; y: number; rot: number } | null = null): Promise<boolean> {
     if (this.refused()) return false;
     this.#listen();
     this.#withdraw();
@@ -47,16 +49,19 @@ class Zeroing {
     const st = machine.status;
     const corner = axes.includes('x') && axes.includes('y');
     const sheet = corner ? { rotation: job.rotation, stamps: $state.snapshot(job.stamps) } : null;
-    const u = st?.wco && st.wpos ? takeUndo(axes, st.wco, st.wpos, $state.snapshot(machine.zero), sheet, job.starts, session) : null;
-    const sent = machine.setOffset(zeroHere(axes));
+    // Placed on a position: it is "already there" when the offset is that position.
+    const wpos = at && st?.wco && st.wpos ? { ...st.wpos, x: st.wco.x - at.x, y: st.wco.y - at.y } : st?.wpos;
+    const u = st?.wco && wpos ? takeUndo(axes, st.wco, wpos, $state.snapshot(machine.zero), sheet, job.starts, session) : null;
+    const sent = machine.setOffset(at ? `G10 L2 P1 X${fmt(at.x)} Y${fmt(at.y)}` : zeroHere(axes));
     const wco = await machine.whenOffsetSettled();
     await sent;
     if (!u || seq !== this.#seq || session !== machine.session) return false;
     const result = zeroResult(u, wco, false);
     if (result === 'taken') {
-      if (corner) job.setRotation(0);
+      if (corner) job.setRotation(at?.rot ?? 0);
       this.#offer(settle(u, wco!), inline);
-    } else if (result === 'refused') notice.show(m().machine.zeroing.refused(axisList(axes)), null, 'warn');
+    } else if (result === 'same' && corner && at) job.setRotation(at.rot);
+    else if (result === 'refused') notice.show(m().machine.zeroing.refused(axisList(axes)), null, 'warn');
     return result === 'taken' || result === 'same';
   }
 
@@ -64,10 +69,10 @@ class Zeroing {
    * "Z antasten": probes down at the current X/Y and puts Z0 on the sheet surface (see probeZero).
    * Sent as a sequence like the probe test, so Stopp ends it and the console waits.
    */
-  async probeZ(switchTravel: number, inline = false) {
+  async probeZ(switchTravel: number, inline = false): Promise<'taken' | 'same' | null> {
     const st = machine.status;
     const lines = probeZero(st?.mpos, switchTravel);
-    if (!lines || !st?.wco || !st.wpos || this.probing || this.refused()) return;
+    if (!lines || !st?.wco || !st.wpos || this.probing || this.refused()) return null;
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -77,17 +82,18 @@ class Zeroing {
     this.probing = true;
     try {
       const why = await job.sequence(lines, () => m().machine.probingZ);
-      if (seq !== this.#seq || session !== machine.session) return;
+      if (seq !== this.#seq || session !== machine.session) return null;
       if (why !== null) {
         notice.show(probeFailedText(why), null, 'warn');
-        return;
+        return null;
       }
       machine.offsetTaken(['z'], u.before, PROBED_WAIT_MS);
       const wco = await machine.whenOffsetSettled();
-      if (seq !== this.#seq || session !== machine.session) return;
+      if (seq !== this.#seq || session !== machine.session) return null;
       const result = zeroResult(u, wco, false);
       if (result === 'taken') this.#offer(settle(u, wco!), inline, probedText());
       else if (!inline) notice.show(probedText());
+      return result === 'taken' || result === 'same' ? result : null;
     } finally {
       this.probing = false;
     }
@@ -170,3 +176,9 @@ class Zeroing {
 }
 
 export const zeroing = new Zeroing();
+
+/** A machine position for G10 (three decimals). */
+function fmt(v: number): string {
+  const r = Math.round(v * 1000) / 1000;
+  return String(Object.is(r, -0) ? 0 : r);
+}

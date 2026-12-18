@@ -8,6 +8,7 @@
   import Icon from '../lib/components/Icon.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
   import SheetDialog from '../lib/components/SheetDialog.svelte';
+  import NewSheetDialog from '../lib/components/NewSheetDialog.svelte';
   import SheetView from '../lib/components/SheetView.svelte';
   import { templateSize } from '../lib/cam/catalog';
   import { checkedText, fieldRange, type CutField } from '../lib/cam/cut-overrides';
@@ -20,6 +21,9 @@
   import { planSummary, sheetMatch } from '../lib/job/sheet-job';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../lib/job/take-sheet';
   import { nav } from '../lib/nav.svelte';
+  import { clockTime } from '../lib/job/preflight';
+  import { phase } from '../lib/phase-state.svelte';
+  import { sheetForm } from '../lib/sheet-form.svelte';
 
   /** `onsimulate` opens the preview of the job just taken; `onmachine` only goes to Maschine. */
   let { onsimulate, onmachine, ondraw }: { onsimulate: () => void; onmachine: () => void; ondraw: () => void } = $props();
@@ -43,6 +47,34 @@
   /** The cut values as fields to change, instead of the list. */
   let adjusting = $state(false);
   let sheetOpen = $state(false);
+  /** The right column scrolls on a low screen: it fades out at the bottom while more lies below. */
+  let sideEl: HTMLElement | undefined = $state();
+  let sideBelow = $state(false);
+  function sideEdge() {
+    if (sideEl) sideBelow = sideEl.scrollTop + sideEl.clientHeight < sideEl.scrollHeight - 1;
+  }
+  $effect(() => {
+    if (!sideEl) return;
+    const ro = new ResizeObserver(sideEdge);
+    ro.observe(sideEl);
+    for (const c of sideEl.children) ro.observe(c);
+    return () => ro.disconnect();
+  });
+  /** "Neues Blech …" (S4); `?newsheet` opens it in the browser preview (screenshots). */
+  let newOpen = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).has('newsheet'));
+  /**
+   * Why "Neues Blech …" is locked: while a job runs, pauses or is interrupted (4a, Sperren), and
+   * while a rest job holds the zero (a new shape would move it).
+   */
+  const newBlock = $derived(
+    phase.current === 'running' || phase.current === 'paused'
+      ? t.newSheet.running
+      : phase.current === 'interrupted'
+        ? t.newSheet.interrupted
+        : (sheetForm.againBlock ?? null),
+  );
+  /** A free shape measured at the machine is the sheet (S3): when, for the bar. */
+  const shapeAt = $derived(plate.sheet.outline && sheetForm.taken ? clockTime(sheetForm.taken.at) : null);
   /** Height of the bar above the sheet: the sheet dialog opens below it. */
   let barHeight = $state(48);
 
@@ -181,9 +213,17 @@
         <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => (whole = false)}>{t.board.parts}</button>
         <button type="button" class:sel={whole} aria-pressed={whole} onclick={() => (whole = true)}>{t.board.whole}</button>
       </div>
-      <button type="button" class="dims" aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
-        <span class="long">{t.board.size(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
-      </button>
+      {#if plate.sheet.outline}
+        <!-- The shape's name opens "Neues Blech …" too: on a narrow screen it stands for that button. -->
+        <button type="button" class="shape" title={t.newSheet.note} aria-haspopup="dialog" disabled={!!newBlock} onclick={() => (newOpen = true)}
+          ><strong>{t.newSheet.shape}</strong>{#if shapeAt}<span class="long"> · {t.newSheet.measured(shapeAt)}</span>{/if}</button
+        >
+      {:else}
+        <button type="button" class="dims" aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
+          <span class="long">{t.board.size(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
+        </button>
+      {/if}
+      <span class="newsheet"><Button state={newBlock ? 'locked' : 'ready'} why={newBlock} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
       <span class="spacer"></span>
       <button type="button" class="toggle" aria-pressed={showPaths} aria-label={t.board.showPaths} onclick={() => (showPaths = !showPaths)}>
         <span class="box" aria-hidden="true">{showPaths ? '✓' : ''}</span>{t.board.paths}
@@ -202,6 +242,7 @@
         onselect={(id) => (plate.selected = id)}
         onmove={moveBy}
       />
+      {#if plate.sheet.outline}<p class="ontable">{t.newSheet.asOnTable}</p>{/if}
       {#if plate.ready && plate.parts.length === 0}
         <div class="empty">
           <p>{t.board.empty}</p>
@@ -217,10 +258,20 @@
         <Button onclick={() => remove(sel.id)}>{t.board.remove}</Button>
       </div>
     {/if}
-    {#if sheetOpen}<SheetDialog onclose={() => (sheetOpen = false)} />{/if}
+    {#if sheetOpen}
+      <SheetDialog
+        onclose={() => (sheetOpen = false)}
+        {newBlock}
+        onnew={() => {
+          sheetOpen = false;
+          newOpen = true;
+        }}
+      />
+    {/if}
+    {#if newOpen}<NewSheetDialog onclose={() => (newOpen = false)} {onmachine} />{/if}
   </section>
 
-  <aside class="side">
+  <aside class="side" class:below={sideBelow} bind:this={sideEl} onscroll={sideEdge}>
     <Card title={t.material.title}>
       {#if nav.cutHelp && materialOpen}
         <p class="seen" role="status">{t.material.seen(m().machine.finished.ratings[nav.cutHelp.rating])}</p>
@@ -296,6 +347,8 @@
       {/if}
     </Card>
 
+    <!-- The list scrolls inside its card, the buttons below it stay in reach (S3). -->
+    <div class="partsbox">
     <Card title={t.parts.title(plate.parts.length)}>
       {#if plate.parts.length === 0}
         <p class="muted">{t.parts.none}</p>
@@ -330,7 +383,12 @@
         {#if plate.parts.length}<Button onclick={clearAll}>{t.parts.removeAll}</Button>{/if}
       </div>
     </Card>
+    </div>
 
+    {#if plate.sheet.outline}
+      <!-- S3: the shape from the machine; what it means for arranging and what is still to do there. -->
+      <p class="shapenote">{t.newSheet.note}</p>
+    {/if}
     <details class="more">
       <summary>{t.options.title}</summary>
       <div class="two">
@@ -354,7 +412,7 @@
       </ConfirmBox>
     {:else}
       {#if summary}
-        <span class="sum"><strong>{summary.pierces}</strong> {t.go.pierces} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
+        <span class="sum"><strong>{plate.placed.size}</strong> {t.go.parts(plate.placed.size)} · <strong>{summary.pierces}</strong> {t.go.contours(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
       {/if}
       {#if plate.warnText}
         <span class="warn">{plate.warnText}</span>
@@ -400,14 +458,64 @@
     border-radius: var(--radius-l);
     padding: var(--space-3);
   }
+  /* One row (S3): the sheet's name gives way first, Arrange never wraps. */
   .bar {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: var(--space-2) var(--space-3);
   }
+  .bar > :global(*) {
+    flex: none;
+  }
+  .bar > .dims,
+  .bar > .shape {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .dims .short {
     display: none;
+  }
+  /* The free shape in the bar: its name and when it was measured, as text (it opens "Neues Blech …"). */
+  .shape {
+    min-height: var(--touch);
+    padding: 0 var(--space-1);
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 14px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  /* A low screen keeps the part list: the note gives way (its text is the shape name's title too). */
+  @media (max-height: 780px) {
+    .shapenote {
+      display: none;
+    }
+  }
+  .ontable {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-3);
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+  .shape strong {
+    color: var(--text);
+  }
+  .shapenote {
+    margin: 0;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-l);
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-2);
   }
   @media (max-width: 1180px) {
     .grid {
@@ -421,7 +529,9 @@
     .bar .seg button {
       padding: 0 var(--space-2);
     }
-    .dims .long {
+    .dims .long,
+    .shape .long,
+    .newsheet {
       display: none;
     }
     .dims .short {
@@ -496,6 +606,29 @@
     flex-direction: column;
     gap: var(--space-3);
     scrollbar-gutter: stable;
+  }
+  .side > :global(*) {
+    flex-shrink: 0;
+  }
+  .side.below {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  }
+  /* The part card gives way, never below a row and its buttons (its min-content height). */
+  .side > .partsbox {
+    flex: 0 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .partsbox > :global(.card) {
+    flex: 1 1 auto;
+  }
+  .partsbox .parts {
+    flex: 0 1 auto;
+    min-height: 52px;
+    overflow-y: auto;
+  }
+  .partsbox .actions {
+    flex: none;
   }
   .seg,
   .chips {

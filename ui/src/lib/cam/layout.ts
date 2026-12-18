@@ -1,4 +1,5 @@
 /** Sheet layout helpers that need no WASM: SVG paths, boxes, free spots, overlaps. */
+import { clearance, segments, type Pt } from '../sheet-shape';
 import type { Contour, Shape, Sheet, Vertex } from './types';
 
 export interface Box {
@@ -40,17 +41,29 @@ export function shapePath(s: Shape): string {
 /** Box of a contour including arc bulges (arcs reach at most their sagitta beyond the chord). */
 export function contourBox(c: Contour): Box {
   const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  const add = (x: number, y: number) => {
+  for (const [x, y] of contourPoints(c)) {
     box.minX = Math.min(box.minX, x);
     box.minY = Math.min(box.minY, y);
     box.maxX = Math.max(box.maxX, x);
     box.maxY = Math.max(box.maxY, y);
-  };
+  }
+  return box;
+}
+
+/** Arc step of contourPoints (radians). */
+const ARC_STEP = Math.PI / 36;
+
+/**
+ * The contour as a polygon: its vertices, arcs in steps of at most 5°, so a chord lies at most
+ * 0.4 ‰ of the radius inside its arc (0.2 mm on a Ø 1000 mm ring).
+ */
+export function contourPoints(c: Contour): Pt[] {
+  const out: Pt[] = [];
+  const add = (x: number, y: number) => out.push([x, y]);
   c.verts.forEach((a, i) => {
     const b = c.verts[(i + 1) % c.verts.length]!;
     add(a.x, a.y);
     if (a.b === 0) return;
-    // Sample the arc; exact extremes are not needed for layout.
     const r = radius(a, b);
     const sweep = 4 * Math.atan(a.b);
     const mx = (a.x + b.x) / 2;
@@ -60,12 +73,13 @@ export function contourBox(c: Contour): Box {
     const cx = mx - ((b.y - a.y) / chord) * h;
     const cy = my + ((b.x - a.x) / chord) * h;
     const a0 = Math.atan2(a.y - cy, a.x - cx);
-    for (let k = 1; k < 16; k++) {
-      const t = a0 + (sweep * k) / 16;
+    const n = Math.max(2, Math.ceil(Math.abs(sweep) / ARC_STEP));
+    for (let k = 1; k < n; k++) {
+      const t = a0 + (sweep * k) / n;
       add(cx + r * Math.cos(t), cy + r * Math.sin(t));
     }
   });
-  return box;
+  return out;
 }
 
 export function overlap(a: Box, b: Box, gap = 0): boolean {
@@ -74,19 +88,33 @@ export function overlap(a: Box, b: Box, gap = 0): boolean {
 
 export function inside(b: Box, sheet: Sheet): boolean {
   const e = 1e-6;
-  return b.minX >= sheet.margin - e && b.minY >= sheet.margin - e && b.maxX <= sheet.w - sheet.margin + e && b.maxY <= sheet.h - sheet.margin + e;
+  const inBox = b.minX >= sheet.margin - e && b.minY >= sheet.margin - e && b.maxX <= sheet.w - sheet.margin + e && b.maxY <= sheet.h - sheet.margin + e;
+  return inBox && (!sheet.outline || roomIn(boxPoints(b), sheet.outline) >= sheet.margin - e);
+}
+
+const boxPoints = (b: Box): Pt[] => [
+  [b.minX, b.minY],
+  [b.maxX, b.minY],
+  [b.maxX, b.maxY],
+  [b.minX, b.maxY],
+];
+
+/** How far the polygon `pts` keeps inside the sheet's `outline` (mm); negative when it reaches out. */
+export function roomIn(pts: Pt[], outline: [number, number][]): number {
+  return clearance(segments(pts, true), outline);
 }
 
 /**
  * Lowest, then leftmost free position (5 mm grid) for a part of size w × h, keeping `gap` to
- * the boxes already on the sheet. Null if there is none.
+ * the boxes already on the sheet and inside a free sheet shape. Null if there is none.
  */
 export function freeSpot(w: number, h: number, taken: Box[], sheet: Sheet): { x: number; y: number } | null {
   const step = 5;
   for (let y = sheet.margin; y + h <= sheet.h - sheet.margin + 1e-6; y += step) {
     for (let x = sheet.margin; x + w <= sheet.w - sheet.margin + 1e-6; x += step) {
       const box = { minX: x, minY: y, maxX: x + w, maxY: y + h };
-      if (!taken.some((t) => overlap(box, t, sheet.gap))) return { x, y };
+      // On a free shape the box keeps the margin inside it too.
+      if (!taken.some((t) => overlap(box, t, sheet.gap)) && (!sheet.outline || inside(box, sheet))) return { x, y };
     }
   }
   return null;

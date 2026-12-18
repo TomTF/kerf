@@ -5,7 +5,7 @@
 //! (`options.lang`), like the program it writes.
 
 use kerf_cam::cam::{CamOptions, plan};
-use kerf_cam::nest::{Sheet, arrange};
+use kerf_cam::nest::{Sheet, arrange, arrange_in};
 use kerf_cam::table::CutParams;
 use kerf_cam::templates::Template;
 use kerf_cam::{Lang, Placement, Shape, gcode};
@@ -77,13 +77,19 @@ struct NestIn {
     sheet: Sheet,
     #[serde(default)]
     rotate: bool,
+    /// A sheet of free shape: its polygon in sheet coordinates (the rectangle `sheet` otherwise).
+    #[serde(default)]
+    outline: Option<Vec<[f64; 2]>>,
 }
 
-/// Arranges parts on the sheet: `{ placements, left }`.
+/// Arranges parts on the sheet, a rectangle or the polygon `outline`: `{ placements, left }`.
 #[wasm_bindgen(js_name = nestParts)]
 pub fn nest_parts(input: &str) -> String {
     run(input, |n: NestIn| {
-        let (placements, left) = arrange(&n.shapes, &n.sheet, n.rotate);
+        let (placements, left) = match &n.outline {
+            Some(o) => arrange_in(&n.shapes, &n.sheet, o, n.rotate),
+            None => arrange(&n.shapes, &n.sheet, n.rotate),
+        };
         Ok(json!({ "placements": placements, "left": left }))
     })
 }
@@ -166,5 +172,30 @@ mod tests {
             wrong["error"].as_str().unwrap().contains("unknown variant"),
             "{wrong}"
         );
+    }
+
+    #[test]
+    fn nest_parts_keeps_inside_a_polygon_outline() {
+        let sq = Template::Rect {
+            w: 100.0,
+            h: 100.0,
+            r: 0.0,
+        }
+        .shape()
+        .unwrap();
+        let shapes: Vec<_> = (0..3).map(|i| (sq.clone(), i.to_string())).collect();
+        let sheet = json!({ "w": 1000, "h": 1000, "margin": 10, "gap": 10 });
+        let nest = |outline: Value| {
+            let mut input = json!({ "shapes": shapes, "sheet": sheet, "rotate": false });
+            if !outline.is_null() {
+                input["outline"] = outline;
+            }
+            serde_json::from_str::<Value>(&nest_parts(&input.to_string())).unwrap()
+        };
+        // On the rectangle all three fit in one row; on a narrow triangle only one.
+        assert_eq!(nest(Value::Null)["placements"].as_array().unwrap().len(), 3);
+        let tri = nest(json!([[0, 0], [300, 0], [0, 300]]));
+        assert_eq!(tri["placements"].as_array().unwrap().len(), 1, "{tri}");
+        assert_eq!(tri["left"].as_array().unwrap().len(), 2, "{tri}");
     }
 }

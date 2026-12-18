@@ -52,9 +52,9 @@ export function isStartupBanner(text: string): boolean {
   return /^Grbl\s/i.test(text.trim());
 }
 
-/** Axes a "zero here" line sets: `G10 L20 P1 X0 Y0` → x, y. */
+/** Axes a zero line sets: `G10 L20 P1 X0 Y0` (zero here) or `G10 L2 P1 X200 Y280` (zero there) → x, y. */
 export function zeroAxes(line: string): Axis[] {
-  const found = /^\s*G10\s*L20\s*P1\b(.*)$/i.exec(line);
+  const found = /^\s*G10\s*L(?:2|20)\s*P1\b(.*)$/i.exec(line);
   if (!found) return [];
   return (['x', 'y', 'z'] as const).filter((a) => new RegExp(`${a}\\s*[-+]?[\\d.]`, 'i').test(found[1]!));
 }

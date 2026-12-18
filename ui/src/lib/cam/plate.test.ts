@@ -134,7 +134,7 @@ describe('parts too close', () => {
   it('says so when a part reaches beyond the sheet', async () => {
     const { plate, a } = await two(200);
     plate.move(a, 980, 20);
-    expect(plate.blocker).toBe('Teile ragen über die Tafel. Anordnen?');
+    expect(plate.blocker).toBe('Teile ragen über das Blech. Anordnen?');
     expect(plate.arrangeHelps).toBe(true);
     plate.move(a, 10, 20);
     expect(plate.arrangeHelps).toBe(false);
@@ -146,6 +146,56 @@ describe('parts too close', () => {
     expect(plate.clearance).toBe(9);
     expect([...plate.clashes].sort()).toEqual([a, b].sort());
     expect(plate.blocker).toContain('mindestens 9 mm');
+  });
+});
+
+describe('a free sheet shape', () => {
+  /** A right triangle 600 × 600, the slanted edge from (600, 0) to (0, 600). */
+  const triangle: [number, number][] = [
+    [0, 0],
+    [600, 0],
+    [0, 600],
+  ];
+
+  it('takes the shape with its box as the sheet size, and back to a rectangle', async () => {
+    const plate = await loaded();
+    plate.setShape(triangle);
+    expect(plate.sheet).toEqual({ w: 600, h: 600, margin: 10, gap: 10, outline: triangle });
+    plate.setShape(null, { w: 1000, h: 1500 });
+    expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+  });
+
+  it('checks the parts against the slanted edge, not the box', async () => {
+    const plate = await loaded();
+    plate.setShape(triangle);
+    plate.add(square(), 'A', 1);
+    const a = plate.parts[0]!.id;
+    plate.move(a, 20, 20);
+    expect(plate.clashes.size).toBe(0);
+    // Inside the box, beyond the slanted edge.
+    plate.move(a, 400, 400);
+    expect(plate.layoutFaults.beyond.has(a)).toBe(true);
+    // Inside the shape, but closer to the slanted edge than the margin.
+    plate.move(a, 245, 245);
+    expect(plate.layoutFaults.beyond.has(a)).toBe(false);
+    expect(plate.layoutFaults.edge.has(a)).toBe(true);
+  });
+
+  it('places new parts inside the shape', async () => {
+    const plate = await loaded();
+    plate.setShape(triangle);
+    expect(plate.add(square(100), 'A', 3)).toBe(0);
+    expect(plate.clashes.size).toBe(0);
+    // Its box would hold a 400 mm square, the triangle does not.
+    expect(plate.add(square(400), 'B', 1)).toBe(1);
+  });
+
+  it('is remembered, and a damaged shape is left out', async () => {
+    const plate = await loaded();
+    plate.setShape(triangle);
+    expect((await fresh()).sheet.outline).toEqual(triangle);
+    stored.set('kerf.plate', JSON.stringify({ sheet: { w: 600, h: 600, margin: 10, gap: 10, outline: [[0, 0], [1, 'x'], [0, 600]] } }));
+    expect((await fresh()).sheet).toEqual({ w: 600, h: 600, margin: 10, gap: 10 });
   });
 });
 
@@ -320,7 +370,7 @@ describe('in English', () => {
   it('says why the job is held back, with the clearance in English numbers', async () => {
     const plate = await loaded();
     const { locale } = await import('../i18n/i18n.svelte'); // the store's own copy (fresh modules)
-    expect(plate.blocker).toBe('Noch keine Teile auf der Tafel');
+    expect(plate.blocker).toBe('Noch keine Teile auf dem Blech');
     locale.lang = 'en';
     expect(plate.blocker).toBe('No parts on the sheet yet');
     plate.add(square(), 'A', 1);

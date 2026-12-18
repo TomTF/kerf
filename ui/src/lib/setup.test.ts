@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale } from './i18n/i18n.svelte';
 import { NO_ZERO, preflight, type PreflightFacts } from './job/preflight';
-import { NO_JOB, nextStep, setupSteps, startButton, type JobFacts, type SetupFacts, type ThcFacts } from './setup';
+import { NO_JOB, nextStep, setupSteps, startButton, type FormFacts, type JobFacts, type SetupFacts, type ThcFacts } from './setup';
 
 /** Local wall-clock times on one day. */
 const at = (h: number, m: number) => new Date(2026, 11, 17, h, m).getTime();
@@ -197,6 +197,60 @@ describe('setupSteps: the sheet', () => {
       'Ecke gesperrt, bis der Job beendet ist',
     );
     expect(parts(facts(homed)).outline!.reason).toBe('erst Job');
+  });
+});
+
+describe('setupSteps: the free sheet shape', () => {
+  const form = (over: Partial<FormFacts> = {}): FormFacts => ({
+    points: 6,
+    closed: true,
+    crossing: false,
+    taken: true,
+    check: false,
+    margin: 10,
+    outside: 0,
+    probeInside: true,
+    ...over,
+  });
+
+  it('is done only with a closed shape taken, its zero set, and the surface probed on it', () => {
+    expect(byId(facts({ ...set, form: form() }), seen()).sheet!.done).toBe(true);
+    expect(byId(facts({ ...set, form: form() }), seen()).sheet!.state).toBe('Form · 6 Punkte');
+    // Still tracing, or closed but not taken: the shape is the point to do now.
+    for (const f of [form({ closed: false, taken: false, points: 4 }), form({ taken: false })]) {
+      const p = parts(facts({ ...set, form: f }), seen());
+      expect(p.corner).toMatchObject({ done: false, now: true });
+      expect(byId(facts({ ...set, form: f }), seen()).sheet!.done).toBe(false);
+    }
+    expect(parts(facts({ ...set, form: form({ closed: false, taken: false, points: 4 }) }), seen()).corner!.state).toBe('4 Punkte · Form noch offen');
+    expect(parts(facts({ ...set, form: form({ taken: false }) }), seen()).corner!.state).toBe('6 Punkte, Rand 10 mm');
+  });
+
+  it('names crossing lines in amber', () => {
+    const p = parts(facts({ ...set, form: form({ closed: false, taken: false, points: 5, crossing: true }) }), seen());
+    expect(p.corner).toMatchObject({ state: 'Linien kreuzen sich', warn: true, done: false });
+  });
+
+  it('wants point 1 checked for a shape taken before the homing or reused', () => {
+    const p = parts(facts({ ...set, form: form({ check: true }) }), seen());
+    expect(p.corner).toMatchObject({ done: false, set: false, state: 'Punkt 1 prüfen' });
+  });
+
+  it('keeps the step open while parts reach over the margin', () => {
+    const p = parts(facts({ ...set, form: form({ outside: 2 }) }), seen());
+    expect(p.corner).toMatchObject({ done: false, warn: true, state: '2 Teile ragen über den Rand' });
+    expect(startButton({ machine: null, offline: false, fileBad: false, open: setupSteps(facts({ ...set, form: form({ outside: 2 }) }), seen()).open.length }).state).toBe('open');
+  });
+
+  it('wants the surface probed on the sheet, and recommends the outline', () => {
+    const p = parts(facts({ ...set, form: form({ probeInside: false }) }), seen());
+    expect(p.surface).toMatchObject({ done: false, warn: true, state: 'neben dem Blech angetastet – nochmal' });
+    expect(p.outline).toMatchObject({ recommended: true, state: 'empfohlen' });
+  });
+
+  it('a zero set elsewhere since: take the shape again', () => {
+    const p = parts(facts({ ...homed, zOk: true, zero, form: form() }), seen());
+    expect(p.corner).toMatchObject({ done: false, state: 'Nullpunkt verstellt – neu übernehmen' });
   });
 });
 

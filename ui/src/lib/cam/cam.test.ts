@@ -93,4 +93,16 @@ describe('kerf-cam in the web view', () => {
     expect(r.placements).toHaveLength(4);
     expect(r.left).toHaveLength(3);
   });
+
+  it('nests inside a free sheet shape', () => {
+    const square = cam.shape({ kind: 'rect', w: 100, h: 100, r: 0 });
+    // A right triangle: under its slanted edge rows of 4, 3, 2 and 1 squares.
+    const r = cam.nest(
+      Array.from({ length: 12 }, (_, i) => [square, `S${i}`] as [typeof square, string]),
+      { w: 600, h: 600, margin: 10, gap: 10, outline: [[0, 0], [600, 0], [0, 600]] },
+      false,
+    );
+    expect(r.placements).toHaveLength(10);
+    expect(r.placements.every((p) => p.x + p.y + 200 <= 600 - 10 * Math.SQRT2 + 1e-6)).toBe(true);
+  });
 });

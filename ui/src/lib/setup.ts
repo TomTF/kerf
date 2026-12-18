@@ -67,6 +67,26 @@ export interface SetupFacts {
    * null when none.
    */
   way?: 'next' | 'new' | null;
+  /** The free sheet shape (Design-Konzept 4a), when the step "Blech" is set to it; null: Rechteck. */
+  form?: FormFacts | null;
+}
+
+/** The free sheet shape as the step "Blech" needs it (sheet-form.svelte.ts). */
+export interface FormFacts {
+  points: number;
+  closed: boolean;
+  /** Two lines cross (M9c). */
+  crossing: boolean;
+  /** "Form übernehmen" done: the X/Y zero lies on the shape. */
+  taken: boolean;
+  /** Taken before the last homing or reused: point 1 waits to be checked. */
+  check: boolean;
+  /** The margin (mm). */
+  margin: number;
+  /** Parts of the job over the margin (0: none, or not known yet). */
+  outside: number;
+  /** The surface was probed inside the shape and its margin. */
+  probeInside: boolean;
 }
 
 /** The cut voltage: the job's and the THC's set point. */
@@ -258,7 +278,13 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       done: corner.done && surface.done,
       // Its points say why they are locked or amber; the step itself only waits for its turn.
       reason: null,
-      done$: f.way === 'next' ? s.sameStop : cornerAt !== null ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}` : s.done,
+      done$: f.form
+        ? m().machine.form.doneLine(f.form.points)
+        : f.way === 'next'
+          ? s.sameStop
+          : cornerAt !== null
+            ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}`
+            : s.done,
       wait$: waitJob,
     },
   ];
@@ -331,59 +357,70 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
     probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, zeroLock: f.zeroLock }) ?? (f.aligning ? t.block.aligning : null);
 
   // The corner: set after the homing and not cut with, the edge flow answered, the job inside the
-  // travel and every line of it turned with the sheet.
-  const cornerSet = f.xyOk;
+  // travel and every line of it turned with the sheet. A free shape stands in for it: closed,
+  // taken (its corner is the zero), point 1 checked, every part inside its margin.
+  const form = f.form ?? null;
+  const cornerSet = f.xyOk && (!form || (form.taken && !form.check));
   const travelXY = cornerSet ? j.travelXY : null;
   const turn = cornerSet ? j.turn : null;
-  const cornerDone = cornerSet && !f.aligning && !travelXY && !turn;
+  const cornerDone = cornerSet && !f.aligning && !travelXY && !turn && !(form && form.outside > 0);
   // A zero there, but from before, set before the homing or already cut: set it again (amber).
   // Not for a new sheet picked after the cut: its corner is simply the next thing to do.
-  const old = !cornerSet && !f.aligning && f.way !== 'new' && (f.used || f.wcoKnown || f.unhomed);
+  const old = !form && !cornerSet && !f.aligning && f.way !== 'new' && (f.used || f.wcoKnown || f.unhomed);
   const cornerAt = xyZeroAt(f.zero);
-  const cornerState = turn
-    ? s.turnFails
-    : travelXY
-      ? s.travel
-      : cornerSet && cornerAt !== null
-        ? f.aligning
-          ? clockTime(cornerAt)
-          : f.way === 'next'
-            ? `${s.sameStop} · ${clockTime(cornerAt)}`
-            : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
-        : old
-          ? f.unhomed
-            ? s.unhomed
-            : f.used
-              ? s.cut
-              : s.old
-          : '';
+  const cornerState = form
+    ? formState(form, f.xyOk, turn ? s.turnFails : travelXY ? s.travel : null)
+    : turn
+      ? s.turnFails
+      : travelXY
+        ? s.travel
+        : cornerSet && cornerAt !== null
+          ? f.aligning
+            ? clockTime(cornerAt)
+            : f.way === 'next'
+              ? `${s.sameStop} · ${clockTime(cornerAt)}`
+              : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
+          : old
+            ? f.unhomed
+              ? s.unhomed
+              : f.used
+                ? s.cut
+                : s.old
+            : '';
 
   // The surface: probed after the homing, inside the travel.
   const travelZ = f.zOk ? j.travelZ : null;
-  const surfaceDone = f.zOk && !travelZ;
+  // On a free shape the probe must have touched the sheet: inside the shape and its margin.
+  const offSheet = !!form && f.zOk && !form.probeInside;
+  const surfaceDone = f.zOk && !travelZ && !offSheet;
   const outline = j.items?.find((i) => i.id === 'frame') ?? null;
-  const recommended = f.rotation !== 0 || f.tilt !== null;
+  // A free shape: a wrong laser offset or a missed point shows only when the outline is traced.
+  const recommended = f.rotation !== 0 || f.tilt !== null || !!form;
   const now: SheetPartId | null = !cornerDone ? 'corner' : !surfaceDone ? 'surface' : null;
   const notYet = m().preflight.frame.notYet;
   const surfaceState = f.probing
     ? s.probing
-    : travelZ
-      ? s.travel
-      : surfaceDone
-        ? f.zero.z !== null
-          ? s.setAt(clockTime(f.zero.z))
-          : s.done
-        : now === 'surface'
-          ? ''
-          : s.later;
+    : offSheet
+      ? m().machine.form.probedOutside
+      : travelZ
+        ? s.travel
+        : surfaceDone
+          ? f.zero.z !== null
+            ? s.setAt(clockTime(f.zero.z))
+            : s.done
+          : now === 'surface'
+            ? ''
+            : s.later;
   // Traced before the last corner or cut: it says so in place of "wahlweise".
   const outlineState = outline?.ok
     ? outline.state
     : outline && outline.state !== notYet
       ? outline.state
-      : recommended
-        ? s.recommended
-        : s.optionalOutline;
+      : form
+        ? m().machine.form.outlineRecommended
+        : recommended
+          ? s.recommended
+          : s.optionalOutline;
 
   const part = (p: Pick<SheetPart, 'id' | 'done' | 'set' | 'reason' | 'state'> & Partial<SheetPart>): SheetPart => ({
     now: now === p.id,
@@ -401,7 +438,7 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
       set: cornerSet,
       reason: zeroReason,
       state: cornerState,
-      warn: (old && zeroReason === null) || !!travelXY || !!turn,
+      warn: (old && zeroReason === null) || !!travelXY || !!turn || (!!form && (form.crossing || form.outside > 0)),
     }),
     part({
       id: 'surface',
@@ -409,7 +446,7 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
       set: f.zOk,
       reason: f.probing ? null : probeReason,
       state: surfaceState,
-      warn: !!travelZ,
+      warn: !!travelZ || offSheet,
       busy: f.probing,
     }),
     part({
@@ -423,6 +460,23 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
     }),
   ];
   return { parts, note: turn ?? travelXY ?? travelZ };
+}
+
+/**
+ * The state of the free shape in the line of the step "Blech": how many points and whether it is
+ * open, crossing, taken; once taken, a zero that is no longer the shape's (`zeroOk` false: moved,
+ * cut with) and a travel or turn finding of the job (`job`) come first.
+ */
+function formState(form: FormFacts, zeroOk: boolean, job: string | null): string {
+  const t = m().machine.form;
+  if (form.crossing) return t.crossing;
+  if (!form.closed) return `${t.points(form.points)} · ${t.open}`;
+  if (!form.taken) return t.shapeLine(form.points, num(form.margin));
+  if (form.check) return t.checkState;
+  if (!zeroOk) return t.zeroGone;
+  if (job) return job;
+  if (form.outside > 0) return t.outsideState(form.outside);
+  return t.shapeLine(form.points, num(form.margin));
 }
 
 /** The step to do now, or null when all are done. */

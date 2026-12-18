@@ -10,35 +10,35 @@ export const cutDe = {
 
     /** Notices after a change on the sheet. */
     notice: {
-      notFit: (n: number) => (n === 1 ? '1 Teil passt nicht mehr auf die Tafel.' : `${n} Teile passen nicht mehr auf die Tafel.`),
+      notFit: (n: number) => (n === 1 ? '1 Teil passt nicht mehr auf das Blech.' : `${n} Teile passen nicht mehr auf das Blech.`),
       arranged: 'Teile neu angeordnet.',
       arrangeFailed: (why: string) => `Anordnen nicht möglich: ${why}`,
       removed: (name: string) => `${name} entfernt.`,
       removedAll: (n: number) => (n === 1 ? '1 Teil entfernt.' : `Alle ${n} Teile entfernt.`),
-      noRoom: 'Für ein weiteres Teil ist kein Platz frei. Tafel vergrößern oder anordnen.',
+      noRoom: 'Für ein weiteres Teil ist kein Platz frei. Blech vergrößern oder anordnen.',
       checked: (cut: string) => `${cut}: als geprüft gespeichert.`,
       reset: (cut: string) => `${cut}: zurück auf Richtwerte.`,
     },
 
     /** The bar above the sheet and the sheet itself. */
     board: {
-      label: 'Tafel',
+      label: 'Blech',
       view: 'Ausschnitt',
       parts: 'Teile',
-      whole: 'Ganze Tafel',
-      changeSize: 'Tafelmaße ändern',
-      size: (w: string, h: string) => `Tafel ${w} × ${h} mm`,
+      whole: 'Ganzes Blech',
+      changeSize: 'Blechmaße ändern',
+      size: (w: string, h: string) => `Blech ${w} × ${h} mm`,
       showPaths: 'Schneidbahnen zeigen',
       paths: 'Bahnen',
       arrangeLabel: 'Automatisch anordnen',
       arrange: 'Anordnen',
-      empty: 'Noch keine Teile auf der Tafel.',
+      empty: 'Noch keine Teile auf dem Blech.',
       drawPart: 'Teil zeichnen',
       rotate: 'Drehen 90°',
       copy: 'Kopie',
       remove: 'Entfernen',
       /** The sheet drawing (SheetView). */
-      image: (w: string, h: string, n: number) => `Tafel ${w} × ${h} mm mit ${n === 1 ? '1 Teil' : `${n} Teilen`}`,
+      image: (w: string, h: string, n: number) => `Blech ${w} × ${h} mm mit ${n === 1 ? '1 Teil' : `${n} Teilen`}`,
       zero: 'Nullpunkt',
     },
 
@@ -101,7 +101,9 @@ export const cutDe = {
     go: {
       replaceLabel: 'Job ersetzen',
       replace: 'Ersetzen',
-      pierces: 'Zündungen',
+      /** For people parts count, contours second (4a "Zählen"): `8 Teile · 27 Konturen`. */
+      parts: (n: number): string => (n === 1 ? 'Teil' : 'Teile'),
+      contours: (n: number): string => (n === 1 ? 'Kontur' : 'Konturen'),
       metres: 'm Schnitt',
       about: 'ca.',
       seen: 'Gesehen',
@@ -115,10 +117,10 @@ export const cutDe = {
     blocker: {
       loading: 'CAM-Kern lädt …',
       loadError: (why: string) => `CAM-Kern nicht geladen: ${why}`,
-      noParts: 'Noch keine Teile auf der Tafel',
+      noParts: 'Noch keine Teile auf dem Blech',
       broken: 'Ein Teil lässt sich nicht mehr berechnen, bitte entfernen',
       chooseCut: 'Material und Dicke wählen',
-      beyond: 'Teile ragen über die Tafel. Anordnen?',
+      beyond: 'Teile ragen über das Blech. Anordnen?',
       edge: (mm: string) => `Teile zu nah am Rand (mindestens ${mm} mm). Anordnen?`,
       close: (mm: string) => `Teile zu nah beieinander (mindestens ${mm} mm). Anordnen?`,
     },
@@ -128,8 +130,8 @@ export const cutDe = {
 
     /** The sheet dialog: size, margin and gap. */
     sheet: {
-      close: 'Tafelmaße schließen',
-      title: 'Tafel',
+      close: 'Blechmaße schließen',
+      title: 'Blech',
       width: 'Breite (X)',
       height: 'Höhe (Y)',
       margin: 'Rand',
@@ -137,6 +139,33 @@ export const cutDe = {
       clearance: (mm: string) => `Rand und Abstand gelten mit mindestens ${mm} mm: so weit reicht der Anschnitt mit Fuge über das Teil hinaus.`,
       zeroNote: 'Nullpunkt ist die Ecke links vorne. Beim Einrichten X und Y dort nullen.',
       done: 'Fertig',
+    },
+
+    /** "Neues Blech …" (S4) and the free shape as the sheet (S3). */
+    newSheet: {
+      open: 'Neues Blech …',
+      title: 'Neues Blech',
+      rect: 'Rechteck',
+      rectSub: 'Ecke links vorne wird an der Maschine gesetzt',
+      width: 'Breite X',
+      height: 'Tiefe Y',
+      free: 'Freie Form',
+      freeSub: 'Ecken an der Maschine abfahren',
+      freeText: 'Für Reststücke und schräg abgeschnittene Bleche. Kerf wechselt zur Maschine, Schritt Blech.',
+      last: 'Zuletzt gemessene Form',
+      lastSub: (n: number, time: string) => `${n} Punkte, ${time}`,
+      lastText: 'Kerf fährt zuerst Punkt 1 an. Steht das Laserkreuz auf der Blechecke, bestätigst du an der Maschine. Sonst neu abfahren.',
+      take: 'Übernehmen',
+      toMachine: 'Weiter zur Maschine ›',
+      /** Why "Neues Blech …" is locked. */
+      running: 'Job läuft',
+      interrupted: 'erst Job beenden',
+      /** The bar above a free shape. */
+      shape: 'Freie Form',
+      measured: (time: string) => `gemessen ${time}`,
+      note: 'An der Maschine gemessen, keine Ecke nötig. Anordnen hält den Rand ein. Danach an der Maschine: Oberfläche antasten.',
+      legend: (mm: string) => `Blechkante —— · Rand ${mm} mm - - -`,
+      asOnTable: 'Lage wie auf dem Tisch',
     },
   },
 
@@ -160,8 +189,8 @@ export const cutDe = {
     holes: 'Löcher',
     saved: 'Gespeichert',
     count: 'Anzahl',
-    toSheet: 'Auf die Tafel',
-    goToSheet: 'Zur Tafel',
+    toSheet: 'Aufs Blech',
+    goToSheet: 'Zum Blech',
     replaceNote: (name: string) => `Was in „Zeichnen“ offen ist, wird durch „${name}“ ersetzt.`,
     replace: 'Ersetzen',
     edit: 'Bearbeiten',

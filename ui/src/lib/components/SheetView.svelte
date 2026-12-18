@@ -8,6 +8,7 @@
   import type { Shape, Sheet, Toolpath } from '../cam/types';
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
+  import { insetPolygon } from '../sheet-shape';
 
   let {
     sheet,
@@ -56,6 +57,11 @@
   const viewBox = $derived(`${area.minX - pad} ${sheet.h - area.maxY - pad} ${vw} ${vh}`);
 
   const boxes = $derived(new Map([...parts].map(([id, s]) => [id, contourBox(s.outer)] as const)));
+
+  /** A free sheet shape (4a, S3): its edge solid, the margin dashed inside it (rule 5). */
+  const list = (ps: [number, number][]) => ps.map((p) => p.join(',')).join(' ');
+  const outline = $derived(sheet.outline ? list(sheet.outline) : null);
+  const inner = $derived(sheet.outline && sheet.margin > 0 ? (insetPolygon(sheet.outline, sheet.margin) ?? null) : null);
 
   function toSheet(e: PointerEvent): { x: number; y: number } {
     const inv = flip!.getScreenCTM()!.inverse();
@@ -116,9 +122,15 @@
     </pattern>
   </defs>
   <g bind:this={flip} transform="matrix(1 0 0 -1 0 {sheet.h})">
-    <rect class="sheet" x="0" y="0" width={sheet.w} height={sheet.h} />
-    <rect class="grid" x="0" y="0" width={sheet.w} height={sheet.h} />
-    {#if sheet.margin > 0}
+    {#if outline}
+      <polygon class="sheet" points={outline} />
+      <polygon class="grid" points={outline} />
+      {#if inner}<polygon class="margin shape" points={list(inner)} />{/if}
+    {:else}
+      <rect class="sheet" x="0" y="0" width={sheet.w} height={sheet.h} />
+      <rect class="grid" x="0" y="0" width={sheet.w} height={sheet.h} />
+    {/if}
+    {#if sheet.margin > 0 && !outline}
       <rect class="margin" x={sheet.margin} y={sheet.margin} width={Math.max(0, sheet.w - 2 * sheet.margin)} height={Math.max(0, sheet.h - 2 * sheet.margin)} />
     {/if}
     {#each [...parts] as [id, shape] (id)}
@@ -156,14 +168,19 @@
         onclick={(e) => e.stopPropagation()}
       />
     {/each}
-    <path class="zero" d="M0 0h{font * 2}M0 0v{font * 2}" />
+    <!-- A measured shape has no corner to set: its zero comes from the shape (4a "Keine Ecke nötig"). -->
+    {#if !outline}<path class="zero" d="M0 0h{font * 2}M0 0v{font * 2}" />{/if}
   </g>
   {#if paths && !drag}
     {#each order as o (o.n)}
       <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
     {/each}
   {/if}
-  <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
+  {#if !outline}
+    <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
+  {:else}
+    <text class="legend" x={area.minX - pad + font / 2} y={sheet.h - area.maxY - pad + font * 1.4} font-size={font}>{m().cut.newSheet.legend(num(sheet.margin))}</text>
+  {/if}
 </svg>
 
 <style>
@@ -257,7 +274,12 @@
     stroke-width: 2px;
     vector-effect: non-scaling-stroke;
   }
-  .zero-label {
+  .zero-label,
+  .legend {
     fill: var(--text-muted);
+  }
+  /* The margin of a free shape: plainer than the faint rectangle line, it is part of the picture. */
+  .margin.shape {
+    stroke: var(--text-2);
   }
 </style>

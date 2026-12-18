@@ -71,6 +71,9 @@ export const cam = {
   /** Without `options.lang` the program, its warnings and part names come in the UI language. */
   plan: (job: { name: string; parts: Placement[]; cut: CutParams; options?: CamOptions }): PlannedJob =>
     call<PlannedJob>(planJob, { ...job, options: { ...job.options, lang: job.options?.lang ?? locale.lang } }),
-  nest: (shapes: [Shape, string][], sheet: Sheet, rotate: boolean): { placements: Placement[]; left: number[] } =>
-    call(nestParts, { shapes, sheet, rotate }),
+  /** On a free sheet shape (`sheet.outline`) the parts stay inside its polygon and margin. */
+  nest: (shapes: [Shape, string][], sheet: Sheet, rotate: boolean): { placements: Placement[]; left: number[] } => {
+    const { outline, ...rect } = sheet;
+    return call(nestParts, { shapes, sheet: rect, rotate, outline });
+  },
 };

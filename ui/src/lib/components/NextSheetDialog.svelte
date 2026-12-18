@@ -21,7 +21,7 @@
   const id = $props.id();
 
   function act(a: RowAction) {
-    if (a.kind === 'probe') setup.probeZ();
+    if (a.kind === 'probe') void setup.probeZ();
     else if (a.kind === 'feed') void machine.realtime('feedReset');
     else void setup.setThc();
   }

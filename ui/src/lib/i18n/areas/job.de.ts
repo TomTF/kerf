@@ -267,7 +267,7 @@ export const jobDe = {
     unprobedAll: (n: number) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} ohne Antasten. „Antasten einfügen“ im Schritt Job setzt es davor.`,
     thcOnAtTorchOff: (n: number) => `Kontur ${n}: THC ist beim Abschalten des Brenners noch an.`,
     torchOnAtEnd: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).',
-    arcAfterProbe: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung kann ihn ablehnen (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
+    arcAfterProbe: 'Bogen direkt nach dem Antasten, ohne X/Y davor: die Steuerung kann ihn ablehnen. Die Datei muss nach dem Antasten X/Y neu setzen (im CAM-Programm, Fehler 33).',
     tooBig: (w: string, h: string) => `Der Job ist ${w} × ${h} mm groß und passt nicht auf den Tisch.`,
     outOfTravel: (axis: string, lo: string, hi: string, min: string, max: string) =>
       `${axis} verlässt den Verfahrweg (${lo} … ${hi} mm, erlaubt ${min} … ${max}).`,

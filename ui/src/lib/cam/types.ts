@@ -82,6 +82,11 @@ export interface Sheet {
   h: number;
   margin: number;
   gap: number;
+  /**
+   * A sheet of free shape (measured at the machine, Design-Konzept 4a): its polygon in sheet
+   * coordinates, inside 0…w × 0…h, the zero at the lower left of its box. Absent for a rectangle.
+   */
+  outline?: [number, number][];
 }
 
 export type Template =

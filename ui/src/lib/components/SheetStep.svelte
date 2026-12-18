@@ -1,6 +1,8 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import EdgeAlign from './EdgeAlign.svelte';
+  import FormPicture from './FormPicture.svelte';
+  import FormStep from './FormStep.svelte';
   import SheetPicture from './SheetPicture.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import { plate } from '../cam/plate.svelte';
@@ -8,6 +10,7 @@
   import { m } from '../i18n/i18n.svelte';
   import type { SheetPart, SheetStep } from '../setup';
   import { setup as live } from '../setup-state.svelte';
+  import { sheetForm } from '../sheet-form.svelte';
   import { zeroing } from '../zeroing.svelte';
 
   /**
@@ -18,8 +21,11 @@
    * Narrow (a column of 1280 px): the picture beside how to find the corner while that is to do;
    * the question of the edge flow brings its own picture. Wide (the left column at 1024 px): the
    * picture at the left of the points, always, the edge flow's points in it.
+   * Above them the choice Rechteck · Freie Form (4a): the free shape (FormStep) takes the corner's
+   * place, its picture is the large one in the Job tab (narrow) or the small one here (wide);
+   * surface and outline follow once the shape is done. `onsheet` opens Schneiden.
    */
-  let { sheet }: { sheet: SheetStep } = $props();
+  let { sheet, onsheet = () => {} }: { sheet: SheetStep; onsheet?: () => void } = $props();
 
   const t = $derived(m().machine.setup);
   let width = $state(0);
@@ -32,6 +38,15 @@
   const undoOf = (p: SheetPart) =>
     p.id === 'corner' && p.done ? zeroing.inlineUndo(['x', 'y']) : p.id === 'surface' && p.done ? zeroing.inlineUndo(['z']) : null;
   const variant = (p: SheetPart) => (p.primary ? 'primary' : 'secondary');
+  const free = $derived(sheetForm.free);
+  /** The rows under the shape or the corner: a free shape has its own body for the first point. */
+  const rows = $derived(free ? sheet.parts.slice(1) : ask ? sheet.parts.slice(0, 1) : sheet.parts);
+  /** Surface on a free shape: the torch goes to the probe spot first when it is not over the sheet. */
+  const toProbe = (p: SheetPart) => free && p.id === 'surface' && p.now && !sheetForm.torchInside && !!sheetForm.probeSpot;
+  const fm = $derived(m().machine.form);
+  const MODES = ['rect', 'free'] as const;
+  /** Tracing, no finding: the how-to is the text to show. */
+  const tracing = $derived(free && !sheetForm.closed && !sheetForm.crossing && !sheetForm.laserChanged && sheetForm.picked === null);
 </script>
 
 {#snippet picture(w: number, h: number)}
@@ -57,18 +72,45 @@
 
 <div class="sheet" class:wide bind:clientWidth={width}>
   {#if wide}
-    <div class="pic">{@render picture(200, 140)}</div>
-  {:else if how}
+    <div class="pic">
+      {#if free}
+        <FormPicture width={200} height={140} small />
+        <!-- How to trace sits under the picture here, so the buttons beside it stay together. -->
+        {#if tracing}<p class="pichow">{fm.how}</p>{/if}
+      {:else}{@render picture(200, 140)}{/if}
+    </div>
+  {:else if how && !free}
     <div class="row">
       {@render picture(150, 108)}
       {@render hint()}
     </div>
   {/if}
   <div class="side">
-    {#if how && wide}{@render hint()}{/if}
+    <div class="seg" role="group" aria-label={fm.choice}>
+      {#each MODES as mode (mode)}
+        <button
+          type="button"
+          class:sel={sheetForm.mode === mode}
+          aria-pressed={sheetForm.mode === mode}
+          disabled={!!live.align || !!corner.reason}
+          onclick={() => sheetForm.setMode(mode)}>{fm[mode]}</button
+        >
+      {/each}
+    </div>
+    {#if free}
+      <FormStep part={corner} {onsheet} how={!wide} />
+      {#if sheet.note}<p class="note">{sheet.note}</p>{/if}
+    {/if}
+    {#if how && wide && !free}{@render hint()}{/if}
+    {#if free && !corner.done}
+      <!-- What follows the shape, in one line while it is not done (M9). -->
+      <p class="later">
+        <span class="mark" aria-hidden="true">•</span><span class="what">{fm.later}&nbsp;· <span class="rec">{fm.outlineRec}</span></span>
+      </p>
+    {:else}
     <ul class="parts">
       <!-- While the tilt question is open, only the corner and the question: the rows below come back after it. -->
-      {#each ask ? sheet.parts.slice(0, 1) : sheet.parts as p (p.id)}
+      {#each rows as p (p.id)}
         {@const undo = undoOf(p)}
         <li class="part" class:now={p.now} class:set={p.set} class:optional={p.optional}>
           <span class="mark" aria-hidden="true">{p.set ? '✓' : '•'}</span>
@@ -90,12 +132,24 @@
               <Button variant="quiet" disabled={!!p.reason} onclick={() => live.alignOpen()}>{t.align}</Button>
             {/if}
           {:else if p.id === 'surface'}
-            {#if p.now}
+            {#if toProbe(p)}
+              <!-- A free shape: probe on the sheet, inside its margin; the torch goes there first. -->
               <SpotTarget id="zeroZ">
-                <Button variant={variant(p)} disabled={!!p.reason || p.busy} onclick={() => live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
+                <Button
+                  variant={variant(p)}
+                  disabled={!!p.reason || p.busy}
+                  state={sheetForm.moveBlock ? 'locked' : 'ready'}
+                  why={sheetForm.moveBlock}
+                  onclick={() => void sheetForm.goToProbe()}
+                  ><span class="moves-dot"></span>{fm.toProbe}</Button
+                >
+              </SpotTarget>
+            {:else if p.now}
+              <SpotTarget id="zeroZ">
+                <Button variant={variant(p)} disabled={!!p.reason || p.busy} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
               </SpotTarget>
             {:else if p.done}
-              <Button variant="quiet" disabled={!!p.reason} onclick={() => live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
+              <Button variant="quiet" disabled={!!p.reason} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
             {/if}
           {:else if corner.set && !live.aligning}
             <!-- Offered once the corner is there: the outline runs around the job from it. -->
@@ -113,6 +167,7 @@
         {/if}
       {/each}
     </ul>
+    {/if}
   </div>
 </div>
 
@@ -129,6 +184,67 @@
   }
   .pic {
     flex: none;
+  }
+  .pichow {
+    width: 200px;
+    margin: var(--space-2) 0 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-2);
+  }
+  /* Rechteck · Freie Form: a segmented choice, 48 px. */
+  .seg {
+    display: flex;
+    gap: var(--space-1);
+    padding: 3px;
+    border-radius: var(--radius-m);
+    background: var(--bg);
+  }
+  .seg button {
+    flex: 1;
+    min-height: var(--touch);
+    outline-offset: -2px;
+    border: none;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .seg button.sel {
+    background: var(--accent-bg-strong);
+    color: var(--text);
+  }
+  .seg button:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+  .later {
+    margin: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 36px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .later .mark {
+    flex: none;
+    width: 14px;
+  }
+  /* One line where it fits; wrapped, the words stay together after the dot. */
+  .later .what {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .later .rec {
+    color: var(--accent);
+    font-weight: 600;
   }
   /* Narrow: the picture with how to find the corner beside it. */
   .row {

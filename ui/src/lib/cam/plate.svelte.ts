@@ -2,7 +2,7 @@
  * The sheet being prepared: parts with their templates and positions, sheet size, cut data and
  * CAM options. Kept in localStorage so a restart does not lose the layout.
  */
-import { contourBox, freeSpot, inside, overlap, type Box } from './layout';
+import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, type Box } from './layout';
 import { templateInfo } from './catalog';
 import { sheetFingerprint } from './fingerprint';
 import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
@@ -72,7 +72,7 @@ export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: S
 }
 
 /** Pierce crater allowance beyond the lead-in and kerf (mm). */
-const CRATER = 1.5;
+export const CRATER = 1.5;
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
@@ -101,6 +101,15 @@ function readCuts(): CutOverrides {
   } catch {
     return {};
   }
+}
+
+/** A stored sheet: its numbers, and a free shape only when every point is two numbers. */
+function readSheet(raw: Partial<Sheet>): Sheet {
+  const { outline, ...rest } = { ...DEFAULT_SHEET, ...raw };
+  if (![rest.w, rest.h, rest.margin, rest.gap].every(finite)) return { ...DEFAULT_SHEET };
+  const sheet: Sheet = { w: rest.w, h: rest.h, margin: rest.margin, gap: rest.gap };
+  const ok = Array.isArray(outline) && outline.length >= 3 && outline.every((p) => Array.isArray(p) && p.length === 2 && p.every(finite));
+  return ok ? { ...sheet, outline } : sheet;
 }
 
 class Plate {
@@ -132,10 +141,7 @@ class Plate {
         .filter((p) => p && typeof p.template === 'object' && p.template !== null && finite(p.x) && finite(p.y))
         .map((p) => ({ ...p, id: id++, name: String(p.name ?? ''), rot: finite(p.rot) ? p.rot : 0 }));
     }
-    if (s.sheet) {
-      const merged = { ...DEFAULT_SHEET, ...s.sheet };
-      this.sheet = Object.values(merged).every(finite) ? merged : { ...DEFAULT_SHEET };
-    }
+    if (s.sheet) this.sheet = readSheet(s.sheet);
     if (typeof s.torch === 'string') this.torch = s.torch;
     if (typeof s.material === 'string') this.material = s.material;
     if (finite(s.thickness)) this.thickness = s.thickness;
@@ -223,10 +229,15 @@ class Plate {
     const edge = new Set<number>();
     const close = new Set<number>();
     const list = [...this.boxes];
-    const margin = { ...this.sheet, margin: Math.max(this.sheet.margin, this.clearance) };
+    const need = Math.max(this.sheet.margin, this.clearance);
+    const margin = { ...this.sheet, margin: need };
+    const outline = this.sheet.outline;
     list.forEach(([id, box], i) => {
-      if (!inside(box, { ...this.sheet, margin: 0 })) beyond.add(id);
-      else if (!inside(box, margin)) edge.add(id);
+      // A free shape: the part's own outline against it, so slanted edges can be used.
+      const shape = outline ? this.placed.get(id) : undefined;
+      const room = outline && shape ? roomIn(contourPoints(shape.outer), outline) : null;
+      if (room !== null ? room < 0 : !inside(box, { ...this.sheet, margin: 0 })) beyond.add(id);
+      else if (room !== null ? room < need - 1e-6 : !inside(box, margin)) edge.add(id);
       for (const [other, b] of list.slice(i + 1)) {
         // The set gap is a recommendation; closer than the clearance is the fault.
         if (overlap(box, b, this.clearance - 1e-6)) {
@@ -477,6 +488,7 @@ class Plate {
   /** Re-arranges all parts in rows, turning long ones flat. Returns how many did not fit. */
   arrange(): number {
     const parts = this.parts.filter((p) => !this.broken.has(p.id));
+    // On a free shape the core keeps the parts inside its polygon.
     const r = cam.nest(
       parts.map((p) => [cam.shape(p.template), String(p.id)] as [Shape, string]),
       this.room,
@@ -566,6 +578,22 @@ class Plate {
 
   setSheet(s: Partial<Sheet>) {
     this.sheet = { ...this.sheet, ...s };
+    this.save();
+  }
+
+  /**
+   * The sheet becomes the free shape `outline` (sheet coordinates, from 0 at the lower left of
+   * its box), or a rectangle again (`null`, with `size` or the box it had).
+   */
+  setShape(outline: [number, number][] | null, size?: { w: number; h: number }) {
+    const rest: Sheet = { w: this.sheet.w, h: this.sheet.h, margin: this.sheet.margin, gap: this.sheet.gap };
+    if (!outline) {
+      this.sheet = { ...rest, ...size };
+    } else {
+      const w = Math.max(...outline.map((p) => p[0]));
+      const h = Math.max(...outline.map((p) => p[1]));
+      this.sheet = { ...rest, w: Math.ceil(w), h: Math.ceil(h), outline };
+    }
     this.save();
   }
 

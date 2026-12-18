@@ -231,7 +231,7 @@ export const jobEn: typeof jobDe = {
     unprobedAll: (n: number) => `${n === 1 ? '1 pierce' : `${n} pierces`} without probing. “Add probing” in the Job step puts it in front.`,
     thcOnAtTorchOff: (n: number) => `Contour ${n}: THC still on when the torch goes off.`,
     torchOnAtEnd: 'The torch is still on at the end of the job (M5 missing).',
-    arcAfterProbe: 'Arc move (G2/G3) right after the probe without X/Y: the controller may reject it (error:33). Set X/Y again after the probe in the post processor.',
+    arcAfterProbe: 'Arc right after probing, without X/Y before it: the controller may reject it. The file has to set X/Y again after probing (in the CAM program, error 33).',
     tooBig: (w: string, h: string) => `The job is ${w} × ${h} mm and does not fit on the table.`,
     outOfTravel: (axis: string, lo: string, hi: string, min: string, max: string) =>
       `${axis} goes outside the travel limits (${lo} … ${hi} mm, allowed ${min} … ${max}).`,

@@ -4,7 +4,8 @@
   import NoticeBar from './lib/components/NoticeBar.svelte';
   import { notice } from './lib/notice.svelte';
   import { backend, isTauri } from './lib/backend';
-  import { FILE_WITHOUT_PROBE, PLATE_WITH_HOLE } from './lib/job/fixtures';
+  import { FILE_WITHOUT_PROBE, PLATE_WITH_HOLE, PREVIEW_CROSSING, PREVIEW_SHAPE, WIDE_BRACKET } from './lib/job/fixtures';
+  import { sheetForm } from './lib/sheet-form.svelte';
   import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
   import MachineView from './views/MachineView.svelte';
@@ -84,8 +85,32 @@
   //   `?job=sheet&demo&ready&run=7&end=stop`); `?interrupted=alarm` after a limit switch alarm
   //   there, before the homing; `?interrupted=unlocked` the same after "Entsperren". Add
   //   `&connect`, `&lang=de|en` as usual.
+  // - `?form=open|cross|closed|taken|reused`: the free sheet shape (Design-Konzept 4a) traced at
+  //   the mock, see PREVIEW_SHAPE: 4 points still open, 5 points whose last line crosses line 1–2,
+  //   closed and waiting for "Form übernehmen", taken (Schneiden uses it; with `ready` Kerf puts
+  //   the zero on it once the mock reports), or reused from "Zuletzt gemessene Form" with point 1
+  //   still to check. `&fit` runs "Passende Lage suchen" after taking, `&fit=5` first sets the
+  //   margin to 5 mm (the search then finds a place). `?job=wide` loads a G-code bracket too big
+  //   for that shape at 10 mm margin. `?newsheet` opens "Neues Blech …" in Schneiden. With `?demo`
+  //   and `form=taken|reused` the demo parts are arranged inside the shape.
+  // Free sheet shape against the mockups (add `&lang=en` for English):
+  //   M9 `?connect&job=sheet&demo&ready=corner&form=open`,
+  //   M9c `?connect&job=sheet&demo&ready=corner&form=cross`,
+  //   M9b closed, before taking `?connect&job=sheet&demo&ready=corner&form=closed`,
+  //   taken, surface next with the probe spot `?connect&job=sheet&demo&ready=corner&form=taken`,
+  //   M9d before the search `?connect&job=wide&ready=corner&form=taken`,
+  //   M9d nothing fits `?connect&job=wide&ready=corner&form=taken&fit`,
+  //   M9d a place found ("Lage übernehmen") `?connect&job=wide&ready=corner&form=taken&fit=5`,
+  //   point 1 to check, shape reused `?connect&job=sheet&demo&ready=corner&form=reused`,
+  //   S3 `?view=cut&demo&form=taken`, S4 `?view=cut&demo&form=taken&newsheet`.
   // - `?reset` starts without an interruption saved by an earlier preview; the params above that
   //   load or run a job do so too, so a screenshot always starts from a known state.
+  const formParam = isTauri ? null : params.get('form');
+  if (formParam === 'open') sheetForm.preview(PREVIEW_SHAPE.slice(0, 4), false, false);
+  else if (formParam === 'cross') sheetForm.preview(PREVIEW_CROSSING, false, false);
+  else if (formParam === 'closed') sheetForm.preview(PREVIEW_SHAPE, true, false);
+  else if (formParam === 'taken') sheetForm.preview(PREVIEW_SHAPE, true, true);
+  else if (formParam === 'reused') sheetForm.preview(PREVIEW_SHAPE, true, 'reused');
   const interrupted = !isTauri && params.has('interrupted');
   if (!isTauri && ['reset', 'job', 'sim', 'run', 'interrupted', 'resume'].some((k) => params.has(k))) job.dropStop();
   const jobParam = isTauri ? null : interrupted ? 'sheet' : params.get('job');
@@ -105,6 +130,12 @@
     machine.previewPrepared(ready === 'home' || ready === 'corner' ? [] : ready === 'surface' ? ['x', 'y'] : ['x', 'y', 'z']);
     if (ready !== 'home') job.markPreviewSeen();
     if (params.has('framed')) job.stamps = { ...job.stamps, framedAt: Date.now() };
+    // The shape taken at the machine: its zero goes on it, then the search for a place.
+    if (formParam === 'taken')
+      void sheetForm.take().then(() => {
+        if (params.get('fit') === '5') sheetForm.smallMargin();
+        else if (params.has('fit')) sheetForm.findFit();
+      });
   });
   // `?ready=all`: the THC takes the job's cut voltage once it reports.
   let thcPrepared = isTauri || ready !== 'all';
@@ -122,6 +153,9 @@
   if (!isTauri && jobParam === 'noprobe') {
     job.load(m().demoParts.noProbeJob, FILE_WITHOUT_PROBE);
     previewJob();
+  } else if (!isTauri && jobParam === 'wide') {
+    job.load('halter.nc', WIDE_BRACKET);
+    previewJob();
   } else if (!isTauri && jobParam !== 'sheet' && jobParam !== 'stale' && (params.has('job') || params.has('sim'))) {
     job.load(m().demoParts.testJob, PLATE_WITH_HOLE);
     previewJob();
@@ -137,6 +171,8 @@
       plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, names.flange, 1);
       plate.add({ kind: 'gusset', a: 150, b: 150, c: 15 }, names.gusset, 3);
       plate.add({ kind: 'ring', d: 120, dIn: 60 }, names.ring, 2);
+      // On the free shape: arranged inside it, as "Anordnen" does (S3).
+      if (formParam === 'taken' || formParam === 'reused') plate.arrange();
       plate.selected = null;
     }
     if (jobParam === 'sheet' || jobParam === 'stale') {

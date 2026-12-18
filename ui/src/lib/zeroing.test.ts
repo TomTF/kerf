@@ -287,7 +287,8 @@ describe('Z antasten', () => {
     expect(job.task).toBe('Z wird angetastet …');
     await report(PROBED);
     await end({ kind: 'done' });
-    await done;
+    // Taken: a free sheet shape notes where it probed (setup-state).
+    expect(await done).toBe('taken');
     expect(zeroing.probing).toBe(false);
     expect(job.result).toBeNull(); // no "Fertig" that reads as a job
     expect(job.task).toBeNull();
@@ -310,7 +311,7 @@ describe('Z antasten', () => {
     await answers();
     await end({ kind: 'done' });
     await vi.advanceTimersByTimeAsync(1500);
-    await done;
+    expect(await done).toBe('same');
     expect(notice.current).toMatchObject({ tone: 'info', text: 'Z auf Blechoberfläche gesetzt.', action: null });
   });
 
@@ -319,7 +320,8 @@ describe('Z antasten', () => {
     const done = zeroing.probeZ(1.5);
     await answers();
     await end({ kind: 'alarm', code: 5 });
-    await done;
+    // Failed: nothing to note, the shape's probe point stays as it was.
+    expect(await done).toBeNull();
     expect(machine.zero.z).toBeNull();
     expect(machine.offsetPending).toBe(false);
     expect(notice.current).toMatchObject({ tone: 'warn', text: 'Z antasten abgebrochen (Antasten: kein Blech gefunden). Z-Nullpunkt prüfen.' });
@@ -327,7 +329,7 @@ describe('Z antasten', () => {
     const stopped = zeroing.probeZ(1.5);
     await answers();
     await end({ kind: 'cancelled' });
-    await stopped;
+    expect(await stopped).toBeNull();
     expect(notice.current).toMatchObject({ tone: 'warn', text: 'Z antasten abgebrochen (Gestoppt). Z-Nullpunkt prüfen.' });
   });
 });
