@@ -24,8 +24,16 @@
  * made for it.
  */
 import type { Messages } from './de';
+import { jobEn } from './areas/job.en';
+import { machineEn } from './areas/machine.en';
+import { cutEn } from './areas/cut.en';
+import { drawEn } from './areas/draw.en';
 
 export const en: Messages = {
+  ...jobEn,
+  ...machineEn,
+  ...cutEn,
+  ...drawEn,
   common: {
     cancel: 'Cancel',
     apply: 'Apply',
