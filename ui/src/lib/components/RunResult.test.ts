@@ -21,7 +21,7 @@ describe('result box', () => {
   it('speaks English', () => {
     locale.lang = 'en';
     const { body } = render(RunResult, { props: props() });
-    expect(body).toContain('Aborted in contour 2 of 2');
+    expect(body).toContain('Aborted at contour 2 of 2');
     expect(body).toContain('Limit switch triggered');
     expect(body).toContain('Not connected');
     expect(body).toContain('Resume from contour 2');

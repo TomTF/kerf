@@ -52,7 +52,6 @@ export const machineDe = {
     },
     /** Notices of "Null", "Nullpunkt X/Y" and "Z antasten" (zeroing, zero-undo.ts). */
     zeroing: {
-      undo: 'Rückgängig',
       /** Joins the last two axes: `X und Y`. */
       and: 'und',
       done: (axes: string) => `${axes} auf null gesetzt.`,
@@ -246,8 +245,9 @@ export const machineDe = {
     speed: 'Tempo',
   },
 
-  /** Part names of the sample sheet (`?demo`, browser preview only). */
+  /** Part names of the sample sheet (`?demo`) and the test job's file name (`?job`), browser preview only. */
   demoParts: {
+    testJob: 'Testplatte_50x50.nc',
     basePlate: 'Fußplatte',
     flange: 'Flansch DN80',
     gusset: 'Knotenblech',

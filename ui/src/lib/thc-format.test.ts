@@ -26,6 +26,12 @@ describe('thc format', () => {
     expect(thcPhase({ ...base, code: 9, state: 'TEST' })).toBe('TEST');
   });
 
+  it('goes by code and hold, not by the name in the THC language', () => {
+    expect(thcPhase({ ...base, state: 'OFF' })).toBe(thcPhase(base));
+    expect(thcPhase({ ...base, code: 3, state: 'ACTIVE' })).toBe(thcPhase({ ...base, code: 3, state: 'AKTIV' }));
+    expect(thcPhase({ ...base, code: 4, hold: 'ECKE', state: 'HOLD CORNER' })).toBe('Hält Höhe (Ecke)');
+  });
+
   it('lists faults', () => {
     expect(thcFaults(base)).toEqual([]);
     expect(thcFaults({ ...base, adcOk: false, lost: 1.25 })).toHaveLength(2);

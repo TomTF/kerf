@@ -102,7 +102,7 @@
         <p class="problem">{problem}</p>
       {/if}
     {:else}
-      <p class="draw-size">{plate.loadError ?? m().draw.camLoading}</p>
+      <p class="draw-size">{plate.loadError ?? m().cut.blocker.loading}</p>
     {/if}
   </section>
 

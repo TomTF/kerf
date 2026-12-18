@@ -14,7 +14,7 @@
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
   import type { Box } from '../lib/cam/layout';
   import { plate, type Removed } from '../lib/cam/plate.svelte';
-  import { notice } from '../lib/notice.svelte';
+  import { notice, undoAction } from '../lib/notice.svelte';
   import { job } from '../lib/job/job.svelte';
   import { minutesText } from '../lib/job/preflight';
   import { planSummary, sheetMatch } from '../lib/job/sheet-job';
@@ -30,6 +30,8 @@
   /** The cut values as fields to change, instead of the list. */
   let adjusting = $state(false);
   let sheetOpen = $state(false);
+  /** Height of the bar above the sheet: the sheet dialog opens below it. */
+  let barHeight = $state(48);
 
   /** Show the area with the parts (default) or the whole sheet. */
   let whole = $state(false);
@@ -91,7 +93,7 @@
       const before = plate.spots();
       const left = plate.arrange();
       refit++;
-      const undo = { label: t.undo, run: () => plate.placeAt(before) };
+      const undo = undoAction(() => plate.placeAt(before));
       if (left) notice.show(t.notice.notFit(left), undo, 'warn');
       else notice.show(t.notice.arranged, undo);
     } catch (e) {
@@ -106,7 +108,7 @@
 
   /** Takes parts off the sheet; no question first, "Rückgängig" puts them back. */
   function offerUndo(text: string, removed: Removed | Removed[]) {
-    notice.show(text, { label: t.undo, run: () => plate.restore(removed) });
+    notice.show(text, undoAction(() => plate.restore(removed)));
   }
 
   function remove(id: number) {
@@ -146,12 +148,12 @@
 
   function checked() {
     const r = plate.markCutChecked();
-    if (r) notice.show(t.notice.checked(cutName()), { label: t.undo, run: () => plate.restoreCut(r) });
+    if (r) notice.show(t.notice.checked(cutName()), undoAction(() => plate.restoreCut(r)));
   }
 
   function resetCut() {
     const r = plate.resetCut();
-    if (r) notice.show(t.notice.reset(cutName()), { label: t.undo, run: () => plate.restoreCut(r) });
+    if (r) notice.show(t.notice.reset(cutName()), undoAction(() => plate.restoreCut(r)));
   }
 
   /** A cut value or size as the table has it (up to 3 decimals), in the UI's number format. */
@@ -159,14 +161,14 @@
 </script>
 
 <div class="grid">
-  <section class="board" aria-label={t.board.label}>
-    <div class="bar">
+  <section class="board" aria-label={t.board.label} style:--bar-h="{barHeight}px">
+    <div class="bar" bind:clientHeight={barHeight}>
       <div class="seg" role="group" aria-label={t.board.view}>
         <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => (whole = false)}>{t.board.parts}</button>
         <button type="button" class:sel={whole} aria-pressed={whole} onclick={() => (whole = true)}>{t.board.whole}</button>
       </div>
       <button type="button" class="dims" aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
-        {t.board.size(n(plate.sheet.w), n(plate.sheet.h))}
+        <span class="long">{t.board.size(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
       </button>
       <span class="spacer"></span>
       <button type="button" class="toggle" aria-pressed={showPaths} aria-label={t.board.showPaths} onclick={() => (showPaths = !showPaths)}>
@@ -387,10 +389,26 @@
     align-items: center;
     gap: var(--space-2) var(--space-3);
   }
+  .dims .short {
+    display: none;
+  }
   @media (max-width: 1180px) {
     .grid {
       grid-template-columns: minmax(0, 1fr) 320px;
       padding: var(--space-4) var(--space-5) var(--space-4);
+    }
+    /* 1024 px: the bar stays one row, Arrange included; the size button says only the numbers. */
+    .bar {
+      column-gap: var(--space-2);
+    }
+    .bar .seg button {
+      padding: 0 var(--space-2);
+    }
+    .dims .long {
+      display: none;
+    }
+    .dims .short {
+      display: inline;
     }
   }
   .spacer {

@@ -537,7 +537,12 @@
     flex: 1;
     min-width: 0;
   }
+  /* A checklist label keeps one line; a long value wraps on the right instead of squeezing it. */
+  .row .lbl:has(+ .st) {
+    flex: 1 0 auto;
+  }
   .row .st {
+    min-width: 0;
     font-size: 13px;
     color: var(--text-muted);
     text-align: right;

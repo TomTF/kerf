@@ -353,8 +353,8 @@ describe('findings in English', () => {
     const texts = checkProgram(readProgram('G0 X-50.3 Y0\nM3\nG1 X10 F1000\nG4 G28\nM5'), [0, 0, 0]).findings.map((f) => f.text);
     expect(texts).toContain('G28 is not supported');
     expect(texts).toContain('Contour 1: pierce without probing first.');
-    expect(texts).toContain('X leaves the travel (−50.3 … 10 mm, allowed 0 … 1000). Set the X/Y zero again.');
+    expect(texts).toContain('X goes outside the travel limits (−50.3 … 10 mm, allowed 0 … 1000). Set the X/Y zero again.');
     const arc = readProgram('G0 X0 Y0\nG2 X10 Y0.5 I5 J0 F500').problems.map((pr) => pr.text);
-    expect(arc[0]).toMatch(/^Arc does not end on the circle \(0\.\d{3} mm off\)/);
+    expect(arc[0]).toMatch(/^Arc move \(G2\/G3\) does not end on the circle \(0\.\d{3} mm off\)/);
   });
 });

@@ -129,7 +129,10 @@ export interface MachineBackend {
 
 /** THC status as Kerf passes it on (see crates/kerf-thc `ThcStatus`). */
 export interface ThcStatus {
-  /** Display name from the firmware, e.g. `AKTIV` or `HOLD EN`. */
+  /**
+   * Display name in the THC's own language (`AKTIV` or `ACTIVE`, `HOLD EN`). Shown only for an
+   * unknown code: decide on `code` and `hold`, which are the same in every language.
+   */
   state: string;
   /** 0 off, 1 waiting for the arc, 2 pierce, 3 active, 4 hold, 5 retract. */
   code: number;

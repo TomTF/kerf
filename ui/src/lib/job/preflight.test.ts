@@ -409,7 +409,7 @@ describe('in English', () => {
     const items = preflight(facts({ homed: true, zero, thc: { job: 127.5, set: 120 } }));
     expect(items.map((i) => i.label)).toEqual(['Homing', 'Zero for this sheet', 'Preview viewed', 'Outline traced', 'THC target as in the job']);
     expect(items.find((i) => i.id === 'thc')?.state).toBe('job 127.5 V, THC 120 V');
-    expect(openText(items)).toBe('3 points open');
+    expect(openText(items)).toBe('3 checks open');
     expect(doneText(items)).toBe('2 of 5 done');
     const c = confirmText({
       simulated: false,
@@ -425,7 +425,7 @@ describe('in English', () => {
       items,
     });
     expect(c.title).toBe('Start from contour 3?');
-    expect(c.facts.slice(1)).toEqual(['1 pierce · approx. 2:05 min', 'Zero X 107.9 · Y −85.8, set 10:42']);
+    expect(c.facts.slice(1)).toEqual(['1 pierce · approx. 2:05 min', 'Zero X 107.9 · Y −85.8, set at 10:42']);
     expect(thcStartLabels(true, '127.0', '120.0')).toEqual({ set: 'Set 127.0 V and start in the simulator', keep: 'Start with 120.0 V in the simulator' });
   });
 });

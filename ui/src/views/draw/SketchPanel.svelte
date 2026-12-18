@@ -38,7 +38,7 @@
     origin.sketch = null;
   }
 
-  let side: HTMLDivElement | undefined = $state();
+  let cards: HTMLDivElement | undefined = $state();
 
   /** Selects the next entity that is not fully defined, with its fields in view. */
   function showFree() {
@@ -47,7 +47,7 @@
     if (next === undefined) return;
     sketch.tool = 'select';
     sketch.pick([next]);
-    side?.scrollTo({ top: 0 });
+    cards?.scrollTo({ top: 0 });
   }
 
   const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc'];
@@ -201,7 +201,7 @@
         {/each}
       </div>
       <div class="actions">
-        <Button label={t.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={m().common.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
         <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
         <Button onclick={() => canvas?.fit()}>{t.fit}</Button>
       </div>
@@ -209,8 +209,9 @@
     <SketchCanvas bind:this={canvas} parts={result?.parts ?? []} onsize={tapSize} />
   </section>
 
-  <div class="side" bind:this={side}>
-  <div class="scroll">
+  <div class="side">
+  <!-- The cards scroll above the buttons, which never cover them (low screens). -->
+  <div class="scroll" bind:this={cards}>
   <Card title={sel.length === 0 ? t.titleNone : sel.length === 1 ? t.titleOne : t.titleTwo}>
     {#if sel.length === 0}
       <p class="hint">{t.help}</p>
@@ -278,7 +279,6 @@
       {/if}
     </div>
   </Card>
-  </div>
   <Card title={t.partsFrom(Math.max(1, result?.parts.length ?? 1))}>
     <AddBar sticky={false}>
       {#if result}
@@ -292,7 +292,7 @@
       <NumberField label={m().draw.count} value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
     </AddBar>
   </Card>
-  <!-- Stays at the bottom of the column while the cards above scroll (low screens). -->
+  </div>
   <div class="foot">
     <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
     {#if asking}
@@ -311,8 +311,15 @@
     align-items: stretch;
     overflow: hidden;
   }
-  /* The column scrolls as a whole on low screens; the cards keep their height. */
   .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  /* The cards scroll on low screens and keep their height; the scroll ends above the buttons. */
+  .scroll {
+    flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -321,18 +328,14 @@
     scrollbar-width: auto;
     scrollbar-color: var(--border-strong) transparent;
   }
-  .side > :global(*) {
+  .scroll > :global(*) {
     flex: none;
   }
   .foot {
-    position: sticky;
-    bottom: 0;
-    z-index: 1;
+    flex: none;
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-    padding-top: var(--space-2);
-    background: var(--bg);
   }
   .board {
     display: flex;

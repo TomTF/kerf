@@ -1,5 +1,6 @@
 //! The THC client against the simulated THC.
 
+use kerf_thc::protocol::state;
 use kerf_thc::{Settings, ThcClient, ThcError};
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -19,7 +20,9 @@ async fn reads_status_and_changes_settings() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(status.borrow().as_ref().unwrap().state, "AUS");
+    let first = status.borrow().as_ref().unwrap().clone();
+    // The name follows the device language; the code does not.
+    assert_eq!((first.code, first.hold.as_str()), (state::OFF, ""));
 
     let before = thc.settings().await.unwrap();
     assert_eq!(before["targetVolts"], 120.0);

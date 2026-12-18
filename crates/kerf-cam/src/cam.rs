@@ -82,7 +82,7 @@ impl Default for CamOptions {
 fn touches(l: Lang) -> &'static str {
     l.pick(
         "Anschnitt berührt ein Nachbarteil, Teile weiter auseinanderlegen",
-        "lead-in touches a neighbouring part, move the parts further apart",
+        "lead-in touches a neighboring part, move the parts further apart",
     )
 }
 

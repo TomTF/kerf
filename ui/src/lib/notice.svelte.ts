@@ -1,3 +1,5 @@
+import { m } from './i18n/i18n.svelte';
+
 /**
  * The one notice line above the status bar: what just happened, with at most one action
  * ("Rückgängig", "Zur Tafel"). Whatever can be undone gets no confirmation question, only this.
@@ -7,6 +9,11 @@
 export interface NoticeAction {
   label: string;
   run: () => void;
+}
+
+/** The usual action: "Rückgängig" that runs `run`. */
+export function undoAction(run: () => void): NoticeAction {
+  return { label: m().common.undo, run };
 }
 
 export interface Notice {

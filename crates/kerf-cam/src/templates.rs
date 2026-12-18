@@ -169,7 +169,7 @@ impl Template {
                 if d_in > 0.0 && d_in + 2.0 > pcd - hole_d {
                     return Err(pick(
                         "Bohrung reicht bis an die Löcher",
-                        "Centre hole reaches the holes",
+                        "Center hole reaches the holes",
                     )
                     .into());
                 }

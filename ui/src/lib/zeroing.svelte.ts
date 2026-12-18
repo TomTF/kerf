@@ -2,7 +2,7 @@ import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { probeZero, zeroHere, type Axis } from './jog';
 import { machine } from './machine.svelte';
-import { notice } from './notice.svelte';
+import { notice, undoAction } from './notice.svelte';
 import { axisList, backAtBefore, probedText, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult, type ZeroUndo } from './zero-undo';
 
 /**
@@ -63,7 +63,7 @@ class Zeroing {
     const u = { ...takeUndo(['z'], st.wco, st.wpos, $state.snapshot(machine.zero), null, job.starts, session), already: true };
     this.probing = true;
     try {
-      const why = await job.sequence(lines, m().machine.probingZ);
+      const why = await job.sequence(lines, () => m().machine.probingZ);
       if (seq !== this.#seq || session !== machine.session) return;
       if (why !== null) {
         notice.show(probeFailedText(why), null, 'warn');
@@ -117,7 +117,7 @@ class Zeroing {
   }
 
   #offer(u: ZeroUndo, text = undoText(u.axes)) {
-    notice.show(text, { label: m().machine.zeroing.undo, run: () => void this.undo(u) });
+    notice.show(text, undoAction(() => void this.undo(u)));
     this.#offered = notice.current?.id ?? null;
   }
 

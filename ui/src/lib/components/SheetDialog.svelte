@@ -39,9 +39,10 @@
     background: transparent;
     cursor: default;
   }
+  /* Below the bar above the sheet (`--bar-h` from CutView), however many rows it has. */
   .dialog {
     position: absolute;
-    top: 68px;
+    top: calc(var(--space-3) + var(--bar-h, 48px) + var(--space-2));
     left: var(--space-3);
     z-index: 10;
     width: min(440px, calc(100% - 2 * var(--space-3)));

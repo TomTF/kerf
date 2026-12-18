@@ -32,7 +32,8 @@ pub mod state {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThcStatus {
-    /// Display name from the firmware, e.g. `AKTIV` or `HOLD EN`.
+    /// Display name in the device language (`AKTIV` or `ACTIVE`, `HOLD EN`): for showing only.
+    /// Decide on `code` and `hold`, which are the same in every language.
     pub state: String,
     pub code: u8,
     /// Hold reason (`EN`, `DIVE`, `ECKE`, `SPG`, `ADC`), empty when none.
@@ -153,7 +154,7 @@ pub fn confirmed(asked: &Settings, answer: &Settings) -> Result<(), String> {
             _ => {
                 return Err(pick(
                     format!("THC hat {k} nicht übernommen"),
-                    format!("THC did not take {k}"),
+                    format!("THC did not accept {k}"),
                 ));
             }
         }

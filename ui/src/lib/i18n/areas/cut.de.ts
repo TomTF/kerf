@@ -5,7 +5,6 @@ const two = (n: number) => String(n).padStart(2, '0');
 export const cutDe = {
   /** Schneiden: the sheet, the cut data, the parts list and the way to the machine. */
   cut: {
-    undo: 'Rückgängig',
     /** A day as the operator reads it (checked mark, library). */
     day: (d: Date) => `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}`,
 

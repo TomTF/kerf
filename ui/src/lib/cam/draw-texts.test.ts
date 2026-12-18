@@ -90,7 +90,7 @@ describe('draw view', () => {
     for (const text of ['Select', 'Line', 'Arc', 'Fit', 'Part from the sketch', 'Tap the start point', 'Grid']) expect(sk).toContain(text);
     expect(sk).not.toMatch(/Auswählen|Linie|Einpassen|Raster|antippen/);
     const tx = html('text');
-    for (const text of ['Text and font', 'Letters', 'Sign', 'Height and spacing', 'Capital height', 'Letter spacing']) expect(tx).toContain(text);
+    for (const text of ['Text and font', 'Letters', 'Sign', 'Height and spacing', 'Cap height', 'Letter spacing']) expect(tx).toContain(text);
     expect(tx).not.toMatch(/Schrift|Buchstaben|Höhe/);
     const dx = html('dxf');
     expect(dx).toContain('Open DXF file');

@@ -4,7 +4,17 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
 
-  let { enabled, reason = '' }: { enabled: boolean; /** Why jogging is off, shown under the pad. */ reason?: string } = $props();
+  let {
+    enabled,
+    reason = '',
+    tight = false,
+  }: {
+    enabled: boolean;
+    /** Why jogging is off, shown under the pad. */
+    reason?: string;
+    /** Keys a little lower, as on a low screen (a banner takes room above the cards). */
+    tight?: boolean;
+  } = $props();
 
   let step = $state<number>(10);
   let holdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -80,7 +90,7 @@
   ];
 </script>
 
-<div class="jog">
+<div class="jog" class:tight>
   <div class="steps" role="radiogroup" aria-label={m().machine.jog.steps}>
     {#each STEPS as s (s)}
       <button type="button" role="radio" aria-checked={s === step} class:sel={s === step} onclick={() => (step = s)}>
@@ -219,5 +229,12 @@
     .hint.static {
       display: none;
     }
+  }
+  .tight {
+    gap: var(--space-2);
+  }
+  .tight .pad {
+    grid-template-rows: repeat(3, 52px);
+    gap: 6px;
   }
 </style>

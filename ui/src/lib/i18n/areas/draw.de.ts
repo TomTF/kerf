@@ -29,7 +29,6 @@ export const drawDe = {
     /** The button in the notice after placing. */
     openSheet: 'Zur Tafel',
     saveToLibrary: 'In Bibliothek speichern',
-    camLoading: 'CAM-Kern lädt …',
     preview: (what: string) => `Vorschau ${what}`,
     holes: (n: number) => (n === 1 ? '1 Loch' : `${n} Löcher`),
     parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),
@@ -92,7 +91,6 @@ export const drawDe = {
         circle: 'Kreis',
         arc: 'Bogen',
       },
-      undo: 'Rückgängig',
       redo: 'Wiederholen',
       fit: 'Einpassen',
       titleNone: 'Längen und Bedingungen',

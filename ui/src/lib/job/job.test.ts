@@ -673,7 +673,7 @@ describe('the last job run', () => {
     await machine.send('$H');
     report(machine.session);
     const result = job.result;
-    const probed = job.sequence(['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90'], 'Antasten wird getestet …');
+    const probed = job.sequence(['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90'], () => 'Antasten wird getestet …');
     await vi.waitFor(() => expect(fake.started.at(-1)?.[1]).toBe('G38.2 Z-100 F300'));
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
     expect(await probed).toBeNull();
@@ -877,8 +877,8 @@ describe('connection lost during a run', () => {
     expect(job.note).toEqual({ kind: 'disconnected' });
     locale.lang = 'en';
     try {
-      expect(job.result).toBe('Aborted: Connection closed');
-      expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Aborted in contour 1 of 2', reason: 'Connection closed', linkLost: true });
+      expect(job.result).toBe('Aborted: Connection lost');
+      expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Aborted at contour 1 of 2', reason: 'Connection lost', linkLost: true });
     } finally {
       locale.lang = 'de';
     }

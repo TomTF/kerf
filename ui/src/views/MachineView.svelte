@@ -34,12 +34,15 @@
   /** The connection tab opens for a machine address. */
   let wantsAddress = $state(false);
   let wasConnected = machine.link === 'connected';
+  /** `?tab=conn&connect`: the preview's own connect keeps the connection tab open. */
+  let keepPreviewTab = previewTab === 'conn';
   $effect(() => {
     // After connecting, show the job. A lost link keeps the tab (the banner says it), so whoever
     // watches the progress keeps it in view.
     const now = machine.link === 'connected';
     if (now && !wasConnected) {
-      if (tab === 'conn') tab = 'job';
+      if (tab === 'conn' && !keepPreviewTab) tab = 'job';
+      keepPreviewTab = false;
       manual = false;
       wantsAddress = false;
     }
@@ -116,6 +119,9 @@
   const alarmInResult = $derived(
     tab === 'job' && machine.alarm !== null && !!job.outcome?.resume && job.outcome.reason === machine.alarm && !limitsActive,
   );
+  const alarmBanner = $derived((machine.alarm !== null || locked) && !alarmInResult);
+  /** A banner takes room above the cards: they get as tight as on a low screen, so they still fit. */
+  const bannered = $derived(alarmBanner || machine.reconnect !== null);
   const axes = $derived(
     (['x', 'y', 'z'] as const).map((a) => ({ id: a as Axis, name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
   );
@@ -142,7 +148,7 @@
     </span>
   </div>
 {/if}
-{#if (machine.alarm || locked) && !alarmInResult}
+{#if alarmBanner}
   <div class="banner" class:severe={machine.alarm} role={machine.alarm ? 'alert' : 'status'}>
     {#if machine.alarm}
       <strong>{machine.alarm}</strong>
@@ -157,7 +163,7 @@
   </div>
 {/if}
 </div>
-<div class="grid" class:running={job.runDisplay} bind:clientHeight={gridHeight} style:--grid-h="{gridHeight}px">
+<div class="grid" class:running={job.runDisplay} class:tight={bannered} bind:clientHeight={gridHeight} style:--grid-h="{gridHeight}px">
   {#if job.runDisplay}
     <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
     <div class="runarea"><RunView /></div>
@@ -205,7 +211,7 @@
 
   <div class="col">
     <Card title={t.jogCard}>
-      <JogPad enabled={ready} reason={jogReason ?? ''} />
+      <JogPad enabled={ready} reason={jogReason ?? ''} tight={bannered} />
     </Card>
     <Card title={t.machineCard}>
       <div class="pair">
@@ -264,7 +270,7 @@
       grid-template-columns: minmax(300px, 460px) minmax(290px, 440px) minmax(360px, 1fr);
     }
   }
-  /* Low screens (1280 × 720): tighter, so the cards fit without scrolling. */
+  /* Low screens (1280 × 720), or a banner above: tighter, so the cards fit without scrolling. */
   @media (max-height: 760px) {
     .col > :global(.card) {
       padding: var(--space-3) var(--space-4);
@@ -278,6 +284,24 @@
     .col {
       gap: var(--space-3);
     }
+  }
+  .grid.tight .col > :global(.card) {
+    padding: var(--space-3) var(--space-4);
+    gap: var(--space-2);
+  }
+  .grid.tight {
+    padding-top: var(--space-3);
+    padding-bottom: calc(var(--space-3) + var(--strip));
+    row-gap: var(--space-3);
+  }
+  .grid.tight .col {
+    gap: var(--space-3);
+  }
+  .grid.tight .dro {
+    row-gap: var(--space-1);
+  }
+  .grid.tight .inputs {
+    gap: 2px;
   }
   .dro {
     display: grid;

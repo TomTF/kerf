@@ -9,7 +9,7 @@
   import { plate } from '../lib/cam/plate.svelte';
   import { cam } from '../lib/cam/wasm';
   import { editItem, placedNote, replacesWork } from '../lib/cam/draw.svelte';
-  import { notice } from '../lib/notice.svelte';
+  import { notice, undoAction } from '../lib/notice.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
@@ -70,13 +70,13 @@
     if (!r) return;
     // The neighbour gets the selection, so the card does not jump to the top of the list.
     selectedId = (library.items[r.index] ?? library.items[r.index - 1])?.id ?? null;
-    notice.show(t.removed(r.item.name), {
-      label: m().cut.undo,
-      run: () => {
+    notice.show(
+      t.removed(r.item.name),
+      undoAction(() => {
         library.restore(r);
         selectedId = r.item.id;
-      },
-    });
+      }),
+    );
   }
 </script>
 

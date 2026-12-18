@@ -5,7 +5,6 @@ const two = (n: number) => String(n).padStart(2, '0');
 /** English texts for: Cut view, sheet dialog, plate, sheet view, library. Same shape as cut.de.ts. */
 export const cutEn: typeof cutDe = {
   cut: {
-    undo: 'Undo',
     /** Year first: no doubt which number is the month. */
     day: (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`,
 
@@ -17,7 +16,7 @@ export const cutEn: typeof cutDe = {
       removedAll: (n: number) => (n === 1 ? '1 part removed.' : `All ${n} parts removed.`),
       noRoom: 'No free room for another part. Make the sheet larger or arrange.',
       checked: (cut: string) => `${cut}: saved as checked.`,
-      reset: (cut: string) => `${cut}: back to guide values.`,
+      reset: (cut: string) => `${cut}: back to recommended values.`,
     },
 
     board: {
@@ -60,12 +59,12 @@ export const cutEn: typeof cutDe = {
       checked: 'Checked',
       checkedOn: (day: string) => `Checked on ${day}`,
       done: 'Done',
-      reset: 'Reset to guide values',
+      reset: 'Reset to recommended values',
       adjust: 'Adjust values',
-      ownPrefix: 'Own values · ',
-      ownTitle: 'Own values.',
+      ownPrefix: 'Custom values · ',
+      ownTitle: 'Custom values.',
       ownHint: 'Mark them as checked after a test cut.',
-      guideTitle: 'Guide values.',
+      guideTitle: 'Recommended values.',
       guideHint: 'Compare with the Powermax 45 SYNC manual before the first cut.',
     },
 
@@ -83,11 +82,11 @@ export const cutEn: typeof cutDe = {
       title: 'Lead-ins and small holes',
       leadIn: 'Lead-in radius',
       leadOut: 'Lead-out radius',
-      holeFactor: 'Small hole below × thickness',
+      holeFactor: 'Small hole: Ø below × thickness',
       holeFeed: 'Feed for small holes',
       overburn: 'Overburn',
-      probeOffset: 'Probe switch travel',
-      probeStart: 'Probe from',
+      probeOffset: 'Float switch travel',
+      probeStart: 'Probe start height',
     },
 
     go: {
@@ -96,7 +95,7 @@ export const cutEn: typeof cutDe = {
       pierces: 'pierces',
       metres: 'm cut',
       about: 'approx.',
-      seen: 'Seen',
+      seen: 'Viewed',
       toMachine: 'Go to machine',
       checkAndSend: 'Check and send to machine',
       atMachine: 'At the machine: this version',
@@ -140,7 +139,7 @@ export const cutEn: typeof cutDe = {
       sketch: 'Sketch',
       text: 'Sign with text',
       dxf: 'DXF file',
-      own: 'Own shape',
+      own: 'Custom shape',
     },
     type: 'Type',
     size: 'Size',

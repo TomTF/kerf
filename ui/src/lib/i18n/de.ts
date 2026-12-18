@@ -16,6 +16,7 @@ export const de = {
   common: {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',
+    undo: 'Rückgängig',
     connect: 'Verbinden',
     details: 'Details',
     searching: 'Suche läuft …',

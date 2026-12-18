@@ -45,34 +45,38 @@
 </script>
 
 <footer class:alarmed class:sim={simulated} class:withjob={!!jobNote}>
-  <span class="state {state.tone}" role="status">
-    <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{state.label}
-  </span>
-  {#if jobNote}
-    <button type="button" class="job {jobNote.tone}" onclick={openJob}>
-      {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}{jobNote.text}
-    </button>
-  {/if}
-  {#if st?.wpos && !machine.stale}
-    <span class="mono pos">
-      X <span class="num">{formatMm(st.wpos.x)}</span> Y <span class="num">{formatMm(st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
+  <!-- One row: what does not fit is left out (see .info), so Pause and Stopp never wrap. -->
+  <div class="info">
+    <span class="state {state.tone}" role="status">
+      <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{state.label}
     </span>
-  {/if}
-  {#if thc.link === 'connected' && thc.status && !thc.stale}
-    <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
-      THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}{m().status.thcReady}{:else}{thcPhase(thc.status)}{/if}
-      <span class="soll">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
-    </span>
-  {:else if machine.link === 'connected'}
-    <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
-  {/if}
-  <span class="spacer"></span>
-  {#if held}
-    <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>{m().status.resume}</Button>
-  {:else}
-    <Button variant="warn" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
-  {/if}
-  <Button variant="danger" size="l" disabled={!connected} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
+    {#if jobNote}
+      <button type="button" class="job {jobNote.tone}" onclick={openJob}>
+        {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}{jobNote.text}
+      </button>
+    {/if}
+    {#if thc.link === 'connected' && thc.status && !thc.stale}
+      <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
+        THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}{m().status.thcReady}{:else}{thcPhase(thc.status)}{/if}
+        <span class="soll">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
+      </span>
+    {:else if machine.link === 'connected'}
+      <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
+    {/if}
+    {#if st?.wpos && !machine.stale}
+      <span class="mono pos">
+        X <span class="num">{formatMm(st.wpos.x)}</span> Y <span class="num">{formatMm(st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
+      </span>
+    {/if}
+  </div>
+  <div class="actions">
+    {#if held}
+      <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>{m().status.resume}</Button>
+    {:else}
+      <Button variant="warn" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
+    {/if}
+    <Button variant="danger" size="l" disabled={!connected} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
+  </div>
 </footer>
 
 <style>
@@ -114,11 +118,40 @@
     display: flex;
     align-items: center;
     gap: var(--space-4);
+  }
+  /*
+   * State, job, THC and position in one row of fixed height. An item that does not fit wraps into
+   * a second row, which is cut off: the position goes first, then THC, never Stopp. The padding
+   * keeps a focus ring inside the clip.
+   */
+  .info {
+    flex: 1;
+    min-width: 0;
+    box-sizing: border-box;
+    height: calc(var(--touch) + 2 * var(--space-1));
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
+    overflow: hidden;
+    display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    gap: var(--touch) var(--space-4);
+  }
+  .actions {
+    flex: none;
+    display: flex;
+    gap: var(--space-4);
   }
   footer.alarmed {
     background: var(--danger-bg);
     border-top: 3px solid var(--danger);
+  }
+  .thc,
+  .pos {
+    white-space: nowrap;
+    padding-left: var(--space-4);
+    border-left: 1px solid var(--border);
   }
   .thc {
     display: inline-flex;
@@ -126,8 +159,6 @@
     gap: 8px;
     font-size: 15px;
     font-weight: 600;
-    padding-left: var(--space-4);
-    border-left: 1px solid var(--border);
   }
   .thc .mono {
     display: inline-block;
@@ -154,7 +185,10 @@
   .thc.warn {
     color: var(--warn);
   }
+  /* Always there and a touch high: the row's height, so the others centre on it. */
   .state {
+    min-height: var(--touch);
+    white-space: nowrap;
     display: inline-flex;
     align-items: center;
     gap: 10px;
@@ -210,9 +244,6 @@
   footer.alarmed :global(.btn.danger:not(:disabled)) {
     box-shadow: 0 0 0 2px var(--text);
   }
-  .spacer {
-    flex: 1;
-  }
   /* While a job runs, its line matters more than the coordinates; they give way below 1500 px. */
   @media (max-width: 1500px) {
     footer.withjob .pos {
@@ -221,10 +252,14 @@
   }
   /* 1024 px: everything in one line, Pause and Stopp included. */
   @media (max-width: 1180px) {
+    footer.withjob,
+    footer.withjob .info,
+    footer.withjob .actions {
+      column-gap: var(--space-3);
+    }
     footer.withjob {
       padding-left: var(--space-4);
       padding-right: var(--space-4);
-      gap: var(--space-3);
     }
     footer.withjob .job {
       padding: 0 var(--space-3);

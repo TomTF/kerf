@@ -146,6 +146,6 @@ describe('in English', () => {
     locale.lang = 'en';
     expect(errorLine([travel, probe, zTop])).toBe('X verlässt den Verfahrweg (and 2 more errors)');
     expect(errorLine([travel, probe])).toBe('X verlässt den Verfahrweg (and 1 more error)');
-    expect(watchHint(1, 3, false)).toBe('Play it to the end, then it counts as viewed (1 of 3 contours seen).');
+    expect(watchHint(1, 3, false)).toBe('Play to the end to mark it as viewed (1 of 3 contours viewed).');
   });
 });

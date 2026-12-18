@@ -346,10 +346,10 @@ describe('in English', () => {
     expect(endText({ kind: 'rejected', line: 27, code: 20, exact: true })).toBe('Aborted: Line 27 rejected (error:20 – G-code not supported)');
     expect(endText({ kind: 'cancelled' })).toBe('Stopped');
     const o = runOutcome({ end: 'cancelled', note: { kind: 'cancelled' }, program: p, full: null, resumedAt: 0, line: 20, alarm: false, homed: true });
-    expect(o).toMatchObject({ title: 'Stopped in contour 2 of 2', reason: null });
+    expect(o).toMatchObject({ title: 'Stopped at contour 2 of 2', reason: null });
     expect(runOutcome({ end: 'done', note: { kind: 'done' }, program: p, full: null, resumedAt: 0, line: 35, alarm: false, homed: true })?.reason).toBe('2 contours cut');
     expect(contourText({ contour: 7, total: 12, percent: 45, remaining: 80 })).toBe('Contour 7 of 12');
-    expect(alarmStepsText('alarm')).toBe('Zero stays\u00a0· Do not move the sheet');
+    expect(alarmStepsText('alarm')).toBe('Work zero kept\u00a0· Do not move the sheet');
     expect(sideRun({ kind: 'job', running: true, task: null, via: 'sd', fileLine: 0, note: null, detachedPct: null })?.text).toBe('Running from the SD card · read up to line –');
   });
 

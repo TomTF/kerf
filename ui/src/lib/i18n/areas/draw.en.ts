@@ -5,7 +5,7 @@ const NOUN: Record<PlacedWhat, [string, string]> = {
   part: ['part', 'parts'],
   set: ['set', 'sets'],
   sign: ['sign', 'signs'],
-  lettering: ['text', 'texts'],
+  lettering: ['set of letters', 'sets of letters'],
 };
 
 const q = (s: string) => `"${s}"`;
@@ -25,7 +25,6 @@ export const drawEn: typeof drawDe = {
     toSheet: 'Add to sheet',
     openSheet: 'Go to sheet',
     saveToLibrary: 'Save to library',
-    camLoading: 'CAM core loading …',
     preview: (what: string) => `Preview ${what}`,
     holes: (n: number) => (n === 1 ? '1 hole' : `${n} holes`),
     parts: (n: number) => (n === 1 ? '1 part' : `${n} parts`),
@@ -43,7 +42,7 @@ export const drawEn: typeof drawDe = {
       sizes: 'Dimensions',
       name: {
         rect: 'Rectangle',
-        holePlate: 'Hole plate',
+        holePlate: 'Plate with holes',
         circle: 'Disc',
         ring: 'Ring',
         flange: 'Flange',
@@ -56,7 +55,7 @@ export const drawEn: typeof drawDe = {
         height: 'Height',
         cornerRadius: 'Corner radius',
         holeD: 'Hole diameter',
-        inset: 'Edge to hole centre',
+        inset: 'Edge to hole center',
         holesX: 'Holes in X',
         holesY: 'Holes in Y',
         diameter: 'Diameter',
@@ -83,7 +82,6 @@ export const drawEn: typeof drawDe = {
         circle: 'Circle',
         arc: 'Arc',
       },
-      undo: 'Undo',
       redo: 'Redo',
       fit: 'Fit',
       titleNone: 'Dimensions and constraints',
@@ -99,8 +97,8 @@ export const drawEn: typeof drawDe = {
       cornerAngle: 'Angle at the corner',
       angleBetween: 'Angle between',
       gap: {
-        centres: 'Centre distance',
-        'centre-line': 'Centre to line',
+        centres: 'Center distance',
+        'centre-line': 'Center to line',
         lines: 'Distance',
       },
       con: {
@@ -142,7 +140,7 @@ export const drawEn: typeof drawDe = {
         lineNext: 'Tap the next point · close at the start point',
         rectStart: 'Tap the first corner',
         rectEnd: 'Tap the opposite corner',
-        circleCentre: 'Tap the centre',
+        circleCentre: 'Tap the center',
         circleEdge: 'Tap a point on the circle',
         arcStart: 'Tap the start of the arc',
         arcEnd: 'Tap the end of the arc',
@@ -181,7 +179,7 @@ export const drawEn: typeof drawDe = {
       noFont: 'Open a font file (TTF or OTF).',
       enterText: 'Enter a text',
       sizes: 'Height and spacing',
-      height: 'Capital height',
+      height: 'Cap height',
       spacing: 'Letter spacing',
       margin: 'Margin around the text',
       cornerRadius: 'Corner radius',

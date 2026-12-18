@@ -82,7 +82,7 @@
   if (!isTauri && drawMode === 'sketch' && params.has('demo') && sketch.s.ents.length === 0) sketch.change(sampleSketch, true);
 
   if (!isTauri && jobParam !== 'sheet' && jobParam !== 'stale' && (params.has('job') || params.has('sim'))) {
-    job.load('Testplatte_50x50.nc', PLATE_WITH_HOLE);
+    job.load(m().demoParts.testJob, PLATE_WITH_HOLE);
     previewJob();
   }
 

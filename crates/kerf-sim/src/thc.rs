@@ -6,6 +6,9 @@
 //! THC moves its own correction toward the set point (+ = up). It does not move the machine's Z.
 //! States follow `thc_controller.cpp`: without enable the THC stays off (passthrough); HOLD
 //! only comes from ACTIVE; at the end of the cut it drives the correction back (RETRACT).
+//!
+//! Like the firmware, `state` and the `error` texts come in the device language: here the one
+//! set with `kerf_i18n`. `code` and `hold` are the same in both languages.
 
 use crate::machine::SHEET_Z;
 use kerf_i18n::pick;
@@ -163,13 +166,14 @@ impl Thc {
     }
 
     pub fn status(&self) -> String {
+        // Names as in the firmware's texts.h (ST_OFF …).
         let (state, hold) = match self.phase {
-            Phase::Off => ("AUS", ""),
-            Phase::WaitArc => ("WARTE ARC", ""),
+            Phase::Off => (pick("AUS", "OFF"), ""),
+            Phase::WaitArc => (pick("WARTE ARC", "WAIT ARC"), ""),
             Phase::Pierce => ("PIERCE", ""),
-            Phase::Active => ("AKTIV", ""),
+            Phase::Active => (pick("AKTIV", "ACTIVE"), ""),
             Phase::Hold => ("HOLD EN", "EN"),
-            Phase::Retract => ("RUECKZUG", ""),
+            Phase::Retract => (pick("RUECKZUG", "RETRACT"), ""),
         };
         json!({
             "type": "status",
@@ -253,7 +257,9 @@ impl Thc {
                 }
                 Some(answer(Ok(&self.settings)))
             }
-            _ => Some(answer(Err("unbekannter Befehl".into()))),
+            _ => Some(answer(Err(
+                pick("unbekannter Befehl", "unknown command").into()
+            ))),
         }
     }
 }
@@ -261,6 +267,7 @@ impl Thc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kerf_i18n::Lang;
 
     #[test]
     fn follows_a_cut() {
@@ -322,9 +329,39 @@ mod tests {
             .unwrap();
         assert!(cal.contains(r#""ok":0"#));
         t.tick(0.1, true, true, SHEET_Z + 1.0);
-        let busy = t
-            .request(r#"{"cmd":"set","id":4,"targetVolts":110}"#)
-            .unwrap();
-        assert!(busy.contains("nicht aus"), "{busy}");
+        let mut busy = |lang| {
+            kerf_i18n::scoped(lang, || {
+                t.request(r#"{"cmd":"set","id":4,"targetVolts":110}"#)
+                    .unwrap()
+            })
+        };
+        assert!(busy(Lang::De).contains("nicht aus"));
+        assert!(busy(Lang::En).contains("is not off"));
+    }
+
+    #[test]
+    fn state_in_the_device_language_codes_the_same() {
+        let mut t = Thc::default();
+        let status = |t: &Thc, lang| {
+            let v: Value = serde_json::from_str(&kerf_i18n::scoped(lang, || t.status())).unwrap();
+            (v["state"].clone(), v["code"].clone(), v["hold"].clone())
+        };
+        assert_eq!(status(&t, Lang::De), (json!("AUS"), json!(0), json!("")));
+        assert_eq!(status(&t, Lang::En), (json!("OFF"), json!(0), json!("")));
+        let cut_z = SHEET_Z + 1.5;
+        for _ in 0..100 {
+            t.tick(0.1, true, true, cut_z);
+        }
+        assert_eq!(status(&t, Lang::De), (json!("AKTIV"), json!(3), json!("")));
+        assert_eq!(status(&t, Lang::En), (json!("ACTIVE"), json!(3), json!("")));
+        t.tick(0.1, true, false, cut_z);
+        assert_eq!(
+            status(&t, Lang::De),
+            (json!("HOLD EN"), json!(4), json!("EN"))
+        );
+        assert_eq!(
+            status(&t, Lang::En),
+            (json!("HOLD EN"), json!(4), json!("EN"))
+        );
     }
 }

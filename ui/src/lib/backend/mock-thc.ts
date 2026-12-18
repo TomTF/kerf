@@ -15,7 +15,8 @@ export function createMockThc(opts: { cutting?: boolean; absent?: boolean } = {}
   const settings: ThcSettings = { targetVolts: 120, pierceDelayMs: 500, deadbandVolts: 1, gain: 0.4, maxSpeed: 10, maxOffsetMm: 10, maxDownMm: 3, antiDiveDvDt: 60, cornerPct: 60 };
   let t = 0;
   const status = (): ThcStatus => ({
-    state: opts.cutting ? 'AKTIV' : 'AUS',
+    // The device language, like the firmware and kerf-sim: for display only, Kerf goes by `code`.
+    state: opts.cutting ? say('AKTIV', 'ACTIVE') : say('AUS', 'OFF'),
     code: opts.cutting ? 3 : 0,
     hold: '',
     volts: opts.cutting ? Math.round((settings.targetVolts! + Math.sin(t) * 0.8) * 10) / 10 : 0,

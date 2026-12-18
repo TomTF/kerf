@@ -442,7 +442,7 @@ pub fn import(text: &str) -> Result<Import, String> {
             warnings.push(
                 pick(
                     "Die Zeichnung nennt keine Einheit, Kerf nimmt Millimeter an",
-                    "The drawing names no unit, Kerf takes millimetres",
+                    "The drawing names no unit, Kerf assumes millimeters",
                 )
                 .into(),
             );

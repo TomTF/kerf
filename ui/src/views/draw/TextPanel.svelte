@@ -341,7 +341,7 @@
     {:else if why}
       <p class="problem">{why}</p>
     {:else}
-      <p class="draw-size">{plate.loadError ?? m().draw.camLoading}</p>
+      <p class="draw-size">{plate.loadError ?? m().cut.blocker.loading}</p>
     {/if}
   </section>
 

@@ -460,14 +460,14 @@ class JobStore {
 
   /**
    * Short command sequences that must not interleave with the console (probe test, "Z antasten").
-   * `task` shows while it runs; give it as a function (`() => m().….probing`) so it follows a
-   * language switch. Resolves once it ended: null when the controller took every line, else why
+   * `task` shows while it runs; it is a function (`() => m().….probing`) so it follows a language
+   * switch. Resolves once it ended: null when the controller took every line, else why
    * it stopped ("Gestoppt", the alarm …). The caller tells the operator.
    */
-  async sequence(lines: string[], task: string | (() => string)): Promise<string | null> {
+  async sequence(lines: string[], task: () => string): Promise<string | null> {
     if (this.busy) return m().jobRun.refuse.jobRuns;
     const ended = new Promise<string | null>((done) => this.#endWaiters.push(done));
-    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence', typeof task === 'string' ? () => task : task);
+    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence', task);
     return ended;
   }
 

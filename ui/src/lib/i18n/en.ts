@@ -37,6 +37,7 @@ export const en: Messages = {
   common: {
     cancel: 'Cancel',
     apply: 'Apply',
+    undo: 'Undo',
     connect: 'Connect',
     details: 'Details',
     searching: 'Searching …',
@@ -87,7 +88,7 @@ export const en: Messages = {
   codes: {
     alarm: {
       1: 'Limit switch triggered',
-      2: 'Soft limit: target outside the travel',
+      2: 'Soft limit: target outside the travel limits',
       3: 'Aborted during a move – home again',
       4: 'Probe: float switch already triggered',
       5: 'Probe: no sheet found',
@@ -99,7 +100,7 @@ export const en: Messages = {
       3: 'Unknown $ command',
       8: 'Only allowed when idle',
       9: 'Locked – unlock or home first',
-      15: 'Target outside the travel',
+      15: 'Target outside the travel limits',
       20: 'G-code not supported',
       22: 'Feed missing (give an F value)',
       24: 'Two conflicting G commands in one line',
@@ -109,10 +110,10 @@ export const en: Messages = {
   },
 
   arc: {
-    unknown: 'Arc state unknown, last on – check the machine, if in doubt E-stop',
+    unknown: 'Arc state unknown (last seen ON) – check the machine; if in doubt, hit the E-stop',
     gap: 'Controller not answering – arc on',
-    arcOn: 'THC reports an arc – press the E-stop on the machine',
-    enableOn: 'THC reports torch enable – press the E-stop on the machine',
+    arcOn: 'THC reports arc ON – hit the E-stop at the machine',
+    enableOn: 'THC reports torch enable ON – hit the E-stop at the machine',
   },
 
   run: {
@@ -122,7 +123,7 @@ export const en: Messages = {
     done: 'Done',
     stopped: 'Stopped',
     aborted: 'Aborted',
-    adopted: 'A job is running (from before)',
+    adopted: 'A job is already running',
   },
 
   thc: {
@@ -196,7 +197,7 @@ export const en: Messages = {
       abortChoice: 'Disconnect and abort job',
       offline: 'The job keeps running on the controller. Stop it only at the machine.',
       anyway: 'Disconnect anyway',
-      adopted: 'A job is running (from before). Disconnecting aborts it at once; the machine then needs homing.',
+      adopted: 'A job is already running. Disconnecting aborts it at once; the machine then needs homing.',
       sd: 'A job from the SD card is running on the controller. It can keep running after you disconnect, or Kerf stops it (the machine then needs homing).',
       sdKeep: 'Disconnect, job keeps running',
       sdStop: 'Stop job and disconnect',
@@ -218,7 +219,7 @@ export const en: Messages = {
       machine: 'Connect to machine',
       sim: 'Try without a machine',
     },
-    jobBefore: 'A job is running (from before).',
+    jobBefore: 'A job is already running.',
     jobOnSd: 'A job from the SD card is still running on the controller.',
     panel: {
       target: 'Target',
@@ -248,7 +249,7 @@ export const en: Messages = {
     noAddress: 'No address yet: Kerf searches the network',
     simSub: 'Simulator: nothing moves, no torch',
     noneFound: 'No controller found. Is it switched on and on the same Wi-Fi?',
-    before: (host: string) => `Before: ${host}`,
+    before: (host: string) => `Previously: ${host}`,
     several: 'Several controllers found. Which one?',
     drawFirst: 'Draw first',
   },
@@ -262,7 +263,7 @@ export const en: Messages = {
     Handbrenner: 'Hand torch',
     Baustahl: 'Mild steel',
     Edelstahl: 'Stainless steel',
-    Aluminium: 'Aluminium',
+    Aluminium: 'Aluminum',
   },
 
   keypad: {
