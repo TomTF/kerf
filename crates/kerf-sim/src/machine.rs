@@ -19,7 +19,9 @@
 //!
 //! `G4` and the torch switching on (`M3`/`M4`, the PlasmaSpindle waits for arc OK) hold their
 //! `ok` like FluidNC: the moves before them run out (`Run`), then the machine stands and reports
-//! `Idle` until the dwell or the arc delay is over, and only then answers and reads on.
+//! `Idle` until the dwell or the arc delay is over, and only then answers and reads on. `G38.2`
+//! holds its `ok` until the probe touched (`Run` meanwhile); a probe that fails gets none, only
+//! its alarm.
 //!
 //! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
@@ -125,7 +127,7 @@ enum Output {
     ThcEnable(bool),
 }
 
-/// Who waits for the `ok` of a held line (`G4`, `M3`).
+/// Who waits for the `ok` of a held line (`G4`, `M3`, `G38.2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holder {
     /// The client that sent it; the answer goes out through [`Machine::take_answers`].
@@ -638,6 +640,7 @@ impl Machine {
             kind: Kind::Probe(end),
             wait: 0.0,
         });
+        self.held = Some(Holder::Sender);
         vec!["ok".into()]
     }
 
@@ -702,6 +705,13 @@ impl Machine {
             wait: secs,
         });
         self.held = Some(Holder::Sender);
+    }
+
+    /// Ends the hold of the line waiting for its `ok`; the client that sent it gets the answer.
+    fn release(&mut self) {
+        if self.held.take() == Some(Holder::Sender) {
+            self.answers.push("ok".into());
+        }
     }
 
     /// True while a line waits for its `ok`; FluidNC reads no further line meanwhile.
@@ -838,11 +848,8 @@ impl Machine {
         if matches!(m.kind, Kind::Dwell | Kind::Circle) {
             m.wait -= dt;
             self.current = (m.wait > 0.0).then_some(m);
-            if self.current.is_none()
-                && m.kind == Kind::Dwell
-                && self.held.take() == Some(Holder::Sender)
-            {
-                self.answers.push("ok".into());
+            if self.current.is_none() && m.kind == Kind::Dwell {
+                self.release();
             }
             return out;
         }
@@ -858,9 +865,13 @@ impl Machine {
         if dist <= step {
             self.mpos = m.target;
             self.current = None;
-            if m.kind == Kind::Probe(Probe::NoContact) {
-                self.alarm(5, Some("[MSG:ERR: Probe did not touch]"));
-                out.append(&mut self.outbox);
+            match m.kind {
+                Kind::Probe(Probe::NoContact) => {
+                    self.alarm(5, Some("[MSG:ERR: Probe did not touch]"));
+                    out.append(&mut self.outbox);
+                }
+                Kind::Probe(Probe::Contact) => self.release(),
+                _ => {}
             }
         } else {
             for (i, d) in delta.iter().enumerate() {
@@ -1188,8 +1199,14 @@ mod tests {
         m.execute("$X");
         m.execute("G0 X500 Y400");
         m.execute("G10 L20 P0 X0 Y0");
-        m.execute("G38.2 Z-90 F3000");
+        assert!(
+            m.execute("G38.2 Z-90 F3000").is_empty(),
+            "answered when it touched"
+        );
+        run(&mut m, 0.1);
+        assert!(m.status().starts_with("<Run") && m.take_answers().is_empty());
         run(&mut m, 10.0);
+        assert_eq!(m.take_answers(), vec!["ok"]);
         // The probe stops on the step grid (0.075 mm on X/Y): within half a step.
         for (i, want) in [500.0, 400.0, SHEET_Z].into_iter().enumerate() {
             let spm = STEPS_PER_MM[i];
@@ -1463,9 +1480,10 @@ mod tests {
     #[test]
     fn probe_without_contact_raises_alarm_5() {
         let mut m = unlocked();
-        assert_eq!(m.execute("G38.2 Z-50 F3000"), vec!["ok"]);
+        assert!(m.execute("G38.2 Z-50 F3000").is_empty(), "held");
         let said = settle(&mut m);
         assert!(said.contains(&"ALARM:5".to_owned()), "{said:?}");
+        assert!(m.take_answers().is_empty(), "a failed probe gets no ok");
         assert_eq!(m.state, State::Alarm);
         assert_eq!(m.mpos[2], -50.0);
     }
@@ -1476,8 +1494,10 @@ mod tests {
         m.execute("G38.2 Z-90 F3000");
         settle(&mut m);
         assert_eq!(m.mpos[2], SHEET_Z);
-        assert_eq!(m.execute("G38.2 Z-90 F3000"), vec!["ok"]);
+        assert_eq!(m.take_answers(), vec!["ok"], "the first one touched");
+        assert!(m.execute("G38.2 Z-90 F3000").is_empty());
         let said = settle(&mut m);
+        assert!(m.take_answers().is_empty());
         assert_eq!(
             said.first().map(String::as_str),
             Some("ALARM:4"),

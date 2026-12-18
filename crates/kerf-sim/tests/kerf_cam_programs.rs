@@ -41,6 +41,10 @@ fn run(g: &str, soft_limits: bool) -> Result<usize, String> {
     m.soft_limits = soft_limits;
     for line in ["$X", "G38.2 Z-90 F1000", "G10 L20 P1 X0 Y0 Z0"] {
         m.execute(line);
+        while m.holds_answer() {
+            m.tick(0.01);
+        }
+        m.take_answers();
     }
     let mut arcs = 0;
     for (n, line) in g.lines().enumerate() {
@@ -50,7 +54,7 @@ fn run(g: &str, soft_limits: bool) -> Result<usize, String> {
         }
         arcs += usize::from(code.starts_with("G2 ") || code.starts_with("G3 "));
         let mut answer = m.execute(code);
-        // G4 and M3 answer once their dwell is over; a streaming sender waits for that.
+        // G4, M3 and G38.2 answer once their dwell or probe is over; a streaming sender waits.
         while m.holds_answer() {
             let said = m.tick(0.01);
             if let Some(alarm) = said.iter().find(|l| l.starts_with("ALARM")) {

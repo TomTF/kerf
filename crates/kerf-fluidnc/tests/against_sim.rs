@@ -118,6 +118,35 @@ mod job {
         assert!(!m.torch, "M5 ran");
     }
 
+    /// The UI's "Antasten testen" (`probeTest` in ui/src/lib/jog.ts), streamed like any job: the
+    /// probe line is answered only when the head touched, and the head then lifts 5 mm.
+    #[tokio::test]
+    async fn probe_test_waits_for_the_touch() {
+        let (sim, conn) = unlocked().await;
+        let (_tx, cancel) = watch::channel(false);
+        // 20 mm above the simulated sheet, then the UI's lines.
+        let job = lines("G0 Z-60\nG91 G21\nG38.2 Z-30 F300\nG0 Z5\nG90");
+        let started = std::time::Instant::now();
+        let mut acks = Vec::new();
+        let end = timeout(
+            Duration::from_secs(15),
+            stream(&conn, &job, cancel, |p| {
+                acks.push((p.acked, started.elapsed()))
+            }),
+        )
+        .await
+        .expect("job within 15 s");
+        assert_eq!(end, JobEnd::Done);
+        let at = |n: usize| acks.iter().find(|(a, _)| *a == n).unwrap().1;
+        // 20 mm at 300 mm/min take 4 s.
+        assert!(
+            at(3) - at(2) >= Duration::from_millis(3900),
+            "G38.2 answered when it touched: {acks:?}"
+        );
+        let z = sim.machine().mpos[2];
+        assert!((z - (kerf_sim::machine::SHEET_Z + 5.0)).abs() < 1e-6, "{z}");
+    }
+
     /// The controller stands idle during a dwell and the wait for arc OK, with the line still
     /// unanswered: neither counts as done nor as a lost answer (`ACK_IDLE`).
     #[tokio::test]
