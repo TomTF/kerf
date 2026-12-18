@@ -25,6 +25,8 @@ export const backend: MachineBackend = isTauri
       controller: params.has('start') ? (params.get('start') === 'wait' ? 'hang' : 'fail') : undefined,
       foundAt: params.has('start') ? 'ws://192.168.0.191/' : undefined,
       run: mockRun(params),
+      // `&more=run`: the job of the parts placed beside the cut ones runs too (see run-preview).
+      runAgain: params.get('more') === 'run' ? { contour: 3, end: 'run' } : undefined,
       adopt: params.get('adopt') === 'sd' ? 'sd' : params.get('adopt') === 'stream' ? 'stream' : undefined,
       lateMs: params.has('late') ? Number(params.get('late') || 3) * 1000 : undefined,
       zTop: params.has('ztop'),

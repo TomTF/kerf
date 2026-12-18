@@ -64,6 +64,8 @@ export function createMockBackend(
     controller?: 'fail' | 'hang';
     foundAt?: string;
     run?: MockRun;
+    /** The job after the held one (`run`) is held as this says, e.g. the new parts beside the cut ones. */
+    runAgain?: MockRun;
     adopt?: 'sd' | 'stream';
     lateMs?: number;
     zTop?: boolean;
@@ -82,8 +84,9 @@ export function createMockBackend(
   let dropped = false;
   /** State of a held job (`opts.run`); null: as `opts.alarm` says. */
   let held: 'run' | 'idle' | 'alarm' | null = null;
-  /** The first job was held as `opts.run` says; later ones run through. */
+  /** The first job was held as `opts.run` says; later ones run through (the second as `opts.runAgain`). */
   let heldOnce = false;
+  let heldTwice = false;
   /** The limit switch a held job's alarm hit (X) reports "triggered". */
   let limitHit = false;
   /** A job that runs through line by line (not held); its timer. */
@@ -179,6 +182,11 @@ export function createMockBackend(
       if (opts.run && pierces.length && !heldOnce) {
         heldOnce = true;
         holdJob(lines.length, pierces, opts.run);
+        return;
+      }
+      if (opts.runAgain && pierces.length && heldOnce && !heldTwice) {
+        heldTwice = true;
+        holdJob(lines.length, pierces, opts.runAgain);
         return;
       }
       // Pretends the controller accepts one line every 50 ms, none while it holds.

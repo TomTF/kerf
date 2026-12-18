@@ -280,7 +280,12 @@
         <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
         {#if offsets}
           <!-- One axis alone: an expert action. A wrong tap offers "Rückgängig" in the notice bar. -->
-          <Button variant="quiet" disabled={!zeroOk} label={t.zeroAxis(ax.name)} onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button>
+          <Button
+            variant="quiet"
+            disabled={!zeroOk || (ax.id !== 'z' && !!phase.cornerLock)}
+            label={t.zeroAxis(ax.name)}
+            onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button
+          >
         {/if}
       {/each}
     </div>

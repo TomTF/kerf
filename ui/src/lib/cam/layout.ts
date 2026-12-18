@@ -106,13 +106,15 @@ export function roomIn(pts: Pt[], outline: [number, number][]): number {
 
 /**
  * Lowest, then leftmost free position (5 mm grid) for a part of size w × h, keeping `gap` to
- * the boxes already on the sheet and inside a free sheet shape. Null if there is none.
+ * the boxes already on the sheet, out of the `used` areas (their safety distance is inside them)
+ * and inside a free sheet shape. Null if there is none.
  */
-export function freeSpot(w: number, h: number, taken: Box[], sheet: Sheet): { x: number; y: number } | null {
+export function freeSpot(w: number, h: number, taken: Box[], sheet: Sheet, used: Box[] = []): { x: number; y: number } | null {
   const step = 5;
   for (let y = sheet.margin; y + h <= sheet.h - sheet.margin + 1e-6; y += step) {
     for (let x = sheet.margin; x + w <= sheet.w - sheet.margin + 1e-6; x += step) {
       const box = { minX: x, minY: y, maxX: x + w, maxY: y + h };
+      if (used.some((u) => overlap(box, u, -1e-6))) continue;
       // On a free shape the box keeps the margin inside it too.
       if (!taken.some((t) => overlap(box, t, sheet.gap)) && (!sheet.outline || inside(box, sheet))) return { x, y };
     }

@@ -5,7 +5,7 @@
 //! (`options.lang`), like the program it writes.
 
 use kerf_cam::cam::{CamOptions, plan};
-use kerf_cam::nest::{Sheet, arrange, arrange_in};
+use kerf_cam::nest::{Sheet, Used, arrange_around};
 use kerf_cam::table::CutParams;
 use kerf_cam::templates::Template;
 use kerf_cam::{Lang, Placement, Shape, gcode};
@@ -80,16 +80,18 @@ struct NestIn {
     /// A sheet of free shape: its polygon in sheet coordinates (the rectangle `sheet` otherwise).
     #[serde(default)]
     outline: Option<Vec<[f64; 2]>>,
+    /// Areas cut already (`{minX, minY, maxX, maxY}`), with their safety distance: no part on them.
+    #[serde(default)]
+    used: Vec<Used>,
 }
 
-/// Arranges parts on the sheet, a rectangle or the polygon `outline`: `{ placements, left }`.
+/// Arranges parts on the sheet, a rectangle or the polygon `outline`, around the `used` areas:
+/// `{ placements, left }`.
 #[wasm_bindgen(js_name = nestParts)]
 pub fn nest_parts(input: &str) -> String {
     run(input, |n: NestIn| {
-        let (placements, left) = match &n.outline {
-            Some(o) => arrange_in(&n.shapes, &n.sheet, o, n.rotate),
-            None => arrange(&n.shapes, &n.sheet, n.rotate),
-        };
+        let (placements, left) =
+            arrange_around(&n.shapes, &n.sheet, n.outline.as_deref(), &n.used, n.rotate);
         Ok(json!({ "placements": placements, "left": left }))
     })
 }
@@ -197,5 +199,33 @@ mod tests {
         let tri = nest(json!([[0, 0], [300, 0], [0, 300]]));
         assert_eq!(tri["placements"].as_array().unwrap().len(), 1, "{tri}");
         assert_eq!(tri["left"].as_array().unwrap().len(), 2, "{tri}");
+    }
+
+    #[test]
+    fn nest_parts_keeps_off_the_used_areas() {
+        let sq = Template::Rect {
+            w: 100.0,
+            h: 100.0,
+            r: 0.0,
+        }
+        .shape()
+        .unwrap();
+        let shapes: Vec<_> = (0..2).map(|i| (sq.clone(), i.to_string())).collect();
+        let sheet = json!({ "w": 1000, "h": 300, "margin": 10, "gap": 10 });
+        let used = json!([{ "minX": 0, "minY": 0, "maxX": 400, "maxY": 300 }]);
+        let input = json!({ "shapes": shapes, "sheet": sheet, "rotate": false, "used": used });
+        let out = serde_json::from_str::<Value>(&nest_parts(&input.to_string())).unwrap();
+        let xs: Vec<f64> = out["placements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["x"].as_f64().unwrap())
+            .collect();
+        assert_eq!(xs, vec![400.0, 510.0], "{out}");
+        // On a polygon too; a sheet cut all over leaves both parts out.
+        let input = json!({ "shapes": shapes, "sheet": sheet, "outline": [[0, 0], [1000, 0], [1000, 300], [0, 300]],
+            "used": [{ "minX": 0, "minY": 0, "maxX": 1000, "maxY": 300 }] });
+        let out = serde_json::from_str::<Value>(&nest_parts(&input.to_string())).unwrap();
+        assert_eq!(out["left"], json!([0, 1]), "{out}");
     }
 }

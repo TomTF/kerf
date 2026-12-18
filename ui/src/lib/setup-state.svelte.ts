@@ -1,5 +1,6 @@
 import { isTauri } from './backend';
-import { plate } from './cam/plate.svelte';
+import { CRATER, plate } from './cam/plate.svelte';
+import { cutsIntoUsed } from './cam/used-area';
 import { m } from './i18n/i18n.svelte';
 import { addProbes, probeFrom, probeRefusalText, probeTo } from './job/add-probes';
 import { zeroZAtTop } from './job/checks';
@@ -10,10 +11,10 @@ import { edgeAngle, type EdgeError } from './job/transform';
 import { num } from './i18n/format';
 import { jogBlock, probeTest, probeZero } from './jog';
 import { machine } from './machine.svelte';
-import { sheetZero } from './next-sheet';
+import { moreJob, sheetZero } from './next-sheet';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
-import { setupSteps, type FormFacts } from './setup';
+import { setupSteps, type FormFacts, type OnUsed } from './setup';
 import { sheetForm } from './sheet-form.svelte';
 import { thc } from './thc.svelte';
 import { jobThcTarget } from './thc-format';
@@ -88,7 +89,30 @@ class SetupState {
     const p = job.fullProgram ?? job.program;
     return !!p && p.contours.every((c) => c.probed);
   });
-  /** The zero facts; after Fertig as the way picked says (next sheet at the same stop, a new sheet). */
+  /**
+   * Under "Weitere Teile aus diesem Blech": the loaded job is the one cut, a new one beside it, a
+   * file, or any job once the corner or angle is new (moreJob).
+   */
+  more = $derived(
+    moreJob(phase.choice, job.origin, job.full?.text ?? job.text, { x: machine.zeroTimes.x, y: machine.zeroTimes.y, rotation: job.rotation }),
+  );
+  /**
+   * Why the loaded job may not run on this sheet for its locked areas (S1); null when it may. Also
+   * without "Weitere Teile" (the areas are kept over a restart): a job that cuts into one is held.
+   * The job that was cut itself says so on its own (cutAgain).
+   */
+  onUsed = $derived.by((): OnUsed => {
+    if (!plate.used.length || !job.program || this.more === 'cut') return null;
+    if (this.more === 'moved') return 'moved';
+    // The old cut's metal reaches half its kerf and the pierce crater past its centre line (as the
+    // clearance between parts counts them).
+    const reach = (plate.cut?.kerf ?? 1.5) / 2 + CRATER;
+    return cutsIntoUsed(job.program.contours.map((c) => c.bbox), plate.used, plate.room.gap, reach) ? 'into' : null;
+  });
+  /**
+   * The zero facts; after Fertig as the way picked says (next sheet at the same stop, more parts
+   * from this sheet, a new sheet).
+   */
   zeroFacts = $derived<ZeroFacts>(
     sheetZero(
       {
@@ -102,6 +126,7 @@ class SetupState {
       },
       phase.choice,
       this.probesAll,
+      this.more,
     ),
   );
   /**
@@ -211,13 +236,16 @@ class SetupState {
         zero: machine.zeroTimes,
         unhomed: !!this.zeroFacts.unhomed,
         zeroLock: phase.zeroLock,
+        cornerLock: phase.cornerLock,
         aligning: this.aligning,
         tilt: this.align?.step === 'ask' ? this.align.deg : null,
         rotation: job.rotation,
         probing: zeroing.probing,
         noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
         noRoomTest: !probeTest(machine.status?.mpos),
-        way: phase.choice?.way === 'more' ? null : (phase.choice?.way ?? null),
+        way: phase.choice?.way === 'more' ? (this.more === 'cut' || this.more === 'beside' ? 'more' : null) : (phase.choice?.way ?? null),
+        cutAgain: this.more === 'cut',
+        onUsed: this.onUsed,
         form: this.form,
       },
       {
@@ -338,7 +366,7 @@ class SetupState {
   alignPoint2() {
     const a = this.align;
     const here = this.#here();
-    if (a?.step !== 2 || !here || !this.#still() || zeroing.refused()) return;
+    if (a?.step !== 2 || !here || !this.#still() || zeroing.refused(['x', 'y'])) return;
     const r = edgeAngle(a.p1, here);
     if (r.error) this.align = { ...a, error: r.error };
     else if (r.unusual) this.align = { step: 'ask', p1: a.p1, p2: here, deg: r.deg };
@@ -357,7 +385,7 @@ class SetupState {
 
   /** The angle is taken. An unusual one wants the preview seen again: the job turned a lot. */
   #take(deg: number, unusual: boolean) {
-    if (zeroing.refused()) return;
+    if (zeroing.refused(['x', 'y'])) return;
     job.setRotation(deg);
     if (unusual) job.unseePreview();
     this.align = null;

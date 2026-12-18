@@ -12,6 +12,9 @@ import { axisList, backAtBefore, probedText, probeFailedText, settle, takeUndo, 
  */
 const PROBED_WAIT_MS = 1500;
 
+/** Why zeroing `axes` is locked: X or Y by the corner lock, Z alone by the zero lock. */
+const lockFor = (axes: readonly Axis[]) => (axes.some((a) => a !== 'z') ? phase.cornerLock : phase.zeroLock);
+
 /**
  * "Null", "Nullpunkt X/Y" and "Z antasten" with an undo. The undo comes once the controller shows
  * the new offset: in the notice bar, or for a zero set in "Ablauf" (`inline`) on that step's done
@@ -40,7 +43,7 @@ class Zeroing {
    * the sheet takes the rotation `at.rot` (the corner of a free sheet shape, a found place).
    */
   async zero(axes: Axis[], inline = false, at: { x: number; y: number; rot: number } | null = null): Promise<boolean> {
-    if (this.refused()) return false;
+    if (this.refused(axes)) return false;
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -72,7 +75,7 @@ class Zeroing {
   async probeZ(switchTravel: number, inline = false): Promise<'taken' | 'same' | null> {
     const st = machine.status;
     const lines = probeZero(st?.mpos, switchTravel);
-    if (!lines || !st?.wco || !st.wpos || this.probing || this.refused()) return null;
+    if (!lines || !st?.wco || !st.wpos || this.probing || this.refused(['z'])) return null;
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -103,7 +106,7 @@ class Zeroing {
   async undo(u: ZeroUndo) {
     this.#offered = null;
     if (this.inline === u) this.inline = null;
-    const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts, session: machine.session });
+    const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(u.axes), starts: job.starts, session: machine.session });
     if (why) {
       notice.show(m().machine.zeroing.notUndone(why), null, 'warn');
       return;
@@ -127,28 +130,29 @@ class Zeroing {
     if (!u || u.axes.join() !== axes.join()) return null;
     const f = { wco: machine.status?.wco, idle: true, starts: job.starts, session: machine.session };
     if (undoBlock(u, f)) return null;
-    return { run: () => void this.undo(u), ready: this.#idle() };
+    return { run: () => void this.undo(u), ready: this.#idle(axes) };
   }
 
   /**
-   * While a job is interrupted the zero stays as its rest needs it (phase.zeroLock): nothing is
-   * sent, not even the sheet rotation is touched, and the notice says why.
+   * While a job is interrupted the zero stays as its rest needs it (phase.zeroLock), and the corner
+   * while a rest sheet's locked areas need it (phase.cornerLock, X and Y only): nothing is sent,
+   * not even the sheet rotation is touched, and the notice says why.
    */
-  refused(): boolean {
-    const why = phase.zeroLock;
+  refused(axes: readonly Axis[] = ['x', 'y', 'z']): boolean {
+    const why = lockFor(axes);
     if (why) notice.show(why, null, 'warn');
     return why !== null;
   }
 
-  /** Connected and at rest (not jogging: the controller refuses G10 then), no job, the zero not locked. */
-  #idle(): boolean {
+  /** Connected and at rest (not jogging: the controller refuses G10 then), no job, the zero of `axes` not locked. */
+  #idle(axes: readonly Axis[] = ['x', 'y', 'z']): boolean {
     return (
       machine.link === 'connected' &&
       !machine.stale &&
       machine.status?.state.kind === 'idle' &&
       !machine.offsetPending &&
       !job.busy &&
-      !phase.zeroLock
+      !lockFor(axes)
     );
   }
 

@@ -105,6 +105,8 @@ export const machineDe = {
       interrupted: 'Ecke gesperrt, bis der Job beendet ist',
       /** The same while a rest job is loaded without an interruption (from the preview). */
       restLoaded: 'Ecke gesperrt, solange der Restjob geladen ist. „Ganzen Job laden“ gibt sie frei.',
+      /** Under "Weitere Teile aus diesem Blech" while the sheet has locked areas (S1). */
+      usedLocked: 'Ecke und Winkel gesperrt: die gesperrten Flächen gelten nur mit ihnen. „Neues Blech …“ in Schneiden gibt sie frei.',
     },
     /** The phase Einrichten (WorkflowCard, setup.ts): four steps from the homing to Start. */
     setup: {
@@ -225,6 +227,21 @@ export const machineDe = {
       noWco: 'Nullpunkt noch unbekannt',
       /** The sheet after "Nächstes Blech, gleicher Anschlag" (Fertig, M8). */
       sameStop: 'gleicher Anschlag',
+      /** The sheet after "Weitere Teile aus diesem Blech" (S1): corner and surface stay. */
+      sameSheet: 'gleiches Blech, Teile daneben',
+      /** The job step while the job that was cut is still loaded after "Weitere Teile". */
+      cutAgain: 'schon geschnitten – neue Teile aus Schneiden holen',
+      /** The box in the job step for it (rule 3). */
+      cutAgainBox: 'Dieser Job ist auf dem Blech schon geschnitten. Von vorn schneidet er dieselbe Stelle noch einmal.',
+      cutAgainFix: 'Weitere Teile anordnen',
+      /** The job step when the loaded job cuts into a locked area of the sheet (S1). */
+      onUsed: 'Job schneidet in gesperrte Fläche',
+      /** The same once the corner or the angle is new since the areas were cut. */
+      usedMoved: 'Ecke/Winkel neu: gesperrte Flächen stimmen nicht mehr',
+      /** The box in the job step for both. */
+      onUsedBox: 'Auf diesem Blech ist dort schon geschnitten. In Schneiden die Teile neu anordnen oder die Fläche freigeben.',
+      usedMovedBox: 'Ecke oder Winkel sind seit dem Schnitt neu: die gesperrten Flächen liegen nicht mehr dort, wo geschnitten wurde. In Schneiden „Neues Blech …“ wählen oder die Flächen freigeben.',
+      usedFix: 'Gesperrte Flächen ansehen',
     },
     /** The phase Fertig (FinishedCard, M3): the run in one line, the ways on, the cut. */
     finished: {
@@ -236,6 +253,13 @@ export const machineDe = {
       nextSub: 'Neues Blech an denselben Anschlag legen. Ecke und Vorschau bleiben.',
       more: 'Weitere Teile aus diesem Blech',
       moreSub: 'In Schneiden weitere Teile anordnen, das Blech bleibt liegen.',
+      /** After "Weitere Teile": the cut parts are locked in Schneiden (S1). */
+      locked: (n: number) =>
+        n === 1 ? '1 geschnittenes Teil ist gesperrt, neue Teile kommen daneben.' : `${n} geschnittene Teile sind gesperrt, neue Teile kommen daneben.`,
+      /** The notice's action: the parts just cut once more, arranged beside them. */
+      again: 'Dieselben noch einmal',
+      againNotFit: (n: number) => (n === 1 ? '1 Teil passt nicht mehr daneben.' : `${n} Teile passen nicht mehr daneben.`),
+      againDone: 'Dieselben Teile neben die geschnittenen gelegt.',
       fresh: 'Neues Blech einrichten',
       freshSub: 'Ecke und Oberfläche neu setzen.',
       rate: 'Wie war der Schnitt?',
@@ -613,5 +637,7 @@ export const machineDe = {
     flange: 'Flansch DN80',
     gusset: 'Knotenblech',
     ring: 'Ring',
+    /** `?used`: the new parts beside the cut ones (S1). */
+    holePlate: 'Lochplatte',
   },
 };

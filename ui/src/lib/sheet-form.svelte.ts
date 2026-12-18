@@ -203,7 +203,7 @@ class SheetForm {
   closeBlock = $derived(this.points.length < 3 ? m().machine.form.minPoints : this.crossing ? m().machine.form.crossFirst : null);
   /** Why taking the shape is locked (a zero is set); null when it can be done. */
   takeBlock = $derived(
-    this.#jog ?? phase.zeroLock ?? (machine.offsetPending ? m().jobPanel.hint.zeroPending : this.laserChanged ? m().machine.form.laserChanged : null),
+    this.#jog ?? phase.cornerLock ?? (machine.offsetPending ? m().jobPanel.hint.zeroPending : this.laserChanged ? m().machine.form.laserChanged : null),
   );
   /**
    * Why "Punkt 1 stimmt" is locked. After a new homing the zero stays (G54 survives it), so only

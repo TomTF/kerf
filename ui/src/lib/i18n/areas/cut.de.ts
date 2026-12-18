@@ -28,6 +28,8 @@ export const cutDe = {
       whole: 'Ganzes Blech',
       changeSize: 'Blechmaße ändern',
       size: (w: string, h: string) => `Blech ${w} × ${h} mm`,
+      /** The sheet once parts were cut from it (S1). */
+      restSize: (w: string, h: string) => `Restblech ${w} × ${h} mm`,
       showPaths: 'Schneidbahnen zeigen',
       paths: 'Bahnen',
       arrangeLabel: 'Automatisch anordnen',
@@ -39,7 +41,25 @@ export const cutDe = {
       remove: 'Entfernen',
       /** The sheet drawing (SheetView). */
       image: (w: string, h: string, n: number) => `Blech ${w} × ${h} mm mit ${n === 1 ? '1 Teil' : `${n} Teilen`}`,
-      zero: 'Nullpunkt',
+      zero: 'Ecke links vorne = Nullpunkt',
+      /** At the edge of the areas cut already (S1); the short one where the long one has no room. */
+      usedLabel: (time: string) => `geschnitten ${time} · gesperrt`,
+      usedLabelShort: (time: string) => `${time} gesperrt`,
+      /** A tap on a locked area selects it. */
+      pickArea: 'Gesperrte Fläche wählen',
+    },
+
+    /** The rest sheet (S1): areas cut already are locked. */
+    used: {
+      /** The row below the sheet while nothing is selected. */
+      note: 'Neue Teile kommen neben die gesperrten Flächen. Fläche antippen, um sie freizugeben.',
+      /** The row below the sheet for a selected area. */
+      area: (time: string) => `Gesperrte Fläche · geschnitten ${time}`,
+      free: 'Fläche freigeben',
+      freeAll: 'Alle freigeben',
+      freeAllLabel: 'Alle gesperrten Flächen freigeben',
+      freed: 'Fläche freigegeben.',
+      freedAll: (n: number) => (n === 1 ? '1 Fläche freigegeben.' : `${n} Flächen freigegeben.`),
     },
 
     /** The material card: torch, material, thickness and the cut values. */
@@ -57,21 +77,74 @@ export const cutDe = {
       volts: 'Sollspannung',
       kerf: 'Fuge',
       pierceDelay: 'Einstechzeit',
-      pierceHeight: 'Zündhöhe',
-      cutHeight: 'Schnitthöhe',
       heights: 'Zündhöhe / Schnitthöhe',
-      setCurrent: (amps: string) => `Strom ${amps} A, am Powermax einstellen.`,
-      markChecked: 'Nach Probeschnitt geprüft',
       checked: 'Geprüft',
       checkedOn: (day: string) => `Geprüft am ${day}`,
       done: 'Fertig',
-      reset: 'Auf Richtwerte zurücksetzen',
-      adjust: 'Werte anpassen',
+      adjust: 'Werte und Hilfe',
       ownPrefix: 'Eigene Werte · ',
       ownTitle: 'Eigene Werte.',
       ownHint: 'Nach einem Probeschnitt als geprüft markieren.',
       guideTitle: 'Richtwerte.',
       guideHint: 'Vor dem ersten Schnitt mit dem Handbuch des Powermax 45 SYNC abgleichen.',
+    },
+
+    /** The cut data page (S2): each value with what it does, own values, help per cut edge. */
+    cutData: {
+      label: 'Schnittdaten',
+      back: 'Schneiden',
+      guide: 'Richtwerte aus dem Handbuch, mit Probeschnitt prüfen',
+      own: (n: number) => (n === 1 ? '1 Wert geändert, ↺ setzt ihn zurück' : `${n} Werte geändert, ↺ setzt einzeln zurück`),
+      /** Marks the values as checked: the test cut was good. */
+      testGood: 'Probeschnitt gut',
+      testGoodLabel: 'Nach einem guten Probeschnitt als geprüft speichern',
+      reset: 'Zurücksetzen',
+      resetLabel: 'Alle Werte zurück auf die Richtwerte',
+      groups: { pierce: 'Einstechen', end: 'Ende der Kontur', cut: 'Schneiden' },
+      /** Plain name, the technical word small behind it (rule 4), and what the value does. */
+      rows: {
+        pierceHeight: { name: 'Einstechhöhe', term: '', effect: 'Höher schont die Düse, zu hoch zündet schlecht.' },
+        pierceDelay: { name: 'Wartezeit beim Einstechen', term: 'Pierce-Zeit', effect: 'Länger, bis der Strahl sicher durch ist.' },
+        overburn: { name: 'Nachlauf', term: 'Overburn', effect: 'Fährt über den Anfang hinaus, damit das Teil frei ist.' },
+        cutHeight: { name: 'Schnitthöhe', term: '', effect: 'Abstand beim Anschneiden, danach regelt der THC.' },
+        feed: { name: 'Vorschub', term: '', effect: 'Zu langsam: Bart unten. Zu schnell: Bart oben.' },
+        current: { name: 'Strom', term: '', effect: 'Nur am Powermax einstellbar, passend zur Düse.' },
+        volts: { name: 'Schneidspannung', term: 'THC-Soll', effect: 'Höher hebt den Brenner, der THC regelt danach.' },
+        kerf: { name: 'Schnittbreite', term: 'Fuge', effect: 'Die Bahn läuft um die halbe Breite außen herum.' },
+      },
+      /** Under the overburn: it is one value for every material, Zurücksetzen leaves it. */
+      allMaterials: 'gilt für alle Materialien',
+      /** The button under a changed value: back to the guide value. */
+      resetValue: (name: string, value: string, unit: string) => `${name} zurück auf Richtwert ${value} ${unit}`,
+      valueReset: (name: string) => `${name} zurück auf Richtwert.`,
+      machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte und kleine Löcher“.',
+      help: {
+        title: 'Schnitt nicht gut?',
+        pick: 'Antippen, wie die Kante aussieht.',
+        /** After the name of what was seen, in bold. */
+        cause: {
+          drossBelow: 'heißt meist: zu langsam.',
+          drossAbove: 'heißt meist: zu schnell, oder der Brenner steht zu hoch.',
+          bevel: 'heißt meist: der Brenner steht zu hoch.',
+          notThrough: 'heißt meist: zu schnell für die Dicke.',
+        },
+        /** When the change does not help. */
+        tip: {
+          drossBelow: 'Bleibt der Bart: Schnitthöhe prüfen, Düse und Elektrode ansehen.',
+          drossAbove: 'Bleibt er: Schneidspannung etwas senken, dann fährt der Brenner tiefer.',
+          bevel: 'Bleibt sie: Düse und Elektrode ansehen, abgenutzte Teile schneiden schräg.',
+          notThrough: (amps: string) => `Bleibt es: am Powermax ${amps} A prüfen und ob die Masseklemme fest sitzt.`,
+        },
+        propose: 'Vorschlag:',
+        /** Why the cut voltage goes down. */
+        lower: 'Brenner tiefer',
+        atEdge: (name: string) => `${name} steht schon am Rand des Bereichs: Düse und Elektrode ansehen.`,
+        apply: 'Übernehmen',
+        applyLabel: (name: string, value: string, unit: string, cut: string) => `${name} ${value} ${unit} für ${cut} übernehmen`,
+        applied: (name: string, value: string, unit: string, cut: string) => `${name} jetzt ${value} ${unit}, gespeichert für ${cut}.`,
+        after: 'Danach ein Probeschnitt.',
+        note: 'Dieselbe Hilfe kommt nach jedem Job unter „Wie war der Schnitt?“.',
+      },
     },
 
     /** The parts card: one row per kind of part. */
@@ -123,6 +196,7 @@ export const cutDe = {
       beyond: 'Teile ragen über das Blech. Anordnen?',
       edge: (mm: string) => `Teile zu nah am Rand (mindestens ${mm} mm). Anordnen?`,
       close: (mm: string) => `Teile zu nah beieinander (mindestens ${mm} mm). Anordnen?`,
+      used: 'Teile liegen auf einer geschnittenen Fläche. Anordnen?',
     },
 
     /** Name of a placed part drawn as an own shape. */
@@ -159,6 +233,8 @@ export const cutDe = {
       toMachine: 'Weiter zur Maschine ›',
       /** Why "Neues Blech …" is locked. */
       running: 'Job läuft',
+      /** Short, in the bar: a rest job holds the corner (the whole reason stands under the sheet). */
+      restLoaded: 'Restjob geladen',
       interrupted: 'erst Job beenden',
       /** The bar above a free shape. */
       shape: 'Freie Form',

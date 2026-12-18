@@ -21,6 +21,10 @@ import { nextButton, type NextButton } from './next-state';
 import { sameVolts } from './thc-format';
 
 export type StepId = 'home' | 'job' | 'sheet' | 'thc';
+
+/** The loaded job and the sheet's locked areas (S1), see SetupFacts.onUsed. */
+export type OnUsed = 'into' | 'moved' | null;
+
 /** The points of the step "Blech", in their order. */
 export type SheetPartId = 'corner' | 'surface' | 'outline';
 
@@ -50,6 +54,8 @@ export interface SetupFacts {
   unhomed: boolean;
   /** Why the work zero may not change (phase.zeroLock: an interrupted job or its rest job); null when it may. */
   zeroLock: string | null;
+  /** Why the corner (X/Y zero) may not change while Z may (phase.cornerLock); absent: as zeroLock. */
+  cornerLock?: string | null;
   /** The sheet-edge flow is open: the corner is not done until its answer is in. */
   aligning: boolean;
   /** The edge measured steeper than usual and waits for "Übernehmen" (degrees); null otherwise. */
@@ -63,10 +69,17 @@ export interface SetupFacts {
   noRoomTest: boolean;
   /**
    * The way picked after the last cut (next-sheet.ts): `next` the new sheet lies at the same stop
-   * (the corner says so), `new` a new sheet (its corner is open, not amber "schon geschnitten");
-   * null when none.
+   * (the corner says so), `more` more parts beside the cut ones on the same sheet, `new` a new
+   * sheet (its corner is open, not amber "schon geschnitten"); null when none.
    */
-  way?: 'next' | 'new' | null;
+  way?: 'next' | 'more' | 'new' | null;
+  /** "Weitere Teile aus diesem Blech" and the job loaded is still the one that was cut. */
+  cutAgain?: boolean;
+  /**
+   * Why the loaded job may not run for the sheet's locked areas: `into` it cuts into one, `moved`
+   * the corner or angle is new since they were cut; null when it may.
+   */
+  onUsed?: OnUsed;
   /** The free sheet shape (Design-Konzept 4a), when the step "Blech" is set to it; null: Rechteck. */
   form?: FormFacts | null;
 }
@@ -191,8 +204,11 @@ export interface ThcStep extends ThcFacts {
 
 export interface Setup {
   steps: SetupStep[];
-  /** The loaded job's name (null: none), and how often it ignites without probing. */
-  job: { name: string | null; unprobed: number };
+  /**
+   * The loaded job's name (null: none), how often it ignites without probing, and whether it is
+   * the job just cut under "Weitere Teile aus diesem Blech".
+   */
+  job: { name: string | null; unprobed: number; cutAgain: boolean; onUsed: OnUsed };
   sheet: SheetStep;
   thc: ThcStep | null;
   /** "Nur entsperren": hidden unless locked; then whether it can be tapped. */
@@ -237,11 +253,16 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
   const loaded = j.name !== null;
   const fileBad = j.errors > 0 || j.unprobed > 0;
   const seen = !!j.items?.find((i) => i.id === 'preview')?.ok;
-  const jobDone = loaded && !fileBad && seen;
+  // Under "Weitere Teile" the job that was cut would cut the same place again: a new one first.
+  const jobDone = loaded && !fileBad && seen && !f.cutAgain && !f.onUsed;
   const hints = j.hints ? m().jobPanel.facts.hints(j.hints) : null;
   const jobState = !loaded
     ? null
-    : j.errors
+    : f.cutAgain
+      ? s.cutAgain
+      : f.onUsed
+      ? (f.onUsed === 'moved' ? s.usedMoved : s.onUsed)
+      : j.errors
       ? m().jobPanel.facts.errors(j.errors)
       : j.unprobed
         ? s.unprobed(j.unprobed)
@@ -268,7 +289,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       id: 'job',
       done: jobDone,
       reason: f.busy ? t.block.job : null,
-      warn: loaded && j.errors === 0 && (j.unprobed > 0 || j.hints > 0),
+      warn: loaded && j.errors === 0 && (j.unprobed > 0 || j.hints > 0 || !!f.cutAgain || !!f.onUsed),
       bad: j.errors > 0,
       done$: jobState ?? '',
       open$: jobState,
@@ -279,10 +300,12 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       // Its points say why they are locked or amber; the step itself only waits for its turn.
       reason: null,
       done$: f.form
-        ? m().machine.form.doneLine(f.form.points)
+        ? [f.way === 'more' ? s.sameSheet : null, m().machine.form.doneLine(f.form.points)].filter(Boolean).join(' · ')
         : f.way === 'next'
           ? s.sameStop
-          : cornerAt !== null
+          : f.way === 'more'
+            ? s.sameSheet
+            : cornerAt !== null
             ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}`
             : s.done,
       wait$: waitJob,
@@ -331,7 +354,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
   sheet.parts = sheet.parts.map((p) => ({ ...p, primary: sheetNext && p.now && p.reason === null && !p.busy }));
   return {
     steps,
-    job: { name: j.name, unprobed: j.unprobed },
+    job: { name: j.name, unprobed: j.unprobed, cutAgain: loaded && !!f.cutAgain, onUsed: loaded && !f.cutAgain ? (f.onUsed ?? null) : null },
     sheet,
     thc,
     unlock: !f.alarm ? 'hidden' : offline ? 'off' : 'on',
@@ -352,7 +375,7 @@ export function turnText(deg: number): string {
 function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
   const t = m().machine;
   const s = t.setup;
-  const zeroReason = jog ?? f.zeroLock;
+  const zeroReason = jog ?? (f.cornerLock !== undefined ? f.cornerLock : f.zeroLock);
   const probeReason =
     probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, zeroLock: f.zeroLock }) ?? (f.aligning ? t.block.aligning : null);
 
@@ -368,8 +391,11 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
   // Not for a new sheet picked after the cut: its corner is simply the next thing to do.
   const old = !form && !cornerSet && !f.aligning && f.way !== 'new' && (f.used || f.wcoKnown || f.unhomed);
   const cornerAt = xyZeroAt(f.zero);
+  const shapeState = form ? formState(form, f.xyOk, turn ? s.turnFails : travelXY ? s.travel : null) : '';
   const cornerState = form
-    ? formState(form, f.xyOk, turn ? s.turnFails : travelXY ? s.travel : null)
+    ? f.way === 'more' && cornerDone
+      ? `${s.sameSheet} · ${shapeState}`
+      : shapeState
     : turn
       ? s.turnFails
       : travelXY
@@ -379,7 +405,9 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
             ? clockTime(cornerAt)
             : f.way === 'next'
               ? `${s.sameStop} · ${clockTime(cornerAt)}`
-              : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
+              : f.way === 'more'
+                ? `${s.sameSheet} · ${clockTime(cornerAt)}`
+                : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
           : old
             ? f.unhomed
               ? s.unhomed

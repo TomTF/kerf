@@ -289,7 +289,20 @@
       <strong class="jobname" title={setup.job.name}>{setup.job.name}</strong>
       <Button variant="quiet" disabled={!!step.reason} onclick={() => (choosing = true)}>{t.other}</Button>
     </div>
-    {#if setup.job.unprobed}
+    {#if setup.job.cutAgain}
+      <!-- "Weitere Teile aus diesem Blech": the job just cut would cut the same place again (rule 3). -->
+      <div class="box" role="group" aria-label={m().machine.setup.cutAgain}>
+        <p class="boxtext">{m().machine.setup.cutAgainBox}</p>
+        <Button variant="primary" onclick={onsheet}>{m().machine.setup.cutAgainFix}</Button>
+      </div>
+    {:else if setup.job.onUsed}
+      <!-- The job cuts into a locked area, or the corner moved since the areas were cut (S1). -->
+      {@const moved = setup.job.onUsed === 'moved'}
+      <div class="box" role="group" aria-label={moved ? m().machine.setup.usedMoved : m().machine.setup.onUsed}>
+        <p class="boxtext">{moved ? m().machine.setup.usedMovedBox : m().machine.setup.onUsedBox}</p>
+        <Button variant="primary" onclick={onsheet}>{m().machine.setup.usedFix}</Button>
+      </div>
+    {:else if setup.job.unprobed}
       <!-- The finding and its fix in one box (rule 3). -->
       <div class="box" role="group" aria-label={t.probeBox.what}>
         <p class="boxhead"><span class="warn-t">{t.probeBox.title}</span> {t.probeBox.what}</p>

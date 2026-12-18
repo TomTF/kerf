@@ -41,7 +41,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    /* 3 px above and below: the 48 px buttons fit the 56 px box exactly. */
+    padding: 3px 3px 3px var(--space-4);
     background: var(--surface-2);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-m);
@@ -70,8 +71,9 @@
     display: grid;
     place-items: center;
     background: none;
-    border: none;
-    border-radius: var(--radius-s);
+    /* Its edge shows the whole 48 px target, not only the cross. */
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
     color: var(--text-muted);
     cursor: pointer;
   }

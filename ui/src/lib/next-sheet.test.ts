@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale } from './i18n/i18n.svelte';
 import { zeroState, zeroZSet, type ZeroFacts } from './job/preflight';
-import { choiceNow, nextSheetDialog, sheetZero, type DialogFacts, type SheetChoice } from './next-sheet';
+import { choiceNow, moreJob, nextSheetDialog, sheetZero, type DialogFacts, type SheetChoice } from './next-sheet';
 
 afterEach(() => {
   locale.lang = 'de';
@@ -60,8 +60,37 @@ describe('the sheet under the way picked', () => {
     expect(zeroState(set)).toMatchObject({ xyOk: true, zOk: true });
   });
 
-  it('more parts from this sheet: as after any cut (its locking comes with Schneiden)', () => {
-    expect(sheetZero(CUT, choice('more'), true)).toBe(CUT);
+  it('more parts from this sheet: corner and surface stay for a new job from Schneiden', () => {
+    const more: SheetChoice = { ...choice('more'), cut: 'G1 X10' };
+    const beside = moreJob(more, { kind: 'sheet', key: 'k2' }, 'G1 X300');
+    expect(beside).toBe('beside');
+    expect(zeroState(sheetZero(CUT, more, false, beside))).toMatchObject({ xyOk: true, zOk: true, used: false });
+  });
+
+  it('more parts from this sheet: the job cut stays loaded, the corner holds (its job step stops it)', () => {
+    const more: SheetChoice = { ...choice('more'), cut: 'G1 X10' };
+    expect(moreJob(more, { kind: 'sheet', key: 'k' }, 'G1 X10')).toBe('cut');
+    expect(zeroState(sheetZero(CUT, more, true, 'cut'))).toMatchObject({ xyOk: true, used: false });
+  });
+
+  it('more parts from this sheet once the corner or the angle is new: the areas no longer match', () => {
+    const sheet = { x: at(12, 17), y: at(12, 17), rotation: 1.5 };
+    const more: SheetChoice = { ...choice('more'), cut: 'G1 X10', sheet };
+    expect(moreJob(more, { kind: 'sheet', key: 'k2' }, 'G1 X300', sheet)).toBe('beside');
+    expect(moreJob(more, { kind: 'sheet', key: 'k2' }, 'G1 X300', { ...sheet, x: at(13, 5), y: at(13, 5) })).toBe('moved');
+    expect(moreJob(more, { kind: 'sheet', key: 'k' }, 'G1 X10', { ...sheet, rotation: 0 })).toBe('moved');
+    expect(moreJob(more, { kind: 'sheet', key: 'k' }, 'G1 X10', { ...sheet, x: null, y: null })).toBe('moved');
+    // As after any cut: a new corner counts by itself, the old one is "schon geschnitten".
+    expect(sheetZero(CUT, more, true, 'moved')).toBe(CUT);
+  });
+
+  it('more parts from this sheet with a file from elsewhere: as after any cut', () => {
+    const more: SheetChoice = { ...choice('more'), cut: 'G1 X10' };
+    const file = moreJob(more, { kind: 'file' }, 'G1 X300');
+    expect(file).toBe('file');
+    expect(sheetZero(CUT, more, true, file)).toBe(CUT);
+    expect(moreJob(choice('next'), { kind: 'sheet', key: 'k' }, 'G1')).toBeNull();
+    expect(moreJob(null, null, '')).toBeNull();
   });
 });
 

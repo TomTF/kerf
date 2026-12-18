@@ -10,8 +10,9 @@
   import SheetDialog from '../lib/components/SheetDialog.svelte';
   import NewSheetDialog from '../lib/components/NewSheetDialog.svelte';
   import SheetView from '../lib/components/SheetView.svelte';
+  import CutDataPage from '../lib/components/CutDataPage.svelte';
   import { templateSize } from '../lib/cam/catalog';
-  import { checkedText, fieldRange, type CutField } from '../lib/cam/cut-overrides';
+  import { checkedText } from '../lib/cam/cut-overrides';
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
   import type { Box } from '../lib/cam/layout';
   import { plate, type Removed } from '../lib/cam/plate.svelte';
@@ -22,6 +23,7 @@
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../lib/job/take-sheet';
   import { nav } from '../lib/nav.svelte';
   import { clockTime } from '../lib/job/preflight';
+  import { freeAllWithUndo, placeAgain } from '../lib/finish-state.svelte';
   import { phase } from '../lib/phase-state.svelte';
   import { sheetForm } from '../lib/sheet-form.svelte';
 
@@ -32,20 +34,24 @@
 
   let showPaths = $state(true);
   let materialOpen = $state(false);
+  /** The cut data page (S2) in place of the sheet; `?cutdata` opens it in the browser preview. */
+  let dataOpen = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).has('cutdata'));
   // A cut rated in Fertig (nav.cutHelp): the cut data open, with what was seen. Fertig sends it
   // only when the job's material is the one chosen here: nothing is switched unasked.
   $effect(() => {
     if (!nav.cutHelp || !plate.ready) return;
-    untrack(() => (materialOpen = true));
+    untrack(() => (dataOpen = true));
   });
-  /** Closes the cut data; what was seen in Fertig is dealt with then. */
+  /** Closes the material choice. */
   function closeMaterial() {
-    adjusting = false;
+    materialOpen = false;
+  }
+  /** Back from the cut data to the sheet; what was seen in Fertig is dealt with then. */
+  function closeData() {
+    dataOpen = false;
     materialOpen = false;
     nav.cutHelp = null;
   }
-  /** The cut values as fields to change, instead of the list. */
-  let adjusting = $state(false);
   let sheetOpen = $state(false);
   /** The right column scrolls on a low screen: it fades out at the bottom while more lies below. */
   let sideEl: HTMLElement | undefined = $state();
@@ -73,26 +79,59 @@
         ? t.newSheet.interrupted
         : (sheetForm.againBlock ?? null),
   );
+  /** The same in a few words, for the bar; the whole reason stands under the sheet then. */
+  const newBlockShort = $derived(newBlock && newBlock === sheetForm.againBlock ? t.newSheet.restLoaded : newBlock);
   /** A free shape measured at the machine is the sheet (S3): when, for the bar. */
   const shapeAt = $derived(plate.sheet.outline && sheetForm.taken ? clockTime(sheetForm.taken.at) : null);
   /** Height of the bar above the sheet: the sheet dialog opens below it. */
   let barHeight = $state(48);
 
+  /**
+   * The locked area selected (S1): a tap selects it, "Fläche freigeben" below the sheet frees it
+   * ("Rückgängig" locks it again). A part selected takes its place, and the other way round.
+   */
+  let usedSel = $state<number | null>(null);
+  const selArea = $derived(usedSel !== null ? (plate.used[usedSel] ?? null) : null);
+  function pickArea(i: number) {
+    plate.selected = null;
+    usedSel = i;
+  }
+  $effect(() => {
+    if (plate.selected !== null) untrack(() => (usedSel = null));
+  });
+  function freeArea() {
+    const a = usedSel !== null ? plate.freeUsed(usedSel) : null;
+    usedSel = null;
+    if (a) notice.show(t.used.freed, undoAction(() => plate.restoreUsed([a])));
+  }
+  function freeAllAreas() {
+    usedSel = null;
+    freeAllWithUndo();
+  }
+
   /** Show the area with the parts (default) or the whole sheet. */
   let whole = $state(false);
+  // A rest sheet (S1) shows whole: what is left of it counts, not only where the parts lie.
+  let hadUsed = plate.used.length > 0;
+  if (hadUsed) whole = true;
+  $effect(() => {
+    const now = plate.used.length > 0;
+    if (now && !hadUsed) untrack(() => (whole = true));
+    hadUsed = now;
+  });
   /** Bumped when the view should fit the parts again (not after every drag, so it holds still). */
   let refit = $state(0);
   let focus = $state<Box | null>(null);
   $effect(() => {
-    void [whole, refit, plate.parts.length, plate.sheet.w, plate.sheet.h, plate.ready];
+    void [whole, refit, plate.parts.length, plate.used.length, plate.sheet.w, plate.sheet.h, plate.ready];
     untrack(() => {
-      if (whole || plate.boxes.size === 0) {
+      if (whole || plate.boxes.size + plate.used.length === 0) {
         focus = null;
         return;
       }
-      // The parts and the zero corner, with room to drag a part further out.
+      // The parts, the areas cut already and the zero corner, with room to drag a part further out.
       let b = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-      for (const x of plate.boxes.values()) {
+      for (const x of [...plate.boxes.values(), ...plate.used]) {
         b = { minX: 0, minY: 0, maxX: Math.max(b.maxX, x.maxX), maxY: Math.max(b.maxY, x.maxY) };
       }
       const room = Math.max(b.maxX, b.maxY) * 0.25;
@@ -186,26 +225,13 @@
     if (id !== undefined) copy(id);
   }
 
-  const cutName = () => `${dataName(plate.material)} ${n(plate.thickness)} mm`;
-
-  function setCut(field: CutField, v: number) {
-    plate.setCutValue(field, v);
-  }
-
-  function checked() {
-    const r = plate.markCutChecked();
-    if (r) notice.show(t.notice.checked(cutName()), undoAction(() => plate.restoreCut(r)));
-  }
-
-  function resetCut() {
-    const r = plate.resetCut();
-    if (r) notice.show(t.notice.reset(cutName()), undoAction(() => plate.restoreCut(r)));
-  }
-
   /** A cut value or size as the table has it (up to 3 decimals), in the UI's number format. */
   const n = (v: number) => num(v, 3);
 </script>
 
+{#if dataOpen && cut}
+  <CutDataPage onclose={closeData} />
+{:else}
 <div class="grid">
   <section class="board" aria-label={t.board.label} style:--bar-h="{barHeight}px">
     <div class="bar" bind:clientHeight={barHeight}>
@@ -216,14 +242,15 @@
       {#if plate.sheet.outline}
         <!-- The shape's name opens "Neues Blech …" too: on a narrow screen it stands for that button. -->
         <button type="button" class="shape" title={t.newSheet.note} aria-haspopup="dialog" disabled={!!newBlock} onclick={() => (newOpen = true)}
-          ><strong>{t.newSheet.shape}</strong>{#if shapeAt}<span class="long"> · {t.newSheet.measured(shapeAt)}</span>{/if}</button
+          ><strong>{t.newSheet.shape}</strong>{#if shapeAt}<span class="long">&nbsp;· {t.newSheet.measured(shapeAt)}</span>{/if}</button
         >
       {:else}
-        <button type="button" class="dims" aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
-          <span class="long">{t.board.size(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
+        <!-- A rest sheet names itself in the picture; the button keeps to the size (X × Y). -->
+        <button type="button" class="dims" class:rest={plate.used.length > 0} aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
+          <span class="long">{(plate.used.length ? t.board.restSize : t.board.size)(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
         </button>
       {/if}
-      <span class="newsheet"><Button state={newBlock ? 'locked' : 'ready'} why={newBlock} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
+      <span class="newsheet" title={newBlock ?? undefined}><Button state={newBlock ? 'locked' : 'ready'} why={newBlockShort} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
       <span class="spacer"></span>
       <button type="button" class="toggle" aria-pressed={showPaths} aria-label={t.board.showPaths} onclick={() => (showPaths = !showPaths)}>
         <span class="box" aria-hidden="true">{showPaths ? '✓' : ''}</span>{t.board.paths}
@@ -239,11 +266,19 @@
         paths={showPaths ? (planned?.toolpaths ?? null) : null}
         {focus}
         disabled={job.busy}
-        onselect={(id) => (plate.selected = id)}
+        used={plate.used}
+        {usedSel}
+        label={plate.used.length && !plate.sheet.outline ? t.board.restSize(n(plate.sheet.w), n(plate.sheet.h)) : null}
+        onusedselect={pickArea}
+        onselect={(id) => {
+          plate.selected = id;
+          usedSel = null;
+        }}
         onmove={moveBy}
       />
       {#if plate.sheet.outline}<p class="ontable">{t.newSheet.asOnTable}</p>{/if}
-      {#if plate.ready && plate.parts.length === 0}
+      <!-- On a rest sheet the part list says it (with "Dieselben noch einmal"): nothing over the areas. -->
+      {#if plate.ready && plate.parts.length === 0 && !plate.used.length}
         <div class="empty">
           <p>{t.board.empty}</p>
           <Button variant="primary" onclick={ondraw}>{t.board.drawPart}</Button>
@@ -256,6 +291,23 @@
         <Button onclick={() => plate.rotate(sel.id)}>{t.board.rotate}</Button>
         <Button onclick={() => copy(sel.id)}>{t.board.copy}</Button>
         <Button onclick={() => remove(sel.id)}>{t.board.remove}</Button>
+      </div>
+    {:else if selArea}
+      <div class="selbar">
+        <span class="selname">{t.used.area(clockTime(selArea.at))}</span>
+        <Button disabled={job.busy} onclick={freeArea}>{t.used.free}</Button>
+        <Button disabled={job.busy} label={t.used.freeAllLabel} onclick={freeAllAreas}>{t.used.freeAll}</Button>
+      </div>
+    {:else if newBlock && newBlock !== newBlockShort}
+      <!-- Why "Neues Blech …" is locked, in full (the bar says it in a few words). -->
+      <div class="selbar">
+        <span class="selnote"><Icon name="lock" size={16} /> {newBlock}</span>
+      </div>
+    {:else if plate.used.length}
+      <!-- S1: what the locked areas mean, and the way to free them all. -->
+      <div class="selbar">
+        <span class="selnote">{t.used.note}</span>
+        <Button disabled={job.busy} label={t.used.freeAllLabel} onclick={freeAllAreas}>{t.used.freeAll}</Button>
       </div>
     {/if}
     {#if sheetOpen}
@@ -273,9 +325,6 @@
 
   <aside class="side" class:below={sideBelow} bind:this={sideEl} onscroll={sideEdge}>
     <Card title={t.material.title}>
-      {#if nav.cutHelp && materialOpen}
-        <p class="seen" role="status">{t.material.seen(m().machine.finished.ratings[nav.cutHelp.rating])}</p>
-      {/if}
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
           <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
@@ -283,27 +332,6 @@
           <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· {t.material.kerfShort}&nbsp;{n(cut.kerf)}</span>
           <span class="change">{t.material.change}</span>
         </button>
-      {:else if cut && adjusting}
-        <!-- While adjusting, only the chosen entry and its values: the choice above would push them out of view. -->
-        <p class="entry"><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</p>
-        <div class="fields">
-          <NumberField label={t.material.feed} unit="mm/min" value={cut.feed} {...fieldRange('feed', cut)} onchange={(v) => setCut('feed', v)} />
-          <NumberField label={t.material.volts} unit="V" value={cut.volts} {...fieldRange('volts', cut)} onchange={(v) => setCut('volts', v)} />
-          <NumberField label={t.material.kerf} value={cut.kerf} {...fieldRange('kerf', cut)} onchange={(v) => setCut('kerf', v)} />
-          <NumberField label={t.material.pierceDelay} unit="s" value={cut.pierceDelay} {...fieldRange('pierceDelay', cut)} onchange={(v) => setCut('pierceDelay', v)} />
-          <NumberField label={t.material.pierceHeight} value={cut.pierceHeight} {...fieldRange('pierceHeight', cut)} onchange={(v) => setCut('pierceHeight', v)} />
-          <NumberField label={t.material.cutHeight} value={cut.cutHeight} {...fieldRange('cutHeight', cut)} onchange={(v) => setCut('cutHeight', v)} />
-        </div>
-        <p class="muted">{t.material.setCurrent(n(cut.current))}</p>
-        <!-- Once tapped, "geprüft" turns into a line of the same height: a second tap (gloves) hits
-             nothing. The reset sits apart, after "Fertig". -->
-        {#if !cut.checked}
-          <Button onclick={checked}>{t.material.markChecked}</Button>
-        {:else}
-          <p class="checkedline">✓ {t.material.checked}</p>
-        {/if}
-        <Button onclick={closeMaterial}>{t.material.done}</Button>
-        {#if plate.cutOverride}<Button onclick={resetCut}>{t.material.reset}</Button>{/if}
       {:else}
         {#if torches.length > 1}
           <div class="seg" role="group" aria-label={t.material.torch}>
@@ -333,7 +361,7 @@
             <dt>{t.material.pierceDelay}</dt><dd>{n(cut.pierceDelay)} s</dd>
           </dl>
           <div class="pair">
-            <Button onclick={() => (adjusting = true)}>{t.material.adjust}</Button>
+            <Button onclick={() => (dataOpen = true)}>{t.material.adjust}</Button>
             <Button onclick={closeMaterial}>{t.material.done}</Button>
           </div>
         {/if}
@@ -352,6 +380,10 @@
     <Card title={t.parts.title(plate.parts.length)}>
       {#if plate.parts.length === 0}
         <p class="muted">{t.parts.none}</p>
+        {#if plate.used.length && plate.again.length}
+          <!-- After "Weitere Teile" (S1): the parts cut last, once more beside the locked areas. -->
+          <Button variant="primary" onclick={placeAgain}>{m().machine.finished.again}</Button>
+        {/if}
       {:else}
         <ul class="parts">
           {#each groups as g (g.key)}
@@ -435,6 +467,7 @@
     {/if}
   </footer>
 </div>
+{/if}
 
 <style>
   .grid {
@@ -477,6 +510,12 @@
   }
   .dims .short {
     display: none;
+  }
+  .dims.rest .long {
+    display: none;
+  }
+  .dims.rest .short {
+    display: inline;
   }
   /* The free shape in the bar: its name and when it was measured, as text (it opens "Neues Blech …"). */
   .shape {
@@ -538,6 +577,13 @@
       display: inline;
     }
   }
+  /* A locked "Neues Blech …" keeps to a few words in the bar, never wider than it. */
+  .newsheet :global(.why) {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .spacer {
     flex: 1;
   }
@@ -592,6 +638,19 @@
     white-space: nowrap;
     color: var(--text);
     font-weight: 600;
+  }
+  /* The rest sheet's note (S1): two lines at most, the button keeps its place. */
+  .selnote {
+    flex: 1;
+    min-width: 0;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--text-2);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
   }
   .selname small {
     color: var(--text-muted);
@@ -698,10 +757,10 @@
     color: var(--text-muted);
   }
   .summary {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: var(--space-1);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
     min-height: var(--touch);
     padding: var(--space-3);
     background: var(--surface-2);
@@ -712,6 +771,9 @@
     text-align: left;
     cursor: pointer;
   }
+  .summary > span:not(.change) {
+    grid-column: 1;
+  }
   .summary strong {
     color: var(--text);
   }
@@ -719,14 +781,19 @@
     font-family: var(--font-mono);
     font-size: 13px;
   }
-  /* Looks like a button: the whole summary is the touch target. */
+  /* Looks like a button, 48 px high at the right (S1): the whole summary is the touch target. */
   .change {
-    margin-top: var(--space-1);
-    padding: 6px var(--space-3);
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
     border: 1px solid var(--border-strong);
-    border-radius: var(--radius-s);
+    border-radius: var(--radius-m);
     color: var(--text);
-    font-size: 14px;
+    font-size: 15px;
     font-weight: 600;
   }
   dl {
@@ -755,22 +822,6 @@
     margin: 0;
     font-size: 13px;
     color: var(--text-muted);
-  }
-  /* What was seen at the last cut, above the values to change. */
-  .seen {
-    margin: 0;
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--text);
-  }
-  .checkedline {
-    margin: 0;
-    min-height: var(--touch);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 15px;
-    color: var(--ok);
   }
   .parts {
     list-style: none;
@@ -847,18 +898,6 @@
     font-family: var(--font-mono);
     font-size: 13px;
     color: var(--text-muted);
-  }
-  .entry {
-    margin: 0;
-    color: var(--text-2);
-  }
-  .entry strong {
-    color: var(--text);
-  }
-  .fields {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
   }
   .pair {
     display: grid;

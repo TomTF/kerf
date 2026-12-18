@@ -152,3 +152,13 @@ export function zeroLock(f: { phase: Phase; resumedAt: number }): string | null 
   if (f.phase === 'interrupted') return t.interrupted;
   return f.phase !== 'finished' && f.resumedAt > 0 ? t.restLoaded : null;
 }
+
+/**
+ * Why the X/Y zero and the sheet rotation may not change now; null when they may. Everything
+ * zeroLock locks, and under "Weitere Teile aus diesem Blech" while the sheet has locked areas
+ * (`usedMore`): they lie where they were cut only with that corner and angle (S1). Z stays free
+ * there (the next job may need "Oberfläche antasten"), and so does "Neues Blech …", the way out.
+ */
+export function cornerLock(f: { phase: Phase; resumedAt: number; usedMore: boolean }): string | null {
+  return zeroLock(f) ?? (f.usedMore ? m().machine.block.usedLocked : null);
+}

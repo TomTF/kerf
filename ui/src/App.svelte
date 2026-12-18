@@ -21,7 +21,9 @@
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
   import { chipLabel, DEFAULT_URL } from './lib/connection';
-  import { restoreSheetJob, takeSheet } from './lib/job/take-sheet';
+  import { restoreSheetJob, sheetPlan, takeSheet } from './lib/job/take-sheet';
+  import { lockCut } from './lib/finish-state.svelte';
+  import { SYMPTOMS, type Symptom } from './lib/cam/cut-help';
   import { previewRun } from './lib/job/run-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
   import { thc } from './lib/thc.svelte';
@@ -103,6 +105,20 @@
   //   M9d a place found ("Lage übernehmen") `?connect&job=wide&ready=corner&form=taken&fit=5`,
   //   point 1 to check, shape reused `?connect&job=sheet&demo&ready=corner&form=reused`,
   //   S3 `?view=cut&demo&form=taken`, S4 `?view=cut&demo&form=taken&newsheet`.
+  // - `?used` (with `?view=cut&demo`): the demo parts count as cut and are locked, as after
+  //   "Weitere Teile aus diesem Blech" (S1), with two new hole plates arranged beside them; with
+  //   `&form=taken` on the free shape. Without `used`, `?demo` starts with no locked areas.
+  //   `&more` (after `run=…&end=done`) taps "Weitere Teile aus diesem Blech" in Fertig itself, so
+  //   the real way leads to Schneiden; `&more=again` then "Dieselben noch einmal", `&more=run`
+  //   also sends those parts and holds their job running (see run-preview). `?cutdata` opens the cut data (S2) in Schneiden,
+  //   `?cutdata=drossBelow|drossAbove|bevel|notThrough` as from "Wie war der Schnitt?" with that
+  //   cut edge picked.
+  // Rest sheet and cut data against the mockups (add `&lang=en` for English):
+  //   S1 `?view=cut&demo&used`, S1 on the free shape `?view=cut&demo&form=taken&used`,
+  //   S1 the real way `?connect&job=sheet&demo&ready=all&run=7&end=done&more`, with the parts
+  //   beside the cut ones `…&more=again`, and cutting them (Läuft in Schneiden) `…&more=run`,
+  //   S2 `?view=cut&cutdata`, S2 after "Bart unten" `?view=cut&cutdata=drossBelow`, after
+  //   "Nicht durch" `?view=cut&cutdata=notThrough` (also `drossAbove`, `bevel`).
   // - `?reset` starts without an interruption saved by an earlier preview; the params above that
   //   load or run a job do so too, so a screenshot always starts from a known state.
   const formParam = isTauri ? null : params.get('form');
@@ -162,9 +178,13 @@
   }
 
   // `?demo` puts a few parts on an empty sheet (screenshots).
+  const usedParam = !isTauri && params.has('used');
   void plate.load().then(() => {
     restoreSheetJob();
     if (isTauri) return;
+    // A known start: locked areas only where asked for, `?used` on the demo parts alone.
+    if (params.has('demo')) plate.freeAllUsed();
+    if (usedParam) plate.clear();
     if ((params.has('demo') || interrupted) && !plate.parts.length) {
       const names = m().demoParts;
       plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, names.basePlate, 2);
@@ -174,6 +194,20 @@
       // On the free shape: arranged inside it, as "Anordnen" does (S3).
       if (formParam === 'taken' || formParam === 'reused') plate.arrange();
       plate.selected = null;
+    }
+    const plan = usedParam ? sheetPlan() : null;
+    if (plan) {
+      // Cut six minutes ago, as "Weitere Teile aus diesem Blech" locks it; then new parts beside it.
+      lockCut(plan.gcode, Date.now() - 6 * 60_000, true);
+      notice.dismiss();
+      plate.add({ kind: 'holePlate', w: 200, h: 100, r: 8, holeD: 12, inset: 18, nx: 2, ny: 2 }, m().demoParts.holePlate, 2);
+      plate.arrange();
+      plate.selected = null;
+    }
+    const symptom = params.get('cutdata');
+    if (!isTauri && plate.tableCut && (SYMPTOMS as readonly string[]).includes(symptom ?? '')) {
+      const e = plate.tableCut;
+      nav.cutHelp = { rating: symptom as Symptom, entry: { torch: e.torch, material: e.material, thickness: e.thickness } };
     }
     if (jobParam === 'sheet' || jobParam === 'stale') {
       plate.ackWarnings();
@@ -187,8 +221,13 @@
   let simulating = $state(!isTauri && params.has('sim'));
   let simFrom = $state<'cut' | 'machine'>(!isTauri && params.get('from') === 'cut' ? 'cut' : 'machine');
 
-  // Browser preview only: `?run=…` starts a job against the mock (screenshots, see run-preview).
-  previewRun();
+  // Browser preview only: `?run=…` starts a job against the mock (screenshots, see run-preview);
+  // `&more` goes on to Schneiden as "Weitere Teile aus diesem Blech" does.
+  // With `&view=machine` it stays on Maschine (Einrichten after "Weitere Teile", step Blech).
+  previewRun(() => {
+    if (params.get('view') !== 'machine') view = 'cut';
+    simulating = false;
+  });
   // `?notice`: the notice after "Job anhalten und trennen" without a reset (screenshots of the notice line).
   if (!isTauri && params.has('notice')) notice.show(m().connection.ask.mayRunOn, null, 'warn');
 

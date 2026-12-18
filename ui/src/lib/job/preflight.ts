@@ -84,6 +84,22 @@ export function changesOffset(line: string): boolean {
   return words.some((w) => w.letter === 'L' && (w.value === 2 || w.value === 20));
 }
 
+/**
+ * A line that moves the X or Y work zero (see changesOffset): `G10 L2`/`L20` or `G92` naming X or
+ * Y, the `G92.1`–`G92.3` resets and `$RST`. The tool length offset (`G43.1`, `G49`) and a zero of
+ * Z alone leave X and Y.
+ */
+export function changesXYOffset(line: string): boolean {
+  if (!changesOffset(line)) return false;
+  const text = line.trim();
+  if (text.startsWith('$')) return true;
+  const words = gcodeWords(text);
+  const g = words.filter((w) => w.letter === 'G').map((w) => w.value);
+  if (g.some((v) => v === 92.1 || v === 92.2 || v === 92.3)) return true;
+  const xy = words.some((w) => w.letter === 'X' || w.letter === 'Y');
+  return (g.some((v) => Math.floor(v) === 92) || g.includes(10)) && xy;
+}
+
 /** When the work zero was last set in Kerf (ms), per axis. Z by "Z antasten" or "Null". */
 export interface ZeroTimes {
   x: number | null;

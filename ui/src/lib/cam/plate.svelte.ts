@@ -2,8 +2,9 @@
  * The sheet being prepared: parts with their templates and positions, sheet size, cut data and
  * CAM options. Kept in localStorage so a restart does not lose the layout.
  */
-import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, type Box } from './layout';
+import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, shapePath, type Box } from './layout';
 import { templateInfo } from './catalog';
+import { centreIn, cutAreas, onArea, readUsed, type UsedArea } from './used-area';
 import { sheetFingerprint } from './fingerprint';
 import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
@@ -64,10 +65,11 @@ const KEY = 'kerf.plate';
 /** The operator's own cut values, apart from the sheet: they hold for every sheet. */
 const CUTS_KEY = 'kerf.cuts';
 const DEFAULT_SHEET: Sheet = { w: 1000, h: 1500, margin: 10, gap: 10 };
-/** Why the layout holds the job back; "Anordnen" next to it fixes all three. */
-export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number> }, clearance: number): string {
+/** Why the layout holds the job back; "Anordnen" next to it fixes all four. */
+export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number>; used?: Set<number> }, clearance: number): string {
   const t = m().cut.blocker;
   if (f.beyond.size) return t.beyond;
+  if (f.used?.size) return t.used;
   return f.edge.size ? t.edge(num(clearance)) : t.close(num(clearance));
 }
 
@@ -83,6 +85,8 @@ interface Saved {
   material: string;
   thickness: number;
   options: CamOptions;
+  /** Areas cut already on this sheet (S1). */
+  used: UsedArea[];
 }
 
 /** The stored layout; anything but an object (also `null`, a list or a number) counts as none. */
@@ -129,6 +133,13 @@ class Plate {
   selected = $state<number | null>(null);
   /** Own cut values and "checked" marks, by `cutKey`. */
   overrides = $state<CutOverrides>(readCuts());
+  /**
+   * Areas of this sheet cut already (S1): each part of an earlier job as its box plus the safety
+   * distance. New parts keep out of them; a new sheet clears them.
+   */
+  used = $state<UsedArea[]>([]);
+  /** The parts the last markCut took off the list, for "Dieselben noch einmal" (not kept over a restart). */
+  again = $state.raw<Removed[]>([]);
 
   #nextId = 1;
 
@@ -145,6 +156,7 @@ class Plate {
     if (typeof s.torch === 'string') this.torch = s.torch;
     if (typeof s.material === 'string') this.material = s.material;
     if (finite(s.thickness)) this.thickness = s.thickness;
+    this.used = readUsed(s.used);
     if (s.options) {
       const merged = { ...DEFAULT_OPTIONS, ...s.options };
       this.options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
@@ -173,6 +185,7 @@ class Plate {
       material: this.material,
       thickness: this.thickness,
       options: this.options,
+      used: this.used,
     };
     try {
       localStorage.setItem(KEY, JSON.stringify(s));
@@ -223,11 +236,15 @@ class Plate {
 
   boxes = $derived(new Map([...this.placed].map(([id, s]) => [id, contourBox(s.outer)] as const)));
 
-  /** Parts that reach beyond the sheet, stand in its margin, or come too close to another one. */
+  /**
+   * Parts that reach beyond the sheet, stand in its margin, come too close to another one, or lie
+   * on an area cut already.
+   */
   layoutFaults = $derived.by(() => {
     const beyond = new Set<number>();
     const edge = new Set<number>();
     const close = new Set<number>();
+    const used = new Set<number>();
     const list = [...this.boxes];
     const need = Math.max(this.sheet.margin, this.clearance);
     const margin = { ...this.sheet, margin: need };
@@ -238,6 +255,7 @@ class Plate {
       const room = outline && shape ? roomIn(contourPoints(shape.outer), outline) : null;
       if (room !== null ? room < 0 : !inside(box, { ...this.sheet, margin: 0 })) beyond.add(id);
       else if (room !== null ? room < need - 1e-6 : !inside(box, margin)) edge.add(id);
+      if (this.used.some((a) => onArea(box, a))) used.add(id);
       for (const [other, b] of list.slice(i + 1)) {
         // The set gap is a recommendation; closer than the clearance is the fault.
         if (overlap(box, b, this.clearance - 1e-6)) {
@@ -246,11 +264,13 @@ class Plate {
         }
       }
     });
-    return { beyond, edge, close };
+    return { beyond, edge, close, used };
   });
 
-  /** Parts that overlap another one (with the gap) or leave the usable sheet. */
-  clashes = $derived(new Set([...this.layoutFaults.beyond, ...this.layoutFaults.edge, ...this.layoutFaults.close]));
+  /** Parts that overlap another one (with the gap), leave the usable sheet or lie on a cut area. */
+  clashes = $derived(
+    new Set([...this.layoutFaults.beyond, ...this.layoutFaults.edge, ...this.layoutFaults.close, ...this.layoutFaults.used]),
+  );
 
   /** The layout is what holds the job back: "Anordnen" fixes it. */
   arrangeHelps = $derived(this.ready && this.parts.length > 0 && !this.broken.size && !!this.cut && this.clashes.size > 0);
@@ -339,7 +359,7 @@ class Plate {
     const taken: Box[] = [...this.boxes.values()];
     let missing = 0;
     for (let i = 0; i < count; i++) {
-      const spot = freeSpot(w, h, taken, this.room);
+      const spot = freeSpot(w, h, taken, this.room, this.used);
       if (!spot) {
         missing++;
         continue;
@@ -373,7 +393,7 @@ class Plate {
     const taken: Box[] = [...this.boxes.values()];
     let missing = 0;
     for (let c = 0; c < count; c++) {
-      const spot = freeSpot(g.maxX - g.minX, g.maxY - g.minY, taken, this.room);
+      const spot = freeSpot(g.maxX - g.minX, g.maxY - g.minY, taken, this.room, this.used);
       if (!spot) {
         missing++;
         continue;
@@ -485,7 +505,10 @@ class Plate {
     this.save();
   }
 
-  /** Re-arranges all parts in rows, turning long ones flat. Returns how many did not fit. */
+  /**
+   * Re-arranges all parts in rows, turning long ones flat, around the areas cut already. Returns
+   * how many did not fit.
+   */
   arrange(): number {
     const parts = this.parts.filter((p) => !this.broken.has(p.id));
     // On a free shape the core keeps the parts inside its polygon.
@@ -493,6 +516,7 @@ class Plate {
       parts.map((p) => [cam.shape(p.template), String(p.id)] as [Shape, string]),
       this.room,
       true,
+      this.used,
     );
     const byId = new Map(r.placements.map((pl) => [Number(pl.name), pl]));
     for (const p of this.parts) {
@@ -523,9 +547,14 @@ class Plate {
     this.save();
   }
 
-  /** Changes one cut value of the current entry; a change takes away the "checked" mark. */
-  setCutValue(field: CutField, v: number) {
-    if (this.tableCut) this.#setOverride(cutKey(this.tableCut), setValue(this.tableCut, this.cutOverride, field, v));
+  /**
+   * Changes one cut value of the current entry; a change takes away the "checked" mark. Returns
+   * the state before, for undo. The table's own value drops the operator's one ("↺ 3800").
+   */
+  setCutValue(field: CutField, v: number): CutBefore | null {
+    const before = this.#before();
+    if (before && this.tableCut) this.#setOverride(before.key, setValue(this.tableCut, this.cutOverride, field, v));
+    return before;
   }
 
   /**
@@ -574,6 +603,79 @@ class Plate {
     } catch {
       // Private mode: the own values are just not remembered.
     }
+  }
+
+  /**
+   * "Weitere Teile aus diesem Blech": the areas a job cut (its contour boxes, see cutAreas) are
+   * locked on the sheet, with the clearance as safety distance. `fromSheet`: the job is the sheet
+   * as it stands, so its parts are the ones cut: they leave the list (returned, to put them back)
+   * and their outlines are drawn faintly in the areas. Otherwise only parts whose middle lies in a
+   * new area leave it: they would sit on cut metal.
+   */
+  markCut(contours: Box[], at: number, fromSheet: boolean): { areas: number; removed: Removed[] } {
+    // Within the sheet's box: the safety distance does not reach past its edge.
+    const { w, h } = this.sheet;
+    const areas: UsedArea[] = cutAreas(contours, this.room.gap)
+      .map((b) => ({ minX: Math.max(0, b.minX), minY: Math.max(0, b.minY), maxX: Math.min(w, b.maxX), maxY: Math.min(h, b.maxY), at }))
+      .filter((b) => b.maxX > b.minX && b.maxY > b.minY);
+    const cut = this.parts.filter((p) => {
+      const b = this.boxes.get(p.id);
+      return this.placed.has(p.id) && (fromSheet || (!!b && areas.some((a) => centreIn(b, a))));
+    });
+    for (const a of areas) {
+      const inArea = cut.filter((p) => {
+        const b = this.boxes.get(p.id);
+        return !!b && centreIn(b, a);
+      });
+      const d = inArea.map((p) => shapePath(this.placed.get(p.id)!)).join(' ');
+      if (d) a.d = d;
+    }
+    const all = $state.snapshot(this.parts);
+    const removed: Removed[] = [];
+    all.forEach((part, index) => {
+      if (cut.some((p) => p.id === part.id)) removed.push({ part, index, after: all[index - 1]?.id ?? null, next: all[index + 1]?.id ?? null });
+    });
+    this.parts = this.parts.filter((p) => !removed.some((r) => r.part.id === p.id));
+    if (this.selected !== null && removed.some((r) => r.part.id === this.selected)) this.selected = null;
+    this.used = [...this.used, ...areas];
+    if (removed.length) this.again = removed;
+    this.save();
+    return { areas: areas.length, removed };
+  }
+
+  /**
+   * "Dieselben noch einmal": the parts the last cut took off come back, arranged beside the locked
+   * areas. Returns how many did not fit.
+   */
+  placeAgain(): number {
+    const removed = this.again;
+    if (!removed.length) return 0;
+    this.again = [];
+    this.restore(removed);
+    return this.arrange();
+  }
+
+  /** A tap on a locked area frees it (parts fell out, or a mistake); returns it for undo. */
+  freeUsed(index: number): UsedArea | null {
+    const a = this.used[index];
+    if (!a) return null;
+    this.used = this.used.filter((_, i) => i !== index);
+    this.save();
+    return $state.snapshot(a);
+  }
+
+  /** Frees every locked area; returns them for undo. */
+  freeAllUsed(): UsedArea[] {
+    const all = $state.snapshot(this.used);
+    this.used = [];
+    this.save();
+    return all;
+  }
+
+  /** Undo of freeing: the areas are locked again. */
+  restoreUsed(areas: UsedArea[]) {
+    this.used = [...this.used, ...areas.filter((a) => !this.used.some((u) => u.minX === a.minX && u.minY === a.minY && u.maxX === a.maxX && u.maxY === a.maxY))];
+    this.save();
   }
 
   setSheet(s: Partial<Sheet>) {

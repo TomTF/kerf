@@ -6,12 +6,15 @@
  *   counts where every pierce probes; otherwise "Oberfläche antasten" comes first. Its start
  *   dialog (M8) says all of this in plain words and starts only after "Das neue Blech liegt am
  *   selben Anschlag" was ticked: a wrong tap never cuts into the old sheet.
- * - `more`: Schneiden, with the same sheet (the cut area is locked there in a later stage).
+ * - `more`: Schneiden, with the same sheet: the cut parts are locked there (S1). Its corner and
+ *   surface stay, for a new job from Schneiden made around them; the job that was cut does not
+ *   start again (see moreJob).
  * - `new`: corner and surface anew, as for any new sheet, without the amber "schon geschnitten".
  */
 import { num } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
 import { clockTime, minutesText, type ZeroFacts } from './job/preflight';
+import type { JobOrigin } from './job/sheet-job';
 import { nextButton, type NextButton } from './next-state';
 import { turnText, type StepId, type ThcStep } from './setup';
 import { sameVolts } from './thc-format';
@@ -30,6 +33,17 @@ export interface SheetChoice {
    * "Starten". Only for the job it was picked with (`text`, the loaded job's text then).
    */
   pending?: { text: string };
+  /** `more`: the text of the job that was cut (the whole job after a rest job). */
+  cut?: string;
+  /** `more`: the X/Y zero time and the sheet angle the locked areas were cut with. */
+  sheet?: SheetAt;
+}
+
+/** Where the sheet lies for the machine: when its X/Y zero was set (null: not known) and its angle. */
+export interface SheetAt {
+  x: number | null;
+  y: number | null;
+  rotation: number;
 }
 
 /**
@@ -41,15 +55,34 @@ export function choiceNow(c: SheetChoice | null, cutAt: number | null, text: str
   return c.pending && c.pending.text !== text ? null : c;
 }
 
+/**
+ * Under "Weitere Teile aus diesem Blech", what the loaded job is to the sheet: `cut` the job that
+ * was cut (from the top it cuts the same place again), `beside` a new job from Schneiden (made
+ * around the locked areas), `file` one from elsewhere (Kerf cannot tell where it cuts: the corner
+ * counts as used, as after any cut), `moved` any job once the X/Y zero or the angle is no longer
+ * the one of the cut (the locked areas no longer lie where it cut: 1° is 17 mm at 1 m). Null under
+ * any other way.
+ */
+export type MoreJob = 'cut' | 'beside' | 'file' | 'moved' | null;
+
+export function moreJob(c: SheetChoice | null, origin: JobOrigin | null, text: string, now?: SheetAt): MoreJob {
+  if (c?.way !== 'more' || c.cut === undefined) return null;
+  if (now && c.sheet && (now.x !== c.sheet.x || now.y !== c.sheet.y || now.rotation !== c.sheet.rotation)) return 'moved';
+  if (text === c.cut) return 'cut';
+  return origin?.kind === 'sheet' ? 'beside' : 'file';
+}
+
 /** A zero time at `since` or later; null when older. */
 const setSince = (at: number | null, since: number | null) => (at !== null && since !== null && at >= since ? at : null);
 
 /**
  * The zero facts of Einrichten under the way picked (see the file comment). `probesAll`: every
- * pierce of the job probes first.
+ * pierce of the job probes first. `more`: what the loaded job is under "Weitere Teile" (moreJob).
  */
-export function sheetZero(f: ZeroFacts, c: SheetChoice | null, probesAll: boolean): ZeroFacts {
-  if (!c || c.way === 'more') return f;
+export function sheetZero(f: ZeroFacts, c: SheetChoice | null, probesAll: boolean, more: MoreJob = null): ZeroFacts {
+  if (!c) return f;
+  // The same sheet, still at its place: the corner holds for parts beside the cut ones.
+  if (c.way === 'more') return more === 'cut' || more === 'beside' ? { ...f, cutAt: null } : f;
   if (c.way === 'next') {
     // The corner of the last sheet is this one's: no cut used it.
     if (probesAll) return { ...f, cutAt: null };

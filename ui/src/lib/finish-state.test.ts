@@ -102,8 +102,9 @@ vi.mock('./cam/wasm', () => {
     cutTable: () => [entry(3), entry(5)],
     shape,
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
-    plan: (job: { cut: CutParams }) => ({
-      gcode: `%\n(Material: ${job.cut.material} ${job.cut.thickness} mm, ${job.cut.current} A, ${job.cut.torch})\n(Vorschub ${job.cut.feed} mm/min, Zuendhoehe 3,8 mm)\n${PLATE_WITH_HOLE.slice(2)}`,
+    // The parts' places in a comment: another layout is another job.
+    plan: (job: { cut: CutParams; parts: Placement[] }) => ({
+      gcode: `%\n(Material: ${job.cut.material} ${job.cut.thickness} mm, ${job.cut.current} A, ${job.cut.torch})\n(Vorschub ${job.cut.feed} mm/min, Zuendhoehe 3,8 mm)\n(Teile ${job.parts.map((p) => `${p.x},${p.y}`).join(' ')})\n${PLATE_WITH_HOLE.slice(2)}`,
       warnings: [],
       toolpaths: [],
     }),
@@ -387,14 +388,140 @@ describe('Fertig and the next sheet', () => {
     expect(surface!.done).toBe(false);
   });
 
-  it('more parts from this sheet: goes to Schneiden, back in Einrichten', async () => {
+  it('a new sheet has nothing cut on it: the locked areas of the old one go', async () => {
     const f = await fresh();
+    f.plate.markCut([{ minX: 0, minY: 0, maxX: 50, maxY: 50 }], 1, false);
+    f.job.setRotation(3);
+    await f.cut();
+    f.finish.fresh();
+    expect(f.plate.used).toEqual([]);
+    expect(f.job.rotation).toBe(0);
+    // The undo is whole: the areas, the old angle and Fertig come back.
+    expect(f.notice.current?.text).toBe('1 Fläche freigegeben.');
+    f.notice.act();
+    expect(f.plate.used.length).toBe(1);
+    expect(f.job.rotation).toBe(3);
+    expect(f.phase.choice).toBeNull();
+    expect(f.phase.current).toBe('finished');
+  });
+
+  it('"Neues Blech …" after "Weitere Teile", taken back: the areas and their corner lock return', async () => {
+    const f = await fresh(true);
+    await f.cut();
+    f.finish.more(() => {});
+    const lock = f.phase.cornerLock;
+    expect(lock).not.toBeNull();
+    // As NewSheetDialog does it.
+    const { freeAllWithUndo } = await import('./finish-state.svelte');
+    const before = f.phase.sheetChanged();
+    freeAllWithUndo(() => f.phase.restoreChoice(before));
+    expect(f.phase.choice?.way).toBe('new');
+    expect(f.phase.cornerLock).toBeNull();
+    f.notice.act();
+    expect(f.phase.choice).toEqual(before);
+    expect(f.plate.used.length).toBe(1);
+    expect(f.phase.cornerLock).toBe(lock);
+    expect(f.setup.more).toBe('cut');
+  });
+
+  it('the next sheet at the same stop has nothing cut on it either, once it starts', async () => {
+    const f = await fresh();
+    f.plate.markCut([{ minX: 0, minY: 0, maxX: 50, maxY: 50 }], 1, false);
+    await f.cut();
+    f.finish.next();
+    f.finish.cancel();
+    expect(f.plate.used.length).toBe(1);
+  });
+
+  it('more parts from this sheet: the cut parts are locked in Schneiden, the corner stays', async () => {
+    const f = await fresh(true);
     await f.cut();
     const go = vi.fn();
     f.finish.more(go);
     await settle();
     expect(go).toHaveBeenCalledOnce();
     expect(f.phase.current).toBe('setup');
+    expect(f.plate.used.length).toBe(1);
+    expect(f.plate.parts).toEqual([]);
+    expect(f.notice.current?.text).toBe('1 geschnittenes Teil ist gesperrt, neue Teile kommen daneben.');
+    // The job just cut is still loaded: its step holds Start back, the corner is the same sheet's.
+    expect(f.setup.current.job.cutAgain).toBe(true);
+    expect(f.setup.current.ready).toBe(false);
+    expect(f.setup.current.sheet.parts[0]).toMatchObject({ done: true, state: 'gleiches Blech, Teile daneben · 12:17' });
+    // The areas lie right only with this corner and angle: both are locked while they are there.
+    // Z stays free: the next job may need "Oberfläche antasten".
+    expect(f.phase.cornerLock).toBe('Ecke und Winkel gesperrt: die gesperrten Flächen gelten nur mit ihnen. „Neues Blech …“ in Schneiden gibt sie frei.');
+    expect(f.phase.zeroLock).toBeNull();
+    f.job.setRotation(2);
+    expect(f.job.rotation).toBe(0);
+    // "Dieselben noch einmal" puts the parts back.
+    expect(f.notice.current?.action?.label).toBe('Dieselben noch einmal');
+    f.notice.act();
+    expect(f.plate.parts.length).toBe(1);
+    expect(await f.machine.send('G10 L20 P1 X0 Y0')).toBe(false);
+    expect(await f.machine.send('G10 L20 P1 Z-1.5')).toBe(true);
+    const { zeroing } = await import('./zeroing.svelte');
+    expect(zeroing.refused(['z'])).toBe(false);
+    expect(zeroing.refused(['x', 'y'])).toBe(true);
+    // The step "Blech": the corner names the lock, the surface may be probed.
+    const [corner, surface] = f.setup.current.sheet.parts;
+    expect(corner!.reason).toBe(f.phase.cornerLock);
+    expect(surface!.reason).toBeNull();
+    // "Neues Blech …" is the way out: it is not locked.
+    const { sheetForm } = await import('./sheet-form.svelte');
+    expect(sheetForm.againBlock).toBeNull();
+    // With every area freed the corner may change again.
+    f.plate.freeAllUsed();
+    expect(f.phase.cornerLock).toBeNull();
+  });
+
+  it('more parts from this sheet: a new angle after the areas were freed and given back holds the job', async () => {
+    const f = await fresh(true);
+    await f.cut();
+    f.finish.more(() => {});
+    const areas = f.plate.freeAllUsed();
+    f.job.setRotation(2);
+    expect(f.job.rotation).toBe(2);
+    f.plate.restoreUsed(areas);
+    await settle();
+    expect(f.setup.more).toBe('moved');
+    expect(f.setup.current.job).toMatchObject({ cutAgain: false, onUsed: 'moved' });
+    expect(f.setup.current.steps.find((s) => s.id === 'job')).toMatchObject({ done: false, state: 'Ecke/Winkel neu: gesperrte Flächen stimmen nicht mehr' });
+    expect(f.setup.current.ready).toBe(false);
+  });
+
+  it('a job that cuts into a locked area is held, also without "Weitere Teile" (after a restart)', async () => {
+    const f = await fresh();
+    expect(f.setup.current.ready).toBe(true);
+    // The test file cuts within 0..50 mm.
+    f.plate.markCut([{ minX: 0, minY: 0, maxX: 200, maxY: 200 }], 1, false);
+    await settle();
+    expect(f.setup.onUsed).toBe('into');
+    expect(f.setup.current.steps.find((s) => s.id === 'job')).toMatchObject({ done: false, warn: true, state: 'Job schneidet in gesperrte Fläche' });
+    expect(f.setup.current.ready).toBe(false);
+    f.plate.freeAllUsed();
+    await settle();
+    expect(f.setup.onUsed).toBeNull();
+    expect(f.setup.current.ready).toBe(true);
+  });
+
+  it('more parts from this sheet: a new job from Schneiden goes beside the cut one with the same corner', async () => {
+    const f = await fresh(true);
+    await f.cut();
+    f.finish.more(() => {});
+    f.plate.add({ kind: 'rect', w: 40, h: 40, r: 0 }, 'B', 1);
+    const b = f.plate.boxes.get(f.plate.parts[0]!.id)!;
+    expect(f.plate.used.some((u) => b.minX < u.maxX && u.minX < b.maxX && b.minY < u.maxY && u.minY < b.maxY)).toBe(false);
+    const { takeSheet } = await import('./job/take-sheet');
+    expect(takeSheet()).toBe(true);
+    await settle();
+    expect(f.setup.more).toBe('beside');
+    expect(f.setup.current.job.cutAgain).toBe(false);
+    expect(f.setup.current.sheet.parts[0]).toMatchObject({ done: true, warn: false, state: 'gleiches Blech, Teile daneben · 12:17' });
+    // A new sheet from Schneiden ends it: corner anew.
+    f.phase.sheetChanged();
+    await settle();
+    expect(f.setup.current.sheet.parts[0]!.done).toBe(false);
   });
 });
 

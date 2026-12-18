@@ -2,6 +2,8 @@
 //! Good enough for a handful of plates and rounds; parts can be moved by hand afterwards.
 //! A sheet of any shape (a measured rest piece) is a polygon: the same rows, each part slid along
 //! its row until it lies inside the polygon and at least the margin from its edge.
+//! A sheet that was cut already keeps its cut areas as rectangles no new part may overlap
+//! (`arrange_around`, Design-Konzept section 4).
 
 use crate::cam::placed;
 use crate::geom::{Contour, point_on};
@@ -196,6 +198,65 @@ pub fn arrange_in(
     outline: &[[f64; 2]],
     rotate: bool,
 ) -> (Vec<Placement>, Vec<usize>) {
+    slide_in(shapes, sheet, outline, &[], rotate, false)
+}
+
+/// An area of the sheet that is cut already (sheet coordinates, mm), with the safety distance
+/// around it: no new part's box may overlap it. Touching is allowed, the distance is inside.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Used {
+    pub min_x: f64,
+    pub min_y: f64,
+    pub max_x: f64,
+    pub max_y: f64,
+}
+
+impl Used {
+    /// The box at (x, y) of size w × h overlaps this area (more than a touch).
+    fn overlaps(&self, x: f64, y: f64, w: f64, h: f64) -> bool {
+        const E: f64 = 1e-9;
+        x < self.max_x - E && self.min_x < x + w - E && y < self.max_y - E && self.min_y < y + h - E
+    }
+}
+
+/// `arrange` (rectangle, `outline` None) or `arrange_in` (polygon) on a sheet with cut areas:
+/// each part keeps its box out of every `used` area and slides on to the right of it, so new
+/// parts still go as near to the corner as they can. Without used areas exactly `arrange` or
+/// `arrange_in`.
+pub fn arrange_around(
+    shapes: &[(Shape, String)],
+    sheet: &Sheet,
+    outline: Option<&[[f64; 2]]>,
+    used: &[Used],
+    rotate: bool,
+) -> (Vec<Placement>, Vec<usize>) {
+    match outline {
+        Some(o) => slide_in(shapes, sheet, o, used, rotate, false),
+        None if used.is_empty() => arrange(shapes, sheet, rotate),
+        None => {
+            let rect = [
+                [0.0, 0.0],
+                [sheet.w, 0.0],
+                [sheet.w, sheet.h],
+                [0.0, sheet.h],
+            ];
+            slide_in(shapes, sheet, &rect, used, rotate, true)
+        }
+    }
+}
+
+/// The rows of `arrange_in`, keeping out of the `used` areas: a part whose box overlaps one jumps
+/// to its right edge instead of sliding in steps. `rect`: the outline is the sheet's rectangle, so
+/// a box within the margin fits as it is (no polygon test per step).
+fn slide_in(
+    shapes: &[(Shape, String)],
+    sheet: &Sheet,
+    outline: &[[f64; 2]],
+    used: &[Used],
+    rotate: bool,
+    rect: bool,
+) -> (Vec<Placement>, Vec<usize>) {
     let poly: Vec<(f64, f64)> = outline.iter().map(|p| (p[0], p[1])).collect();
     if poly.len() < 3 {
         return (Vec::new(), (0..shapes.len()).collect());
@@ -228,10 +289,26 @@ pub fn arrange_in(
     // The row: its bottom, where the next part may start, and its height so far.
     let mut row = (min_y + sheet.margin, left, 0.0f64);
     let find = |o: &Outline, (mut y, mut x0, mut rh): (f64, f64, f64)| {
+        // Larger than the room inside the margin: no place to look for.
+        if o.w > max_x - min_x - 2.0 * sheet.margin + 1e-9
+            || o.h > max_y - min_y - 2.0 * sheet.margin + 1e-9
+        {
+            return None;
+        }
         while y + o.h <= max_y - sheet.margin + 1e-9 {
             let mut x = x0;
             while x + o.w <= max_x - sheet.margin + 1e-9 {
-                if fits(&o.pts, x, y, &poly, sheet.margin) {
+                let past = used
+                    .iter()
+                    .filter(|u| u.overlaps(x, y, o.w, o.h))
+                    .map(|u| u.max_x)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if past > x {
+                    x = past;
+                    continue;
+                }
+                // On the rectangle the loops keep the box inside the margin already.
+                if rect || fits(&o.pts, x, y, &poly, sheet.margin) {
                     return Some((x, y, (y, x + o.w + sheet.gap, rh.max(o.h))));
                 }
                 x += SLIDE;
@@ -460,6 +537,216 @@ mod tests {
         let (none, left) = arrange_in(&shapes, &sheet(10.0), &upright, false);
         assert!(none.is_empty());
         assert_eq!(left, vec![0]);
+    }
+
+    fn used(min_x: f64, min_y: f64, max_x: f64, max_y: f64) -> Used {
+        Used {
+            min_x,
+            min_y,
+            max_x,
+            max_y,
+        }
+    }
+
+    /// No placed square's box overlaps a used area.
+    fn clear_of(placed: &[Placement], areas: &[Used]) {
+        for p in placed {
+            let o = outline_of(&p.shape, p.rot);
+            for u in areas {
+                assert!(
+                    !u.overlaps(p.x, p.y, o.w, o.h),
+                    "{} at {} {} on {u:?}",
+                    p.name,
+                    p.x,
+                    p.y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_used_areas_nothing_changes() {
+        let rect = Sheet {
+            w: 300.0,
+            h: 200.0,
+            margin: 10.0,
+            gap: 10.0,
+        };
+        let at = |v: &[Placement]| {
+            v.iter()
+                .map(|p| (p.name.clone(), p.x, p.y, p.rot))
+                .collect::<Vec<_>>()
+        };
+        let (a, left_a) = arrange(&squares(7), &rect, true);
+        let (b, left_b) = arrange_around(&squares(7), &rect, None, &[], true);
+        assert_eq!((at(&a), left_a), (at(&b), left_b));
+        let tri = [[0.0, 0.0], [600.0, 0.0], [0.0, 600.0]];
+        let (a, left_a) = arrange_in(&squares(12), &sheet(10.0), &tri, false);
+        let (b, left_b) = arrange_around(&squares(12), &sheet(10.0), Some(&tri), &[], false);
+        assert_eq!((at(&a), left_a), (at(&b), left_b));
+    }
+
+    #[test]
+    fn a_used_corner_moves_new_parts_beside_it() {
+        // The parts cut before stood at the corner: 250 × 150 with their safety distance.
+        let rect = Sheet {
+            w: 1000.0,
+            h: 500.0,
+            margin: 10.0,
+            gap: 10.0,
+        };
+        let areas = [used(0.0, 0.0, 250.0, 150.0)];
+        let (placed, left) = arrange_around(&squares(3), &rect, None, &areas, false);
+        assert!(left.is_empty());
+        clear_of(&placed, &areas);
+        // Right beside the cut area, in the lowest row, as near to the corner as there is room.
+        let at: Vec<_> = placed.iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(at, vec![(250.0, 10.0), (360.0, 10.0), (470.0, 10.0)]);
+    }
+
+    #[test]
+    fn parts_fill_in_around_several_used_areas() {
+        // Two cut parts in the lowest row leave a hole between them a square fits into.
+        let rect = Sheet {
+            w: 600.0,
+            h: 400.0,
+            margin: 10.0,
+            gap: 10.0,
+        };
+        let areas = [used(0.0, 0.0, 130.0, 130.0), used(250.0, 0.0, 600.0, 130.0)];
+        let (placed, left) = arrange_around(&squares(5), &rect, None, &areas, false);
+        assert!(left.is_empty());
+        clear_of(&placed, &areas);
+        assert_eq!((placed[0].x, placed[0].y), (130.0, 10.0));
+        // The next ones go up a row, apart from each other and inside the margin.
+        let rect = [[0.0, 0.0], [600.0, 0.0], [600.0, 400.0], [0.0, 400.0]];
+        all_inside(&placed, &rect, 10.0);
+    }
+
+    #[test]
+    fn a_polygon_sheet_keeps_out_of_used_areas_and_its_edges() {
+        let tri = [[0.0, 0.0], [600.0, 0.0], [0.0, 600.0]];
+        let areas = [used(0.0, 0.0, 240.0, 240.0)];
+        let (placed, left) = arrange_around(&squares(12), &sheet(10.0), Some(&tri), &areas, false);
+        assert!(!placed.is_empty());
+        all_inside(&placed, &tri, 10.0);
+        clear_of(&placed, &areas);
+        // Fewer than on the empty triangle (10), the cut corner is gone.
+        assert!(placed.len() < 10, "{}", placed.len());
+        assert_eq!(placed.len() + left.len(), 12);
+    }
+
+    #[test]
+    fn a_large_rest_sheet_is_arranged_fast() {
+        let rect = Sheet {
+            w: 1500.0,
+            h: 3000.0,
+            margin: 10.0,
+            gap: 10.0,
+        };
+        let areas = [
+            used(0.0, 0.0, 700.0, 400.0),
+            used(0.0, 400.0, 300.0, 1600.0),
+            used(900.0, 0.0, 1500.0, 250.0),
+        ];
+        let mut shapes = squares(30);
+        // One part larger than the room inside the margin is left out at once.
+        let big = Template::Rect {
+            w: 1600.0,
+            h: 3100.0,
+            r: 0.0,
+        }
+        .shape()
+        .unwrap();
+        shapes.push((big, "big".into()));
+        let start = std::time::Instant::now();
+        let (placed, left) = arrange_around(&shapes, &rect, None, &areas, true);
+        let took = start.elapsed();
+        assert_eq!(placed.len(), 30);
+        assert_eq!(left, vec![30]);
+        clear_of(&placed, &areas);
+        for p in &placed {
+            assert!(
+                p.x >= 10.0 - 1e-9
+                    && p.y >= 10.0 - 1e-9
+                    && p.x + 100.0 <= 1490.0 + 1e-9
+                    && p.y + 100.0 <= 2990.0 + 1e-9
+            );
+        }
+        // A debug build too: the rectangle needs no polygon test per 5 mm step.
+        assert!(took.as_millis() < 500, "{took:?}");
+    }
+
+    #[test]
+    fn a_traced_shape_with_used_areas_keeps_the_margin_to_every_edge() {
+        // The preview shape of Schneiden (S3), the flange and a gusset of the demo cut there.
+        let shape = [
+            [0.0, 660.0],
+            [520.0, 700.0],
+            [780.0, 420.0],
+            [680.0, 0.0],
+            [272.0, 34.0],
+            [0.0, 220.0],
+        ];
+        let areas = [
+            used(330.0, 120.0, 600.0, 390.0),
+            used(60.0, 300.0, 300.0, 520.0),
+        ];
+        let plate = Template::Rect {
+            w: 200.0,
+            h: 100.0,
+            r: 8.0,
+        }
+        .shape()
+        .unwrap();
+        let shapes: Vec<(Shape, String)> =
+            (0..4).map(|i| (plate.clone(), format!("P{i}"))).collect();
+        let (placed, _) = arrange_around(&shapes, &sheet(10.0), Some(&shape), &areas, true);
+        assert!(!placed.is_empty());
+        let poly: Vec<(f64, f64)> = shape.iter().map(|p| (p[0], p[1])).collect();
+        for p in &placed {
+            let o = outline_of(&p.shape, p.rot);
+            assert!(
+                fits(&o.pts, p.x, p.y, &poly, 10.0 - 1e-6),
+                "{} at {} {}",
+                p.name,
+                p.x,
+                p.y
+            );
+            for u in &areas {
+                assert!(
+                    !u.overlaps(p.x, p.y, o.w, o.h),
+                    "{} at {} {}",
+                    p.name,
+                    p.x,
+                    p.y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_sheet_cut_all_over_leaves_every_part_out() {
+        let rect = Sheet {
+            w: 500.0,
+            h: 300.0,
+            margin: 10.0,
+            gap: 10.0,
+        };
+        let areas = [used(0.0, 0.0, 500.0, 300.0)];
+        let (placed, left) = arrange_around(&squares(4), &rect, None, &areas, true);
+        assert!(placed.is_empty());
+        assert_eq!(left, vec![0, 1, 2, 3]);
+        let l = [[0.0, 0.0], [400.0, 0.0], [400.0, 400.0], [0.0, 400.0]];
+        let (placed, left) = arrange_around(
+            &squares(2),
+            &sheet(10.0),
+            Some(&l),
+            &[used(0.0, 0.0, 400.0, 400.0)],
+            true,
+        );
+        assert!(placed.is_empty());
+        assert_eq!(left, vec![0, 1]);
     }
 
     #[test]

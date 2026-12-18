@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { locale, m as messages } from '../i18n/i18n.svelte';
 import {
   changesOffset,
+  changesXYOffset,
   clockTime,
   confirmText,
   frameBlock,
@@ -98,6 +99,13 @@ describe('zeroAxes', () => {
     // A zero put on a given machine position (the free sheet shape's corner).
     expect(zeroAxes('G10 L2 P1 X200 Y280')).toEqual(['x', 'y']);
     expect(zeroAxes('G0 X0 Y0')).toEqual([]);
+  });
+});
+
+describe('changesXYOffset', () => {
+  it('only the lines that move the X or Y zero: a Z zero and the tool length leave the corner', () => {
+    for (const l of ['G10 L20 P1 X0 Y0', 'g10 l2 p1 x5.8', 'G10 L20 P1 Y3 Z0', 'G92 X0', 'G92.1', 'G0 G92.2', '$RST=#']) expect(changesXYOffset(l)).toBe(true);
+    for (const l of ['G10L20P1Z0', 'G10 L2 P1 Z-15.8', 'G92 Z0', 'G43.1 Z-2', 'G49', 'G0 X0 Y0', '$J=G91 X10 F1000']) expect(changesXYOffset(l)).toBe(false);
   });
 });
 

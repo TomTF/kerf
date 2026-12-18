@@ -1,7 +1,8 @@
+import { plate } from './cam/plate.svelte';
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
 import { choiceNow, type SheetChoice, type Way } from './next-sheet';
-import { interruption, machinePhase, stopReason, zeroLock } from './phase';
+import { cornerLock, interruption, machinePhase, stopReason, zeroLock } from './phase';
 
 /**
  * The live phase of the machine view (see phase.ts) and, while a job is interrupted, its facts.
@@ -53,10 +54,17 @@ class PhaseState {
   });
   /** Why zeroing and a new sheet angle are locked now (any axis, any button); null when they may be done. */
   zeroLock = $derived(zeroLock({ phase: this.current, resumedAt: job.resumedAt }));
+  /** Why the X/Y zero (the corner) and a new sheet angle are locked now; Z may still be zeroed. */
+  cornerLock = $derived(
+    cornerLock({ phase: this.current, resumedAt: job.resumedAt, usedMore: this.choice?.way === 'more' && plate.used.length > 0 }),
+  );
 
   constructor() {
-    machine.lockOffsets(() => this.zeroLock);
-    job.lockRotation(() => this.zeroLock);
+    machine.lockOffsets(
+      () => this.zeroLock,
+      () => this.cornerLock,
+    );
+    job.lockRotation(() => this.cornerLock);
   }
 
   /**
@@ -65,7 +73,31 @@ class PhaseState {
    */
   choose(way: Way, pending = false) {
     if (this.current !== 'finished') return;
-    this.#choice = { way, after: machine.cutAt, at: Date.now(), ...(pending ? { pending: { text: job.full?.text ?? job.text } } : {}) };
+    const text = job.full?.text ?? job.text;
+    const more = way === 'more' ? { cut: text, sheet: { ...machine.zeroTimes, rotation: job.rotation } } : {};
+    this.#choice = { way, after: machine.cutAt, at: Date.now(), ...(pending ? { pending: { text } } : {}), ...more };
+  }
+
+  /**
+   * "Neues Blech …" in Schneiden after "Weitere Teile aus diesem Blech": another sheet now, so
+   * corner and surface are set anew, as after "Neues Blech einrichten".
+   */
+  sheetChanged(): SheetChoice | null {
+    const c = this.choice;
+    if (c?.way !== 'more') return null;
+    this.#choice = { way: 'new', after: c.after, at: Date.now() };
+    return c;
+  }
+
+  /**
+   * Undo of a new sheet: the way picked before (`c`, with its zero time and angle; null: none, back
+   * to Fertig), as long as it still follows the same cut.
+   */
+  restoreChoice(c: SheetChoice | null) {
+    const now = this.choice;
+    if (this.current !== 'setup' || !now || now.after !== machine.cutAt) return;
+    if (c && c.after !== now.after) return;
+    this.#choice = c;
   }
 
   /** The way looked at is taken ("Starten"): Fertig ends. */

@@ -14,6 +14,7 @@ import {
 } from './connection';
 import {
   changesOffset,
+  changesXYOffset,
   homingReply,
   homingSent,
   homingStep,
@@ -150,14 +151,18 @@ class MachineStore {
   #connectedListeners: ((c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) => void)[] = [];
   /** Why the work zero may not change now (see lockOffsets); null when it may. */
   #offsetLock: () => string | null = () => null;
+  /** Why the X/Y zero may not change now while Z may (see lockOffsets); null when it may. */
+  #xyLock: () => string | null = () => null;
 
   /**
-   * `why` says when no line may move the work zero (the phase "Unterbrochen", see phase-state).
-   * Checked for every line sent, so the console and every zero button hit the same lock; a job's
-   * own probe (G10 in the job) goes out with the job and is not touched.
+   * `why` says when no line may move the work zero (the phase "Unterbrochen", see phase-state),
+   * `xy` when no line may move its X or Y (the locked areas of a rest sheet, S1): a surface probe
+   * still sets Z. Checked for every line sent, so the console and every zero button hit the same
+   * lock; a job's own probe (G10 in the job) goes out with the job and is not touched.
    */
-  lockOffsets(why: () => string | null) {
+  lockOffsets(why: () => string | null, xy: () => string | null = () => null) {
     this.#offsetLock = why;
+    this.#xyLock = xy;
   }
 
   /**
@@ -357,7 +362,7 @@ class MachineStore {
   async send(line: string): Promise<boolean> {
     const text = line.trim();
     if (!text) return false;
-    const locked = changesOffset(text) ? this.#offsetLock() : null;
+    const locked = changesOffset(text) ? (this.#offsetLock() ?? (changesXYOffset(text) ? this.#xyLock() : null)) : null;
     if (locked) {
       // Not a fault of the link (no red `error`): the console line and a notice say why.
       const why = m().machine.notSent(locked);

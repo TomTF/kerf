@@ -165,6 +165,27 @@ describe('setupSteps: the sheet', () => {
     expect(parts(facts({ ...homed, used: true, wcoKnown: true, way: 'new' }), seen()).corner).toMatchObject({ warn: false, now: true, state: '' });
   });
 
+  it('after "Weitere Teile aus diesem Blech": the same sheet with parts beside, the cut job does not start again', () => {
+    const beside = facts({ ...homed, xyOk: true, zOk: true, zero, way: 'more' });
+    expect(byId(beside, seen()).sheet).toMatchObject({ done: true, state: 'gleiches Blech, Teile daneben' });
+    expect(parts(beside, seen()).corner!.state).toBe('gleiches Blech, Teile daneben · 10:42');
+    expect(setupSteps(beside, seen()).ready).toBe(true);
+    // The job that was cut is still loaded: its step is open, in amber, and Start waits.
+    const again = setupSteps({ ...beside, cutAgain: true }, seen());
+    expect(again.steps.find((st) => st.id === 'job')).toMatchObject({ done: false, warn: true, state: 'schon geschnitten – neue Teile aus Schneiden holen' });
+    expect(again.job.cutAgain).toBe(true);
+    expect(again.ready).toBe(false);
+    // A job that cuts into a locked area, or the corner moved since the areas were cut: held too.
+    const into = setupSteps({ ...beside, onUsed: 'into' }, seen());
+    expect(into.steps.find((st) => st.id === 'job')).toMatchObject({ done: false, warn: true, state: 'Job schneidet in gesperrte Fläche' });
+    expect(into.job).toMatchObject({ cutAgain: false, onUsed: 'into' });
+    expect(into.ready).toBe(false);
+    const moved = setupSteps({ ...beside, onUsed: 'moved' }, seen());
+    expect(moved.steps.find((st) => st.id === 'job')!.state).toBe('Ecke/Winkel neu: gesperrte Flächen stimmen nicht mehr');
+    // The job cut itself says that first.
+    expect(setupSteps({ ...beside, cutAgain: true, onUsed: 'into' }, seen()).job.onUsed).toBeNull();
+  });
+
   it('checks the travel once the corner is set: the corner stays open, the note says where', () => {
     const j = seen({ travelXY: 'Job ragt 20 mm rechts über den Verfahrweg' });
     const s = setupSteps(facts({ ...homed, xyOk: true, zero }), j);

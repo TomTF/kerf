@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale } from './i18n/i18n.svelte';
 import { nextButton } from './next-state';
-import { interruption, machinePhase, stopReason, zeroLock, type InterruptFacts, type PhaseFacts } from './phase';
+import { cornerLock, interruption, machinePhase, stopReason, zeroLock, type InterruptFacts, type PhaseFacts } from './phase';
 
 afterEach(() => {
   locale.lang = 'de';
@@ -41,6 +41,16 @@ describe('machine phase', () => {
 });
 
 describe('the corner lock', () => {
+  it('locks corner and angle (not Z) under "Weitere Teile" while the sheet has locked areas', () => {
+    expect(cornerLock({ phase: 'setup', resumedAt: 0, usedMore: true })).toBe(
+      'Ecke und Winkel gesperrt: die gesperrten Flächen gelten nur mit ihnen. „Neues Blech …“ in Schneiden gibt sie frei.',
+    );
+    expect(cornerLock({ phase: 'setup', resumedAt: 0, usedMore: false })).toBeNull();
+    // An interruption says its own reason first; it locks every axis.
+    expect(cornerLock({ phase: 'interrupted', resumedAt: 0, usedMore: true })).toBe('Ecke gesperrt, bis der Job beendet ist');
+    expect(cornerLock({ phase: 'setup', resumedAt: 7, usedMore: false })).toBe(zeroLock({ phase: 'setup', resumedAt: 7 }));
+  });
+
   it('holds while interrupted or while a rest job is loaded, naming the way out', () => {
     expect(zeroLock({ phase: 'interrupted', resumedAt: 0 })).toBe('Ecke gesperrt, bis der Job beendet ist');
     expect(zeroLock({ phase: 'interrupted', resumedAt: 7 })).toBe('Ecke gesperrt, bis der Job beendet ist');

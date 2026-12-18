@@ -2,6 +2,8 @@
   import Button from './Button.svelte';
   import NumberField from './NumberField.svelte';
   import { plate } from '../cam/plate.svelte';
+  import { phase } from '../phase-state.svelte';
+  import { freeAllWithUndo } from '../finish-state.svelte';
   import { clockTime } from '../job/preflight';
   import { m } from '../i18n/i18n.svelte';
   import { sheetForm } from '../sheet-form.svelte';
@@ -21,7 +23,15 @@
   let h = $state(plate.sheet.outline ? (sheetForm.rect?.h ?? 1500) : plate.sheet.h);
   const last = $derived(sheetForm.last);
 
+  /**
+   * Another sheet: nothing is cut on it yet (its areas go), and after "Weitere Teile" its corner is
+   * set anew. The undo gives back the areas with "Weitere Teile" (its corner and angle locked again).
+   */
   function apply() {
+    const before = phase.sheetChanged();
+    freeAllWithUndo(() => {
+      if (before) phase.restoreChoice(before);
+    });
     if (way === 'rect') sheetForm.useRect(w, h);
     else if (way === 'free') sheetForm.startFree();
     else sheetForm.reuseLast();

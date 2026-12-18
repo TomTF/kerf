@@ -13,6 +13,7 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { phase } from '../phase-state.svelte';
+  import { setup } from '../setup-state.svelte';
   import { torchLine } from '../finish';
 
   /**
@@ -37,7 +38,9 @@
 
   /** Why the sheet cannot be taken again now (a sheet job whose sheet changed). */
   const takeBlock = $derived(sheetReason());
-  const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale');
+  // Under "Weitere Teile" the sheet in Schneiden changed by itself (the cut parts left it): the box
+  // of Einrichten says what to do then, not this strip as well.
+  const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale' && !setup.current.job.cutAgain && !setup.current.job.onUsed);
   /** The question before an interrupted or rest job is dropped for the new state of the sheet. */
   let question = $state<string | null>(null);
 

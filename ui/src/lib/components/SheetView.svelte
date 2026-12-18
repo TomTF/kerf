@@ -2,6 +2,8 @@
   /**
    * The sheet from above, in mm with Y up and the work zero at the lower left corner.
    * Parts can be tapped (select) and dragged (move); toolpaths are drawn on top when given.
+   * Areas cut already (S1) are hatched with the parts cut there faintly inside; a tap selects one
+   * (the bar below the sheet frees it). `label` names the sheet and its size above its upper edge.
    */
   import { contourBox, shapePath, svgPath, type Box } from '../cam/layout';
   import { placeLabels } from '../cam/labels';
@@ -9,6 +11,8 @@
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
   import { insetPolygon } from '../sheet-shape';
+  import { clockTime } from '../job/preflight';
+  import { usedLabels, type UsedArea } from '../cam/used-area';
 
   let {
     sheet,
@@ -18,6 +22,10 @@
     paths = null,
     focus = null,
     disabled = false,
+    used = [],
+    usedSel = null,
+    label = null,
+    onusedselect,
     onselect,
     onmove,
   }: {
@@ -29,6 +37,14 @@
     /** Area to show (sheet mm); the whole sheet when null. */
     focus?: Box | null;
     disabled?: boolean;
+    /** Areas cut already (sheet mm, the safety distance included). */
+    used?: UsedArea[];
+    /** The cut area selected (index in `used`); null when none. */
+    usedSel?: number | null;
+    /** The sheet's name and size, above its upper edge (`Restblech 1500 × 1000 mm`); null: none. */
+    label?: string | null;
+    /** A tap on a cut area: select it. */
+    onusedselect?: (index: number) => void;
     onselect: (id: number | null) => void;
     onmove: (id: number, dx: number, dy: number) => void;
   } = $props();
@@ -48,13 +64,18 @@
   const area = $derived(focus ?? { minX: 0, minY: 0, maxX: sheet.w, maxY: sheet.h });
   const pad = $derived(Math.max(area.maxX - area.minX, area.maxY - area.minY, 1) * 0.04);
   const vw = $derived(area.maxX - area.minX + 2 * pad);
-  const vh = $derived(area.maxY - area.minY + 2 * pad);
+  // Room above and below for a line of text (the sheet's size, the corner): about 13 px at the
+  // scale without it, so the picture is never cut there.
+  const line = $derived(13 / Math.min(size.w / vw, size.h / (area.maxY - area.minY + 2 * pad)));
+  const padTop = $derived(label && area.maxY >= sheet.h ? Math.max(pad, line * 1.8) : pad);
+  const padBottom = $derived(area.minY <= 0 ? Math.max(pad, line * 1.8) : pad);
+  const vh = $derived(area.maxY - area.minY + padTop + padBottom);
   /** Screen pixels per mm (the view keeps its aspect). */
   const scale = $derived(Math.min(size.w / vw, size.h / vh));
   /** Text 13 px high on screen, whatever the zoom. */
   const font = $derived(13 / scale);
   // In screen coordinates (Y down) the sheet's top edge is at 0.
-  const viewBox = $derived(`${area.minX - pad} ${sheet.h - area.maxY - pad} ${vw} ${vh}`);
+  const viewBox = $derived(`${area.minX - pad} ${sheet.h - area.maxY - padTop} ${vw} ${vh}`);
 
   const boxes = $derived(new Map([...parts].map(([id, s]) => [id, contourBox(s.outer)] as const)));
 
@@ -98,6 +119,29 @@
   /** Cut order numbers, moved aside where they would cover each other (screen axes, Y down). */
   const order = $derived(paths ? placeLabels(paths.map((t) => [t.pierce[0], sheet.h - t.pierce[1]] as const), font) : []);
 
+  /**
+   * "geschnitten 12:48 · gesperrt" once per cut at the edge of its areas, clear of the parts and
+   * the order numbers (screen axes, Y down).
+   */
+  const cutLabels = $derived.by(() => {
+    if (!used.length) return [];
+    const taken: Box[] = [...boxes.values()];
+    for (const o of order) {
+      const w = String(o.n).length * font * 0.62;
+      const x0 = o.anchor === 'end' ? o.x - w : o.x;
+      taken.push({ minX: x0, maxX: x0 + w, minY: sheet.h - o.y - font * 0.2, maxY: sheet.h - o.y + font * 0.9 });
+    }
+    const t = m().cut.board;
+    // Below the sheet, past the corner's label ("Ecke links vorne = Nullpunkt").
+    const belowX = outline ? 0 : font * (t.zero.length * 0.56 + 1.5);
+    return usedLabels(used, font, taken, (at) => t.usedLabel(clockTime(at)), (at) => t.usedLabelShort(clockTime(at)), belowX).map((l) => ({
+      ...l,
+      y: sheet.h - l.y,
+    }));
+  });
+
+  const selArea = $derived(usedSel !== null ? (used[usedSel] ?? null) : null);
+
   /** Hit area at least 48 px on screen, centred on the part. */
   function hit(b: Box) {
     const min = 48 / scale;
@@ -120,6 +164,12 @@
     <pattern id="sheet-grid" width="100" height="100" patternUnits="userSpaceOnUse">
       <path class="gridline" d="M100 0H0V100" />
     </pattern>
+    <!-- Hatching about 9 px apart on screen, whatever the zoom. -->
+    <pattern id="used-hatch" width={9 / scale} height={9 / scale} patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path class="hatch" d="M0 0V{9 / scale}" />
+    </pattern>
+    <!-- A locked area ends at the edge of a free shape: its safety distance does not reach past it. -->
+    {#if outline}<clipPath id="sheet-clip"><polygon points={outline} /></clipPath>{/if}
   </defs>
   <g bind:this={flip} transform="matrix(1 0 0 -1 0 {sheet.h})">
     {#if outline}
@@ -132,6 +182,29 @@
     {/if}
     {#if sheet.margin > 0 && !outline}
       <rect class="margin" x={sheet.margin} y={sheet.margin} width={Math.max(0, sheet.w - 2 * sheet.margin)} height={Math.max(0, sheet.h - 2 * sheet.margin)} />
+    {/if}
+    {#each used as a, i (i)}
+      {@const h = hit(a)}
+      <rect class="used" x={a.minX} y={a.minY} width={a.maxX - a.minX} height={a.maxY - a.minY} clip-path={outline ? 'url(#sheet-clip)' : undefined} />
+      {#if a.d}<path class="usedpart" d={a.d} />{/if}
+      {#if onusedselect && !disabled}
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <rect
+          class="hit pickarea"
+          x={h.x}
+          y={h.y}
+          width={h.w}
+          height={h.h}
+          aria-label={m().cut.board.pickArea}
+          onclick={(e) => {
+            e.stopPropagation();
+            onusedselect(i);
+          }}
+        />
+      {/if}
+    {/each}
+    {#if selArea}
+      <rect class="usedsel" x={selArea.minX} y={selArea.minY} width={selArea.maxX - selArea.minX} height={selArea.maxY - selArea.minY} />
     {/if}
     {#each [...parts] as [id, shape] (id)}
       <path class="part" class:dim={!!paths} d={shapePath(shape)} transform={shift(id)} />
@@ -176,6 +249,13 @@
       <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
     {/each}
   {/if}
+  {#each cutLabels as l (l.at)}
+    <text class="usedlabel" x={l.x} y={l.y} font-size={font} stroke-width={3 / scale}>{l.text}</text>
+  {/each}
+  {#if label && area.maxY >= sheet.h}
+    <!-- The sheet and its size above its upper edge, at the right (S1). -->
+    <text class="sizelabel" x={Math.min(sheet.w, area.maxX + pad)} y={-font * 0.5} text-anchor="end" font-size={font}>{label}</text>
+  {/if}
   {#if !outline}
     <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
   {:else}
@@ -203,7 +283,7 @@
   }
   .sheet {
     fill: var(--surface);
-    stroke: var(--border-strong);
+    stroke: var(--text-muted);
     stroke-width: 1px;
     vector-effect: non-scaling-stroke;
   }
@@ -277,6 +357,49 @@
   .zero-label,
   .legend {
     fill: var(--text-muted);
+  }
+  /* Cut already (S1): hatched, dashed edge, the parts cut there faintly inside. */
+  .used {
+    fill: url(#used-hatch);
+    stroke: var(--text-muted);
+    stroke-dasharray: 4 3;
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .hatch {
+    stroke: var(--border-strong);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+  }
+  .usedpart {
+    fill: none;
+    fill-rule: evenodd;
+    stroke: var(--text-muted);
+    stroke-width: 1px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
+  .hit.pickarea {
+    cursor: pointer;
+  }
+  .usedsel {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5px;
+    vector-effect: non-scaling-stroke;
+    filter: drop-shadow(0 0 3px var(--accent));
+    pointer-events: none;
+  }
+  .sizelabel {
+    fill: var(--text-muted);
+    pointer-events: none;
+  }
+  .usedlabel {
+    fill: var(--text-2);
+    pointer-events: none;
+    paint-order: stroke;
+    stroke: var(--canvas);
   }
   /* The margin of a free shape: plainer than the faint rectangle line, it is part of the picture. */
   .margin.shape {

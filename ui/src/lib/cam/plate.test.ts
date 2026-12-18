@@ -25,7 +25,7 @@ const entry = (material: string, thickness: number): CutParams => ({
   checked: false,
 });
 
-const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false }));
+const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown }));
 
 vi.mock('./wasm', () => {
   class CamError extends Error {}
@@ -54,7 +54,10 @@ vi.mock('./wasm', () => {
       warnings: fake.warn ? [job.options?.lang === 'en' ? `${job.parts.length}: hole left out` : `${job.parts.length}: Loch weggelassen`] : [],
       toolpaths: [],
     }),
-    nest: () => ({ placements: [], left: [] }),
+    nest: (_s: unknown, _sheet: unknown, _rotate: boolean, used: unknown) => {
+      fake.nestUsed = used;
+      return { placements: [], left: [] };
+    },
   };
   const loadCam = async () => {
     if (fake.loadFails) throw new Error('wasm fehlt');
@@ -196,6 +199,114 @@ describe('a free sheet shape', () => {
     expect((await fresh()).sheet.outline).toEqual(triangle);
     stored.set('kerf.plate', JSON.stringify({ sheet: { w: 600, h: 600, margin: 10, gap: 10, outline: [[0, 0], [1, 'x'], [0, 600]] } }));
     expect((await fresh()).sheet).toEqual({ w: 600, h: 600, margin: 10, gap: 10 });
+  });
+});
+
+describe('the rest sheet (S1)', () => {
+  /** Two 50 mm squares at (20, 20) and (100, 20), the sheet's parts cut as they stand. */
+  async function cut() {
+    const plate = await loaded();
+    plate.add(square(), 'A', 2);
+    const [a, b] = plate.parts;
+    plate.move(a!.id, 20, 20);
+    plate.move(b!.id, 100, 20);
+    const boxes = [...plate.boxes.values()];
+    // A hole inside the first part belongs to it.
+    const hole = { minX: 30, minY: 30, maxX: 40, maxY: 40 };
+    const r = plate.markCut([...boxes, hole], 1000, true);
+    return { plate, r };
+  }
+
+  it('locks each cut part as its box plus the safety distance, and takes the parts off the list', async () => {
+    const { plate, r } = await cut();
+    expect(r.areas).toBe(2);
+    expect(r.removed.map((x) => x.part.name)).toEqual(['A', 'A']);
+    expect(plate.parts).toEqual([]);
+    const g = plate.room.gap;
+    expect(plate.used.map(({ minX, minY, maxX, maxY, at }) => ({ minX, minY, maxX, maxY, at }))).toEqual([
+      { minX: 20 - g, minY: 20 - g, maxX: 70 + g, maxY: 70 + g, at: 1000 },
+      { minX: 100 - g, minY: 20 - g, maxX: 150 + g, maxY: 70 + g, at: 1000 },
+    ]);
+    // Not past the sheet's edge; an area outside it is none.
+    plate.markCut([{ minX: -5, minY: 980, maxX: 40, maxY: 1600 }, { minX: 2000, minY: 0, maxX: 2100, maxY: 50 }], 2000, false);
+    expect(plate.used.at(-1)).toMatchObject({ minX: 0, maxX: 40 + g, maxY: plate.sheet.h });
+    expect(plate.used.length).toBe(3);
+    // The outline of the part cut there, for the picture.
+    expect(plate.used[0]!.d).toMatch(/^M20 20/);
+  });
+
+  it('a job from elsewhere locks its areas, the parts on the list stay', async () => {
+    const plate = await loaded();
+    plate.add(square(), 'A', 1);
+    const r = plate.markCut([{ minX: 300, minY: 300, maxX: 400, maxY: 400 }], 5, false);
+    expect(r).toEqual({ areas: 1, removed: [] });
+    expect(plate.parts.length).toBe(1);
+    expect(plate.used[0]!.d).toBeUndefined();
+  });
+
+  it('a job from elsewhere takes off only the parts lying where it cut', async () => {
+    const plate = await loaded();
+    plate.add(square(), 'A', 2);
+    const [a, b] = plate.parts;
+    plate.move(a!.id, 320, 320);
+    plate.move(b!.id, 600, 20);
+    const r = plate.markCut([{ minX: 300, minY: 300, maxX: 400, maxY: 400 }], 5, false);
+    expect(r.removed.map((x) => x.part.id)).toEqual([a!.id]);
+    expect(plate.parts.map((p) => p.id)).toEqual([b!.id]);
+  });
+
+  it('"Dieselben noch einmal" puts the parts cut last back, arranged around the areas, once', async () => {
+    const { plate } = await cut();
+    expect(plate.again.length).toBe(2);
+    expect(plate.placeAgain()).toBe(0);
+    expect(plate.parts.map((p) => p.name)).toEqual(['A', 'A']);
+    expect(fake.nestUsed).toEqual(plate.used);
+    expect(plate.again).toEqual([]);
+    expect(plate.placeAgain()).toBe(0);
+    expect(plate.parts.length).toBe(2);
+  });
+
+  it('new parts keep out of the locked areas; one moved onto them holds the job back', async () => {
+    const { plate } = await cut();
+    plate.add(square(), 'C', 1);
+    const c = plate.parts[0]!;
+    const box = plate.boxes.get(c.id)!;
+    expect(plate.used.some((u) => box.minX < u.maxX && u.minX < box.maxX && box.minY < u.maxY && u.minY < box.maxY)).toBe(false);
+    expect(plate.clashes.size).toBe(0);
+    plate.move(c.id, 30, 30);
+    expect(plate.layoutFaults.used.has(c.id)).toBe(true);
+    expect(plate.blocker).toBe('Teile liegen auf einer geschnittenen Fläche. Anordnen?');
+    expect(plate.arrangeHelps).toBe(true);
+  });
+
+  it('"Anordnen" goes around the locked areas', async () => {
+    const { plate } = await cut();
+    plate.add(square(), 'C', 1);
+    plate.arrange();
+    expect(fake.nestUsed).toEqual(plate.used);
+  });
+
+  it('a tap frees an area, with undo; all at once too', async () => {
+    const { plate } = await cut();
+    const a = plate.freeUsed(0)!;
+    expect(plate.used.length).toBe(1);
+    plate.restoreUsed([a]);
+    plate.restoreUsed([a]);
+    expect(plate.used.length).toBe(2);
+    const all = plate.freeAllUsed();
+    expect(all.length).toBe(2);
+    expect(plate.used).toEqual([]);
+    plate.restoreUsed(all);
+    expect(plate.used.length).toBe(2);
+  });
+
+  it('is remembered with the sheet, a damaged area is left out', async () => {
+    const { plate } = await cut();
+    expect((await fresh()).used).toEqual(JSON.parse(JSON.stringify(plate.used)));
+    const raw = JSON.parse(stored.get('kerf.plate')!) as { used: unknown[] };
+    raw.used.push({ minX: 0, minY: 0, maxX: 'x', maxY: 1, at: 1 }, { minX: 5, minY: 5, maxX: 1, maxY: 9, at: 1 });
+    stored.set('kerf.plate', JSON.stringify(raw));
+    expect((await fresh()).used.length).toBe(2);
   });
 });
 

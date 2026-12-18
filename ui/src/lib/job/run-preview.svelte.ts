@@ -1,9 +1,10 @@
 import { isTauri } from '../backend';
-import { finish } from '../finish-state.svelte';
+import { finish, placeAgain } from '../finish-state.svelte';
 import { machine } from '../machine.svelte';
 import { phase } from '../phase-state.svelte';
 import { setup } from '../setup-state.svelte';
 import { job } from './job.svelte';
+import { takeSheet } from './take-sheet';
 
 /**
  * Browser preview only: `?run=…` (or `?interrupted`) starts the loaded job against the mock, for
@@ -13,17 +14,24 @@ import { job } from './job.svelte';
  * time ("27 Konturen in 3:15"): the mock ends it at once. With `&end=done`, `&next` then opens
  * the start dialog of the next sheet (M8), `&next=ok` with the same stop ticked. With
  * `&ready=all` the run waits until the THC has the job's cut voltage, so Läuft, Pause and Fertig
- * show the same set point.
+ * show the same set point. `&more` (after `&end=done`) takes "Weitere Teile aus diesem Blech" and
+ * goes to Schneiden (`onsheet`); `&more=again` then taps "Dieselben noch einmal" (the parts beside
+ * the cut ones), `&more=run` also sends them and starts that job, which the mock holds running in
+ * contour 3 (Schneiden while it cuts beside the locked areas).
  */
-export function previewRun() {
+export function previewRun(onsheet: () => void = () => {}) {
   if (isTauri) return;
   const params = new URLSearchParams(location.search);
   if (!params.has('run') && !params.has('interrupted')) return;
   if (!params.has('connect')) void machine.connect({ kind: 'simulator' });
   const next = params.get('next');
+  const more = params.has('more');
+  const again = params.get('more') === 'again' || params.get('more') === 'run';
+  const runAgain = params.get('more') === 'run';
+  let second: 'wait' | 'started' | null = runAgain ? 'wait' : null;
   const thcFirst = params.get('ready') === 'all';
   let started = false;
-  let opened = next === null;
+  let opened = next === null && !more;
   $effect.root(() => {
     $effect(() => {
       if (started) return;
@@ -35,9 +43,24 @@ export function previewRun() {
       void job.start();
       finish.startedAt = Date.now() - duration * 1000;
     });
+    // `&more=run`: the new job starts once the machine is idle again (as the first one did).
+    $effect(() => {
+      if (second !== 'wait' || !opened || job.origin?.kind !== 'sheet' || setup.more !== 'beside') return;
+      const idle = machine.link === 'connected' && machine.status?.state.kind === 'idle';
+      if (!idle || !job.program || job.errors.length || !job.wco || machine.offsetPending) return;
+      second = 'started';
+      void job.start();
+    });
     $effect(() => {
       if (opened || phase.current !== 'finished') return;
       opened = true;
+      if (more) {
+        finish.more(onsheet);
+        if (!again) return;
+        placeAgain();
+        if (runAgain && takeSheet()) job.markPreviewSeen();
+        return;
+      }
       finish.next();
       if (next === 'ok') finish.confirm(true);
     });

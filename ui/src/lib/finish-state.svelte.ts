@@ -4,12 +4,13 @@ import { FEED_FULL, feedHint, feedStep, finishTitle, jobCut, overrideSteps, tabl
 import { num } from './i18n/format';
 import { dataName, m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
+import { readProgram } from './job/program';
 import { xyZeroAt } from './job/preflight';
 import { sheetPlan } from './job/take-sheet';
 import { machine } from './machine.svelte';
 import { nav } from './nav.svelte';
 import { nextSheetDialog } from './next-sheet';
-import { notice } from './notice.svelte';
+import { notice, undoAction } from './notice.svelte';
 import { phase } from './phase-state.svelte';
 import { setup } from './setup-state.svelte';
 import { thc } from './thc.svelte';
@@ -26,6 +27,47 @@ interface Written {
 /** `Baustahl 3 mm`. */
 export function materialName(c: { material: string; thickness: number }): string {
   return `${dataName(c.material)} ${num(c.thickness, 3)} mm`;
+}
+
+/**
+ * Frees every locked area of the sheet; the notice offers them back, and with them what `undo`
+ * puts back (the way picked and the angle before a new sheet: the areas hold only with those).
+ */
+export function freeAllWithUndo(undo: () => void = () => {}) {
+  const all = plate.freeAllUsed();
+  if (!all.length) return;
+  notice.show(
+    m().cut.used.freedAll(all.length),
+    undoAction(() => {
+      undo();
+      plate.restoreUsed(all);
+    }),
+  );
+}
+
+/** "Dieselben noch einmal" (S1): the parts cut last, arranged beside the locked areas. */
+export function placeAgain() {
+  const t = m().machine.finished;
+  if (!plate.again.length) return;
+  const left = plate.placeAgain();
+  if (left) notice.show(t.againNotFit(left), null, 'warn');
+  else notice.show(t.againDone);
+}
+
+/**
+ * Locks the areas the job `text` cut on the sheet in Schneiden (S1), each part as its box with the
+ * safety distance. `fromSheet`: the job is the sheet as it stands, so its parts leave the list; the
+ * notice offers them once more, placed beside the cut ones (so does the part list while empty).
+ */
+export function lockCut(text: string, at: number, fromSheet: boolean) {
+  const t = m().machine.finished;
+  const { areas, removed } = plate.markCut(
+    readProgram(text).contours.map((c) => c.bbox),
+    at,
+    fromSheet,
+  );
+  if (!areas) return;
+  notice.show(t.locked(areas), removed.length ? { label: t.again, run: placeAgain } : null);
 }
 
 /** The override back to `pct` (an undo), one realtime step after the other. */
@@ -139,18 +181,31 @@ class FinishState {
     this.#dialog = { confirmed: false, for: this.#for };
   }
 
-  /** "Weitere Teile aus diesem Blech": to Schneiden (`go`), the sheet stays as it is. */
+  /**
+   * "Weitere Teile aus diesem Blech": to Schneiden (`go`). The sheet stays with its corner and
+   * surface; what the job cut is locked there (S1), so new parts go beside it.
+   */
   more(go: () => void) {
     phase.choose('more');
     job.restoreFull();
+    const origin = job.origin;
+    lockCut(job.text, job.stamps.doneAt ?? Date.now(), origin?.kind === 'sheet' && origin.key === plate.fingerprint);
     go();
   }
 
-  /** "Neues Blech einrichten": back to Einrichten, corner and surface anew. */
+  /**
+   * "Neues Blech einrichten": back to Einrichten, corner and surface anew; nothing is cut on it yet,
+   * so its locked areas go. The undo is whole: the old angle, the areas and Fertig come back.
+   */
   fresh() {
+    const before = { rotation: job.rotation, stamps: $state.snapshot(job.stamps) };
     phase.choose('new');
     job.restoreFull();
     job.newSheet();
+    freeAllWithUndo(() => {
+      job.restoreRotation(before.rotation, before.stamps);
+      phase.restoreChoice(null);
+    });
   }
 
   /** "Das neue Blech liegt am selben Anschlag" ticked or not. */
@@ -173,6 +228,8 @@ class FinishState {
     if (this.view?.start.state !== 'ready') return;
     this.#dialog = null;
     phase.take();
+    // A new sheet at the stop: the areas cut on the old one are not on it.
+    plate.freeAllUsed();
     if (job.full) {
       job.restoreFull();
       if (setup.startBlock !== null || !setup.current.ready) {
