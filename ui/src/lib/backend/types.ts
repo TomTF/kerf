@@ -60,6 +60,12 @@ export interface Connected {
   url: string;
   /** Controller name from FluidNC (`HostName`); null for the simulator or when it gave none. */
   name: string | null;
+  /**
+   * A session taken over after the window was reloaded mid-job: what runs there. `stream`: a job
+   * the backend sends or watches (a disconnect always stops it); `sd`: a file job the controller
+   * runs on its own. Null (or missing) for a new session, whose reports tell.
+   */
+  busy?: 'stream' | 'sd' | null;
 }
 
 export type Realtime =
@@ -103,9 +109,10 @@ export interface MachineBackend {
   connect(target: Target): Promise<Connected>;
   /**
    * Closes the connection. A job or program move is stopped with a reset; with `stop` false a
-   * file job running on the controller (SD card) is left to go on.
+   * file job running on the controller (SD card) is left to go on. Resolves to whether a reset
+   * went out (without a status report within 1 s the backend cannot tell what runs).
    */
-  disconnect(stop: boolean): Promise<void>;
+  disconnect(stop: boolean): Promise<boolean>;
   send(line: string): Promise<void>;
   realtime(command: Realtime): Promise<void>;
   onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;

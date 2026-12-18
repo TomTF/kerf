@@ -33,6 +33,12 @@ class ThcStore {
   link = $state<Link>('off');
   status = $state<ThcStatus | null>(null);
   stale = $state(false);
+  /**
+   * The last report, kept when the THC goes silent or is closed: with the machine out of reach
+   * too, "the torch was on last" is all that is known (see arcAlarm). Replaced by each report;
+   * forgotten once the machine is seen at rest or was reset (see forgetArc).
+   */
+  last = $state<ThcStatus | null>(null);
   settings = $state<ThcSettings | null>(null);
   /** Why the settings could not be read (shown while connected). */
   settingsError = $state<string | null>(null);
@@ -85,6 +91,11 @@ class ThcStore {
       this.#wanted = { kind: 'url', url: this.url };
       void this.#connect(this.#wanted);
     }
+  }
+
+  /** The machine was seen at rest or was reset: a torch that was on last is off now. */
+  forgetArc() {
+    if (this.last) this.last = null;
   }
 
   retryNow() {
@@ -171,6 +182,7 @@ class ThcStore {
           return;
         }
         this.status = ev.status;
+        if (ev.status) this.last = ev.status;
         this.#lastStatus = Date.now();
         this.stale = false;
         // Changed at the knob or the THC menu: read the settings again.
@@ -209,5 +221,10 @@ $effect.root(() => {
   $effect(() => {
     const kind = machine.link === 'connected' || machine.reconnect ? machine.targetKind : null;
     thc.follow(kind);
+  });
+  $effect(() => {
+    // A machine reporting at rest has the torch off, whatever the THC said last.
+    const k = machine.status?.state.kind;
+    if (machine.link === 'connected' && !machine.stale && (k === 'idle' || k === 'alarm')) thc.forgetArc();
   });
 });

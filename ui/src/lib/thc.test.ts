@@ -21,7 +21,9 @@ vi.mock('./backend', () => {
       fake.machineSession += 1;
       return { session: fake.machineSession, url: 'ws://127.0.0.1:9000/', name: null };
     },
-    async disconnect() {},
+    async disconnect() {
+      return false;
+    },
     async send() {},
     async realtime() {},
     async onEvent(handler) {
@@ -225,5 +227,28 @@ describe('a silent THC', () => {
     thcReport();
     await vi.advanceTimersByTimeAsync(1200);
     expect(thc.stale).toBe(false);
+  });
+});
+
+describe('the last report', () => {
+  it('stays when the THC goes silent or is closed, until a new report or forgetArc', async () => {
+    const { thc } = await connected();
+    thcReport({ arcOk: true, enable: true, code: 3, state: 'AKTIV' });
+    await vi.advanceTimersByTimeAsync(6000); // silent: lost
+    expect(thc.link).toBe('off');
+    expect(thc.status).toBeNull();
+    expect(thc.last?.arcOk).toBe(true);
+    thc.follow(null); // the machine was closed ("Nicht mehr versuchen")
+    await settle();
+    expect(thc.last?.arcOk).toBe(true);
+    thc.forgetArc();
+    expect(thc.last).toBeNull();
+  });
+
+  it('is replaced by each report', async () => {
+    const { thc } = await connected();
+    thcReport({ arcOk: true, enable: true });
+    thcReport();
+    expect(thc.last?.arcOk).toBe(false);
   });
 });

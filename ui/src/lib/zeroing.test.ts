@@ -15,7 +15,9 @@ vi.mock('./backend', () => {
       session += 1;
       return { session, url: 'ws://127.0.0.1:9000/', name: null };
     },
-    async disconnect() {},
+    async disconnect() {
+      return false;
+    },
     async send(line) {
       fake.sent.push(line);
     },

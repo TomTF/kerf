@@ -216,32 +216,84 @@ export interface DisconnectWarning {
   text: string;
   /** The choices besides "Abbrechen"; the one that stops the job is red. */
   choices: DisconnectChoice[];
+  /**
+   * Set while no report of this session is in: the choices show, but locked, with this line.
+   * Without a report the backend cannot tell a file job from a machine at rest.
+   */
+  waiting: string | null;
 }
+
+/** What decides the question before disconnecting. */
+export interface DisconnectFacts {
+  /** The job store's run state. */
+  run: string;
+  link: Link;
+  /** A job taken over from before a reload (see Connected.busy); null otherwise. */
+  adopted: 'stream' | 'sd' | null;
+  /** The latest report of this session; null while none is in. */
+  status: Pick<MachineStatus, 'state' | 'sd'> | null;
+}
+
+const ABORT_TEXT = 'Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.';
+export const WAIT_FOR_STATUS = 'Warte auf Stand der Steuerung …';
 
 /**
  * Asked before disconnecting while a job runs. A job Kerf sends (streamed, or SD while Kerf
- * watches) gets a reset on disconnect (src-tauri machine.rs `close`). A detached SD job may go on
- * or be stopped: the backend resets only when asked to. With the link down nothing reaches the
- * controller either way, so the job goes on.
+ * watches) gets a reset on disconnect (src-tauri machine.rs `close`). A file job on the controller
+ * (a detached SD job, or one the report shows) may go on or be stopped: the backend resets only
+ * when asked to. With the link down nothing reaches the controller either way, so the job goes on.
+ * Without a job known to the store, the report decides: a file job, or a program moving.
  */
-export function disconnectWarning(run: string, link: Link): DisconnectWarning | null {
-  if (run === 'running') {
+export function disconnectWarning(f: DisconnectFacts): DisconnectWarning | null {
+  if (f.run === 'running') return { text: ABORT_TEXT, choices: [{ label: 'Trennen und Job abbrechen', stop: true }], waiting: null };
+  if (f.link !== 'connected') {
+    return f.run === 'detached'
+      ? { text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', choices: [{ label: 'Trotzdem trennen', stop: false }], waiting: null }
+      : null;
+  }
+  if (f.run === 'detached' && f.adopted === 'stream') {
     return {
-      text: 'Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.',
+      text: 'Ein Job läuft (von vorher). Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.',
       choices: [{ label: 'Trennen und Job abbrechen', stop: true }],
+      waiting: null,
     };
   }
-  if (run !== 'detached') return null;
-  if (link !== 'connected') {
-    return { text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', choices: [{ label: 'Trotzdem trennen', stop: false }] };
+  if (f.run === 'detached' || f.status?.sd) {
+    return {
+      text: 'Auf der Steuerung läuft ein Job von der SD-Karte. Er kann nach dem Trennen weiterlaufen, oder Kerf hält ihn an (danach braucht die Maschine eine Referenzfahrt).',
+      choices: [
+        { label: 'Trennen, Job läuft weiter', stop: false },
+        { label: 'Job anhalten und trennen', stop: true },
+      ],
+      waiting: f.status ? null : WAIT_FOR_STATUS,
+    };
   }
-  return {
-    text: 'Auf der Steuerung läuft ein Job von der SD-Karte. Er kann nach dem Trennen weiterlaufen, oder Kerf hält ihn an (danach braucht die Maschine eine Referenzfahrt).',
-    choices: [
-      { label: 'Trennen, Job läuft weiter', stop: false },
-      { label: 'Job anhalten und trennen', stop: true },
-    ],
-  };
+  const kind = f.status?.state.kind;
+  if (kind === 'run' || kind === 'hold' || kind === 'home') {
+    return {
+      text: 'Die Maschine fährt ein Programm. Trennen hält sie sofort an, danach braucht sie eine Referenzfahrt.',
+      choices: [{ label: 'Trennen und anhalten', stop: true }],
+      waiting: null,
+    };
+  }
+  return null;
+}
+
+/** After "Job anhalten und trennen" without a reset (no report in time, or the link failed). */
+export const MAY_RUN_ON = 'Job läuft möglicherweise weiter – an der Maschine prüfen';
+
+/**
+ * What "Trennen" does with the operator's choice (null: no question was needed). The job counts
+ * as stopped (and the torch as off) only when the backend says a reset went out; a stop asked for
+ * without one tells the operator to check the machine.
+ */
+export async function disconnectFlow(
+  c: DisconnectChoice | null,
+  to: { disconnect(stop: boolean): Promise<boolean>; stopped(): void; warn(text: string): void },
+): Promise<void> {
+  const reset = await to.disconnect(c?.stop ?? true);
+  if (reset) to.stopped();
+  else if (c?.stop) to.warn(MAY_RUN_ON);
 }
 
 /** What a network search found, compared with the address used last. */

@@ -18,6 +18,10 @@ const fake = vi.hoisted(() => {
     sdChecks: 0,
     /** Id of the last session the backend opened. */
     session: 0,
+    /** A job the controller runs; a disconnect with `stop` resets it. */
+    running: null as 'sd' | 'stream' | null,
+    /** What the next connect reports as running on a taken-over session. */
+    busy: null as 'sd' | 'stream' | null,
   };
   return state;
 });
@@ -33,10 +37,18 @@ vi.mock('./backend', () => {
         throw new Error('Keine Verbindung zu ws://192.168.0.190/: keine Antwort innerhalb von 5 s');
       }
       fake.session += 1;
-      return { session: fake.session, url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/', name: target.kind === 'controller' ? 'plasma' : null };
+      return {
+        session: fake.session,
+        url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/',
+        name: target.kind === 'controller' ? 'plasma' : null,
+        busy: fake.busy,
+      };
     },
     async disconnect(stop) {
       fake.sent.push(stop ? 'disconnect' : 'disconnect, job goes on');
+      const reset = stop && fake.running !== null;
+      if (reset) fake.running = null;
+      return reset;
     },
     async send(line) {
       if (fake.sendFails) throw new Error('nicht verbunden');
@@ -102,6 +114,8 @@ beforeEach(() => {
   fake.sent = [];
   fake.sendFails = false;
   fake.sdChecks = 0;
+  fake.running = null;
+  fake.busy = null;
   vi.useFakeTimers();
 });
 
@@ -394,6 +408,28 @@ describe('cancelled and overtaken connects', () => {
     expect(fake.sent).toEqual(['disconnect', 'disconnect']);
   });
 
+  it('closes a late connection the way the operator chose: "Trotzdem trennen" sends no reset', async () => {
+    const machine = await freshMachine();
+    fake.running = 'sd';
+    fake.answer = 'hold';
+    const pending = machine.connect(CONTROLLER);
+    await settle();
+    expect(await machine.disconnect(false)).toBe(false);
+    fake.held.shift()?.(true);
+    await pending;
+    expect(machine.link).toBe('disconnected');
+    expect(fake.sent).toEqual(['disconnect, job goes on', 'disconnect, job goes on']);
+    expect(fake.running).toBe('sd');
+    // The next "Trennen" without a choice stops again.
+    fake.held = [];
+    const next = machine.connect(CONTROLLER);
+    await settle();
+    await machine.disconnect();
+    fake.held.shift()?.(true);
+    await next;
+    expect(fake.sent.slice(2)).toEqual(['disconnect', 'disconnect']);
+  });
+
   it('lets a switch overtake an attempt of the reconnect loop', async () => {
     const machine = await freshMachine();
     await machine.connect(CONTROLLER);
@@ -555,13 +591,41 @@ describe('alarm text', () => {
 });
 
 describe('disconnect on purpose', () => {
-  it('stops a job unless asked to leave a file job running', async () => {
+  it('stops a job unless asked to leave a file job running, and says whether a reset went out', async () => {
+    const machine = await freshMachine();
+    fake.running = 'sd';
+    await machine.connect(CONTROLLER);
+    report(machine, 'run', { percent: 30, file: 'kerf-job.nc' });
+    expect(await machine.disconnect()).toBe(true);
+    expect(fake.running).toBeNull();
+    fake.running = 'sd';
+    await machine.connect(CONTROLLER);
+    report(machine, 'run', { percent: 35, file: 'kerf-job.nc' });
+    expect(await machine.disconnect(false)).toBe(false);
+    expect(fake.running).toBe('sd');
+    expect(fake.sent).toEqual(['disconnect', 'disconnect, job goes on']);
+  });
+
+  it('reports no reset for a machine at rest', async () => {
     const machine = await freshMachine();
     await machine.connect(CONTROLLER);
-    await machine.disconnect();
+    report(machine, 'idle');
+    expect(await machine.disconnect()).toBe(false);
+  });
+
+  it('tells its listeners what runs on a taken-over session', async () => {
+    const machine = await freshMachine();
+    const seen: unknown[] = [];
+    machine.onConnected((c) => seen.push(c));
+    fake.busy = 'sd';
     await machine.connect(CONTROLLER);
-    await machine.disconnect(false);
-    expect(fake.sent).toEqual(['disconnect', 'disconnect, job goes on']);
+    const first = machine.session;
+    fake.busy = null;
+    await machine.connect({ kind: 'simulator' });
+    expect(seen).toEqual([
+      { session: first, busy: 'sd', target: CONTROLLER },
+      { session: machine.session, busy: null, target: { kind: 'simulator' } },
+    ]);
   });
 });
 

@@ -27,6 +27,10 @@ const NAME_TIMEOUT: Duration = Duration::from_secs(2);
 /// After the stop byte on a disconnect, time for it to reach the controller before the socket
 /// closes.
 const STOP_GRACE: Duration = Duration::from_millis(200);
+/// A disconnect that stops waits this long for a first status report when none came yet (right
+/// after a connect): without one it cannot tell a file job on the controller from a machine at
+/// rest.
+const REPORT_WAIT: Duration = Duration::from_secs(1);
 
 /// Where to connect.
 #[derive(Debug, Deserialize)]
@@ -192,7 +196,13 @@ impl MachineState {
             _sim: sim,
         }));
         close(old, true).await;
-        Ok(Connected { session, url, name })
+        // What runs on the controller is known from the reports, which come after this.
+        Ok(Connected {
+            session,
+            url,
+            name,
+            busy: None,
+        })
     }
 
     /// A connect to where the open session goes while something runs there that closing would
@@ -207,18 +217,26 @@ impl MachineState {
             Target::Simulator => s._sim.is_some(),
             Target::Controller { url } => s._sim.is_none() && *url == s.url,
         };
-        let busy = s.job_running() || s.seen().running();
+        let seen = s.seen();
+        let busy = s.job_running() || seen.running();
         (same && busy && s.conn.is_open()).then(|| Connected {
             session: s.id,
             url: s.url.clone(),
             name: s.name.clone(),
+            busy: if s.job_running() {
+                Some(Busy::Stream)
+            } else if seen.sd {
+                Some(Busy::Sd)
+            } else {
+                None
+            },
         })
     }
 
     /// Closes the session. With `stop` false a file job running on the controller goes on;
-    /// anything else that moves is stopped as always (see [`close`]).
-    pub(crate) async fn disconnect(&self, stop: bool) {
-        close(self.replace(None), stop).await;
+    /// anything else that moves is stopped as always (see [`close`]). True when a reset went out.
+    pub(crate) async fn disconnect(&self, stop: bool) -> bool {
+        close(self.replace(None), stop).await
     }
 
     /// Sends one console line and holds jobs back until it is answered.
@@ -378,9 +396,17 @@ fn check_line(line: &str) -> CmdResult {
 /// With `stop` false, a file job the controller runs on its own (reported with `SD:`, not
 /// streamed or watched by this session) is left running and nothing is sent: the operator chose
 /// "Trennen, Job läuft weiter". A job of this session is reset all the same.
-async fn close(old: Option<Session>, stop: bool) {
-    let Some(old) = old else { return };
-    let seen = old.seen();
+///
+/// With `stop` and no report seen yet (right after a connect), it first waits for one: deciding
+/// on nothing would only cancel a jog and leave a file job cutting. Returns whether a reset went
+/// out, so the UI can tell "angehalten" from "läuft vielleicht weiter".
+async fn close(old: Option<Session>, stop: bool) -> bool {
+    let Some(old) = old else { return false };
+    let seen = if stop && !old.job_running() {
+        old.first_report().await
+    } else {
+        old.seen()
+    };
     let byte = if old.job_running() {
         Some(Realtime::Reset)
     } else if seen.sd && !stop {
@@ -390,12 +416,15 @@ async fn close(old: Option<Session>, stop: bool) {
     } else {
         Some(Realtime::JogCancel)
     };
+    let mut reset = false;
     if let Some(byte) = byte
         && old.conn.realtime(byte).is_ok()
     {
+        reset = byte == Realtime::Reset;
         tokio::time::sleep(STOP_GRACE).await;
     }
     drop(old); // closes the socket and stops the simulator
+    reset
 }
 
 /// Called when the app quits. Quitting always stops what runs, a file job on the controller
@@ -431,6 +460,21 @@ impl Session {
 
     fn seen(&self) -> Seen {
         self.seen.lock().map(|s| *s).unwrap_or_default()
+    }
+
+    /// What the reports say; when none came yet, asks with `?` and waits up to [`REPORT_WAIT`].
+    async fn first_report(&self) -> Seen {
+        let mut seen = self.seen();
+        if seen.state.is_some() {
+            return seen;
+        }
+        let _ = self.conn.realtime(Realtime::StatusReport);
+        let until = tokio::time::Instant::now() + REPORT_WAIT;
+        while seen.state.is_none() && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            seen = self.seen();
+        }
+        seen
     }
 }
 
@@ -486,6 +530,19 @@ pub struct Connected {
     url: String,
     /// FluidNC's host name, shown in the header; `None` for the simulator or without an answer.
     name: Option<String>,
+    /// A taken-over session (window reloaded mid-job): what runs there. `None` for a new session,
+    /// whose reports tell.
+    busy: Option<Busy>,
+}
+
+/// What runs on a taken-over session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Busy {
+    /// A job of this session (streamed, or an SD job it watches): a disconnect always resets it.
+    Stream,
+    /// A file job the controller reports with `SD:`: it may go on after a disconnect.
+    Sd,
 }
 
 /// The controller's host name, read with `[ESP800]` over HTTP: a read-only WebUI command that does
@@ -508,11 +565,11 @@ pub async fn machine_connect(
     state.connect(Arc::new(app), target).await
 }
 
-/// `stop` false leaves a file job on the controller running (see [`close`]).
+/// `stop` false leaves a file job on the controller running (see [`close`]). Returns whether a
+/// reset went out.
 #[tauri::command]
-pub async fn machine_disconnect(state: State<'_, MachineState>, stop: bool) -> CmdResult {
-    state.disconnect(stop).await;
-    Ok(())
+pub async fn machine_disconnect(state: State<'_, MachineState>, stop: bool) -> CmdResult<bool> {
+    Ok(state.disconnect(stop).await)
 }
 
 #[tauri::command]

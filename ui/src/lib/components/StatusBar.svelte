@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { job } from '../job/job.svelte';
+  import { ADOPTED_TEXT, job } from '../job/job.svelte';
   import { barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
@@ -17,6 +17,8 @@
       ? { label: 'Verbinde …', tone: 'neutral' as const } // same as the chip, not "Nicht verbunden"
       : machine.stale
       ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const }
+      : machine.link === 'connected' && !st
+      ? { label: 'Warte auf Stand …', tone: 'neutral' as const } // connected, first report not in yet
       : st?.state.kind === 'alarm' && !machine.alarm
         ? { label: 'Gesperrt', tone: 'warn' as const } // start lock: normal, not a fault
         : describeState(st?.state),
@@ -36,7 +38,9 @@
   const jobNote = $derived(
     job.progress
       ? { text: barText(job.progress), tone: 'run' }
-      : job.kind === 'frame' && job.run === 'running'
+      : job.adopted && job.busy
+        ? { text: ADOPTED_TEXT + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
+        : job.kind === 'frame' && job.run === 'running'
         ? { text: 'Umriss läuft', tone: 'frame' }
         : job.outcome && !job.endSeen
           ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }

@@ -15,6 +15,9 @@ import {
   openText,
   NOT_HOMED,
   preflight,
+  REST_ZERO_MOVED,
+  restTimes,
+  restZeroMoved,
   xyZeroAt,
   zeroAxes,
   zeroForJob,
@@ -305,5 +308,54 @@ describe('thcStartLabels', () => {
       keep: 'Mit 120,0 V im Simulator starten',
     });
     expect(thcStartLabels(false, '127,0', '120,0')).toEqual({ set: 'Auf 127,0 V setzen und starten', keep: 'Mit 120,0 V starten' });
+  });
+});
+
+describe('rest job', () => {
+  // Interrupted run ended 10:50, rest job made 10:52.
+  const rest = { at: at(10, 52), after: at(10, 50) };
+
+  it('ignores the interrupted run for "schon geschnitten", but not a run of the rest job', () => {
+    expect(restTimes(at(10, 50), rest)).toEqual({ doneAt: null, restAfter: at(10, 50) });
+    // The rest job ran to Fertig at 11:10: starting it again cuts the same place again.
+    expect(restTimes(at(11, 10), rest)).toEqual({ doneAt: at(11, 10), restAfter: null });
+    expect(restTimes(at(10, 50), null)).toEqual({ doneAt: at(10, 50), restAfter: null });
+    const zero = { x: at(10, 42), y: at(10, 42) };
+    const { doneAt, restAfter } = restTimes(at(11, 10), rest);
+    const items = preflight(facts({ homed: true, zero, doneAt, restAfter }));
+    expect(items.find((i) => i.id === 'zero')?.state).toBe('schon geschnitten, prüfen');
+  });
+
+  it('warns when the zero was set after the interrupted run ended', () => {
+    expect(REST_ZERO_MOVED).toBe('Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt');
+    expect(restZeroMoved({ x: at(10, 42), y: at(10, 42) }, at(10, 50))).toBe(false);
+    expect(restZeroMoved({ x: at(10, 42), y: at(10, 55) }, at(10, 50))).toBe(true);
+    expect(restZeroMoved({ x: at(10, 55), y: null }, at(10, 50))).toBe(true);
+    expect(restZeroMoved({ x: at(10, 55), y: at(10, 55) }, null)).toBe(false);
+    const zero = { x: at(10, 55), y: at(10, 55) };
+    const items = preflight(facts({ homed: true, zero, restAfter: at(10, 50) }));
+    const z = items.find((i) => i.id === 'zero')!;
+    expect(z).toMatchObject({ ok: false, warn: true, state: 'seit dem Abbruch geändert', open: 'Nullpunkt seit dem Abbruch geändert' });
+    const c = confirmText({
+      simulated: false,
+      name: 'a.nc',
+      pierces: 3,
+      duration: 60,
+      wco: [100, 100, -15],
+      zero,
+      loadedAt: at(10, 30),
+      resumedAt: 3,
+      doneAt: null,
+      restAfter: at(10, 50),
+      now: at(11, 0),
+      items,
+    });
+    expect(c.again).toBe('Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt.');
+  });
+
+  it('keeps the zero of the interrupted run fine', () => {
+    const zero = { x: at(10, 42), y: at(10, 42) };
+    const items = preflight(facts({ homed: true, zero, restAfter: at(10, 50) }));
+    expect(items.find((i) => i.id === 'zero')).toMatchObject({ ok: true, state: 'gesetzt 10:42' });
   });
 });

@@ -10,8 +10,19 @@
   import { isTauri } from '../backend';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
-  import { confirmText, doneText, frameBlock, minutesText, openText, preflight, thcStartLabels, type PreflightId, type PreflightItem } from '../job/preflight';
-  import { sideRun } from '../job/run';
+  import {
+    confirmText,
+    doneText,
+    frameBlock,
+    minutesText,
+    openText,
+    preflight,
+    restTimes,
+    thcStartLabels,
+    type PreflightId,
+    type PreflightItem,
+  } from '../job/preflight';
+  import { adoptedNote, sideRun } from '../job/run';
   import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
   import { StartConfirm } from '../job/start-confirm.svelte';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
@@ -116,8 +127,13 @@
   const thcFacts = $derived(
     jobTarget !== null && thc.link === 'connected' && !thc.stale && thc.status ? { job: jobTarget, set: thc.status.target } : null,
   );
-  /** A rest job goes on with the zero of the run it continues: no "schon geschnitten" for it. */
-  const doneAt = $derived(job.resumedAt ? null : job.stamps.doneAt);
+  /**
+   * A rest job goes on with the zero of the run it continues: no "schon geschnitten" for that
+   * run, only for a run of the rest job itself; a zero set since that run ended is a warning.
+   */
+  const rest = $derived(restTimes(job.stamps.doneAt, job.restMade));
+  const doneAt = $derived(rest.doneAt);
+  const restAfter = $derived(rest.restAfter);
   const items = $derived(
     preflight({
       homed: machine.homed,
@@ -127,6 +143,7 @@
       previewSeen: job.stamps.previewSeen,
       framedAt: job.stamps.framedAt,
       doneAt,
+      restAfter,
       thc: thcFacts,
     }),
   );
@@ -163,6 +180,7 @@
           loadedAt: job.stamps.loadedAt,
           resumedAt: job.resumedAt,
           doneAt,
+          restAfter,
           now: Date.now(),
           items,
         })
@@ -212,12 +230,24 @@
   {/if}
 {/snippet}
 
+<!-- A job found running after a reload: Kerf did not start it and only shows that it runs. -->
+{#snippet adoptedBox()}
+  {#if job.adopted && job.busy}
+    <div class="adopted" role="status">
+      <strong>{job.result}</strong>
+      <span>{adoptedNote(job.adopted, detachedPct)}</span>
+    </div>
+  {/if}
+{/snippet}
+
 {#if !p}
   <div class="empty">
+    {@render adoptedBox()}
+    {#if job.result && !job.busy}<p class="muted" role="status">{job.result}</p>{/if}
     <p>Noch kein Job geladen.</p>
     {#if plate.parts.length}
       <div class="offer">
-        <Button variant="primary" size="l" disabled={!!takeBlock} onclick={take}>Von der Tafel holen</Button>
+        <Button variant="primary" size="l" disabled={!!takeBlock || job.busy} onclick={take}>Von der Tafel holen</Button>
         <span class="sub">{sheetSummary}</span>
         {#if takeBlock}<span class="muted">{takeBlock}</span>{/if}
         {@render ack()}
@@ -225,7 +255,7 @@
     {:else}
       <Button variant="primary" size="l" onclick={onsheet}>Teile auf der Tafel anordnen</Button>
     {/if}
-    <Button onclick={() => fileInput?.click()}><Icon name="library" size={18} />G-Code-Datei öffnen</Button>
+    <Button disabled={job.busy} onclick={() => fileInput?.click()}><Icon name="library" size={18} />G-Code-Datei öffnen</Button>
     <p class="muted">Fertige Programme, etwa aus Fusion (Plasma-Post), kommen als Datei. Vor dem Start lässt sich jeder Job in der Vorschau abspielen.</p>
   </div>
 {:else}
@@ -295,7 +325,8 @@
         </dl>
 
         <!-- A frame or probe test after a stopped job keeps the job's result below; its own shows here. -->
-        {#if !job.runDisplay && (running || job.result) && (job.kind !== 'job' || !job.outcome)}
+        {@render adoptedBox()}
+        {#if !job.adopted && !job.runDisplay && (running || job.result) && (job.kind !== 'job' || !job.outcome)}
           {@const side = sideRun({ kind: job.kind, running, via: job.via, fileLine: job.currentFileLine, result: job.result, detachedPct })}
           <div class="run" role="status">
             {#if side.bar}<div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>{/if}
@@ -666,6 +697,22 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .adopted {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-3);
+    border-radius: var(--radius-m);
+    border-left: 4px solid var(--warn);
+    background: var(--surface-2);
+    font-size: 14px;
+    color: var(--text-2);
+    align-self: stretch;
+  }
+  .adopted strong {
+    font-size: 16px;
+    color: var(--text);
   }
   .run {
     display: flex;

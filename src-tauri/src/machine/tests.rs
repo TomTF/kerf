@@ -119,7 +119,7 @@ async fn disconnect_during_a_job_resets() {
     let sim = sim().await;
     let (state, _rec) = cutting(&sim).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
-    state.disconnect(true).await;
+    assert!(state.disconnect(true).await, "says the reset went out");
     assert_eq!(alarm_seen(&mut rx, Duration::from_secs(2)).await, Some(3));
     let m = sim.machine();
     assert_eq!(m.state, SimState::Alarm);
@@ -144,7 +144,7 @@ async fn disconnect_while_jogging_cancels_the_jog() {
     state.send("$J=G91 X500 F1000").await.unwrap();
     until("jogging", || sim.machine().state == SimState::Jog).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
-    state.disconnect(true).await;
+    assert!(!state.disconnect(true).await, "no reset for a jog");
     assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
     let x = {
         let m = sim.machine();
@@ -182,7 +182,7 @@ async fn file_job_on_the_controller_locks_the_console_and_is_reset_on_disconnect
         state.job_start(rec.clone(), lines("G0 X1"), false),
         Err("Es läuft schon ein Job".into())
     );
-    state.disconnect(true).await;
+    assert!(state.disconnect(true).await);
     let m = sim.machine();
     assert_eq!(m.state, SimState::Alarm, "the reset stopped the file");
     assert!(m.mpos[0] < 900.0);
@@ -194,7 +194,7 @@ async fn file_job_on_the_controller_goes_on_when_disconnecting_without_stop() {
     let sim = sim().await;
     let (state, _rec) = file_job_running(&sim).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
-    state.disconnect(false).await;
+    assert!(!state.disconnect(false).await);
     assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
     let x = sim.machine().mpos[0];
     until("still running", || {
@@ -202,6 +202,48 @@ async fn file_job_on_the_controller_goes_on_when_disconnecting_without_stop() {
         m.state == SimState::Run && m.mpos[0] > x
     })
     .await;
+}
+
+/// Right after a connect no report has come yet. A disconnect that stops must not decide on
+/// nothing: it asks for a report, sees the file job and resets it, and says so. Before, it only
+/// cancelled a jog and the file went on cutting.
+#[tokio::test]
+async fn disconnect_right_after_connect_stops_a_file_job_not_seen_yet() {
+    let sim = sim().await;
+    {
+        let mut m = sim.machine();
+        m.execute("$X");
+        m.sd_files
+            .insert("kerf-job.nc".into(), "G1 X900 F600\n".into());
+        assert_eq!(m.execute("$SD/Run=/kerf-job.nc"), ["ok"]);
+    }
+    until("file job runs", || sim.machine().state == SimState::Run).await;
+    let state = MachineState::default();
+    let rec = Arc::new(Recorder::default());
+    state
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .await
+        .unwrap();
+    let reset = state.disconnect(true).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let m = sim.machine();
+    assert_eq!(m.state, SimState::Alarm, "the file job was stopped");
+    assert!(m.mpos[0] < 900.0);
+    assert!(reset, "says the reset went out");
+}
+
+/// A taken-over session says what runs there: the window reloaded mid-job must not take the
+/// machine for idle.
+#[tokio::test]
+async fn a_taken_over_session_says_a_file_job_runs() {
+    let sim = sim().await;
+    let (state, rec) = file_job_running(&sim).await;
+    let again = state
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .await
+        .unwrap();
+    assert_eq!(again.session, 1);
+    assert_eq!(again.busy, Some(Busy::Sd));
 }
 
 /// Without `stop`, a job this session streams is reset all the same: it cannot go on alone.
@@ -227,6 +269,7 @@ async fn connect_to_the_same_target_during_a_job_takes_the_session_over() {
         .await
         .unwrap();
     assert_eq!(again.session, 1);
+    assert_eq!(again.busy, Some(Busy::Stream));
     assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
     {
         let m = sim.machine();
@@ -352,6 +395,7 @@ async fn events_carry_their_session() {
         .await
         .unwrap();
     assert_eq!(again.session, 2);
+    assert_eq!(again.busy, None, "a new session");
     let from = rec.machine.lock().unwrap().len();
     until("a report of session 2", || {
         rec.machine.lock().unwrap()[from..]

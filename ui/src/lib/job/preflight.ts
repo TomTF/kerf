@@ -96,10 +96,12 @@ export interface PreflightFacts {
   previewSeen: boolean;
   framedAt: number | null;
   /**
-   * When a run of this job last ended (see JobStamps); null for a rest job, which goes on with
-   * the zero of the run it continues.
+   * When a run of this job last ended (see JobStamps); for a rest job only a run of the rest job
+   * itself (see restDoneAt), as it goes on with the zero of the run it continues.
    */
   doneAt: number | null;
+  /** A rest job: when the run it continues ended (see RestMade); null otherwise. */
+  restAfter?: number | null;
   /** Set point of the job and of the THC; null hides the line (no THC value in the job, or no THC). */
   thc: { job: number; set: number } | null;
 }
@@ -147,9 +149,38 @@ export function cutBefore(zero: ZeroTimes, doneAt: number | null): boolean {
   return doneAt !== null && !zeroForJob(zero, doneAt);
 }
 
+/** When and after which run a rest job was made (job.restMade). */
+export interface RestMade {
+  /** When the rest job was made (ms). */
+  at: number;
+  /** When the interrupted run ended (its doneAt); null when not known. */
+  after: number | null;
+}
+
+/**
+ * `doneAt`: the end of the last run that counts for "schon geschnitten"; for a rest job only a
+ * run of the rest job itself (ended after it was made), not the interrupted run it continues.
+ * `restAfter`: until the rest job itself ran, the end of the run it continues (a zero set since
+ * would cut offset); null otherwise.
+ */
+export function restTimes(doneAt: number | null, rest: RestMade | null): { doneAt: number | null; restAfter: number | null } {
+  if (!rest) return { doneAt, restAfter: null };
+  const own = doneAt !== null && doneAt > rest.at ? doneAt : null;
+  return { doneAt: own, restAfter: own === null ? rest.after : null };
+}
+
+export const REST_ZERO_MOVED = 'Nullpunkt wurde seit dem Abbruch geändert – Fortsetzen schneidet versetzt';
+
+/** A rest job whose X or Y zero was set after the interrupted run ended: it would cut offset. */
+export function restZeroMoved(zero: ZeroTimes, restAfter: number | null | undefined): boolean {
+  if (restAfter === null || restAfter === undefined) return false;
+  return (zero.x !== null && zero.x > restAfter) || (zero.y !== null && zero.y > restAfter);
+}
+
 export function preflight(f: PreflightFacts): PreflightItem[] {
   const since = countsFrom(f.loadedAt, f.doneAt);
-  const zeroOk = zeroForJob(f.zero, since);
+  const moved = restZeroMoved(f.zero, f.restAfter);
+  const zeroOk = zeroForJob(f.zero, since) && !moved;
   const zeroAt = xyZeroAt(f.zero);
   const usedZero = cutBefore(f.zero, f.doneAt) && zeroForJob(f.zero, f.loadedAt);
   // An outline run before the latest zero went around a different place.
@@ -168,10 +199,17 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       id: 'zero',
       label: 'Nullpunkt für dieses Blech',
       ok: zeroOk,
-      state:
-        zeroOk && zeroAt !== null ? `gesetzt ${clockTime(zeroAt)}` : usedZero ? 'schon geschnitten, prüfen' : f.wcoKnown ? 'von früher, prüfen' : 'unbekannt',
-      open: usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher',
-      warn: !zeroOk && f.wcoKnown,
+      state: moved
+        ? 'seit dem Abbruch geändert'
+        : zeroOk && zeroAt !== null
+          ? `gesetzt ${clockTime(zeroAt)}`
+          : usedZero
+            ? 'schon geschnitten, prüfen'
+            : f.wcoKnown
+              ? 'von früher, prüfen'
+              : 'unbekannt',
+      open: moved ? 'Nullpunkt seit dem Abbruch geändert' : usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher',
+      warn: moved || (!zeroOk && f.wcoKnown),
     },
     {
       id: 'preview',
@@ -256,6 +294,8 @@ export interface ConfirmFacts {
   resumedAt: number;
   /** See PreflightFacts. */
   doneAt: number | null;
+  /** See PreflightFacts. */
+  restAfter?: number | null;
   /** Now (ms), for "vor N min". */
   now: number;
   items: PreflightItem[];
@@ -268,7 +308,7 @@ export interface ConfirmText {
   facts: string[];
   /** Points of the list still open, or null. The THC has its own lines in the confirmation. */
   open: string | null;
-  /** Amber: the job already ran with this zero; null otherwise. */
+  /** Amber: the job already ran with this zero, or a rest job's zero moved; null otherwise. */
   again: string | null;
   /** The start button: in the simulator it says so. */
   start: string;
@@ -310,8 +350,9 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
       f.wco ? `Nullpunkt X ${mm1(f.wco[0])} · Y ${mm1(f.wco[1])}, ${zeroWhen}` : 'Nullpunkt unbekannt',
     ],
     open: open.length ? `Offen: ${open.join(', ')}.` : null,
-    again:
-      f.doneAt !== null && cutBefore(f.zero, f.doneAt)
+    again: restZeroMoved(f.zero, f.restAfter)
+      ? `${REST_ZERO_MOVED}.`
+      : f.doneAt !== null && cutBefore(f.zero, f.doneAt)
         ? `Dieser Job wurde mit diesem Nullpunkt schon geschnitten (${agoText(f.now - f.doneAt)}).`
         : null,
     start: f.simulated ? 'Im Simulator starten' : 'Starten',

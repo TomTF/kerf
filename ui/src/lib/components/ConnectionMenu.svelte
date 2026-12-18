@@ -54,7 +54,7 @@
   <p class="state"><LinkState text={label.text} tone={label.tone} /></p>
   {#if detail}<p class="detail">{detail}</p>{/if}
   {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{LOSS_NOTE}</p>{/if}
-  {#if job.run === 'detached'}<p class="detail">Auf der Maschine läuft noch ein Job von der SD-Karte.</p>{/if}
+  {#if job.run === 'detached'}<p class="detail">{job.adopted === 'stream' ? 'Ein Job läuft (von vorher).' : 'Auf der Maschine läuft noch ein Job von der SD-Karte.'}</p>{/if}
   <p class="thc">{thcSummary(thc)}</p>
   <div class="actions">
     {#each actions as a (a.label)}

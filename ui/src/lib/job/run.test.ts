@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
 import {
+  adoptedNote,
   barText,
   contourText,
   endWord,
@@ -305,5 +306,13 @@ describe('run line beside the run display', () => {
     expect(sideRun({ ...base, kind: 'sequence' })).toEqual({ text: 'Läuft · gesendet bis Zeile 4', bar: true });
     expect(sideRun({ ...base, kind: 'job', via: 'sd', fileLine: 0 })).toEqual({ text: 'Läuft von der SD-Karte · gelesen bis Zeile –', bar: true });
     expect(sideRun({ ...base, kind: 'job', running: false, result: 'Fertig', detachedPct: 99.6 })).toEqual({ text: 'Fertig · 100 % der Datei gelesen', bar: true });
+  });
+});
+
+describe('a job taken over after a reload', () => {
+  it('says what Kerf knows of it and how to stop it', () => {
+    expect(adoptedNote('sd', 41.6)).toBe('Von der SD-Karte, 42 % der Datei gelesen. Anhalten: Stopp in der Statusleiste.');
+    expect(adoptedNote('sd', null)).toBe('Von der SD-Karte. Anhalten: Stopp in der Statusleiste.');
+    expect(adoptedNote('stream', null)).toBe('Kerf sendet ihn weiter, zeigt aber keinen Fortschritt. Anhalten: Stopp in der Statusleiste.');
   });
 });

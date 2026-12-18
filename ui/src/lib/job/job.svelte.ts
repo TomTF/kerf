@@ -7,6 +7,7 @@ import { TRAVEL } from '../machine-limits';
 import { checkProgram, type Finding } from './checks';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
 import { lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
+import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
 
@@ -27,8 +28,15 @@ const FRAME_TOP_MARGIN = 1;
  */
 export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
 
+/** A job found running on a session taken over after the window was reloaded. */
+export const ADOPTED_TEXT = 'Ein Job läuft (von vorher)';
+
 /** The loaded job, its checks, and the run on the machine. */
 class JobStore {
+  constructor() {
+    machine.onConnected((c) => this.adopt(c));
+  }
+
   name = $state<string | null>(null);
   text = $state('');
   /** Sheet (with the state it was made from) or file; null without a job. */
@@ -97,6 +105,14 @@ class JobStore {
   #runSession = 0;
   /** Where the current or last run went: a detached SD job is only judged by its own controller. */
   ranOn = $state<Target | null>(null);
+  /**
+   * The detached run is a job taken over after the window was reloaded mid-job ("Ein Job läuft
+   * (von vorher)"), as the backend said: `stream` it sends or watches it, `sd` a file job on the
+   * controller. It is not the loaded job: no progress, run display or result against that one.
+   */
+  adopted = $state<'stream' | 'sd' | null>(null);
+  /** The loaded job is a rest job: when it was made and after which run (see restDoneAt). */
+  restMade = $state<RestMade | null>(null);
 
   // Through a string, so a new status with the same offset does not re-read the program.
   #wcoKey = $derived(machine.status?.wco ? `${machine.status.wco.x},${machine.status.wco.y},${machine.status.wco.z}` : '');
@@ -134,8 +150,8 @@ class JobStore {
   get busy() {
     return this.run === 'running' || this.run === 'detached';
   }
-  /** A job run is on (not a frame or probe test). */
-  #jobBusy = $derived(this.kind === 'job' && this.busy);
+  /** A job run of the loaded job is on (not a frame or probe test, nor a job taken over). */
+  #jobBusy = $derived(this.kind === 'job' && this.busy && !this.adopted);
 
   /** Program time up to the last accepted line of the job run, for drawing progress (also where it ended). */
   sentT = $derived.by(() => {
@@ -148,7 +164,7 @@ class JobStore {
 
   /** The running job in numbers (contour, share, time left); null unless a job runs. */
   progress = $derived(
-    this.kind === 'job' && this.busy && this.program
+    this.#jobBusy && this.program
       ? runProgress({ program: this.program, full: this.fullProgram, resumedAt: this.resumedAt, line: this.currentLine, feedPct: machine.feedOverride })
       : null,
   );
@@ -158,7 +174,7 @@ class JobStore {
 
   /** How the last job run ended and where it can go on; null while a job runs or before the first. */
   outcome = $derived(
-    this.#lastJob && !this.#jobBusy && this.program
+    this.#lastJob && !this.#jobBusy && !this.adopted && this.program
       ? runOutcome({
           end: this.#lastJob.end,
           result: this.#lastJob.result,
@@ -198,6 +214,7 @@ class JobStore {
   }
 
   #loadWhole(name: string, text: string) {
+    this.restMade = null;
     this.full = null;
     this.resumedAt = 0;
     this.#rest = null;
@@ -205,6 +222,7 @@ class JobStore {
   }
 
   #load(name: string, text: string) {
+    this.adopted = null;
     this.name = name;
     this.text = text;
     this.run = 'idle';
@@ -221,6 +239,9 @@ class JobStore {
 
   /** The connection is gone; a running job cannot report its end any more. */
   connectionLost(dropped: boolean) {
+    // A job taken over that the backend sends stops with the session: the reset on purpose, the
+    // stream with a dropped link. A file job goes on, as a detached one does.
+    if (this.run === 'detached' && this.adopted === 'stream') return this.#adoptedEnded(false, 'Der Job von vorher wurde mit der Verbindung beendet. Werkstück prüfen.');
     if (this.run !== 'running') return;
     // Disconnecting on purpose resets the controller (see src-tauri machine.rs `close`).
     if (this.via === 'sd' && dropped) {
@@ -231,15 +252,48 @@ class JobStore {
     this.#ended('failed', 'lost', 'Abgebrochen: Verbindung getrennt');
   }
 
+  /**
+   * The backend handed back a session on which a job runs (the window was reloaded mid-job). The
+   * store knows nothing of that job but that it runs: it is followed like a detached SD job, so
+   * the Job tab and the status bar show it and "Trennen" asks first.
+   */
+  adopt(c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) {
+    if (!c.busy || this.busy) return;
+    this.run = 'detached';
+    this.adopted = c.busy;
+    this.kind = 'job';
+    this.via = c.busy;
+    this.ranOn = c.target;
+    this.#runSession = c.session;
+    this.#sdPercent = 0;
+    this.result = ADOPTED_TEXT;
+    // A job the backend sends reports its end as a job event of that session.
+    this.#listen().catch(() => {});
+  }
+
+  /** The job taken over has ended; the loaded job's stamps and result stay as they were. */
+  #adoptedEnded(ok: boolean, result: string) {
+    this.run = ok ? 'done' : 'failed';
+    this.adopted = null;
+    this.result = result;
+  }
+
   /** "Job anhalten und trennen": the reset on disconnect stopped the detached SD job. */
   stoppedOnDisconnect() {
     if (this.run !== 'detached') return;
+    if (this.adopted) return this.#adoptedEnded(false, 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
     this.#ended('failed', 'cancelled', 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
   }
 
   /** After reconnecting, the controller no longer runs the SD job it ran when the link dropped. */
   detachedEnded(alarm: boolean) {
     if (this.run !== 'detached') return;
+    if (this.adopted) {
+      return this.#adoptedEnded(
+        !alarm,
+        alarm ? 'Der Job von vorher wurde abgebrochen (Alarm). Werkstück prüfen.' : 'Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.',
+      );
+    }
     // Idle without the SD field also follows a controller restart (e.g. plasma noise): only a
     // file read to its end counts as done.
     const complete = !alarm && this.sdPercent >= 99.5;
@@ -285,6 +339,8 @@ class JobStore {
     const rest = restFrom(base.text, prog, at, this.wco);
     if (typeof rest === 'string') return rest;
     this.full = base;
+    // The interrupted run is the last one, also when that was a rest job itself.
+    this.restMade = { at: Date.now(), after: this.stamps.doneAt };
     this.resumedAt = at + 1;
     this.#rest = { head: rest.head, fromLine: rest.fromLine };
     this.#load(base.name, rest.text);
@@ -391,11 +447,7 @@ class JobStore {
     this.total = lines.length;
     this.result = null;
     try {
-      this.#listening ??= backend.onJobEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
-        this.#listening = null; // listen again with the next run
-        throw e;
-      });
-      await this.#listening;
+      await this.#listen();
       await backend.jobStart(lines, via === 'sd');
       // Only a job the controller took counts as started (the next load is for a new plate).
       if (kind === 'job') this.stamps = { ...this.stamps, started: true };
@@ -404,7 +456,21 @@ class JobStore {
     }
   }
 
+  #listen() {
+    this.#listening ??= backend.onJobEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
+      this.#listening = null; // listen again with the next run
+      throw e;
+    });
+    return this.#listening;
+  }
+
   #onEvent({ session, event }: SessionJobEvent) {
+    if (this.adopted && this.run === 'detached' && session === this.#runSession) {
+      if (event.type !== 'end') return;
+      const ok = event.value.kind === 'done';
+      this.#adoptedEnded(ok, ok ? 'Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.' : 'Der Job von vorher wurde abgebrochen. Werkstück prüfen.');
+      return;
+    }
     if (this.run !== 'running' || session !== this.#runSession) return;
     if (event.type === 'progress') {
       this.acked = event.value.acked;

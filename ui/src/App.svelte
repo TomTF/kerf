@@ -121,7 +121,7 @@
   });
   const chip = $derived(chipLabel(machine));
   /** The torch may burn while Kerf cannot reach the machine: red on every view. */
-  const arc = $derived(arcAlarm({ machineLink: machine.link, thc }));
+  const arc = $derived(arcAlarm({ machineLink: machine.link, machineStale: machine.stale, thc }));
   let menuOpen = $state(false);
 </script>
 

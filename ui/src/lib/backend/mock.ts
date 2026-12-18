@@ -31,8 +31,22 @@ const LIMIT_ALARM = 1;
  * `controller`: how a real controller answers: 'fail' = no answer (after a short wait), 'hang' =
  * the attempt never ends; both only away from `foundAt`, where the network search finds it.
  */
+/**
+ * `adopt`: the connect takes over a session on which a job runs (the window was reloaded mid-job):
+ * 'sd' a file job at 42 %, 'stream' a job the backend sends. `lateMs`: the first status report
+ * comes this late (the disconnect question waits for it).
+ */
 export function createMockBackend(
-  opts: { alarm?: 'start' | 'code'; sd?: boolean; drop?: boolean; controller?: 'fail' | 'hang'; foundAt?: string; run?: MockRun } = {},
+  opts: {
+    alarm?: 'start' | 'code';
+    sd?: boolean;
+    drop?: boolean;
+    controller?: 'fail' | 'hang';
+    foundAt?: string;
+    run?: MockRun;
+    adopt?: 'sd' | 'stream';
+    lateMs?: number;
+  } = {},
 ): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
@@ -47,7 +61,7 @@ export function createMockBackend(
   // A zero near the table corner, so the demo sheet (`?demo`) fits the travel. "Null" moves it.
   const wco = { x: 5.853, y: 25.802, z: -15.8 };
   const status = (): MachineStatus => ({
-    state: { kind: held ?? (opts.alarm ? 'alarm' : 'idle') },
+    state: { kind: opts.adopt ? 'run' : (held ?? (opts.alarm ? 'alarm' : 'idle')) },
     mpos: { ...mpos },
     wpos: { x: mpos.x - wco.x, y: mpos.y - wco.y, z: mpos.z - wco.z },
     wco: { ...wco },
@@ -55,7 +69,7 @@ export function createMockBackend(
     spindle: 0,
     pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: { feed: 100, rapid: 100, spindle: 100 },
-    sd: null,
+    sd: opts.adopt === 'sd' ? { percent: 42, file: 'kerf-job.nc' } : null,
   });
 
   return {
@@ -77,15 +91,20 @@ export function createMockBackend(
           emit({ type: 'disconnected', value: 'keine Daten seit 2 s' });
         }, 800);
       }
-      timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200);
+      const poll = () => (timer = setInterval(() => emit({ type: 'message', value: { type: 'status', value: status() } }), 200));
+      if (opts.lateMs) timer = setTimeout(poll, opts.lateMs) as unknown as ReturnType<typeof setInterval>;
+      else poll();
       if (opts.alarm === 'code') setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
-      return target.kind === 'controller' ? { session, url: target.url, name: 'fluidnc' } : { session, url: 'mock://vorschau', name: null };
+      const busy = opts.adopt ?? null;
+      return target.kind === 'controller' ? { session, url: target.url, name: 'fluidnc', busy } : { session, url: 'mock://vorschau', name: null, busy };
     },
     async disconnect(stop) {
       // The reset on disconnect stops a held job; without `stop` it goes on, as a file job would.
-      if (stop && held === 'run') held = 'alarm';
+      const reset = stop && (held === 'run' || opts.adopt !== undefined);
+      if (reset) held = 'alarm';
       clearInterval(timer);
       emit({ type: 'disconnected', value: 'getrennt' });
+      return reset;
     },
     async send(line) {
       setOffset(line);

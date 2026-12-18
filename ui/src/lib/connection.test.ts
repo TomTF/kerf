@@ -6,8 +6,11 @@ import {
   connectFailure,
   DETACHED_BLOCK,
   detachedEnd,
+  disconnectFlow,
   disconnectWarning,
   hostOf,
+  MAY_RUN_ON,
+  WAIT_FOR_STATUS,
   KIND_KEY,
   lossText,
   menuActions,
@@ -22,6 +25,7 @@ import {
   switchBlock,
   URL_KEY,
   type ConnectContext,
+  type DisconnectFacts,
   type KeyStore,
   type LinkView,
   type MenuAction,
@@ -215,31 +219,101 @@ describe('detached SD job', () => {
 });
 
 describe('disconnect warning', () => {
+  const report = (kind: 'idle' | 'run' | 'hold' | 'home', sd: MachineStatus['sd'] = null) =>
+    ({ state: kind === 'hold' ? { kind, code: 0 } : { kind }, sd }) as Pick<MachineStatus, 'state' | 'sd'>;
+  const facts = (over: Partial<DisconnectFacts> = {}): DisconnectFacts => ({ run: 'idle', link: 'connected', adopted: null, status: report('idle'), ...over });
+  const SD_CHOICES = [
+    { label: 'Trennen, Job läuft weiter', stop: false },
+    { label: 'Job anhalten und trennen', stop: true },
+  ];
+
   it('says that disconnecting stops a job Kerf sends', () => {
-    const w = disconnectWarning('running', 'connected');
+    const w = disconnectWarning(facts({ run: 'running', status: report('run') }));
     expect(w?.text).toBe('Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.');
     expect(w?.choices).toEqual([{ label: 'Trennen und Job abbrechen', stop: true }]);
+    expect(w?.waiting).toBeNull();
   });
 
   it('offers to leave a detached SD job running or to stop it, while connected', () => {
-    const w = disconnectWarning('detached', 'connected');
+    const w = disconnectWarning(facts({ run: 'detached', status: report('run', { percent: 40, file: 'kerf-job.nc' }) }));
     expect(w?.text).toContain('Er kann nach dem Trennen weiterlaufen, oder Kerf hält ihn an');
-    expect(w?.choices).toEqual([
-      { label: 'Trennen, Job läuft weiter', stop: false },
-      { label: 'Job anhalten und trennen', stop: true },
-    ]);
+    expect(w?.choices).toEqual(SD_CHOICES);
+    expect(w?.waiting).toBeNull();
+  });
+
+  it('locks the choices until a report of this session is in', () => {
+    const w = disconnectWarning(facts({ run: 'detached', status: null }));
+    expect(w?.choices).toEqual(SD_CHOICES);
+    expect(w?.waiting).toBe(WAIT_FOR_STATUS);
+  });
+
+  it('asks from the report alone when the store knows no job (after a reload)', () => {
+    expect(disconnectWarning(facts({ status: report('run', { percent: 10, file: 'x.nc' }) }))?.choices).toEqual(SD_CHOICES);
+    for (const kind of ['run', 'hold', 'home'] as const) {
+      expect(disconnectWarning(facts({ status: report(kind) }))?.choices).toEqual([{ label: 'Trennen und anhalten', stop: true }]);
+    }
+    expect(disconnectWarning(facts({ status: report('idle') }))).toBeNull();
+    expect(disconnectWarning(facts({ status: null }))).toBeNull();
+  });
+
+  it('a job taken over that the backend sends can only be stopped', () => {
+    const w = disconnectWarning(facts({ run: 'detached', adopted: 'stream', status: report('run') }));
+    expect(w?.text).toContain('Ein Job läuft (von vorher)');
+    expect(w?.choices).toEqual([{ label: 'Trennen und Job abbrechen', stop: true }]);
+    expect(disconnectWarning(facts({ run: 'detached', adopted: 'sd', status: report('run', { percent: 42, file: 'kerf-job.nc' }) }))?.choices).toEqual(
+      SD_CHOICES,
+    );
   });
 
   it('with the link down only says the job goes on, and is quiet without a job', () => {
     for (const link of ['disconnected', 'connecting'] as const) {
-      expect(disconnectWarning('detached', link)).toEqual({
+      expect(disconnectWarning(facts({ run: 'detached', link, status: null }))).toEqual({
         text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.',
         choices: [{ label: 'Trotzdem trennen', stop: false }],
+        waiting: null,
       });
     }
-    expect(disconnectWarning('idle', 'connected')).toBeNull();
-    expect(disconnectWarning('done', 'connected')).toBeNull();
-    expect(disconnectWarning('failed', 'disconnected')).toBeNull();
+    expect(disconnectWarning(facts())).toBeNull();
+    expect(disconnectWarning(facts({ run: 'done' }))).toBeNull();
+    expect(disconnectWarning(facts({ run: 'failed', link: 'disconnected', status: null }))).toBeNull();
+  });
+});
+
+describe('disconnecting with the operator\'s choice', () => {
+  function to(reset: boolean) {
+    const log: string[] = [];
+    return {
+      log,
+      disconnect: async (stop: boolean) => {
+        log.push(stop ? 'disconnect' : 'disconnect, job goes on');
+        return reset;
+      },
+      stopped: () => log.push('stopped'),
+      warn: (t: string) => log.push(`warn: ${t}`),
+    };
+  }
+
+  it('counts the job as stopped only when a reset went out', async () => {
+    const yes = to(true);
+    await disconnectFlow({ label: 'Job anhalten und trennen', stop: true }, yes);
+    expect(yes.log).toEqual(['disconnect', 'stopped']);
+    const no = to(false);
+    await disconnectFlow({ label: 'Job anhalten und trennen', stop: true }, no);
+    expect(no.log).toEqual(['disconnect', `warn: ${MAY_RUN_ON}`]);
+    expect(MAY_RUN_ON).toBe('Job läuft möglicherweise weiter – an der Maschine prüfen');
+  });
+
+  it('leaves the job alone when it is to go on, and stops by default without a question', async () => {
+    const on = to(false);
+    await disconnectFlow({ label: 'Trennen, Job läuft weiter', stop: false }, on);
+    expect(on.log).toEqual(['disconnect, job goes on']);
+    const plain = to(false);
+    await disconnectFlow(null, plain);
+    expect(plain.log).toEqual(['disconnect']);
+    // No question (a jog, say), but a reset went out: the torch is off too.
+    const reset = to(true);
+    await disconnectFlow(null, reset);
+    expect(reset.log).toEqual(['disconnect', 'stopped']);
   });
 });
 

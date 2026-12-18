@@ -122,6 +122,20 @@ class MachineStore {
   /** Bumped per reconnect loop, so a loop that was replaced cannot clear the newer one. */
   #retryLoop = 0;
   #retryNow: (() => void) | null = null;
+  /**
+   * The operator's last disconnect choice ("Trennen, Job läuft weiter" is false). A connect that
+   * finishes after that disconnect is closed the same way, not with a reset the operator declined.
+   */
+  #lastStop = true;
+  #connectedListeners: ((c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) => void)[] = [];
+
+  /**
+   * Calls `fn` whenever a connection is up. `busy` says what runs on a session the backend handed
+   * back as it was (the window was reloaded mid-job); the job store adopts that job.
+   */
+  onConnected(fn: (c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) => void) {
+    this.#connectedListeners.push(fn);
+  }
 
   /**
    * Connects on the operator's request. Stops any reconnect in progress, and a connect still in
@@ -173,7 +187,7 @@ class MachineStore {
         // Cancelled meanwhile. After "Trennen" the late connection is closed; a newer connect
         // replaces it in the backend anyway, and closing here could hit that newer one.
         // `link` may have changed while awaiting; TypeScript still sees 'connecting'.
-        if ((this.link as Link) === 'disconnected') await backend.disconnect(true);
+        if ((this.link as Link) === 'disconnected') await backend.disconnect(this.#lastStop);
         return false;
       }
       this.#session = c.session;
@@ -194,6 +208,7 @@ class MachineStore {
       const early = this.#early.filter((ev) => ev.session === c.session);
       this.#early = [];
       early.forEach((ev) => this.#onEvent(ev));
+      for (const fn of this.#connectedListeners) fn({ session: c.session, busy: c.busy ?? null, target });
       return true;
     } catch (e) {
       if (attempt === this.#attempt) {
@@ -263,9 +278,11 @@ class MachineStore {
 
   /**
    * Closes the connection on the operator's request. A running job is stopped; with `stop` false a
-   * file job on the controller goes on (see disconnectWarning).
+   * file job on the controller goes on (see disconnectWarning). Resolves to whether a reset went
+   * out (false also when the backend failed).
    */
-  async disconnect(stop = true) {
+  async disconnect(stop = true): Promise<boolean> {
+    this.#lastStop = stop;
     this.#stopReconnect();
     this.#setHoming(NOT_HOMED);
     this.target = null;
@@ -274,9 +291,10 @@ class MachineStore {
     this.name = null;
     this.#attempt++;
     try {
-      await backend.disconnect(stop);
+      return await backend.disconnect(stop);
     } catch (e) {
       this.error = String(e);
+      return false;
     } finally {
       this.#reset(null);
     }

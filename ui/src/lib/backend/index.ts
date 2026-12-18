@@ -12,7 +12,8 @@ const params = new URLSearchParams(typeof location === 'undefined' ? '' : locati
 // Browser preview: `?alarm` shows a soft-limit alarm, `?locked` the start lock, `?sd` a usable SD card,
 // `?drop` a link that drops and does not come back. `?start` plays the app start against a
 // controller that does not answer (`?start=wait`: the attempt never ends); the network search
-// then finds it under a new address (for screenshots).
+// then finds it under a new address (for screenshots). `?adopt=sd|stream` connects to a session on
+// which a job runs (as after a reload mid-job); `?late=3` lets the first status report come 3 s late.
 export const backend: MachineBackend = isTauri
   ? tauriBackend
   : createMockBackend({
@@ -22,6 +23,8 @@ export const backend: MachineBackend = isTauri
       controller: params.has('start') ? (params.get('start') === 'wait' ? 'hang' : 'fail') : undefined,
       foundAt: params.has('start') ? 'ws://192.168.0.191/' : undefined,
       run: mockRun(params),
+      adopt: params.get('adopt') === 'sd' ? 'sd' : params.get('adopt') === 'stream' ? 'stream' : undefined,
+      lateMs: params.has('late') ? Number(params.get('late') || 3) * 1000 : undefined,
     });
 
 // Browser preview: `?cutting` shows the THC mid-cut (also while `?run` holds a job), `?nothc` an

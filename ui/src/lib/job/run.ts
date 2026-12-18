@@ -219,3 +219,15 @@ export function sideRun(f: {
   const read = f.detachedPct !== null ? ` · ${Math.round(f.detachedPct)} % der Datei gelesen` : '';
   return { text: `${f.result ?? ''}${read}`, bar: true };
 }
+
+/**
+ * The line under "Ein Job läuft (von vorher)" (a job found running after a reload): what Kerf
+ * knows of a job it did not start here. `pct`: share of the SD file read, when reported.
+ */
+export function adoptedNote(via: 'sd' | 'stream', pct: number | null): string {
+  const how =
+    via === 'sd'
+      ? `Von der SD-Karte${pct !== null ? `, ${Math.round(pct)} % der Datei gelesen` : ''}.`
+      : 'Kerf sendet ihn weiter, zeigt aber keinen Fortschritt.';
+  return `${how} Anhalten: Stopp in der Statusleiste.`;
+}

@@ -2,8 +2,9 @@
 // the start (list "Vor dem Start").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { JobEnd, MachineBackend, MachineStatus, SessionEvent, SessionJobEvent } from '../backend/types';
-import { connectBlock, DETACHED_BLOCK, detachedEnd } from '../connection';
+import { connectBlock, DETACHED_BLOCK, detachedEnd, disconnectFlow, disconnectWarning, MAY_RUN_ON, WAIT_FOR_STATUS } from '../connection';
 import { PLATE_WITH_HOLE } from './fixtures';
+import { restTimes } from './preflight';
 
 const fake = vi.hoisted(() => ({
   handler: null as ((ev: SessionEvent) => void) | null,
@@ -15,6 +16,12 @@ const fake = vi.hoisted(() => ({
   viaSd: [] as boolean[],
   /** The controller has a usable SD card. */
   sd: false,
+  /** What the next disconnect answers: a reset went out. */
+  reset: true,
+  /** How each disconnect was asked for. */
+  stops: [] as boolean[],
+  /** What the next connect reports as running (a session taken over after a reload). */
+  busy: null as 'stream' | 'sd' | null,
 }));
 
 vi.mock('../backend', () => {
@@ -22,9 +29,12 @@ vi.mock('../backend', () => {
   const backend: MachineBackend = {
     async connect() {
       session += 1;
-      return { session, url: 'ws://127.0.0.1:9000/', name: null };
+      return { session, url: 'ws://127.0.0.1:9000/', name: null, busy: fake.busy };
     },
-    async disconnect() {},
+    async disconnect(stop) {
+      fake.stops.push(stop);
+      return stop && fake.reset;
+    },
     async send() {},
     async realtime() {},
     async onEvent(handler) {
@@ -84,6 +94,9 @@ beforeEach(() => {
   fake.failStart = false;
   fake.viaSd = [];
   fake.sd = false;
+  fake.reset = true;
+  fake.stops = [];
+  fake.busy = null;
   vi.useFakeTimers();
   vi.setSystemTime(new Date(2026, 11, 17, 10, 30));
 });
@@ -289,20 +302,118 @@ describe('detached SD job', () => {
     expect(detachedEnd(job.ranOn, { kind: 'simulator' }, machine.status)).toBeNull();
     expect(detachedEnd(job.ranOn, controller, machine.status)).toEqual({ alarm: false });
   });
-  it('ends when the operator stops it on disconnect, and goes on otherwise', async () => {
+  /** A detached SD job on the controller, still connected and reporting it; then "Trennen" with a choice. */
+  async function disconnectDetached(choice: 'goes on' | 'stop') {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
     report(machine.session);
     job.load('a.nc', PLATE_WITH_HOLE);
     await job.start();
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
-    await machine.disconnect(false);
-    job.connectionLost(false);
-    expect(job.run).toBe('detached');
-    job.stoppedOnDisconnect();
+    report(machine.session, 'run', undefined, { percent: 40, file: 'kerf-job.nc' });
+    // What DisconnectButton does: ask, then run the operator's choice.
+    const w = disconnectWarning({ run: job.run, link: machine.link, adopted: job.adopted, status: machine.status })!;
+    expect(w.waiting).toBeNull();
+    const c = w.choices.find((x) => x.stop === (choice === 'stop'))!;
+    const warned: string[] = [];
+    await disconnectFlow(c, { disconnect: (stop) => machine.disconnect(stop), stopped: () => job.stoppedOnDisconnect(), warn: (t) => warned.push(t) });
+    job.connectionLost(false); // App's effect on the closed link
+    return { job, warned };
+  }
+
+  it('ends when the operator stops it on disconnect and the reset went out', async () => {
+    const { job, warned } = await disconnectDetached('stop');
+    expect(fake.stops).toEqual([true]);
     expect(job.run).toBe('failed');
     expect(job.result).toBe('Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
     expect(job.busy).toBe(false);
+    expect(warned).toEqual([]);
+  });
+
+  it('stays running and warns when the stop sent no reset', async () => {
+    fake.reset = false;
+    const { job, warned } = await disconnectDetached('stop');
+    expect(job.run).toBe('detached');
+    expect(job.busy).toBe(true);
+    expect(warned).toEqual([MAY_RUN_ON]);
+  });
+
+  it('goes on when the operator leaves it running', async () => {
+    const { job, warned } = await disconnectDetached('goes on');
+    expect(fake.stops).toEqual([false]);
+    expect(job.run).toBe('detached');
+    expect(warned).toEqual([]);
+  });
+});
+
+describe('a job taken over after a reload', () => {
+  const CONTROLLER = { kind: 'controller', url: 'ws://192.168.0.190/' } as const;
+  const facts = (job: { run: string; adopted: 'stream' | 'sd' | null }, machine: { link: 'connected' | 'connecting' | 'disconnected'; status: MachineStatus | null }) => ({
+    run: job.run,
+    adopted: job.adopted,
+    link: machine.link,
+    status: machine.status,
+  });
+
+  it('shows a file job as running, asks before disconnecting and ends with the report', async () => {
+    const { machine, job } = await fresh();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    const stamps = job.stamps;
+    fake.busy = 'sd';
+    await machine.connect(CONTROLLER);
+    expect(job.run).toBe('detached');
+    expect(job.adopted).toBe('sd');
+    expect(job.busy).toBe(true);
+    expect(job.result).toBe('Ein Job läuft (von vorher)');
+    expect(job.runDisplay).toBe(false);
+    expect(job.progress).toBeNull();
+    expect(job.load('b.nc', PLATE_WITH_HOLE)).toBe(false);
+    // No report yet: the choices wait for one.
+    expect(disconnectWarning(facts(job, machine))?.waiting).toBe(WAIT_FOR_STATUS);
+    report(machine.session, 'run', undefined, { percent: 42, file: 'kerf-job.nc' });
+    expect(disconnectWarning(facts(job, machine))?.choices.map((c) => c.label)).toEqual(['Trennen, Job läuft weiter', 'Job anhalten und trennen']);
+    report(machine.session, 'idle');
+    const end = detachedEnd(job.ranOn, machine.target, machine.status);
+    expect(end).toEqual({ alarm: false });
+    job.detachedEnded(end!.alarm);
+    expect(job.run).toBe('done');
+    expect(job.adopted).toBeNull();
+    expect(job.result).toBe('Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.');
+    // The loaded job did not run: its stamps stay.
+    expect(job.stamps).toEqual(stamps);
+    expect(job.outcome).toBeNull();
+  });
+
+  it('a job the backend sends can only be stopped, and ends with its job event', async () => {
+    const { machine, job } = await fresh();
+    fake.busy = 'stream';
+    await machine.connect(CONTROLLER);
+    report(machine.session, 'run');
+    const w = disconnectWarning(facts(job, machine));
+    expect(w?.text).toContain('Ein Job läuft (von vorher)');
+    expect(w?.choices).toEqual([{ label: 'Trennen und Job abbrechen', stop: true }]);
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    expect(job.run).toBe('done');
+    expect(job.result).toBe('Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.');
+  });
+
+  it('stopped on disconnect ends it', async () => {
+    const { machine, job } = await fresh();
+    fake.busy = 'sd';
+    await machine.connect(CONTROLLER);
+    report(machine.session, 'run', undefined, { percent: 42, file: 'kerf-job.nc' });
+    const c = disconnectWarning(facts(job, machine))!.choices.find((x) => x.stop)!;
+    await disconnectFlow(c, { disconnect: (stop) => machine.disconnect(stop), stopped: () => job.stoppedOnDisconnect(), warn: () => {} });
+    expect(job.run).toBe('failed');
+    expect(job.adopted).toBeNull();
+    expect(job.result).toBe('Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+  });
+
+  it('a new session adopts nothing', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect(CONTROLLER);
+    expect(job.run).toBe('idle');
+    expect(job.adopted).toBeNull();
   });
 });
 
@@ -314,6 +425,31 @@ describe('job run', () => {
     fake.jobHandler?.({ session, event: { type: 'progress', value: { acked: pierce + n, total: lines.length } } });
   }
   const end = (session: number, value: JobEnd) => fake.jobHandler?.({ session, event: { type: 'end', value } });
+
+  it('a rest job remembers when it was made and after which run, until its own run ends', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    ackInto(machine.session, 1);
+    end(machine.session, { kind: 'cancelled' });
+    const stopped = job.stamps.doneAt;
+    expect(stopped).toBe(Date.now());
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 35));
+    expect(job.resumeFrom(1)).toBeNull();
+    expect(job.restMade).toEqual({ at: Date.now(), after: stopped });
+    expect(restTimes(job.stamps.doneAt, job.restMade)).toEqual({ doneAt: null, restAfter: stopped });
+    // The rest job runs to Fertig: now it was cut, and a new zero is a new sheet.
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 40));
+    report(machine.session);
+    await job.start();
+    expect(job.run).toBe('running');
+    end(machine.session, { kind: 'done' });
+    expect(restTimes(job.stamps.doneAt, job.restMade)).toEqual({ doneAt: Date.now(), restAfter: null });
+    job.restoreFull();
+    expect(job.restMade).toBeNull();
+  });
 
   it('counts contour, share and time while it runs, also with the feed override', async () => {
     const { machine, job } = await fresh();
