@@ -12,7 +12,7 @@
 //! sending; they are for the job view and for anyone reading the file. Kerf's UI reads the head
 //! lines `(THC-Soll: … V)` and `(Zündungen: …, Schnittlänge: … mm, Zeit ca. …)`: keep their form.
 
-use crate::cam::{CamOptions, PathKind, Plan, estimate_seconds};
+use crate::cam::{CamOptions, PathKind, Plan, Toolpath, estimate_seconds};
 use crate::geom::{Vertex, arc_center};
 use crate::table::CutParams;
 use std::fmt::Write;
@@ -20,6 +20,9 @@ use std::fmt::Write;
 /// The probe searches this far (mm) below the sheet's underside at the work zero: a sheet a
 /// bit lower than the one probed before is still found, and the target stays in the travel.
 const PROBE_BELOW: f64 = 5.0;
+/// ... but never deeper than this (mm) below the work zero: on a thick sheet the target would
+/// leave the Z travel (FluidNC refuses it with ALARM:2). The surface is found long before.
+const PROBE_MAX: f64 = 20.0;
 /// Arcs that bulge less than this (mm) are written as lines: FluidNC computes in 32-bit floats,
 /// and a nearly straight arc has a radius so large that its own arc check fails (error 33).
 const MIN_SAGITTA: f64 = 0.002;
@@ -114,21 +117,28 @@ impl Out {
         self.g.push('\n');
     }
 
-    /// A G0 or G1 move: the G word only when the motion mode changes.
-    fn linear(&mut self, code: u8, words: &str) {
-        if self.motion == Some(code) {
+    /// A G1 move: the G word only when the motion mode changes.
+    fn feed(&mut self, words: &str) {
+        if self.motion == Some(1) {
             self.line(format_args!("{words}"));
         } else {
-            self.line(format_args!("G{code} {words}"));
-            self.motion = Some(code);
+            self.line(format_args!("G1 {words}"));
+            self.motion = Some(1);
         }
     }
 
-    /// A rapid to `x`, `y` (no Z change).
-    fn rapid_xy(&mut self, x: f64, y: f64) {
+    /// A rapid, always with its G0: there are few, and they read better so.
+    fn rapid(&mut self, words: &str) {
+        self.line(format_args!("G0 {words}"));
+        self.motion = Some(0);
+    }
+
+    /// A rapid to `x`, `y`, and to `z` if given.
+    fn rapid_to(&mut self, (x, y): (f64, f64), z: Option<f64>, note: &str) {
         self.at = (num(x), num(y));
-        let words = format!("X{} Y{}", self.at.0, self.at.1);
-        self.linear(0, &words);
+        let z = z.map(|z| format!(" Z{}", num(z))).unwrap_or_default();
+        let words = format!("X{} Y{}{z} ({note})", self.at.0, self.at.1);
+        self.rapid(&words);
     }
 
     /// Writes the segment from `a` to `b` (line or arc by `a`'s bulge), with `note` as comment.
@@ -155,7 +165,7 @@ impl Out {
         let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
         let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
         if a.b == 0.0 || flat || tiny {
-            self.linear(1, &format!("X{} Y{}{f}{note}", to.0, to.1));
+            self.feed(&format!("X{} Y{}{f}{note}", to.0, to.1));
         } else {
             let ((cx, cy), _) = arc_center(a, b);
             let g = if a.b > 0.0 { 3 } else { 2 };
@@ -175,13 +185,10 @@ impl Out {
 /// "Kontur 3/27 – Fußplatte 1: Loch 1 von 4, Ø14" for each toolpath.
 fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
     let total = plan.toolpaths.len();
-    let holes_of = |part: usize| {
-        plan.toolpaths
-            .iter()
-            .filter(|t| t.part == part && t.kind != PathKind::Outer)
-            .count()
+    // Pieces of the same hole (or the part's voids): how many, and which one this is.
+    let same = |a: &Toolpath, b: &Toolpath| {
+        a.part == b.part && b.kind != PathKind::Outer && a.hole == b.hole
     };
-    let mut seen: Vec<(usize, usize)> = Vec::new(); // (part, holes so far)
     plan.toolpaths
         .iter()
         .enumerate()
@@ -193,27 +200,24 @@ fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
             let what = match tp.kind {
                 PathKind::Outer => "Aussenkontur".to_string(),
                 PathKind::Hole | PathKind::SmallHole => {
-                    let n = match seen.iter_mut().find(|(p, _)| *p == tp.part) {
-                        Some((_, n)) => {
-                            *n += 1;
-                            *n
-                        }
-                        None => {
-                            seen.push((tp.part, 1));
-                            1
-                        }
-                    };
-                    let size = tp
+                    let pieces = plan.toolpaths.iter().filter(|t| same(tp, t)).count();
+                    let piece = plan.toolpaths[..=i].iter().filter(|t| same(tp, t)).count();
+                    let diameter = tp
                         .path
                         .circle_diameter()
-                        .map(|d| format!(", D{}", comma(((d + cut.kerf) * 10.0).round() / 10.0)))
-                        .unwrap_or_default();
-                    let small = if tp.kind == PathKind::SmallHole {
-                        ", klein, ohne THC"
-                    } else {
-                        ""
+                        .map(|d| comma(((d + cut.kerf) * 10.0).round() / 10.0));
+                    let mut what = match (tp.hole, &diameter) {
+                        (Some(n), Some(d)) => format!("Bohrung {}, D{d}", n + 1),
+                        (Some(n), None) => format!("Loch {}", n + 1),
+                        (None, _) => "Innenform".to_string(),
                     };
-                    format!("Loch {n} von {}{size}{small}", holes_of(tp.part))
+                    if pieces > 1 {
+                        what += &format!(", Stueck {piece}/{pieces}");
+                    }
+                    if tp.kind == PathKind::SmallHole {
+                        what += ", klein, ohne THC";
+                    }
+                    what
                 }
             };
             format!("Kontur {}/{total} - {name}: {what}", i + 1)
@@ -281,20 +285,37 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         comma(cut.cut_height),
         comma(cut.pierce_delay),
     );
+    let probe_from = o.probe_from();
+    let probe_to = -(cut.thickness + PROBE_BELOW).min(PROBE_MAX);
+    let _ = writeln!(
+        g,
+        "(Antasten ab Z{} bis Z{}, F{}, Schaltweg {} mm)",
+        comma(probe_from),
+        comma(probe_to),
+        num(o.probe_feed),
+        comma(o.probe_offset)
+    );
+    let _ = writeln!(
+        g,
+        "(Anschnitt {} mm, Auslauf {} mm, Overburn {} mm)",
+        comma(o.lead_in),
+        comma(o.lead_out),
+        comma(o.overburn)
+    );
     let _ = writeln!(
         g,
         "(Nullpunkt: X0 Y0 = Tafelecke, Z0 = Blechoberflaeche, vor jeder Kontur angetastet)"
     );
+    let _ = writeln!(g, "(Erzeugt mit Kerf {})", env!("CARGO_PKG_VERSION"));
     let _ = writeln!(g, "G17 G21 G90 G94 (XY-Ebene, mm, absolut, mm/min)");
-    out.linear(0, &format!("Z{} (sichere Hoehe)", num(o.safe_z)));
-    let probe_from = o.probe_from();
-    let probe_to = -(cut.thickness + PROBE_BELOW);
+    out.rapid(&format!("Z{} (sichere Hoehe)", num(o.safe_z)));
 
     for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut)) {
+        out.line(format_args!(""));
         out.line(format_args!("({label})"));
-        out.rapid_xy(tp.pierce.0, tp.pierce.1);
+        out.rapid_to(tp.pierce, None, "zum Einstich");
         if probe_from < o.safe_z {
-            out.linear(0, &format!("Z{} (Antasten ab)", num(probe_from)));
+            out.rapid(&format!("Z{} (Antasten ab)", num(probe_from)));
         }
         out.line(format_args!(
             "G38.2 Z{} F{} (Blech antasten)",
@@ -306,17 +327,17 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             "G10 L20 P1 Z{} (Z0 = Blech)",
             num(-o.probe_offset)
         ));
-        out.linear(0, &format!("Z{} (Zuendhoehe)", num(cut.pierce_height)));
+        // After a probe FluidNC takes its position from the step counters, on the step grid
+        // (0.075 mm on the X/Y axes); the first arc would start there and fail the arc check
+        // (error 33). Restating X and Y puts the position back on the program's.
+        out.rapid_to(tp.pierce, Some(cut.pierce_height), "Zuendhoehe");
         out.line(format_args!("M3 S1000 (Brenner ein)"));
         out.line(format_args!("G4 P{} (Einstechen)", num(cut.pierce_delay)));
-        out.linear(
-            1,
-            &format!(
-                "Z{} F{} (Schnitthoehe)",
-                num(cut.cut_height),
-                num(o.plunge_feed)
-            ),
-        );
+        out.feed(&format!(
+            "Z{} F{} (Schnitthoehe)",
+            num(cut.cut_height),
+            num(o.plunge_feed)
+        ));
         let start = tp.path.verts[0];
         let mut feed = Some(tp.feed);
         for (i, a) in tp.lead_in.iter().enumerate() {
@@ -344,9 +365,10 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             out.segment(w[0], w[1], &mut None, note);
         }
         out.line(format_args!("M5 (Brenner aus)"));
-        out.linear(0, &format!("Z{}", num(o.safe_z)));
+        out.rapid(&format!("Z{} (sichere Hoehe)", num(o.safe_z)));
     }
     let g = &mut out.g;
+    g.push('\n');
     // No move home at the end: it would cross the cut parts. The head stays up where it is.
     let _ = writeln!(g, "(Ende: {pierces} Konturen geschnitten)");
     let _ = writeln!(g, "M30");
@@ -398,8 +420,18 @@ mod tests {
         let i63 = g.find("M63").unwrap();
         let i5 = g.find("M5").unwrap();
         assert!(i62 < i63 && i63 < i5);
-        // Probing from 6 mm, to 8 mm below the surface probed before.
-        assert!(g.contains("\nZ6 (Antasten ab)\nG38.2 Z-8 F1000"), "{g}");
+        // Probing from 6 mm, to 8 mm below the surface probed before; then X and Y again, as
+        // the probe leaves them on the step grid.
+        let pierce = p.toolpaths[0].pierce;
+        let (x, y) = (num(pierce.0), num(pierce.1));
+        assert!(
+            g.contains(&format!(
+                "\n\n(Kontur 1/2 - Ring: Bohrung 1, D30)\nG0 X{x} Y{y} (zum Einstich)\nG0 Z6 (Antasten ab)\nG38.2 Z-8 F1000 (Blech antasten)\nG10 L20 P1 Z-1.5 (Z0 = Blech)\nG0 X{x} Y{y} Z3.8 (Zuendhoehe)\n"
+            )),
+            "{g}"
+        );
+        assert!(g.contains("(Antasten ab Z6 bis Z-8, F1000, Schaltweg 1,5 mm)"));
+        assert!(g.contains("\nM5 (Brenner aus)\nG0 Z15 (sichere Hoehe)\n"));
         // First XY move after the plunge carries the cut feed.
         let after = &g[g.find("G1 Z1.5 F500").unwrap()..];
         assert!(
@@ -411,7 +443,6 @@ mod tests {
             "{after}"
         );
         assert!(g.contains("G3 ") || g.contains("G2 "));
-        assert!(g.contains("(Kontur 1/2 - Ring: Loch 1 von 1, D30)"), "{g}");
         assert!(g.contains("(Kontur 2/2 - Ring: Aussenkontur)"));
         assert!(g.trim_end().ends_with("M30\n%"));
     }

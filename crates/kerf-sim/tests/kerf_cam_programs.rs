@@ -4,10 +4,11 @@
 //! Same samples as the G-code audit in `kerf-cam/tests/gcode_audit.rs`: the `?demo` sheet and
 //! text cut from Arial.
 //!
-//! Soft limits are off here, as in `Corgi/config.yaml` today. With them on, every probe after
-//! the first `G10 L20 P1 Z…` aims at `G38.2 Z-50` in work coordinates, 50 mm under the sheet:
-//! with the sheet less than 50 mm above the bottom of Z (the simulator's sits 20 mm above it),
-//! that target lies outside the travel and FluidNC raises ALARM:2 before probing.
+//! The demo sheet runs with soft limits on (the probe aims at most 20 mm under the sheet, which
+//! stays in the travel); the text runs without, as its sign is wider than the table.
+//!
+//! The simulator puts the position on the step grid after each probe, as FluidNC does: Kerf
+//! restates X and Y after probing, or the first arc would fail with `error:33`.
 
 use kerf_cam::cam::{CamOptions, plan};
 use kerf_cam::gcode::program;
@@ -158,8 +159,23 @@ fn letters(text: &str, height: f64) -> Option<Vec<Placement>> {
 
 #[test]
 fn demo_sheet_runs_on_the_controller() {
-    let arcs = run(&gcode(&demo_sheet()), false).unwrap();
+    let arcs = run(&gcode(&demo_sheet()), true).unwrap();
     assert!(arcs > 50, "{arcs} arcs");
+}
+
+#[test]
+fn without_x_and_y_after_the_probe_the_lead_in_arc_fails() {
+    // The program as Kerf wrote it before: only Z on the move to pierce height.
+    let old: String = gcode(&demo_sheet())
+        .lines()
+        .map(|l| match l.find(" Z") {
+            Some(z) if l.ends_with("(Zuendhoehe)") => format!("G0{}", &l[z..]),
+            _ => l.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let err = run(&old, true).unwrap_err();
+    assert!(err.contains("error:33"), "{err}");
 }
 
 #[test]

@@ -109,5 +109,28 @@ describe('G-code from kerf-cam read back by the job reader', () => {
         expect(xy.some((m) => m.thc)).toBe(tp.thc);
       });
     });
+
+    it(`states the time the job reader finds (${t} mm)`, () => {
+      // Schneiden and Maschine show the reader's time; the header must not tell another one.
+      const job = cam.plan({ name: 'Rundlauf', parts: sheet(), cut: steel(t) });
+      const m = /Zeit ca\. (\d+):(\d\d)\)/.exec(job.gcode)!;
+      const header = Number(m[1]) * 60 + Number(m[2]);
+      const read = readProgram(job.gcode).duration;
+      expect(Math.abs(header - read) / read, `${header} s against ${read.toFixed(1)} s`).toBeLessThan(0.03);
+    });
   }
+
+  it('states the time the job reader finds when Z rapids dominate', () => {
+    // Many small holes close together: per pierce the torch travels ~30 mm in Z at 2500 mm/min
+    // but only ~12 mm in XY at 8000, so a wrong Z rate would show here first.
+    const plate = cam.shape({ kind: 'holePlate', w: 130, h: 130, r: 0, holeD: 5, inset: 9, nx: 10, ny: 10 });
+    const job = cam.plan({ name: 'Lochraster', parts: [{ shape: plate, x: 10, y: 10, rot: 0, name: 'Raster' }], cut: steel(3) });
+    const prog = readProgram(job.gcode);
+    const rapidTime = (z: boolean) =>
+      prog.moves.filter((mv) => mv.kind === 'rapid' && (mv.to[2] !== mv.from[2]) === z).reduce((s, mv) => s + mv.t1 - mv.t0, 0);
+    expect(rapidTime(true)).toBeGreaterThan(3 * rapidTime(false));
+    const m = /Zeit ca\. (\d+):(\d\d)\)/.exec(job.gcode)!;
+    const header = Number(m[1]) * 60 + Number(m[2]);
+    expect(Math.abs(header - prog.duration) / prog.duration, `${header} s against ${prog.duration.toFixed(1)} s`).toBeLessThan(0.03);
+  });
 });

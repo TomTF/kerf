@@ -3,7 +3,13 @@
  * Texts are German because they go straight to the operator.
  */
 import { TRAVEL } from '../machine-limits';
-import { arcPoints, type Box, type Contour, type Program, type Vec3 } from './program';
+import { arcPoints, arcTolerance, type Box, type Contour, type Program, type Vec3 } from './program';
+
+/**
+ * How far (mm) the position can be off the program after a probe: half a step on X and on Y
+ * (Corgi: 13.333 steps/mm), as FluidNC takes the position from the step counters.
+ */
+const PROBE_SNAP = Math.hypot(0.5 / 13.333, 0.5 / 13.333);
 
 /**
  * Who can fix an error: `zero` at the machine (work zero, sheet rotation), `sheet` only a changed
@@ -42,6 +48,16 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   }
   for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: `Kontur ${c + 1}: THC ist beim Abschalten des Brenners noch an.`, contour: c, fix: 'sheet' });
   if (p.torchOnAtEnd) findings.push({ level: 'error', text: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).', fix: 'sheet' });
+  for (const a of p.arcsAfterProbe) {
+    // Off by up to half a step on X and Y: certain to fail where that exceeds the tolerance.
+    const sure = PROBE_SNAP > arcTolerance(a.radius);
+    findings.push({
+      level: sure ? 'error' : 'hint',
+      text: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung lehnt ihn wahrscheinlich ab (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
+      line: a.line,
+      ...(sure ? { fix: 'sheet' as const } : {}),
+    });
+  }
 
   // 3. Inner contours before the outer contour around them.
   const order = checkOrder(p);

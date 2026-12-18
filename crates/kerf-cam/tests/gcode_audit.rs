@@ -164,6 +164,9 @@ fn read(g: &str) -> Read {
     let mut comment = String::new();
     let mut moved = false;
     let mut ended = false;
+    // After a probe FluidNC takes X/Y from the step counters (a 0.075 mm grid on the Corgi):
+    // an arc before X and Y are restated would fail its arc check.
+    let mut xy_unsure = false;
     for (i, raw) in g.lines().enumerate() {
         let line = i + 1;
         let mut issue = |t: String| r.issues.push(format!("line {line}: {t} [{raw}]"));
@@ -320,6 +323,13 @@ fn read(g: &str) -> Read {
             }
         }
         let axes = [get('X'), get('Y'), get('Z')];
+        if motion == 38.2 && axes[2].is_some() {
+            xy_unsure = true;
+        } else if axes[0].is_some() && axes[1].is_some() && (motion == 0.0 || motion == 1.0) {
+            xy_unsure = false;
+        } else if xy_unsure && (motion == 2.0 || motion == 3.0) {
+            issue("arc after a probe without X and Y restated (error 33)".into());
+        }
         if axes.iter().all(Option::is_none) {
             if get('I').is_some() || get('J').is_some() {
                 issue("arc without end point (full circle)".into());
@@ -569,24 +579,28 @@ fn contour_points(c: &Contour, step: f64) -> Vec<P> {
     out
 }
 
-/// Cavalier's offset of the drawn contour by half the kerf, as a reference for the cut: the
-/// outer piece of an outline, every piece of a hole. `None` if the offset itself does not keep
-/// half the kerf from the drawing (the planner then uses a cleaned drawing).
+/// Cavalier's offset of the drawn contour by half the kerf, as a reference for the cut: every
+/// piece, slivers left out, largest first (an outline's own path, then voids behind slots
+/// narrower than the kerf). `None` if the offset itself does not keep half the kerf from the
+/// drawing (the planner then uses a cleaned drawing).
 fn reference(target: &Contour, outer: bool, k: f64) -> Option<Vec<Contour>> {
     let ccw = target.with_ccw(true);
-    let mut pieces = ccw.offset(if outer { -k } else { k });
-    if outer {
-        pieces.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
-        pieces.truncate(1);
-    }
+    let mut pieces: Vec<Contour> = ccw
+        .offset(if outer { -k } else { k })
+        .into_iter()
+        .filter(|p| p.area().abs() > 1e-3)
+        .collect();
+    pieces.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
     let true_to_drawing = pieces.iter().all(|p| {
-        p.area().abs() > 1e-3
-            && contour_points(p, 0.5)
-                .into_iter()
-                .all(|q| (contour_dist(target, q) - k).abs() <= 0.01)
+        contour_points(p, 0.5)
+            .into_iter()
+            .all(|q| (contour_dist(target, q) - k).abs() <= 0.01)
     });
     // An outline's offset is larger than the drawing (a sliver along one edge is no offset).
-    let grows = !outer || pieces.iter().all(|p| p.area().abs() > target.area().abs());
+    let grows = !outer
+        || pieces
+            .first()
+            .is_some_and(|p| p.area().abs() > target.area().abs());
     (!pieces.is_empty() && true_to_drawing && grows).then_some(pieces)
 }
 
@@ -815,18 +829,31 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             f.push(format!("{tag}: runs {}", if ccw { "CCW" } else { "CW" }));
         }
         // The contour this cut compensates.
-        let target: &Contour = if tp.kind == PathKind::Outer {
-            &own.shape.outer
-        } else {
-            own.shape
-                .holes
-                .iter()
-                .min_by(|a, b| contour_dist(a, pts[0]).total_cmp(&contour_dist(b, pts[0])))
-                .unwrap()
+        // The contour this cut compensates: the outline, the drawn hole it lies in, or else the
+        // outline again (a void behind a slot narrower than the kerf, outside the material).
+        let hole = own
+            .shape
+            .holes
+            .iter()
+            .find(|h| h.contains(pts[0].0, pts[0].1));
+        let target: &Contour = match (tp.kind, hole) {
+            (PathKind::Outer, _) | (_, None) => &own.shape.outer,
+            (_, Some(h)) => h,
         };
+        let void = tp.kind != PathKind::Outer && hole.is_none();
+        if void
+            && !plan.warnings.iter().any(|w| {
+                w.starts_with(&format!("{}:", parts[tp.part].name))
+                    && w.contains("Schlitz schmaler als die Fuge")
+            })
+        {
+            f.push(format!(
+                "{tag}: inner loop outside the drawn holes without a warning"
+            ));
+        }
         // Where cavalier's offset of the drawing is wrong, the planner offsets a cleaned drawing
         // (µm edges and arcs removed) and promises 0.01 mm.
-        let reference = reference(target, tp.kind == PathKind::Outer, k);
+        let reference = reference(target, std::ptr::eq(target, &own.shape.outer), k);
         let tol = if reference.is_some() {
             TOL
         } else {
@@ -933,10 +960,7 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             .filter(|m| m.1.kind != PathKind::Outer)
             .filter_map(|m| {
                 let v = m.1.path.verts[0];
-                (0..drawn.len()).min_by(|&a, &b| {
-                    contour_dist(&drawn[a], (v.x, v.y))
-                        .total_cmp(&contour_dist(&drawn[b], (v.x, v.y)))
-                })
+                (0..drawn.len()).find(|&h| drawn[h].contains(v.x, v.y))
             })
             .collect();
         let pieces = cut_holes.len();
@@ -1356,14 +1380,15 @@ fn every_word_is_fluidnc_and_the_program_ends_safely() {
     }
     assert!(!a.read.torch_at_end && !a.read.thc_at_end);
     // Last torch off is followed by Z up and nothing else that moves.
-    let tail: Vec<&str> = g.lines().rev().take(5).collect();
+    let tail: Vec<&str> = g.lines().rev().take(6).collect();
     assert_eq!(
         tail,
         [
             "%",
             "M30",
             "(Ende: 27 Konturen geschnitten)",
-            "G0 Z15",
+            "",
+            "G0 Z15 (sichere Hoehe)",
             "M5 (Brenner aus)"
         ]
     );
@@ -1587,7 +1612,7 @@ fn option_variants() {
     // 10 mm sheet: slow feed, high pierce, wide kerf.
     let a = audit(&parts, &steel(10.0), &CamOptions::default());
     a.assert_clean();
-    assert!(a.gcode.contains("G0 Z4.5 (Zuendhoehe)") && a.gcode.contains("F820"));
+    assert!(a.gcode.contains(" Z4.5 (Zuendhoehe)") && a.gcode.contains("F820"));
 }
 
 #[test]
@@ -2008,11 +2033,16 @@ fn demo_sheet_numbers() {
 const SIGN_TEXT: &str = "Sehr geehrte Damen und Herren, wir bedanken uns fuer Ihre Anfrage.\nGrosse Mengen BBB888%%%@@@ werden hier geschnitten; Qualitaet 8 & 0\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&@%$";
 
 fn letters(h: f64) -> Option<Vec<Placement>> {
+    letters_at(SIGN_TEXT, h)
+}
+
+/// `text` in Arial, `h` high; `None` without the font (it ships with Windows).
+fn letters_at(text: &str, h: f64) -> Option<Vec<Placement>> {
     let font = std::fs::read("C:/Windows/Fonts/arial.ttf").ok()?;
     let imp = kerf_cam::text::text(
         &font,
         &kerf_cam::text::TextOptions {
-            text: SIGN_TEXT.into(),
+            text: text.into(),
             height: h,
             ..Default::default()
         },
@@ -2547,4 +2577,87 @@ fn hole_with_a_neck_narrower_than_the_kerf_is_cut_in_pieces() {
     );
     assert_eq!(a.plan.toolpaths.len(), 3);
     assert!(a.plan.warnings.iter().any(|w| w.contains("Engstelle")));
+}
+
+#[test]
+fn thick_sheets_probe_inside_the_travel() {
+    let ring = tpl(Template::Ring {
+        d: 80.0,
+        d_in: 40.0,
+    });
+    for t in [16.0, 25.0] {
+        let cut = CutParams {
+            thickness: t,
+            ..steel(12.0)
+        };
+        let a = audit(
+            &[at(ring.clone(), 20.0, 20.0, 0.0, "Ring")],
+            &cut,
+            &CamOptions::default(),
+        );
+        a.assert_clean();
+        assert!(a.gcode.contains("G38.2 Z-20 F"), "{t} mm");
+    }
+}
+
+#[test]
+fn void_behind_a_slot_narrower_than_the_kerf_is_cut_separately() {
+    // A square ring open to the top through a 1 mm slot; kerf 1.4 closes the slot.
+    let u = poly(&[
+        (0.0, 0.0, 0.0),
+        (60.0, 0.0, 0.0),
+        (60.0, 60.0, 0.0),
+        (30.5, 60.0, 0.0),
+        (30.5, 45.0, 0.0),
+        (45.0, 45.0, 0.0),
+        (45.0, 15.0, 0.0),
+        (15.0, 15.0, 0.0),
+        (15.0, 45.0, 0.0),
+        (29.5, 45.0, 0.0),
+        (29.5, 60.0, 0.0),
+        (0.0, 60.0, 0.0),
+    ]);
+    let cut = steel_kerf(3.0, 1.4);
+    let a = audit(
+        &[at(
+            Shape {
+                outer: u,
+                holes: vec![],
+            },
+            20.0,
+            20.0,
+            0.0,
+            "Rahmen",
+        )],
+        &cut,
+        &CamOptions::default(),
+    );
+    a.assert_clean();
+    assert_eq!(a.plan.toolpaths.len(), 2, "{:?}", a.plan.warnings);
+    assert_eq!(a.plan.toolpaths[0].kind, PathKind::Hole);
+    assert_eq!(a.plan.toolpaths[1].kind, PathKind::Outer);
+    assert!(
+        a.plan
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Rahmen: Schlitz schmaler als die Fuge")),
+        "{:?}",
+        a.plan.warnings
+    );
+    assert!(a.gcode.contains("Rahmen: Innenform"), "{}", a.gcode);
+    // Arial "e" and "s" at 12 mm close the same way (one at a time: as text they stand closer
+    // than the kerf, which the UI warns about).
+    for letter in ["e", "s"] {
+        if let Some(parts) = letters_at(letter, 12.0) {
+            let a = audit(&parts, &steel(3.0), &CamOptions::default());
+            a.assert_clean();
+            if letter == "e" {
+                assert!(
+                    a.plan.toolpaths.iter().any(|t| t.kind != PathKind::Outer),
+                    "{:?}",
+                    a.plan.warnings
+                );
+            }
+        }
+    }
 }

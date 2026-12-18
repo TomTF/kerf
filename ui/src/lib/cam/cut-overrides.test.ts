@@ -148,7 +148,7 @@ describe('own cut values in the job', () => {
       const g = plan(applyOverride(table, o));
       expect(g).toContain('F3456');
       expect(g).toContain('G4 P0.7');
-      expect(g).toContain('G0 Z4.2');
+      expect(g).toContain(' Z4.2 (Zuendhoehe)');
       expect(g).toContain('Schnitthoehe 1,2 mm');
       expect(g).toContain(', Richtwerte)');
       expect(plan(table)).not.toContain('F3456');

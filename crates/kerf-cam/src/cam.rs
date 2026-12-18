@@ -110,6 +110,10 @@ pub struct Toolpath {
     pub feed: f64,
     /// THC enabled on the contour (M62 after the lead-in).
     pub thc: bool,
+    /// For a hole: its index in the part's drawing; none for the outline and for a void behind
+    /// a slot narrower than the kerf.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hole: Option<usize>,
 }
 
 impl Toolpath {
@@ -177,13 +181,19 @@ pub fn placed(shape: &Shape, p: &Placement) -> Shape {
     }
 }
 
-/// A part's cut paths: per hole its index in the drawing and its pieces (a hole with a neck
-/// narrower than the kerf falls apart), and the outline (clockwise).
+/// A part's cut paths: per hole its index in the drawing (none for a void behind a slot
+/// narrower than the kerf) and its pieces (a hole with a neck narrower than the kerf falls
+/// apart), and the outline (clockwise).
 struct PartCut {
-    holes: Vec<(usize, Vec<Contour>)>,
+    holes: Vec<(Option<usize>, Vec<Contour>)>,
     outline: Contour,
 }
 
+/// Cut paths, leads and order for the placed parts.
+///
+/// It does not check the layout: parts closer together than the leads need, or a lead or
+/// pierce beyond the sheet edge, still give a plan (a lead that touches a neighbour gives a
+/// warning). The UI keeps parts that far apart and on the sheet before it plans.
 pub fn plan(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Plan {
     plan_with(parts, cut, o, true)
 }
@@ -242,7 +252,7 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                             pieces.len()
                         ));
                     }
-                    holes.push((n, pieces));
+                    holes.push((Some(n), pieces));
                 }
                 Offset::Empty => warnings.push(format!(
                     "{name}: Loch {} ist kleiner als die Fuge und wird nicht geschnitten",
@@ -254,7 +264,16 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             }
         }
         let outline = match kerf_offset(&s.outer, -k) {
-            Offset::Done(mut c) => Some(c.swap_remove(0).reversed()),
+            Offset::Done(mut c) => {
+                let outline = c.remove(0).reversed();
+                if !c.is_empty() {
+                    warnings.push(format!(
+                        "{name}: Schlitz schmaler als die Fuge: Innenform wird getrennt geschnitten, der Schlitz bleibt geschlossen"
+                    ));
+                    holes.push((None, c));
+                }
+                Some(outline)
+            }
             _ => {
                 wrong.get_or_insert(("Außenkontur".into(), &s.outer));
                 None
@@ -310,9 +329,14 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         let near = neighbours(i);
         let mut tps = Vec::new();
         for (n, pieces) in holes {
-            let drawn = hole_size(&shapes[i].holes[n]);
             for piece in pieces {
-                let (tp, note) = hole_path(i, drawn, piece, cut, o, &near);
+                // A void has no drawn hole: its path plus the kerf is as large as the opening.
+                let drawn = match n {
+                    Some(n) => hole_size(&shapes[i].holes[n]),
+                    None => hole_size(&piece) + cut.kerf,
+                };
+                let (mut tp, note) = hole_path(i, drawn, piece, cut, o, &near);
+                tp.hole = n;
                 let what = match note {
                     HoleNote::Fine => None,
                     HoleNote::Touches => {
@@ -323,7 +347,8 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                     }
                 };
                 if let Some(what) = what {
-                    warnings.push(format!("{}: Loch {}: {what}", names[i], n + 1));
+                    let hole = n.map_or_else(|| "Innenform".into(), |n| format!("Loch {}", n + 1));
+                    warnings.push(format!("{}: {hole}: {what}", names[i]));
                 }
                 tps.push(tp);
             }
@@ -758,7 +783,8 @@ const CLEAN_SEGMENT: f64 = 0.01;
 const OFFSET_TOL: f64 = 0.01;
 
 enum Offset {
-    /// The pieces, counter-clockwise (an outline: only the outer one).
+    /// The pieces, counter-clockwise, largest first: an outline's own path, then any voids
+    /// behind slots narrower than the kerf.
     Done(Vec<Contour>),
     /// Nothing left: a hole smaller than the kerf.
     Empty,
@@ -778,12 +804,23 @@ fn kerf_offset(drawn: &Contour, d: f64) -> Offset {
     let ccw = drawn.with_ccw(true);
     let edges = Edges::new([&ccw]);
     let area = ccw.area();
-    let fits = |p: &Contour| {
+    // Every piece keeps half the kerf from the drawing. An outline's first piece is larger than
+    // the drawing; any other piece of an outline is a void behind a slot narrower than the kerf,
+    // outside the material (and only if the drawing does not cross itself: then the "void" may
+    // be another lobe of the part). Orientation as cavalier gives it: a piece turned the wrong
+    // way round is no offset.
+    let fits = |(n, p): (usize, &Contour), outer: Option<&Contour>| {
         let a = p.area();
-        let side = if d < 0.0 {
+        let side = if d > 0.0 {
+            a > 0.0 && a < area
+        } else if n == 0 {
             a > area
         } else {
-            a > 0.0 && a < area
+            let v = p.verts[0];
+            a.abs() < area
+                && !ccw.contains(v.x, v.y)
+                && outer.is_some_and(|o| o.contains(v.x, v.y))
+                && !ccw.to_pline().scan_for_self_intersect()
         };
         side && samples(p).all(|q| (edges.distance(q, k + OFFSET_TOL) - k).abs() <= OFFSET_TOL)
     };
@@ -798,15 +835,11 @@ fn kerf_offset(drawn: &Contour, d: f64) -> Offset {
             // Cavalier leaves zero-area slivers along edges; they are no piece to cut.
             .filter(|p| p.verts.len() >= 2 && p.area().abs() > SLIVER)
             .collect();
-        if d < 0.0 {
-            // A gap narrower than the kerf closes; the void behind it is not cut.
-            pieces.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
-            pieces.truncate(1);
-        }
+        pieces.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
         if pieces.is_empty() {
             Offset::Empty
-        } else if pieces.iter().all(fits) {
-            Offset::Done(pieces)
+        } else if pieces.iter().enumerate().all(|np| fits(np, pieces.first())) {
+            Offset::Done(pieces.iter().map(|p| p.with_ccw(true)).collect())
         } else {
             Offset::Wrong
         }
@@ -938,6 +971,7 @@ fn outer_path(
         lead_out,
         feed: cut.feed,
         thc: true,
+        hole: None,
     };
     (tp, apart)
 }
@@ -1065,6 +1099,7 @@ fn hole_path(
         lead_out,
         feed: cut.feed * o.hole_feed_pct / 100.0,
         thc: false,
+        hole: None,
     };
     (tp, note)
 }
@@ -1161,6 +1196,7 @@ fn hole_with_lead_in(
             lead_out,
             feed: cut.feed,
             thc: true,
+            hole: None,
         })
     })
 }
@@ -1243,16 +1279,32 @@ fn overburn(path: &Contour, mut len: f64) -> Vec<Vertex> {
     out
 }
 
-/// Seconds for the whole plan: cutting, rapids, probing and piercing (rough, for the header).
+/// Rapid rate of X and Y (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: Y has
+/// 8000, X 10000; the slower one stands for both (the UI's `MAX_XY_RATE`).
+pub const RAPID_RATE_XY: f64 = 8000.0;
+/// Rapid rate of Z (mm/min), max_rate_mm_per_min in Corgi/config.yaml (the UI's `MAX_Z_RATE`).
+pub const RAPID_RATE_Z: f64 = 2500.0;
+
+/// Seconds for the whole plan, move by move as the program does them (acceleration left out):
+/// rapid to the pierce, down to the probe start, probe to the surface plus the switch travel,
+/// up to pierce height, pierce, plunge to cut height, cut, up to safe height. FluidNC limits a
+/// rapid so that no axis exceeds its own maximum, so the slowest axis sets its time.
 pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
-    const RAPID: f64 = 5000.0;
-    let mut t = 0.0;
+    let rapid_xy = |dx: f64, dy: f64| dx.abs().max(dy.abs()) / RAPID_RATE_XY * 60.0;
+    let rapid_z = |dz: f64| dz.abs() / RAPID_RATE_Z * 60.0;
+    let probe_from = o.probe_from();
+    // The program starts with a rapid to safe height.
+    let mut t = rapid_z(o.safe_z);
     let mut at = (0.0, 0.0);
     for tp in &plan.toolpaths {
-        t += (tp.pierce.0 - at.0).hypot(tp.pierce.1 - at.1) / RAPID * 60.0;
-        // Down to the probe start, probe, up to pierce height, pierce, down.
-        t += o.probe_from() / o.probe_feed * 60.0 + cut.pierce_delay + 1.0;
+        t += rapid_xy(tp.pierce.0 - at.0, tp.pierce.1 - at.1);
+        t += rapid_z(o.safe_z - probe_from);
+        t += (probe_from + o.probe_offset) / o.probe_feed * 60.0;
+        t += rapid_z(cut.pierce_height + o.probe_offset);
+        t += cut.pierce_delay;
+        t += (cut.pierce_height - cut.cut_height).abs() / o.plunge_feed * 60.0;
         t += tp.length() / tp.feed * 60.0;
+        t += rapid_z(o.safe_z - cut.cut_height);
         at = tp.end();
     }
     t

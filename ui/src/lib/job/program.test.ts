@@ -27,6 +27,20 @@ describe('readProgram', () => {
     expect(p.moves.at(-1)!.t1).toBeCloseTo(p.duration);
   });
 
+  it('times a rapid by its slowest axis', () => {
+    // 100 mm in X at 8000 take 0.75 s, 30 mm in Z at 2500 take 0.72 s; together X sets the time.
+    const time = (code: string) => readProgram(code).duration;
+    expect(time('G0 X100')).toBeCloseTo(0.75, 6);
+    expect(time('G0 Z30')).toBeCloseTo(0.72, 6);
+    expect(time('G0 X100 Y100 Z30')).toBeCloseTo(0.75, 6);
+    expect(time('G0 X10 Z30')).toBeCloseTo(0.72, 6);
+  });
+
+  it('lets the next probe stop where the last one did on a flat sheet', () => {
+    const probes = readProgram(PLATE_WITH_HOLE).moves.filter((m) => m.kind === 'probe');
+    expect(probes.map((m) => m.to[2])).toEqual([0, -1.5]);
+  });
+
   it('interpolates arcs on the circle', () => {
     const arc = p.moves.find((m) => m.arc)!;
     const mid = positionAt(arc, (arc.t0 + arc.t1) / 2);
@@ -265,5 +279,27 @@ describe('checkProgram', () => {
       'M0 hält das Programm an; im Job nicht unterstützt',
       'Zeile nach dem Programmende (M2/M30)',
     ]);
+  });
+});
+
+describe('arcs right after a probe', () => {
+  const job = (afterProbe: string, arc: string) =>
+    ['G90 G21', 'G0 X100 Y100', 'G38.2 Z-50 F1000', 'G10 L20 P1 Z-1.5', afterProbe, 'M3 S1000', 'G4 P0.5', 'G1 Z1.5 F500', arc, 'M5', 'G0 Z15'].join('\n');
+  const findings = (text: string) => checkProgram(readProgram(text), null).findings.filter((f) => f.text.startsWith('Bogen direkt nach dem Antasten'));
+
+  it('flags a small arc without X/Y after the probe as an error', () => {
+    const f = findings(job('G0 Z3.8', 'G2 X100 Y100 I4 J0 F2500'));
+    expect(f).toEqual([expect.objectContaining({ level: 'error', line: 9, fix: 'sheet' })]);
+  });
+
+  it('only hints at a large arc, which may pass', () => {
+    const f = findings(job('G0 Z3.8', 'G2 X100 Y100 I60 J0 F2500'));
+    expect(f).toEqual([expect.objectContaining({ level: 'hint', line: 9 })]);
+  });
+
+  it('accepts the arc once X and Y are set again', () => {
+    expect(findings(job('G0 X100 Y100 Z3.8', 'G2 X100 Y100 I4 J0 F2500'))).toEqual([]);
+    // A straight move with X and Y before the arc does it too.
+    expect(findings(job('G0 Z3.8', 'G1 X101 Y100 F2500\nG2 X101 Y100 I4 J0'))).toEqual([]);
   });
 });

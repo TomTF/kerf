@@ -12,7 +12,10 @@
 //!   arcs checked over their whole sweep, probe targets too; a jog is cut short at the limit
 //!   instead (FluidNC v4 `constrain_jog`; Grbl 1.1 answered `error:15`);
 //! - a probe that reaches its target without contact raises `ALARM:5`, one that starts on the
-//!   sheet `ALARM:4`.
+//!   sheet `ALARM:4`;
+//! - after a probe the parser position comes from the step counters (FluidNC
+//!   `gc_sync_position`): on the step grid of [`Machine::steps_per_mm`], so an arc that follows
+//!   without X and Y restated starts off its programmed point and can fail the arc check.
 //!
 //! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
@@ -27,6 +30,8 @@ pub const MAX: [f64; 3] = [1000.0, 1500.0, 0.0];
 /// Machine Z where the floating head touches the sheet when probing.
 pub const SHEET_Z: f64 = -80.0;
 const RAPID_MM_MIN: f64 = 8000.0;
+/// Steps per mm of X, Y and Z in `Corgi/config.yaml`: X/Y move in 0.075 mm steps.
+pub const STEPS_PER_MM: [f64; 3] = [13.333, 13.333, 320.0];
 const HOMING_MM_MIN: f64 = 1500.0;
 /// An SD job reads ahead until this many motions are queued, like the planner buffer.
 const SD_LOOKAHEAD: usize = 4;
@@ -136,6 +141,8 @@ pub struct Machine {
     /// Soft limits on all axes (FluidNC `soft_limits: true`). `Corgi/config.yaml` has them off
     /// today; the simulator checks them because Kerf's travel checks assume them.
     pub soft_limits: bool,
+    /// Steps per mm per axis; a probe ends on this grid ([`STEPS_PER_MM`] by default).
+    pub steps_per_mm: [f64; 3],
     relative: bool,
     /// G20: words are in inches.
     inches: bool,
@@ -167,6 +174,7 @@ impl Default for Machine {
             mpos: [0.0; 3],
             wco: [0.0; 3],
             soft_limits: true,
+            steps_per_mm: STEPS_PER_MM,
             relative: false,
             inches: false,
             motion: 0,
@@ -581,7 +589,19 @@ impl Machine {
         } else if target[2] <= SHEET_Z {
             let t = (start[2] - SHEET_Z) / (start[2] - target[2]);
             let at = |i: usize| start[i] + (target[i] - start[i]) * t;
-            ([at(0), at(1), SHEET_Z], Probe::Contact)
+            // It stops on a step, and the parser takes that position over.
+            let step = |i: usize, v: f64| {
+                let spm = self.steps_per_mm[i];
+                if spm > 0.0 {
+                    (v * spm).round() / spm
+                } else {
+                    v
+                }
+            };
+            (
+                [step(0, at(0)), step(1, at(1)), step(2, SHEET_Z)],
+                Probe::Contact,
+            )
         } else {
             (target, Probe::NoContact)
         };
@@ -1090,8 +1110,42 @@ mod tests {
         m.execute("G10 L20 P0 X0 Y0");
         m.execute("G38.2 Z-90 F3000");
         run(&mut m, 10.0);
-        assert_eq!(m.mpos, [500.0, 400.0, SHEET_Z]);
+        // The probe stops on the step grid (0.075 mm on X/Y): within half a step.
+        for (i, want) in [500.0, 400.0, SHEET_Z].into_iter().enumerate() {
+            let spm = STEPS_PER_MM[i];
+            assert!((m.mpos[i] - want).abs() <= 0.5 / spm + 1e-9, "{:?}", m.mpos);
+            assert!(((m.mpos[i] * spm).round() - m.mpos[i] * spm).abs() < 1e-6);
+        }
         assert_eq!(m.wco[..2], [500.0, 400.0]);
+    }
+
+    #[test]
+    fn arc_right_after_a_probe_starts_on_the_step_grid() {
+        let sequence = |restate: &str, spm: [f64; 3]| {
+            let mut m = Machine {
+                steps_per_mm: spm,
+                ..Default::default()
+            };
+            m.execute("$X");
+            let mut last = Vec::new();
+            for line in [
+                "G90 G21",
+                "G0 X100 Y100",
+                "G38.2 Z-90 F3000",
+                "G10 L20 P1 Z0",
+                restate,
+                "M3 S1000",
+                "G1 Z-1 F500",
+                "G2 X100 Y100 I4 J0 F6000",
+            ] {
+                last = m.execute(line);
+            }
+            last
+        };
+        // X100 Y100 is 0.0375 / 0.015 mm off the grid; the r = 4 arc then misses by 0.035 mm.
+        assert_eq!(sequence("G0 Z3.8", STEPS_PER_MM), vec!["error:33"]);
+        assert_eq!(sequence("G0 X100 Y100 Z3.8", STEPS_PER_MM), vec!["ok"]);
+        assert_eq!(sequence("G0 Z3.8", [0.0; 3]), vec!["ok"], "without steps");
     }
 
     #[test]
@@ -1103,6 +1157,7 @@ mod tests {
             "G0 X100 Y100",
             "G38.2 Z-90 F3000",
             "G10 L20 P1 Z0",
+            "G0 X100 Y100 Z3",
             "M3 S1000",
             "G4 P0.5",
             "G1 Z-1 F500",

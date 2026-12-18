@@ -5,7 +5,7 @@
  * Coordinates are work coordinates (G54) in mm. Supported: G0 G1 G2 G3 (I/J or R, XY plane),
  * G4, G10 L20, G20/G21, G38.2, G53, G90/G91, M3/M5, M62–M65 (THC enable on P0), F, S.
  */
-import { RAPID_RATE } from '../machine-limits';
+import { rapidMinutes } from '../machine-limits';
 
 export type Vec3 = [number, number, number];
 
@@ -71,6 +71,12 @@ export interface Program {
   torchOnAtEnd: boolean;
   /** THC still enabled when the torch went off, per contour. */
   thcOnAtTorchOff: number[];
+  /**
+   * Arcs after a probe before X and Y were set again. After G38.2 FluidNC takes the position
+   * from the step counters (on the Corgi a 0.075 mm grid), so such an arc starts off its
+   * programmed point and may fail the controller's arc check (error:33).
+   */
+  arcsAfterProbe: { line: number; radius: number }[];
 }
 
 export interface ReadOptions {
@@ -95,6 +101,8 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   const contours: Contour[] = [];
   const problems: Program['problems'] = [];
   const thcOnAtTorchOff: number[] = [];
+  const arcsAfterProbe: Program['arcsAfterProbe'] = [];
+  let xyUnsure = false;
 
   let pos: Vec3 = [0, 0, 0];
   let motion = 0; // modal G0/G1/G2/G3/38.2
@@ -106,6 +114,11 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   let t = 0;
   let contour = -1;
   let probedSinceOff = false;
+  /**
+   * Work Z where a probe stops: Z0 until a G10 L20 right after a probe tells where the last one
+   * stopped (the switch travel below the sheet); on a flat sheet the next one stops there too.
+   */
+  let probeStop = 0;
   let ended = false;
 
   lines.forEach((raw, i) => {
@@ -196,6 +209,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       const z = get('Z');
       const x = get('X');
       const y = get('Y');
+      if (motion === 38.2 && z !== undefined) probeStop = z * scale;
       pos = [x !== undefined ? x * scale : pos[0], y !== undefined ? y * scale : pos[1], z !== undefined ? z * scale : pos[2]];
       mark('offset');
     } else if (has(g, 53)) {
@@ -207,7 +221,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
         return v === undefined ? pos[k]! : v * scale - wco[k]!;
       }) as Vec3;
       if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
-      if (motion === 0) push('rapid', to, RAPID_RATE);
+      if (motion === 0) push('rapid', to, rapidRate(to));
       else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
       else problems.push({ line, text: 'G53 nur mit G0 oder G1' });
     } else {
@@ -216,16 +230,24 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       const isArc = motion === 2 || motion === 3;
       const to = target() ?? (isArc && (get('I') !== undefined || get('J') !== undefined) ? ([...pos] as Vec3) : null);
       if (to) {
+        if (motion === 38.2) xyUnsure = true;
+        else if ((motion === 0 || motion === 1) && absolute && get('X') !== undefined && get('Y') !== undefined) xyUnsure = false;
         if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
-        if (motion === 0) push('rapid', to, RAPID_RATE);
+        if (motion === 0) push('rapid', to, rapidRate(to));
         else if (motion === 38.2) {
-          // The probe stops on the sheet; without a model of the sheet, assume it at the current Z0.
-          const stop: Vec3 = [to[0], to[1], Math.max(to[2], 0)];
+          // The probe stops on the sheet; without a model of the sheet, assume it flat.
+          const stop: Vec3 = [to[0], to[1], Math.max(to[2], probeStop)];
           push('probe', stop, feed);
           probedSinceOff = true;
         } else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
         else pushArc(to, motion === 3, get('I'), get('J'), get('R'));
       }
+    }
+
+    /** Effective rate (mm/min) of a rapid to `to`, so its time matches the slowest axis. */
+    function rapidRate(to: Vec3) {
+      const mins = rapidMinutes(pos, to);
+      return mins > 0 ? dist(pos, to) / mins : 1;
     }
 
     function push(kind: MoveKind, to: Vec3, rate: number, arc?: Move['arc'], length = dist(pos, to)) {
@@ -264,6 +286,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       const arc = { cx, cy, ccw };
       const sweep = arcSweep(pos, to, arc);
       const radius = Math.hypot(pos[0] - cx, pos[1] - cy);
+      if (xyUnsure) arcsAfterProbe.push({ line, radius });
       const off = Math.abs(Math.hypot(to[0] - cx, to[1] - cy) - radius);
       if (off > arcTolerance(radius)) {
         problems.push({ line, text: `Bogen endet nicht auf dem Kreis (${off.toFixed(3).replace('.', ',')} mm daneben); die Steuerung lehnt ihn ab (error:33)` });
@@ -287,6 +310,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
     problems,
     torchOnAtEnd: torch,
     thcOnAtTorchOff,
+    arcsAfterProbe,
   };
 }
 
