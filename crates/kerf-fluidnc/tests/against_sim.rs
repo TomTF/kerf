@@ -4,6 +4,7 @@ use kerf_fluidnc::client::Event;
 use kerf_fluidnc::{Connection, MachineState, Message, Realtime};
 use std::time::Duration;
 use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::TryRecvError;
 use tokio::time::timeout;
 
 async fn wait_for(rx: &mut Receiver<Event>, pred: impl Fn(&Event) -> bool) -> Event {
@@ -115,6 +116,48 @@ mod job {
         let m = _sim.machine();
         assert!((m.mpos[0] - 40.0).abs() < 1e-6, "{:?}", m.mpos);
         assert!(!m.torch, "M5 ran");
+    }
+
+    /// The controller stands idle during a dwell and the wait for arc OK, with the line still
+    /// unanswered: neither counts as done nor as a lost answer (`ACK_IDLE`).
+    #[tokio::test]
+    async fn idle_while_dwelling_is_neither_done_nor_lost() {
+        let (sim, conn) = unlocked().await;
+        let mut rx = conn.subscribe();
+        let (_tx, cancel) = watch::channel(false);
+        let job = lines("G0 X20\nM3 S1000\nG4 P1\nM5\nG0 X40");
+        let started = std::time::Instant::now();
+        let mut acks = Vec::new();
+        let end = timeout(
+            Duration::from_secs(10),
+            stream(&conn, &job, cancel, |p| {
+                acks.push((p.acked, started.elapsed()))
+            }),
+        )
+        .await
+        .expect("job within 10 s");
+        assert_eq!(end, JobEnd::Done);
+        assert!(
+            (sim.machine().mpos[0] - 40.0).abs() < 1e-6,
+            "ran to the end"
+        );
+        let at = |n: usize| acks.iter().find(|(a, _)| *a == n).unwrap().1;
+        assert!(
+            at(3) - at(2) >= Duration::from_millis(950),
+            "G4 answered after its second: {acks:?}"
+        );
+        let mut idle_at_20 = false;
+        loop {
+            match rx.try_recv() {
+                Ok(Event::Message(Message::Status(s))) => {
+                    idle_at_20 |= s.state == MachineState::Idle
+                        && s.mpos.is_some_and(|p| (p.x - 20.0).abs() < 1e-6);
+                }
+                Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+                Err(_) => break,
+            }
+        }
+        assert!(idle_at_20, "the controller reported Idle while it dwelled");
     }
 
     #[tokio::test]

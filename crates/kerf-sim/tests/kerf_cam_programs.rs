@@ -26,9 +26,12 @@ fn steel(t: f64) -> CutParams {
 }
 
 fn gcode(parts: &[Placement]) -> String {
-    let cut = steel(3.0);
+    gcode_for(parts, &steel(3.0))
+}
+
+fn gcode_for(parts: &[Placement], cut: &CutParams) -> String {
     let o = CamOptions::default();
-    program("Sim", &plan(parts, &cut, &o), &cut, &o).expect("program")
+    program("Sim", &plan(parts, cut, &o), cut, &o).expect("program")
 }
 
 /// Runs `g` like the controller would, after the operator set X0 Y0 at the sheet corner and Z0
@@ -46,7 +49,15 @@ fn run(g: &str, soft_limits: bool) -> Result<usize, String> {
             continue;
         }
         arcs += usize::from(code.starts_with("G2 ") || code.starts_with("G3 "));
-        let answer = m.execute(code);
+        let mut answer = m.execute(code);
+        // G4 and M3 answer once their dwell is over; a streaming sender waits for that.
+        while m.holds_answer() {
+            let said = m.tick(0.01);
+            if let Some(alarm) = said.iter().find(|l| l.starts_with("ALARM")) {
+                return Err(format!("line {}: {line} → {alarm} at {:?}", n + 1, m.mpos));
+            }
+        }
+        answer.extend(m.take_answers());
         if answer != ["ok"] {
             let said = m.tick(0.01);
             return Err(format!("line {}: {line} → {answer:?} {said:?}", n + 1));
@@ -176,6 +187,35 @@ fn without_x_and_y_after_the_probe_the_lead_in_arc_fails() {
         .join("\n");
     let err = run(&old, true).unwrap_err();
     assert!(err.contains("error:33"), "{err}");
+}
+
+/// The probe aims at most 20 mm under the sheet (`PROBE_MAX` in kerf-cam), whatever the
+/// thickness. The simulated sheet lies 80 mm under the top, the 3 mm sheet's height; a thicker
+/// one lies higher, with more room below.
+#[test]
+fn thick_sheets_probe_inside_the_travel() {
+    let ring = Placement {
+        shape: tpl(Template::Ring {
+            d: 80.0,
+            d_in: 40.0,
+        }),
+        x: 20.0,
+        y: 20.0,
+        rot: 0.0,
+        name: "Ring".into(),
+    };
+    for t in [16.0, 25.0] {
+        let cut = CutParams {
+            thickness: t,
+            ..steel(12.0)
+        };
+        let g = gcode_for(std::slice::from_ref(&ring), &cut);
+        assert!(g.contains("G38.2 Z-20 F"), "{t} mm");
+        run(&g, true).unwrap();
+        // One millimetre deeper and the probe target leaves the travel.
+        let err = run(&g.replace("G38.2 Z-20 ", "G38.2 Z-21 "), true).unwrap_err();
+        assert!(err.contains("ALARM:2"), "{err}");
+    }
 }
 
 #[test]

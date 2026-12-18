@@ -49,13 +49,14 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: `Kontur ${c + 1}: THC ist beim Abschalten des Brenners noch an.`, contour: c, fix: 'sheet' });
   if (p.torchOnAtEnd) findings.push({ level: 'error', text: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).', fix: 'sheet' });
   for (const a of p.arcsAfterProbe) {
-    // Off by up to half a step on X and Y: certain to fail where that exceeds the tolerance.
-    const sure = PROBE_SNAP > arcTolerance(a.radius);
+    // The start is off by up to half a step on X and Y. Within the arc tolerance it cannot fail;
+    // beyond it, it fails or not depending on where the probe stopped.
+    if (PROBE_SNAP <= arcTolerance(a.radius)) continue;
     findings.push({
-      level: sure ? 'error' : 'hint',
-      text: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung lehnt ihn wahrscheinlich ab (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
+      level: 'error',
+      text: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung kann ihn ablehnen (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
       line: a.line,
-      ...(sure ? { fix: 'sheet' as const } : {}),
+      fix: 'sheet',
     });
   }
 

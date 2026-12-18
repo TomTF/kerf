@@ -4,8 +4,11 @@
  *
  * Coordinates are work coordinates (G54) in mm. Supported: G0 G1 G2 G3 (I/J or R, XY plane),
  * G4, G10 L20, G20/G21, G38.2, G53, G90/G91, M3/M5, M62–M65 (THC enable on P0), F, S.
+ *
+ * Times come from the controller's planner ([`chainTimes`]): moves run on through gentle corners
+ * and stop at sharp ones and at every line that waits for them (any M code, G4, G10, a probe).
  */
-import { rapidMinutes } from '../machine-limits';
+import { arcBlock, chainTimes, lineBlock, type Block } from './motion';
 
 export type Vec3 = [number, number, number];
 
@@ -120,6 +123,17 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
    */
   let probeStop = 0;
   let ended = false;
+  /** Moves since the machine last stood, timed once it stands again. */
+  let chain: { move: Move; block: Block }[] = [];
+  const sync = () => {
+    const times = chainTimes(chain.map((c) => c.block));
+    chain.forEach(({ move }, k) => {
+      move.t0 = t;
+      t += times[k]!;
+      move.t1 = t;
+    });
+    chain = [];
+  };
 
   lines.forEach((raw, i) => {
     const line = i + 1;
@@ -149,6 +163,8 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       return;
     }
     if (m.includes(2) || m.includes(30)) ended = true;
+    // These wait for the moves before them; the marks below need the time they start at.
+    if (m.length || has(g, 4) || has(g, 10)) sync();
 
     if (has(g, 20)) scale = 25.4;
     if (has(g, 21)) scale = 1;
@@ -221,7 +237,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
         return v === undefined ? pos[k]! : v * scale - wco[k]!;
       }) as Vec3;
       if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
-      if (motion === 0) push('rapid', to, rapidRate(to));
+      if (motion === 0) push('rapid', to, Infinity);
       else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
       else problems.push({ line, text: 'G53 nur mit G0 oder G1' });
     } else {
@@ -233,28 +249,28 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
         if (motion === 38.2) xyUnsure = true;
         else if ((motion === 0 || motion === 1) && absolute && get('X') !== undefined && get('Y') !== undefined) xyUnsure = false;
         if (motion === 0 && torch) problems.push({ line, text: 'Eilgang bei brennendem Brenner' });
-        if (motion === 0) push('rapid', to, rapidRate(to));
+        if (motion === 0) push('rapid', to, Infinity);
         else if (motion === 38.2) {
           // The probe stops on the sheet; without a model of the sheet, assume it flat.
           const stop: Vec3 = [to[0], to[1], Math.max(to[2], probeStop)];
+          sync();
           push('probe', stop, feed);
+          sync();
           probedSinceOff = true;
         } else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
         else pushArc(to, motion === 3, get('I'), get('J'), get('R'));
       }
     }
 
-    /** Effective rate (mm/min) of a rapid to `to`, so its time matches the slowest axis. */
-    function rapidRate(to: Vec3) {
-      const mins = rapidMinutes(pos, to);
-      return mins > 0 ? dist(pos, to) / mins : 1;
-    }
-
+    /** Adds a move at `rate` mm/min (Infinity for a rapid); its time is set when the chain ends. */
     function push(kind: MoveKind, to: Vec3, rate: number, arc?: Move['arc'], length = dist(pos, to)) {
       if (length < 1e-9) return;
       if (kind !== 'rapid' && rate <= 0) problems.push({ line, text: 'Vorschub fehlt (F)' });
-      const dt = (length / Math.max(rate, 1)) * 60;
-      moves.push({ kind, from: [...pos], to, arc, feed: rate, length, t0: t, t1: t + dt, line, contour, thc });
+      const r = Math.max(rate, 1);
+      const block = arc ? arcBlock(pos, to, arc.cx, arc.cy, arc.ccw, r, length) : lineBlock(pos, to, r);
+      const move: Move = { kind, from: [...pos], to, arc, feed: block ? Math.min(r, block.speed * 60) : r, length, t0: t, t1: t, line, contour, thc };
+      moves.push(move);
+      if (block) chain.push({ move, block });
       const c = contours[contour];
       const zOnly = !arc && Math.abs(to[0] - pos[0]) < 1e-9 && Math.abs(to[1] - pos[1]) < 1e-9;
       if (c && kind === 'cut' && !zOnly) {
@@ -262,7 +278,6 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
         grow(c.bbox, to);
         if (arc) for (const pt of arcExtremes(pos, to, arc)) grow(c.bbox, pt);
       }
-      t += dt;
       pos = to;
     }
 
@@ -295,6 +310,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       push(torch ? 'cut' : 'travel', to, feed, arc, length);
     }
   });
+  sync();
 
   const pts = moves.flatMap((mv) => [mv.from, mv.to, ...(mv.arc ? arcExtremes(mv.from, mv.to, mv.arc) : [])]);
   const bounds = pts.length ? pts.reduce<Box>((b, p) => (grow(b, p), b), box(pts[0]!)) : null;

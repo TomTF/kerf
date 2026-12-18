@@ -158,13 +158,7 @@ impl Out {
         } else {
             format!(" ({note})")
         };
-        let chord = (b.x - a.x).hypot(b.y - a.y);
-        // A tiny arc would come out with start = end after rounding, which the controller takes
-        // as a full circle; a nearly straight one fails the controller's arc check. As lines both
-        // are harmless.
-        let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
-        let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
-        if a.b == 0.0 || flat || tiny {
+        if as_line(a, b) {
             self.feed(&format!("X{} Y{}{f}{note}", to.0, to.1));
         } else {
             let ((cx, cy), _) = arc_center(a, b);
@@ -180,6 +174,17 @@ impl Out {
         }
         self.at = to;
     }
+}
+
+/// True if the segment from `a` to `b` is written as a line: straight, or an arc that would not
+/// survive as one. A tiny arc would come out with start = end after rounding, which the
+/// controller takes as a full circle; a nearly straight one fails the controller's arc check. As
+/// lines both are harmless.
+pub(crate) fn as_line(a: Vertex, b: Vertex) -> bool {
+    let chord = (b.x - a.x).hypot(b.y - a.y);
+    let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
+    let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
+    a.b == 0.0 || flat || tiny
 }
 
 /// "Kontur 3/27 – Fußplatte 1: Loch 1 von 4, Ø14" for each toolpath.

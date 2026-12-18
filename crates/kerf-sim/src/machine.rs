@@ -17,6 +17,10 @@
 //!   `gc_sync_position`): on the step grid of [`Machine::steps_per_mm`], so an arc that follows
 //!   without X and Y restated starts off its programmed point and can fail the arc check.
 //!
+//! `G4` and the torch switching on (`M3`/`M4`, the PlasmaSpindle waits for arc OK) hold their
+//! `ok` like FluidNC: the moves before them run out (`Run`), then the machine stands and reports
+//! `Idle` until the dwell or the arc delay is over, and only then answers and reads on.
+//!
 //! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
 use crate::gcode::{self, Word};
@@ -95,7 +99,11 @@ enum Kind {
     Jog,
     Home,
     Probe(Probe),
+    /// `G4`, or the wait for arc OK after the torch switched on: stands, reports `Idle` and
+    /// answers the held line when over.
     Dwell,
+    /// A full circle: it ends where it starts, so only its time passes.
+    Circle,
     /// Switches an output when the queue reaches it (M3/M5, M62/M63 are synchronised).
     Output(Output),
 }
@@ -117,12 +125,21 @@ enum Output {
     ThcEnable(bool),
 }
 
+/// Who waits for the `ok` of a held line (`G4`, `M3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Holder {
+    /// The client that sent it; the answer goes out through [`Machine::take_answers`].
+    Sender,
+    /// The SD job, which reads its next line then; FluidNC answers file lines to nobody.
+    SdJob,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Motion {
     target: [f64; 3],
     mm_per_min: f64,
     kind: Kind,
-    /// Remaining seconds of a `G4` dwell.
+    /// Remaining seconds of a dwell or a full circle.
     wait: f64,
 }
 
@@ -162,6 +179,10 @@ pub struct Machine {
     pub thc_enable: bool,
     /// Alarm lines raised while executing a line; sent to every client with the next tick.
     outbox: Broadcast,
+    /// A line whose `ok` waits for its dwell; FluidNC reads nothing else meanwhile.
+    held: Option<Holder>,
+    /// `ok`s of held lines that are over, for the client that sent them.
+    answers: Vec<String>,
 }
 
 /// Lines the machine wants to tell every client without being asked (alarms, messages).
@@ -188,6 +209,8 @@ impl Default for Machine {
             torch: false,
             thc_enable: false,
             outbox: Vec::new(),
+            held: None,
+            answers: Vec::new(),
         }
     }
 }
@@ -209,8 +232,11 @@ impl Machine {
         if self.state == State::Alarm {
             return vec!["error:9".into()];
         }
+        let was_held = self.held.is_some();
         match gcode::words(line) {
             Some(words) => match self.gcode(&words) {
+                // The `ok` comes with take_answers once the dwell is over.
+                Ok(_) if !was_held && self.held.is_some() => Vec::new(),
                 Ok(answer) => answer,
                 Err(code) => vec![format!("error:{code}")],
             },
@@ -308,7 +334,7 @@ impl Machine {
     /// Feeds SD lines into the queue while it is short. Returns lines to broadcast.
     fn sd_feed(&mut self) -> Broadcast {
         let mut out = Vec::new();
-        while self.queue.len() < SD_LOOKAHEAD {
+        while self.queue.len() < SD_LOOKAHEAD && self.held.is_none() {
             let Some(job) = &mut self.sd_job else { break };
             let Some(line) = job.lines.get(job.next).cloned() else {
                 let name = job.name.clone();
@@ -327,6 +353,9 @@ impl Machine {
                 continue;
             }
             let answer = self.execute(&clean);
+            if self.held.is_some() {
+                self.held = Some(Holder::SdJob);
+            }
             let code = answer
                 .iter()
                 .find_map(|l| l.strip_prefix("error:")?.parse::<u16>().ok());
@@ -471,6 +500,10 @@ impl Machine {
                 self.apply(out);
             }
         }
+        if gcode::has(words, 'M', 3.0) || gcode::has(words, 'M', 4.0) {
+            // The PlasmaSpindle waits for arc OK (`arc_wait_ms`); the simulated arc needs this.
+            self.hold(crate::thc::ARC_DELAY);
+        }
         if end {
             self.relative = false; // M2/M30 restore G90 like Grbl
         }
@@ -501,13 +534,7 @@ impl Machine {
             return Ok(self.probe(words));
         }
         if gcode::has(words, 'G', 4.0) {
-            let secs = gcode::get(words, 'P').unwrap_or(0.0).max(0.0);
-            self.enqueue(Motion {
-                target: self.queued_end(),
-                mm_per_min: 0.0,
-                kind: Kind::Dwell,
-                wait: secs,
-            });
+            self.hold(gcode::get(words, 'P').unwrap_or(0.0).max(0.0));
             return Ok(vec!["ok".into()]);
         }
         let explicit_arc = gcode::has(words, 'G', 2.0) || gcode::has(words, 'G', 3.0);
@@ -550,7 +577,7 @@ impl Machine {
                 self.enqueue(Motion {
                     target,
                     mm_per_min: 0.0,
-                    kind: Kind::Dwell,
+                    kind: Kind::Circle,
                     wait: len / self.feed * 60.0,
                 });
                 return Ok(vec!["ok".into()]);
@@ -634,6 +661,8 @@ impl Machine {
         self.current = None;
         self.queue.clear();
         self.sd_job = None;
+        self.held = None;
+        self.answers.clear();
         self.torch = false;
         self.thc_enable = false;
         self.state = State::Alarm;
@@ -664,9 +693,30 @@ impl Machine {
             .map_or(self.mpos, |m| m.target)
     }
 
+    /// Queues a dwell of `secs` and holds the line's `ok` until it is over.
+    fn hold(&mut self, secs: f64) {
+        self.enqueue(Motion {
+            target: self.queued_end(),
+            mm_per_min: 0.0,
+            kind: Kind::Dwell,
+            wait: secs,
+        });
+        self.held = Some(Holder::Sender);
+    }
+
+    /// True while a line waits for its `ok`; FluidNC reads no further line meanwhile.
+    pub fn holds_answer(&self) -> bool {
+        self.held.is_some()
+    }
+
+    /// The `ok`s of held lines that are over, for the client that sent them.
+    pub fn take_answers(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.answers)
+    }
+
     fn enqueue(&mut self, m: Motion) {
         self.queue.push_back(m);
-        if self.state == State::Idle {
+        if self.state == State::Idle && m.kind != Kind::Dwell {
             self.state = if m.kind == Kind::Jog {
                 State::Jog
             } else {
@@ -682,7 +732,7 @@ impl Machine {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.current.is_some() || !self.queue.is_empty()
     }
 
@@ -717,6 +767,9 @@ impl Machine {
                 self.current = None;
                 self.queue.clear();
                 self.sd_job = None;
+                // The held line is dropped unanswered.
+                self.held = None;
+                self.answers.clear();
                 // A reset switches the spindle and the digital outputs off.
                 self.torch = false;
                 self.thc_enable = false;
@@ -754,6 +807,14 @@ impl Machine {
         out.append(&mut self.outbox);
         if self.current.is_none() {
             self.current = self.queue.pop_front();
+            // FluidNC dwells after the planner ran empty: the machine stands, so it is idle.
+            match self.current.map(|m| m.kind) {
+                Some(Kind::Dwell) if self.state == State::Run => self.state = State::Idle,
+                Some(Kind::Feed | Kind::Probe(_) | Kind::Circle) if self.state == State::Idle => {
+                    self.state = State::Run;
+                }
+                _ => {}
+            }
             if self
                 .current
                 .is_some_and(|m| m.kind == Kind::Probe(Probe::AlreadyOn))
@@ -774,9 +835,15 @@ impl Machine {
             self.current = None;
             return out;
         }
-        if m.kind == Kind::Dwell {
+        if matches!(m.kind, Kind::Dwell | Kind::Circle) {
             m.wait -= dt;
             self.current = (m.wait > 0.0).then_some(m);
+            if self.current.is_none()
+                && m.kind == Kind::Dwell
+                && self.held.take() == Some(Holder::Sender)
+            {
+                self.answers.push("ok".into());
+            }
             return out;
         }
         let speed = m.mm_per_min / 60.0
@@ -1002,6 +1069,19 @@ mod tests {
         }
     }
 
+    /// Sends `line` like a streaming client: a held line is answered once its dwell is over.
+    fn send(m: &mut Machine, line: &str) -> Vec<String> {
+        let mut answer = m.execute(line);
+        for _ in 0..100_000 {
+            if !m.holds_answer() {
+                break;
+            }
+            m.tick(0.01);
+        }
+        answer.extend(m.take_answers());
+        answer
+    }
+
     #[test]
     fn runs_a_job_from_the_sd_card() {
         let mut m = Machine::default();
@@ -1168,7 +1248,7 @@ mod tests {
             "M5",
             "G0 Z0",
         ] {
-            assert_eq!(m.execute(line), vec!["ok"], "{line}");
+            assert_eq!(send(&mut m, line), vec!["ok"], "{line}");
         }
         // Full circle r=10 at 6000 mm/min ≈ 0.63 s; everything well under 10 s.
         run(&mut m, 10.0);
@@ -1181,6 +1261,52 @@ mod tests {
         assert!(
             (m.mpos[2] - SHEET_Z).abs() < 1e-6,
             "G0 Z0 is work zero = sheet"
+        );
+    }
+
+    /// FluidNC answers `G4` and `M3` only when the dwell or the arc delay is over, and stands
+    /// idle meanwhile; the moves before them still run.
+    #[test]
+    fn dwell_and_torch_on_hold_the_answer_and_report_idle() {
+        let mut m = unlocked();
+        assert_eq!(m.execute("G1 X10 F600"), vec!["ok"]);
+        assert!(m.execute("G4 P0.5").is_empty(), "no ok yet");
+        assert!(m.status().starts_with("<Run"), "the move before still runs");
+        run(&mut m, 1.2);
+        assert!((m.mpos[0] - 10.0).abs() < 1e-9);
+        assert!(m.status().starts_with("<Idle"), "dwelling: {}", m.status());
+        assert!(m.holds_answer() && m.take_answers().is_empty());
+        run(&mut m, 0.4);
+        assert_eq!(m.take_answers(), vec!["ok"]);
+        assert!(!m.holds_answer());
+
+        assert!(m.execute("M3 S1000").is_empty());
+        assert!(m.torch, "on at once, then it waits for arc OK");
+        assert!(m.status().starts_with("<Idle"));
+        run(&mut m, crate::thc::ARC_DELAY + 0.02);
+        assert_eq!(m.take_answers(), vec!["ok"]);
+
+        // A reset drops the held line unanswered.
+        m.execute("G4 P5");
+        m.realtime(0x18);
+        run(&mut m, 0.1);
+        assert!(!m.holds_answer() && m.take_answers().is_empty());
+    }
+
+    #[test]
+    fn sd_job_waits_for_its_dwell() {
+        let mut m = unlocked();
+        m.sd_files
+            .insert("a.nc".into(), "G4 P0.5\nG1 X5 F6000\n".into());
+        m.execute("$SD/Run=/a.nc");
+        run(&mut m, 0.3);
+        assert_eq!(m.mpos[0], 0.0, "the move waits for the dwell");
+        assert!(m.status().starts_with("<Idle") && m.take_answers().is_empty());
+        run(&mut m, 0.5);
+        assert!((m.mpos[0] - 5.0).abs() < 1e-9);
+        assert!(
+            m.take_answers().is_empty(),
+            "file lines are answered to nobody"
         );
     }
 
@@ -1423,9 +1549,9 @@ mod tests {
     #[test]
     fn program_end_switches_the_torch_off() {
         let mut m = unlocked();
-        m.execute("M3");
+        send(&mut m, "M3");
         assert!(m.torch);
-        m.execute("M30");
+        send(&mut m, "M30");
         assert!(!m.torch);
     }
 

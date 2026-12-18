@@ -27,13 +27,28 @@ describe('readProgram', () => {
     expect(p.moves.at(-1)!.t1).toBeCloseTo(p.duration);
   });
 
-  it('times a rapid by its slowest axis', () => {
-    // 100 mm in X at 8000 take 0.75 s, 30 mm in Z at 2500 take 0.72 s; together X sets the time.
+  it('times a rapid by its slowest axis, with its ramps up and down', () => {
     const time = (code: string) => readProgram(code).duration;
-    expect(time('G0 X100')).toBeCloseTo(0.75, 6);
-    expect(time('G0 Z30')).toBeCloseTo(0.72, 6);
-    expect(time('G0 X100 Y100 Z30')).toBeCloseTo(0.75, 6);
-    expect(time('G0 X10 Z30')).toBeCloseTo(0.72, 6);
+    // 100 mm in X: 0.75 s at 8000 mm/min plus v/a = 133/400 s for the ramps.
+    const x = 100 / (8000 / 60) + 8000 / 60 / 400;
+    const z = 30 / (2500 / 60) + 2500 / 60 / 250;
+    expect(time('G0 X100')).toBeCloseTo(x, 6);
+    expect(time('G0 Z30')).toBeCloseTo(z, 6);
+    // Together the slower axis decides, and scales the other's speed and acceleration with it.
+    expect(time('G0 X100 Y100 Z30')).toBeCloseTo(x, 6);
+    expect(time('G0 X10 Z30')).toBeCloseTo(z, 6);
+    // 12 mm never reach full speed: up and down at 400 mm/s².
+    expect(time('G0 X12')).toBeCloseTo(2 * Math.sqrt(12 / 400), 6);
+  });
+
+  it('runs on through a straight junction and nearly stops at a corner or an M code', () => {
+    const time = (code: string) => readProgram(code).duration;
+    const one = time('G1 X200 F3000');
+    expect(time('G1 X100 F3000\nX200')).toBeCloseTo(one, 6);
+    const corner = time('G1 X100 F3000\nY100');
+    const stop = time('G1 X100 F3000\nM62 P0\nY100');
+    expect(corner).toBeLessThan(stop);
+    expect(stop - corner).toBeLessThan(0.05);
   });
 
   it('lets the next probe stop where the last one did on a flat sheet', () => {
@@ -292,9 +307,14 @@ describe('arcs right after a probe', () => {
     expect(f).toEqual([expect.objectContaining({ level: 'error', line: 9, fix: 'sheet' })]);
   });
 
-  it('only hints at a large arc, which may pass', () => {
-    const f = findings(job('G0 Z3.8', 'G2 X100 Y100 I60 J0 F2500'));
-    expect(f).toEqual([expect.objectContaining({ level: 'hint', line: 9 })]);
+  it('says the controller can reject it', () => {
+    expect(findings(job('G0 Z3.8', 'G2 X100 Y100 I4 J0 F2500'))[0]!.text).toContain('kann ihn ablehnen');
+  });
+
+  it('leaves out an arc so large that the offset stays within its tolerance', () => {
+    // Tolerance 0.1 % of r: 0.053 mm from r 53 mm on. r 52 can fail, r 60 cannot.
+    expect(findings(job('G0 Z3.8', 'G2 X100 Y100 I52 J0 F2500'))).toHaveLength(1);
+    expect(findings(job('G0 Z3.8', 'G2 X100 Y100 I60 J0 F2500'))).toEqual([]);
   });
 
   it('accepts the arc once X and Y are set again', () => {

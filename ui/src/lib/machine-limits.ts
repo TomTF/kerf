@@ -16,13 +16,13 @@ export const MAX_XY_RATE = 8000;
 export const MAX_Z_RATE = 2500;
 
 /**
- * Minutes a rapid takes (acceleration ignored): FluidNC keeps every axis within its own maximum,
- * so the slowest axis sets the time.
+ * XY acceleration (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: Y, the
+ * slower axis (X 500, Y 400), stands for both (kerf-cam's `ACCEL_XY`).
  */
-export function rapidMinutes(from: readonly number[], to: readonly number[]): number {
-  return Math.max(
-    Math.abs(to[0]! - from[0]!) / MAX_XY_RATE,
-    Math.abs(to[1]! - from[1]!) / MAX_XY_RATE,
-    Math.abs(to[2]! - from[2]!) / MAX_Z_RATE,
-  );
-}
+export const ACCEL_XY = 400;
+
+/** Z acceleration (mm/s²), acceleration_mm_per_sec2 in Corgi/config.yaml (kerf-cam's `ACCEL_Z`). */
+export const ACCEL_Z = 250;
+
+/** junction_deviation_mm in Corgi/config.yaml: how fast the planner takes a corner. */
+export const JUNCTION_DEVIATION = 0.01;

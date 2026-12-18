@@ -2579,6 +2579,8 @@ fn hole_with_a_neck_narrower_than_the_kerf_is_cut_in_pieces() {
     assert!(a.plan.warnings.iter().any(|w| w.contains("Engstelle")));
 }
 
+/// The probe stays at Z-20; kerf-sim's `thick_sheets_probe_inside_the_travel` runs these
+/// programs with soft limits on.
 #[test]
 fn thick_sheets_probe_inside_the_travel() {
     let ring = tpl(Template::Ring {
@@ -2600,10 +2602,10 @@ fn thick_sheets_probe_inside_the_travel() {
     }
 }
 
-#[test]
-fn void_behind_a_slot_narrower_than_the_kerf_is_cut_separately() {
-    // A square ring open to the top through a 1 mm slot; kerf 1.4 closes the slot.
-    let u = poly(&[
+/// A 60 mm square ring open to the top through a 1 mm slot; kerf 1.4 closes the slot. The
+/// cavity runs from 15 to 45.
+fn slotted_ring() -> Contour {
+    poly(&[
         (0.0, 0.0, 0.0),
         (60.0, 0.0, 0.0),
         (60.0, 60.0, 0.0),
@@ -2616,12 +2618,51 @@ fn void_behind_a_slot_narrower_than_the_kerf_is_cut_separately() {
         (29.5, 45.0, 0.0),
         (29.5, 60.0, 0.0),
         (0.0, 60.0, 0.0),
-    ]);
+    ])
+}
+
+#[test]
+fn part_in_a_void_is_cut_before_the_void() {
+    // A disc in the cavity of the slotted ring: the void cut frees the slug the disc lies on.
+    let ring = at(
+        Shape {
+            outer: slotted_ring(),
+            holes: vec![],
+        },
+        20.0,
+        20.0,
+        0.0,
+        "Rahmen",
+    );
+    // Upper right in the cavity: nearest first would cut the void before the disc.
+    let disc = at(
+        tpl(Template::Circle { d: 10.0 }),
+        52.0,
+        52.0,
+        0.0,
+        "Scheibe",
+    );
+    for parts in [vec![ring.clone(), disc.clone()], vec![disc, ring]] {
+        let a = audit(&parts, &steel_kerf(3.0, 1.4), &CamOptions::default());
+        a.assert_clean();
+        let disc_part = parts.iter().position(|p| p.name == "Scheibe").unwrap();
+        let order: Vec<_> = a.plan.toolpaths.iter().map(|t| (t.part, t.kind)).collect();
+        let last_disc = order.iter().rposition(|t| t.0 == disc_part).unwrap();
+        let void = order
+            .iter()
+            .position(|t| t.0 != disc_part && t.1 == PathKind::Hole)
+            .expect("the void is cut");
+        assert!(last_disc < void, "{order:?}");
+    }
+}
+
+#[test]
+fn void_behind_a_slot_narrower_than_the_kerf_is_cut_separately() {
     let cut = steel_kerf(3.0, 1.4);
     let a = audit(
         &[at(
             Shape {
-                outer: u,
+                outer: slotted_ring(),
                 holes: vec![],
             },
             20.0,

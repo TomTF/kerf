@@ -22,7 +22,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use machine::Machine;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,6 +37,10 @@ struct Shared {
     machine: Arc<Mutex<Machine>>,
     thc: Arc<Mutex<Thc>>,
     broadcast: broadcast::Sender<String>,
+    /// Answers to held lines (`G4`, `M3`), with the session that sent the line.
+    answers: broadcast::Sender<(u32, String)>,
+    /// Session whose line the machine holds (0: none).
+    holder: Arc<AtomicU32>,
     sessions: Arc<AtomicU32>,
     shutdown: tokio::sync::watch::Receiver<bool>,
 }
@@ -70,6 +74,8 @@ impl Simulator {
             machine: Arc::new(Mutex::new(Machine::default())),
             thc: Arc::new(Mutex::new(Thc::default())),
             broadcast: broadcast::channel(64).0,
+            answers: broadcast::channel(16).0,
+            holder: Arc::new(AtomicU32::new(0)),
             sessions: Arc::new(AtomicU32::new(0)),
             shutdown: shutdown_rx,
         };
@@ -131,6 +137,10 @@ async fn tick_loop(shared: Shared) {
             for line in m.tick(TICK.as_secs_f64()) {
                 let _ = shared.broadcast.send(line);
             }
+            for answer in m.take_answers() {
+                let to = shared.holder.swap(0, Ordering::Relaxed);
+                let _ = shared.answers.send((to, answer));
+            }
             (m.torch, m.thc_enable, m.mpos[2])
         };
         shared.thc().tick(TICK.as_secs_f64(), torch, enable, z);
@@ -189,6 +199,7 @@ async fn session(socket: WebSocket, shared: Shared) {
     let id = shared.sessions.fetch_add(1, Ordering::Relaxed) + 1;
     let (mut tx, mut rx) = socket.split();
     let mut alarms = shared.broadcast.subscribe();
+    let mut answers = shared.answers.subscribe();
     let mut shutdown = shared.shutdown.clone();
     if tx
         .send(Message::Text(format!("currentID:{id}").into()))
@@ -198,11 +209,13 @@ async fn session(socket: WebSocket, shared: Shared) {
         return;
     }
     let mut pending = Vec::new();
+    // Lines that arrived while the machine held an earlier one; FluidNC leaves them unread.
+    let mut waiting = VecDeque::new();
     loop {
-        let (answer, broadcast): (Vec<String>, Vec<String>) = tokio::select! {
+        let (mut answer, broadcast): (Vec<String>, Vec<String>) = tokio::select! {
             frame = rx.next() => match frame {
-                Some(Ok(Message::Binary(b))) => (handle_input(&shared, &mut pending, &b), Vec::new()),
-                Some(Ok(Message::Text(t))) => (handle_input(&shared, &mut pending, t.as_bytes()), Vec::new()),
+                Some(Ok(Message::Binary(b))) => (handle_input(&shared, id, &mut pending, &mut waiting, &b), Vec::new()),
+                Some(Ok(Message::Text(t))) => (handle_input(&shared, id, &mut pending, &mut waiting, t.as_bytes()), Vec::new()),
                 Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                 Some(Ok(_)) => continue,
             },
@@ -212,7 +225,14 @@ async fn session(socket: WebSocket, shared: Shared) {
                 Err(broadcast::error::RecvError::Lagged(_)) => continue,
                 Err(broadcast::error::RecvError::Closed) => break,
             },
+            ok = answers.recv() => match ok {
+                Ok((to, l)) if to == id => (vec![l], Vec::new()),
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            },
         };
+        // A reset or an answer may have ended the hold: read on.
+        answer.extend(read_waiting(&shared, id, &mut waiting));
         // Alarms raised meanwhile go out before the answer, as FluidNC prints them before any
         // later report.
         let mut out = broadcast;
@@ -259,8 +279,15 @@ async fn thc_session(socket: WebSocket, shared: Shared) {
     }
 }
 
-/// Realtime bytes act at once wherever they appear; other bytes collect into lines.
-fn handle_input(shared: &Shared, pending: &mut Vec<u8>, data: &[u8]) -> Vec<String> {
+/// Realtime bytes act at once wherever they appear; other bytes collect into lines, which wait
+/// in `waiting` while the machine holds a line.
+fn handle_input(
+    shared: &Shared,
+    id: u32,
+    pending: &mut Vec<u8>,
+    waiting: &mut VecDeque<String>,
+    data: &[u8],
+) -> Vec<String> {
     let mut out = Vec::new();
     for &b in data {
         match b {
@@ -271,16 +298,31 @@ fn handle_input(shared: &Shared, pending: &mut Vec<u8>, data: &[u8]) -> Vec<Stri
                 }
             }
             b'\n' => {
-                let line = String::from_utf8_lossy(pending).into_owned();
+                waiting.push_back(String::from_utf8_lossy(pending).into_owned());
                 pending.clear();
-                let mut m = shared.machine();
-                out.extend(m.execute(&line));
-                for alarm in m.take_broadcast() {
-                    let _ = shared.broadcast.send(alarm);
-                }
+                out.extend(read_waiting(shared, id, waiting));
             }
             b'\r' => {}
             _ => pending.push(b),
+        }
+    }
+    out
+}
+
+/// Executes waiting lines until the machine holds one (its `ok` comes later).
+fn read_waiting(shared: &Shared, id: u32, waiting: &mut VecDeque<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut m = shared.machine();
+    while !m.holds_answer() {
+        let Some(line) = waiting.pop_front() else {
+            break;
+        };
+        out.extend(m.execute(&line));
+        for alarm in m.take_broadcast() {
+            let _ = shared.broadcast.send(alarm);
+        }
+        if m.holds_answer() {
+            shared.holder.store(id, Ordering::Relaxed);
         }
     }
     out

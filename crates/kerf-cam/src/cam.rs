@@ -4,10 +4,12 @@
 //! contours clockwise, holes counter-clockwise. The scrap is then always on the left, so lead-ins
 //! and -outs curve to the left.
 
+use crate::gcode::as_line;
 use crate::geom::{
     BBox, Contour, MIN_SEGMENT, QUARTER, Vertex, arc_center, end_tangent, point_on,
     segment_nearest, start_tangent,
 };
+use crate::motion::Planner;
 use crate::order::{self, Node};
 use crate::table::CutParams;
 use crate::{Placement, Shape};
@@ -213,20 +215,6 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         })
         .collect();
     let shapes: Vec<Shape> = parts.iter().map(|p| placed(&p.shape, p)).collect();
-    // A part in another part's hole (cut from its slug) must be done before that hole drops. The
-    // smallest hole around it decides: with parts nested three deep the middle one waits for the
-    // inner one and the outer one for the middle one.
-    let parent: Vec<Option<usize>> = (0..shapes.len())
-        .map(|i| {
-            let v = shapes[i].outer.verts.first()?;
-            (0..shapes.len())
-                .filter(|&j| j != i)
-                .flat_map(|j| shapes[j].holes.iter().map(move |h| (j, h)))
-                .filter(|(_, h)| h.contains(v.x, v.y))
-                .min_by(|a, b| a.1.area().abs().total_cmp(&b.1.area().abs()))
-                .map(|(j, _)| j)
-        })
-        .collect();
     // Compensated paths of every part first: the leads of one part are checked against the
     // paths of its neighbours.
     let k = cut.kerf / 2.0;
@@ -293,6 +281,27 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             }
         }
     }
+    // A part in another part's hole (cut from its slug) must be done before that hole drops; a
+    // void behind a narrow slot is such a hole too. The smallest hole around it decides: with
+    // parts nested three deep the middle one waits for the inner one and the outer one for the
+    // middle one.
+    let parent: Vec<Option<usize>> = (0..shapes.len())
+        .map(|i| {
+            let v = shapes[i].outer.verts.first()?;
+            (0..shapes.len())
+                .filter(|&j| j != i)
+                .flat_map(|j| {
+                    let voids = cuts[j]
+                        .iter()
+                        .flat_map(|c| c.holes.iter().filter(|h| h.0.is_none()))
+                        .flat_map(|h| &h.1);
+                    shapes[j].holes.iter().chain(voids).map(move |h| (j, h))
+                })
+                .filter(|(_, h)| h.contains(v.x, v.y))
+                .min_by(|a, b| a.1.area().abs().total_cmp(&b.1.area().abs()))
+                .map(|(j, _)| j)
+        })
+        .collect();
     // A part that is not cut stays in the sheet: its drawing is in the way of the leads.
     let obstacles: Vec<Obstacle> = cuts
         .iter()
@@ -1284,30 +1293,65 @@ fn overburn(path: &Contour, mut len: f64) -> Vec<Vertex> {
 pub const RAPID_RATE_XY: f64 = 8000.0;
 /// Rapid rate of Z (mm/min), max_rate_mm_per_min in Corgi/config.yaml (the UI's `MAX_Z_RATE`).
 pub const RAPID_RATE_Z: f64 = 2500.0;
+/// Acceleration of X and Y (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: Y
+/// has 400, X 500; the slower one stands for both (the UI's `ACCEL_XY`).
+pub const ACCEL_XY: f64 = 400.0;
+/// Acceleration of Z (mm/s²), acceleration_mm_per_sec2 in Corgi/config.yaml (the UI's `ACCEL_Z`).
+pub const ACCEL_Z: f64 = 250.0;
+/// junction_deviation_mm in Corgi/config.yaml: how fast the planner takes a corner.
+pub const JUNCTION_DEVIATION: f64 = 0.01;
 
-/// Seconds for the whole plan, move by move as the program does them (acceleration left out):
-/// rapid to the pierce, down to the probe start, probe to the surface plus the switch travel,
-/// up to pierce height, pierce, plunge to cut height, cut, up to safe height. FluidNC limits a
-/// rapid so that no axis exceeds its own maximum, so the slowest axis sets its time.
+/// Seconds for the whole plan, move by move as the program writes them, with acceleration
+/// ([`Planner`]): rapid to the pierce, down to the probe start, probe to the surface plus the
+/// switch travel, up to pierce height, pierce, plunge to cut height, cut, up to safe height.
+/// The UI's job reader times the written program the same way; the arc-OK wait after M3 is not
+/// counted by either.
 pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
-    let rapid_xy = |dx: f64, dy: f64| dx.abs().max(dy.abs()) / RAPID_RATE_XY * 60.0;
-    let rapid_z = |dz: f64| dz.abs() / RAPID_RATE_Z * 60.0;
     let probe_from = o.probe_from();
+    let mut m = Planner::default();
     // The program starts with a rapid to safe height.
-    let mut t = rapid_z(o.safe_z);
-    let mut at = (0.0, 0.0);
+    m.line([0.0, 0.0, o.safe_z], f64::INFINITY);
     for tp in &plan.toolpaths {
-        t += rapid_xy(tp.pierce.0 - at.0, tp.pierce.1 - at.1);
-        t += rapid_z(o.safe_z - probe_from);
-        t += (probe_from + o.probe_offset) / o.probe_feed * 60.0;
-        t += rapid_z(cut.pierce_height + o.probe_offset);
-        t += cut.pierce_delay;
-        t += (cut.pierce_height - cut.cut_height).abs() / o.plunge_feed * 60.0;
-        t += tp.length() / tp.feed * 60.0;
-        t += rapid_z(o.safe_z - cut.cut_height);
-        at = tp.end();
+        let (x, y) = tp.pierce;
+        m.line([x, y, o.safe_z], f64::INFINITY);
+        m.line([x, y, probe_from.min(o.safe_z)], f64::INFINITY);
+        m.sync();
+        m.line([x, y, -o.probe_offset], o.probe_feed);
+        // G10 L20 puts Z0 on the sheet: where the probe stopped is now -probe_offset.
+        m.sync();
+        m.line([x, y, cut.pierce_height], f64::INFINITY);
+        m.dwell(cut.pierce_delay);
+        m.line([x, y, cut.cut_height], o.plunge_feed);
+        let z = cut.cut_height;
+        let segment = |m: &mut Planner, a: Vertex, b: Vertex| {
+            if as_line(a, b) {
+                m.line([b.x, b.y, z], tp.feed);
+            } else {
+                let (c, _) = arc_center(a, b);
+                m.arc([b.x, b.y, z], c, a.b > 0.0, tp.feed);
+            }
+        };
+        let start = tp.path.verts[0];
+        for (i, a) in tp.lead_in.iter().enumerate() {
+            segment(&mut m, *a, tp.lead_in.get(i + 1).copied().unwrap_or(start));
+        }
+        if tp.thc {
+            m.sync(); // M62 waits for the moves before it
+        }
+        let n = tp.path.verts.len();
+        for i in 0..n {
+            segment(&mut m, tp.path.verts[i], tp.path.verts[(i + 1) % n]);
+        }
+        if tp.thc {
+            m.sync();
+        }
+        for w in tp.lead_out.windows(2) {
+            segment(&mut m, w[0], w[1]);
+        }
+        m.sync(); // M5
+        m.line([m.pos[0], m.pos[1], o.safe_z], f64::INFINITY);
     }
-    t
+    m.seconds()
 }
 
 #[cfg(test)]

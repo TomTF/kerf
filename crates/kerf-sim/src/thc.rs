@@ -24,7 +24,7 @@ const SETTABLE: &[(&str, f64, f64)] = &[
 ];
 
 /// Seconds from torch on until arc OK.
-const ARC_DELAY: f64 = 0.3;
+pub const ARC_DELAY: f64 = 0.3;
 /// Highest torch tip above the sheet at which the arc still transfers (mm).
 const ARC_REACH: f64 = 8.0;
 /// Volts at zero arc length and per mm of arc (roughly a Powermax 45 at 45 A).
