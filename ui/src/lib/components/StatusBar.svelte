@@ -5,13 +5,23 @@
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
   import { notice } from '../notice.svelte';
-  import { barAlarmed, barState, formatMm } from '../machine-format';
+  import { phase } from '../phase-state.svelte';
+  import { barAlarmed, barState, formatMm, type BarFacts } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
 
   const st = $derived(machine.status);
-  const bar = $derived({ link: machine.link, reconnecting: machine.reconnect !== null, state: st?.state ?? null, silentMs: machine.silentMs, alarm: machine.alarm });
+  /** A job interrupted: "Unterbrochen" (amber), or "Alarm" (red) while the controller is in alarm; never "Bereit". */
+  const interrupted = $derived(phase.interruption !== null);
+  const bar = $derived<BarFacts>({
+    link: machine.link,
+    reconnecting: machine.reconnect !== null,
+    state: st?.state ?? null,
+    silentMs: machine.silentMs,
+    alarm: machine.alarm,
+    interrupted,
+  });
   const state = $derived(barState(bar));
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
@@ -23,7 +33,8 @@
 
   /**
    * The job in every view: its progress while it runs, then how it ended until that is tapped.
-   * A tap opens Maschine › Job.
+   * A tap opens Maschine › Job. While a job is interrupted the state ("Unterbrochen", "Alarm")
+   * says it already: no second word for its end.
    */
   const jobNote = $derived(
     job.progress
@@ -32,7 +43,7 @@
         ? { text: m().run.adopted + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
         : job.task && job.run === 'running'
         ? { text: job.task, tone: 'frame' }
-        : job.outcome && !job.endSeen
+        : job.outcome && !job.endSeen && !phase.interruption
           ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }
           : null,
   );

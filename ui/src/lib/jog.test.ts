@@ -33,11 +33,11 @@ describe('jog', () => {
   });
 
   it('names why "Z antasten" is locked', () => {
-    const ok = { jog: null, homed: true, noRoom: false, resumed: false };
+    const ok = { jog: null, homed: true, noRoom: false, zeroLock: null };
     expect(probeZeroBlock(ok)).toBeNull();
     expect(probeZeroBlock({ ...ok, jog: 'Nicht verbunden', homed: false })).toBe('Nicht verbunden');
     expect(probeZeroBlock({ ...ok, homed: false })).toBe('Erst Referenzfahrt');
-    expect(probeZeroBlock({ ...ok, resumed: true })).toBe('Fortsetzung geladen');
+    expect(probeZeroBlock({ ...ok, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' })).toBe('Ecke gesperrt, bis der Job beendet ist');
     expect(probeZeroBlock({ ...ok, noRoom: true })).toBe('Z steht ganz unten');
   });
 
@@ -55,8 +55,8 @@ describe('jogBlock', () => {
     locale.lang = 'en';
     const ready: JogFacts = { connected: true, stale: false, run: 'idle', state: 'idle' };
     expect(jogBlock({ ...ready, connected: false })).toBe('Not connected');
-    expect(jogBlock({ ...ready, state: 'alarm' })).toBe('Unlock or home first');
-    expect(probeZeroBlock({ jog: null, homed: false, noRoom: false, resumed: false })).toBe('Home first');
+    expect(jogBlock({ ...ready, state: 'alarm' })).toBe('Unlock or run homing first');
+    expect(probeZeroBlock({ jog: null, homed: false, noRoom: false, zeroLock: null })).toBe('Run homing first');
   });
 
   const ready: JogFacts = { connected: true, stale: false, run: 'idle', state: 'idle' };

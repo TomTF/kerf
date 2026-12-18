@@ -1,9 +1,12 @@
 import { plate } from './cam/plate.svelte';
+import { m } from './i18n/i18n.svelte';
 import { zeroZAtTop } from './job/checks';
 import { job } from './job/job.svelte';
 import { frameBlock, preflight, restTimes, zeroState, zeroUnhomed, type ZeroFacts } from './job/preflight';
 import { jogBlock, probeTest, probeZero } from './jog';
 import { machine } from './machine.svelte';
+import { notice } from './notice.svelte';
+import { phase } from './phase-state.svelte';
 import { setupSteps } from './setup';
 import { thc } from './thc.svelte';
 import { jobThcTarget } from './thc-format';
@@ -80,7 +83,7 @@ class SetupState {
       ...zeroState(this.zeroFacts),
       zero: machine.zeroTimes,
       unhomed: !!this.zeroFacts.unhomed,
-      resumed: !!job.resumedAt,
+      zeroLock: phase.zeroLock,
       aligning: this.aligning,
       probing: zeroing.probing,
       noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
@@ -114,13 +117,20 @@ class SetupState {
   }
 
   /** Opens a G-code file as the job ("Datei öffnen", "Anderer Job"). */
+  /** Loads the picked file; a refusal says why instead of doing nothing. */
+  async #loadFile(file: File) {
+    if (await job.loadFile(file)) return;
+    const t = m().jobRun.refuse;
+    notice.show(job.stopPoint ? t.interrupted : t.stillRunning, null, 'warn');
+  }
+
   pickFile() {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.nc,.gcode,.ngc,.tap,.txt';
     input.onchange = () => {
       const file = input.files?.[0];
-      if (file) void job.loadFile(file);
+      if (file) void this.#loadFile(file);
     };
     input.click();
   }

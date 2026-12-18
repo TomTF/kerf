@@ -58,6 +58,31 @@ export function zeroAxes(line: string): Axis[] {
   return (['x', 'y', 'z'] as const).filter((a) => new RegExp(`${a}\\s*[-+]?[\\d.]`, 'i').test(found[1]!));
 }
 
+/** The words of a G-code line (`G10 L20` → G 10, L 20), its comments left out. */
+function gcodeWords(line: string): { letter: string; value: number }[] {
+  const code = line.replace(/\([^)]*\)/g, ' ').replace(/;.*$/, '');
+  return [...code.matchAll(/([a-z])\s*([+-]?(?:\d+\.?\d*|\.\d+))/gi)].map(([, letter, value]) => ({
+    letter: letter!.toUpperCase(),
+    value: Number(value),
+  }));
+}
+
+/**
+ * A line that moves the work zero: `G10 L2`/`G10 L20` (set it, put it back), `G92` in any form,
+ * the tool length offset (`G43.1` sets it, `G49` drops it: both move Z), and the settings reset of the offsets (`$RST=#`, `$RST=*`). Read word by word, so a block
+ * number, a second G word or missing spaces (`N10 G90 G10 L20 P1 X0`, `G0G92X0`) do not hide it.
+ * Other `$` commands (homing, unlock, jogging) never change it.
+ */
+export function changesOffset(line: string): boolean {
+  const text = line.trim();
+  if (text.startsWith('$')) return /^\$RST\s*=\s*[#*]/i.test(text);
+  const words = gcodeWords(text);
+  const g = words.filter((w) => w.letter === 'G').map((w) => w.value);
+  if (g.some((v) => Math.floor(v) === 92 || v === 43.1 || v === 49)) return true;
+  if (!g.includes(10)) return false;
+  return words.some((w) => w.letter === 'L' && (w.value === 2 || w.value === 20));
+}
+
 /** When the work zero was last set in Kerf (ms), per axis. Z by "Z antasten" or "Null". */
 export interface ZeroTimes {
   x: number | null;

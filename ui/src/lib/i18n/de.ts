@@ -21,6 +21,8 @@ export const de = {
     details: 'Details',
     searching: 'Suche läuft …',
     searchNetwork: 'Im Netz suchen',
+    /** A quiet "next" button: what is still missing (see next-state.ts). */
+    stepsLeft: (n: number) => (n === 1 ? 'noch 1 Schritt ›' : `noch ${n} Schritte ›`),
   },
 
   /** The language choice; the names of the languages stay in their own language (LANG_NAMES). */
@@ -52,6 +54,9 @@ export const de = {
     waitingForData: 'Warte auf Daten …',
     noData: 'Keine Daten von der Steuerung',
     locked: 'Gesperrt',
+    /** A job is interrupted (phase "Unterbrochen"): never a green "Bereit" then. */
+    interrupted: 'Unterbrochen',
+    alarm: 'Alarm',
     /** The controller's states (FluidNC). */
     state: {
       notConnected: 'Nicht verbunden',

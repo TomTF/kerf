@@ -48,18 +48,17 @@ export const jobDe = {
       stream: 'Kerf sendet ihn weiter, zeigt aber keinen Fortschritt.',
       stop: 'Anhalten: Stopp in der Statusleiste.',
     },
-    /** Why "Ab Kontur N fortsetzen" is locked. */
+    /** Why "Ab Kontur N fortsetzen" is locked: in the button, after the lock (lower case). */
     block: {
-      offline: 'Nicht verbunden',
-      alarm: 'Erst Referenzfahrt',
-    },
-    /** The steps after an alarm, joined by " · ". */
-    alarmSteps: {
-      homing: 'Referenzfahrt nötig',
-      zeroStays: 'Nullpunkt bleibt',
-      keepSheet: 'Blech nicht verschieben',
+      offline: 'nicht verbunden',
+      home: 'erst Referenzfahrt',
+      zeroMoved: 'Nullpunkt anders als beim Stopp',
+      notReady: 'Maschine nicht bereit',
+      elsewhere: 'andere Maschine',
     },
     resumeAt: (n: number) => `Ab Kontur ${n} fortsetzen`,
+    /** The locked resume button: short, so the reason fits beside it. */
+    resumeLocked: (n: number) => `Ab Kontur ${n}`,
     pickOther: 'Andere Kontur wählen',
     /** What an outline run or probe test does while it runs (status bar, run line). */
     task: {
@@ -77,6 +76,8 @@ export const jobDe = {
       stillRunning: 'Job läuft noch',
       noJob: 'Kein Job geladen',
       jobRuns: 'Ein Job läuft',
+      /** A file picked while a job is interrupted (job.load refuses it). */
+      interrupted: 'Ein Job ist unterbrochen: erst fortsetzen oder „Job beenden …“.',
     },
     /** A connect cancelled too late found a job running there and was kept (machine.svelte.ts). */
     keptForJob: 'Auf der Maschine läuft ein Job. Kerf bleibt verbunden, damit du ihn siehst und anhalten kannst.',
@@ -150,7 +151,6 @@ export const jobDe = {
     },
     start: 'Start',
     startFrom: (n: number) => `Start ab Kontur ${n}`,
-    startOver: 'Von vorn starten',
     /** The line under Start. */
     hint: {
       errors: (n: number) => `${n} Fehler – erst in der Vorschau ansehen`,
@@ -307,11 +307,18 @@ export const jobDe = {
     watch: 'Bis zum Ende abspielen, dann gilt sie als angesehen.',
     watchPart: (seen: number, total: number) => `Bis zum Ende abspielen, dann gilt sie als angesehen (${seen} von ${total} Konturen gesehen).`,
     outside: 'außerhalb des Verfahrwegs',
+    /** At the contour an interrupted job goes on with. */
+    contour: (n: number) => `Kontur ${n}`,
+    /** Under the picture while a job is interrupted. */
+    legend: 'Grau: geschnitten · Orange: hier geht es weiter',
+    /** On the work zero while it is locked. */
+    zeroLocked: 'Ecke gesperrt',
   },
 
   /** Taking the sheet from Schneiden as the job (sheet-job.ts, take-sheet.ts). */
   sheetJob: {
     dropRest: (n: number) => `Die Fortsetzung ab Kontur ${n} verwerfen und die Tafel laden?`,
+    endStop: (n: number) => `Der Job ist bei Kontur ${n} unterbrochen. Job beenden und die Tafel laden? Fortsetzen geht danach nicht mehr.`,
     replaceFile: (name: string) => `An der Maschine liegt „${name}“ aus einer Datei. Durch die Tafel ersetzen?`,
     material: (name: string, mm: string) => `${name} ${mm} mm`,
     parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),

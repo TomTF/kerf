@@ -3,6 +3,7 @@ import { job } from './job/job.svelte';
 import { probeZero, zeroHere, type Axis } from './jog';
 import { machine } from './machine.svelte';
 import { notice, undoAction } from './notice.svelte';
+import { phase } from './phase-state.svelte';
 import { axisList, backAtBefore, probedText, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult, type ZeroUndo } from './zero-undo';
 
 /**
@@ -34,6 +35,7 @@ class Zeroing {
    * rotation goes. `inline`: set from "Ablauf", which offers the undo itself (no notice).
    */
   async zero(axes: Axis[], inline = false) {
+    if (this.refused()) return;
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -60,7 +62,7 @@ class Zeroing {
   async probeZ(switchTravel: number, inline = false) {
     const st = machine.status;
     const lines = probeZero(st?.mpos, switchTravel);
-    if (!lines || !st?.wco || !st.wpos || this.probing) return;
+    if (!lines || !st?.wco || !st.wpos || this.probing || this.refused()) return;
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -117,7 +119,17 @@ class Zeroing {
     return { run: () => void this.undo(u), ready: this.#idle() };
   }
 
-  /** Connected and at rest (not jogging: the controller refuses G10 then), no job, no rest job loaded. */
+  /**
+   * While a job is interrupted the zero stays as its rest needs it (phase.zeroLock): nothing is
+   * sent, not even the sheet rotation is touched, and the notice says why.
+   */
+  refused(): boolean {
+    const why = phase.zeroLock;
+    if (why) notice.show(why, null, 'warn');
+    return why !== null;
+  }
+
+  /** Connected and at rest (not jogging: the controller refuses G10 then), no job, the zero not locked. */
   #idle(): boolean {
     return (
       machine.link === 'connected' &&
@@ -125,7 +137,7 @@ class Zeroing {
       machine.status?.state.kind === 'idle' &&
       !machine.offsetPending &&
       !job.busy &&
-      !job.resumedAt
+      !phase.zeroLock
     );
   }
 

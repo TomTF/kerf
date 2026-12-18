@@ -29,13 +29,29 @@ export function sheetReason(): string | null {
 export function sheetStep(): TakeStep | null {
   const p = sheetPlan();
   if (!p) return null;
-  const cur = { origin: job.origin, name: job.name, text: job.full?.text ?? job.text, resumedAt: job.resumedAt };
+  const cur = { origin: job.origin, name: job.name, text: job.full?.text ?? job.text, resumedAt: job.resumedAt, stopAt: job.stopPoint?.contour ?? null };
   return takeStep(cur, plate.fingerprint, p.gcode);
 }
 
-/** Loads the sheet as the job, remembering the sheet state. False when it cannot (see sheetReason). */
-export function takeSheet(): boolean {
+/**
+ * After a restart: an interrupted job from the sheet was saved without its text (see
+ * saveStopPoint); the sheet makes it again once the planner is loaded, if it is still the same
+ * sheet. Otherwise the record cannot go on and is dropped, with a notice.
+ */
+export function restoreSheetJob() {
+  if (!job.awaitsSheet) return;
+  const origin = job.stopPoint?.origin;
+  const p = sheetPlan();
+  job.restoreSheet(p && origin?.kind === 'sheet' && origin.key === plate.fingerprint ? p.gcode : null);
+}
+
+/**
+ * Loads the sheet as the job, remembering the sheet state. False when it cannot (see sheetReason),
+ * and while a job is interrupted unless `end`: the operator said yes to ending it (sheetStep's
+ * question).
+ */
+export function takeSheet(end = false): boolean {
   const p = sheetPlan();
   if (!p || sheetReason()) return false;
-  return job.load(`${plate.jobName}.nc`, p.gcode, { kind: 'sheet', key: plate.fingerprint });
+  return job.load(`${plate.jobName}.nc`, p.gcode, { kind: 'sheet', key: plate.fingerprint }, end);
 }

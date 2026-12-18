@@ -571,14 +571,15 @@ describe('job run', () => {
     end(machine.session, { kind: 'cancelled' });
     expect(job.run).toBe('failed');
     expect(job.runDisplay).toBe(false);
-    expect(job.outcome).toMatchObject({ kind: 'stopped', title: 'Gestoppt in Kontur 2 von 2', resume: { index: 1, number: 2 } });
+    expect(job.outcome).toMatchObject({ kind: 'stopped', title: 'Gestoppt in Kontur 2 von 2' });
+    expect(job.stopPoint).toMatchObject({ contour: 2, cause: 'stop' });
     // The preview shows what was cut up to the stop.
     expect(job.sentT).toBeGreaterThan(0);
     expect(job.endSeen).toBe(false);
     job.markEndSeen();
     expect(job.endSeen).toBe(true);
     // Going on loads the rest job; the start is still the operator's.
-    expect(job.resumeFrom(job.outcome!.resume!.index)).toBeNull();
+    expect(job.resumeFrom(job.stopPoint!.contour - 1)).toBeNull();
     expect(job.resumedAt).toBe(2);
     expect(job.run).toBe('idle');
     expect(job.outcome).toBeNull();
@@ -593,7 +594,8 @@ describe('job run', () => {
     await job.start();
     ackInto(machine.session, 0);
     end(machine.session, { kind: 'alarm', code: 1 });
-    expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Abgebrochen in Kontur 1 von 2', alarmSteps: true, resume: { index: 0, number: 1 } });
+    expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Abgebrochen in Kontur 1 von 2' });
+    expect(job.stopPoint).toMatchObject({ contour: 1, cause: 'alarm' });
     expect(job.resumeFrom(0)).toBeNull();
     expect(job.run).toBe('idle');
     expect(job.resumedAt).toBe(0);
@@ -607,7 +609,8 @@ describe('job run', () => {
     job.load('a.nc', PLATE_WITH_HOLE);
     fake.failStart = true;
     await job.start();
-    expect(job.outcome).toMatchObject({ title: 'Nicht gestartet', reason: 'Error: SD-Karte nicht beschreibbar', resume: null });
+    expect(job.outcome).toMatchObject({ title: 'Nicht gestartet', reason: 'Error: SD-Karte nicht beschreibbar' });
+    expect(job.stopPoint).toBeNull();
   });
 
   it('an outline run is no job run: no progress, no end to note', async () => {
@@ -651,7 +654,8 @@ describe('job run', () => {
     job.sdPercent = 10;
     expect(job.progress?.contour).toBe(2);
     job.detachedEnded(false);
-    expect(job.outcome).toMatchObject({ kind: 'aborted', resume: { index: 1, number: 2 } });
+    expect(job.outcome).toMatchObject({ kind: 'aborted' });
+    expect(job.stopPoint?.contour).toBe(2);
   });
 });
 
@@ -667,7 +671,7 @@ describe('the last job run', () => {
     fake.jobHandler?.({ session: machine.session, event: { type: 'progress', value: { acked: pierce + 2, total: lines.length } } });
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'alarm', code: 1 } } });
     const at = job.outcome;
-    expect(at?.resume).toEqual({ index: 1, number: 2 });
+    expect(job.stopPoint?.contour).toBe(2);
     const t = job.sentT;
 
     await machine.send('$H');
@@ -680,7 +684,7 @@ describe('the last job run', () => {
     expect(job.result).toBe(result); // the stopped job's, not "Fertig"
     await job.frame();
     // While the outline runs and after it: still the same way on.
-    expect(job.outcome?.resume).toEqual({ index: 1, number: 2 });
+    expect(job.stopPoint?.contour).toBe(2);
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
     expect(job.outcome).toEqual(at);
     expect(job.sentT).toBe(t);
@@ -878,7 +882,7 @@ describe('connection lost during a run', () => {
     locale.lang = 'en';
     try {
       expect(job.result).toBe('Aborted: Connection lost');
-      expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Aborted at contour 1 of 2', reason: 'Connection lost', linkLost: true });
+      expect(job.outcome).toMatchObject({ kind: 'aborted', title: 'Aborted at contour 1 of 2', reason: 'Connection lost' });
     } finally {
       locale.lang = 'de';
     }

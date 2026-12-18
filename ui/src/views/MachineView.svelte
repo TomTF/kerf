@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
   import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
@@ -6,6 +7,8 @@
   import JobPanel from '../lib/components/JobPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import WorkflowCard from '../lib/components/WorkflowCard.svelte';
+  import InterruptedCard from '../lib/components/InterruptedCard.svelte';
+  import Icon from '../lib/components/Icon.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
   import RunView from '../lib/components/RunView.svelte';
   import StartCard from '../lib/components/StartCard.svelte';
@@ -20,16 +23,34 @@
   import { m } from '../lib/i18n/i18n.svelte';
   import { zeroing } from '../lib/zeroing.svelte';
   import { setup } from '../lib/setup-state.svelte';
-  import { nextStep } from '../lib/setup';
+  import { phase } from '../lib/phase-state.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
-  type Tab = 'job' | 'thc' | 'console' | 'conn';
-  const TABS: Tab[] = ['job', 'thc', 'console', 'conn'];
+  type Tab = 'flow' | 'job' | 'thc' | 'inputs' | 'console' | 'conn';
+  /** Wide screens: the side panel is the right column; "Ablauf" and the inputs have their own. */
+  const SIDE_TABS: Tab[] = ['job', 'thc', 'console', 'conn'];
+  /**
+   * Narrow screens (1024 × 768, M5): the side panel is the left column, "Ablauf" (or the phase
+   * card) first; position and jog pad stay beside it. "Verbindung" shows only when asked for (the
+   * chip menu in the header).
+   */
+  const SPLIT_TABS: Tab[] = ['flow', 'job', 'thc', 'inputs', 'console'];
+  const NARROW = '(max-width: 1180px)';
   const t = $derived(m().machine);
+  const narrowAtStart = typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches;
+  /** Narrow screens: two columns, see SPLIT_TABS and the media query below. */
+  let narrow = $state(narrowAtStart);
+  $effect(() => {
+    const q = matchMedia(NARROW);
+    const on = () => (narrow = q.matches);
+    on();
+    q.addEventListener('change', on);
+    return () => q.removeEventListener('change', on);
+  });
   // Browser preview only: `?tab=console` opens a tab (screenshots).
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
-  let tab = $state<Tab>(previewTab ?? (machine.link === 'connected' ? 'job' : 'conn'));
+  let tab = $state<Tab>(previewTab ?? (machine.link !== 'connected' ? 'conn' : narrowAtStart ? 'flow' : 'job'));
   /** The operator asked for the page without a connection (to type an address): no start card. */
   let manual = $state(previewTab !== null);
   /** The connection tab opens for a machine address. */
@@ -42,7 +63,7 @@
     // watches the progress keeps it in view.
     const now = machine.link === 'connected';
     if (now && !wasConnected) {
-      if (tab === 'conn' && !keepPreviewTab) tab = 'job';
+      if (tab === 'conn' && !keepPreviewTab) tab = narrow ? 'flow' : 'job';
       keepPreviewTab = false;
       manual = false;
       wantsAddress = false;
@@ -70,21 +91,30 @@
     tab = 'job';
   });
 
-  /** Height of the banners above the cards: the sticky job panel (narrow screens) leaves room for them. */
-  /** Height of the grid below all banners (also the app's arc line): the narrow layout sizes the job panel by it. */
-  let gridHeight = $state(0);
+  /** Narrow and no run display: the side panel with "Ablauf" at the left, position and jog pad at the right. */
+  const split = $derived(narrow && !job.runDisplay);
+  const tabs = $derived<Tab[]>(split ? (tab === 'conn' ? [...SPLIT_TABS, 'conn'] : SPLIT_TABS) : SIDE_TABS);
+  /** The tab shown: one the layout has no room for (e.g. "Ablauf" on a wide screen) falls back. */
+  const shown = $derived<Tab>(tabs.includes(tab) ? tab : split ? 'flow' : 'job');
 
   /**
-   * "Ablauf" and the jog pad reach down to the status bar; the notice line sits under the job
-   * panel at the right (see NoticeBar), whose bottom keeps the strip free.
+   * The cards beside the side panel reach down to the status bar; the notice line sits under the
+   * side panel (see NoticeBar), whose bottom keeps the strip free.
    */
   let sideEl: HTMLElement | undefined = $state();
   let sideWidth = $state(0);
   $effect(() => {
     void sideWidth; // measured again when the panel changes its width (window, run display)
+    void split;
     const main = sideEl?.closest('main');
-    nav.noticeLeft = sideEl && main ? Math.max(0, Math.round(sideEl.getBoundingClientRect().left - main.getBoundingClientRect().left)) : 0;
-    return () => (nav.noticeLeft = 0);
+    const s = sideEl?.getBoundingClientRect();
+    const box = main?.getBoundingClientRect();
+    nav.noticeLeft = s && box ? Math.max(0, Math.round(s.left - box.left)) : 0;
+    nav.noticeRight = s && box && split ? Math.max(0, Math.round(box.right - s.right)) : 0;
+    return () => {
+      nav.noticeLeft = 0;
+      nav.noticeRight = 0;
+    };
   });
 
   const st = $derived(machine.status);
@@ -92,40 +122,41 @@
   const busy = $derived(job.busy);
   const jogReason = $derived(setup.jog);
   const ready = $derived(jogReason === null);
-  /** A loaded rest job relies on the zero and rotation of the cut it continues; the edge flow holds it too. */
-  const zeroOk = $derived(ready && !job.resumedAt && !setup.aligning);
-  /** "Von Hand": the per-axis zero, folded away so it is not taken for "Z antasten". */
-  let offsets = $state(false);
-
-  /** Narrow screens stack the cards in one column (see the media query below). */
-  let narrow = $state(false);
+  /** The phase "Unterbrochen" decides the left column (rule 2); null in every other phase. */
+  const interrupted = $derived(phase.interruption);
+  const isInterrupted = $derived(phase.current === 'interrupted');
+  // A job interrupted on a narrow screen: its card is the first thing to see.
   $effect(() => {
-    const q = matchMedia('(max-width: 1180px)');
-    const on = () => (narrow = q.matches);
-    on();
-    q.addEventListener('change', on);
-    return () => q.removeEventListener('change', on);
+    if (isInterrupted && untrack(() => narrow)) tab = 'flow';
+  });
+  // Step 1 shows the inputs for triggered limit switches: on a narrow screen they are a tab.
+  $effect(() => {
+    if (!split || !setup.inputsOpen) return;
+    tab = 'inputs';
+    setup.inputsOpen = false;
   });
   /**
-   * One column has no room for the jog pad below the card while X/Y or Z is the step to do now:
-   * then the pad sits inside that step, so jogging and its button stay in view together.
+   * A loaded rest job relies on the zero and rotation of the cut it continues; the edge flow holds
+   * it too, and an interrupted job locks it (phase.zeroLock, enforced in the machine store).
    */
-  const jogInSetup = $derived(narrow && ['zero', 'zeroZ'].includes(nextStep(setup.current)?.id ?? ''));
+  const zeroOk = $derived(ready && !setup.aligning && !phase.zeroLock);
+  /** "Von Hand": the per-axis zero, folded away so it is not taken for "Z antasten". */
+  let offsets = $state(false);
+  // Locked: the per-axis zero folds away, its place says why.
+  $effect(() => {
+    if (phase.zeroLock) offsets = false;
+  });
+
   const limitsActive = $derived(
     [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
   );
   /**
-   * The result box of the job the alarm stopped says the same (alarm, "Erst Referenzfahrt" at its
-   * locked button): then it says it alone, and the job panel keeps the room. The red status bar stays.
-   */
-  const alarmInResult = $derived(
-    tab === 'job' && machine.alarm !== null && !!job.outcome?.resume && job.outcome.reason === machine.alarm && !limitsActive,
-  );
-  /**
    * A real alarm only: the start lock after power-on is the first step of "Ablauf" (it says why,
    * with "Nur entsperren" and triggered limit switches there), and the status bar says "Gesperrt".
+   * With a job interrupted its card says the alarm, the homing and the limit switches; the red
+   * status bar stays.
    */
-  const alarmBanner = $derived(machine.alarm !== null && !alarmInResult);
+  const alarmBanner = $derived(machine.alarm !== null && !interrupted);
   /** A banner takes room above the cards: they get as tight as on a low screen, so they still fit. */
   const bannered = $derived(alarmBanner || machine.reconnect !== null);
   const axes = $derived(
@@ -166,91 +197,123 @@
   </div>
 {/if}
 </div>
-<div class="grid" class:running={job.runDisplay} class:tight={bannered} bind:clientHeight={gridHeight} style:--grid-h="{gridHeight}px">
+<!-- The phase card ("Ablauf", or "Unterbrochen"), the inputs, position and jog pad: placed by
+     the layout, in columns of their own (wide) or as tabs beside position and jog (narrow). -->
+{#snippet phaseCard()}
+  {#if interrupted}
+    <!-- Unterbrochen: where the job stopped and the way on, nothing of the set-up beside it. -->
+    <InterruptedCard i={interrupted} {onsimulate} />
+  {:else}
+    <WorkflowCard setup={setup.current} tight={bannered} {onsimulate} {onsheet} onthc={() => (tab = 'thc')} />
+  {/if}
+{/snippet}
+{#snippet inputList()}
+  <ul class="inputs">
+    {#each inputs as i (i.id)}
+      <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? t.active : '–'}</span></li>
+      {#if i.id === 'probe'}
+        <!-- A check of the float switch, not a set-up step: it sets nothing. -->
+        <li class="test">
+          <Button variant="quiet" disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{t.testProbe}</Button>
+          <span class="testsub">{setup.current.test ?? t.testSub}</span>
+        </li>
+      {/if}
+    {/each}
+  </ul>
+{/snippet}
+{#snippet manualToggle()}
+  {#if phase.zeroLock}
+    <!-- No zero while a job is interrupted: its rest needs this corner. -->
+    <span class="zlock" role="status" aria-label="{t.zeroLocked}: {phase.zeroLock}"><Icon name="lock" size={16} />{t.zeroLocked}</span>
+  {:else}
+    <button type="button" class="manual" aria-expanded={offsets} onclick={() => (offsets = !offsets)}>
+      {t.manual}<span class="chev" aria-hidden="true">{offsets ? '▴' : '▾'}</span>
+    </button>
+  {/if}
+{/snippet}
+{#snippet positionAndJog()}
+  <Card title={t.position} aside={manualToggle}>
+    <!-- One grid for heading and rows, so the columns line up. -->
+    <div class="dro" class:offsets>
+      <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">{t.work}</span><span class="head" aria-hidden="true">{t.mach}</span>
+      {#if offsets}<span class="head" aria-hidden="true"></span>{/if}
+      {#each axes as ax (ax.name)}
+        <span class="name">{ax.name}</span>
+        <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
+        <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
+        {#if offsets}
+          <!-- One axis alone: an expert action. A wrong tap offers "Rückgängig" in the notice bar. -->
+          <Button variant="quiet" disabled={!zeroOk} label={t.zeroAxis(ax.name)} onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button>
+        {/if}
+      {/each}
+    </div>
+  </Card>
+  <Card title={t.jogCard}>
+    <JogPad enabled={ready} reason={jogReason ?? ''} tight={bannered} />
+  </Card>
+{/snippet}
+
+<div class="grid" class:running={job.runDisplay} class:split class:tight={bannered}>
   {#if job.runDisplay}
     <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
     <div class="runarea"><RunView /></div>
-  {:else}
-  <div class="col">
-    {#snippet jogPad()}
-      <JogPad enabled={ready} reason={jogReason ?? ''} tight />
-    {/snippet}
-    <WorkflowCard setup={setup.current} tight={bannered} jog={jogInSetup ? jogPad : undefined} {onsimulate} {onsheet} onthc={() => (tab = 'thc')} />
-    <!-- Folded: the line names any input that is on (step 1 opens it for triggered limit switches). -->
-    <SpotTarget id="inputs">
-    <Card>
-      <details class="fold" bind:open={setup.inputsOpen}>
-        <summary>
-          <span class="title">{t.inputs}</span>
-          <span class="sum" class:on={activeInputs.length > 0}>{activeInputs.length ? `${activeInputs.join(', ')} ${t.active}` : t.noneActive}</span>
-          <span class="chev" aria-hidden="true"></span>
-        </summary>
-        <ul class="inputs">
-          {#each inputs as i (i.id)}
-            <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? t.active : '–'}</span></li>
-            {#if i.id === 'probe'}
-              <!-- A check of the float switch, not a set-up step: it sets nothing. -->
-              <li class="test">
-                <Button variant="quiet" disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{t.testProbe}</Button>
-                <span class="testsub">{setup.current.test ?? t.testSub}</span>
-              </li>
-            {/if}
-          {/each}
-        </ul>
-      </details>
-    </Card>
-    </SpotTarget>
-  </div>
-
-  <div class="col">
-    {#snippet manualToggle()}
-      <button type="button" class="manual" aria-expanded={offsets} onclick={() => (offsets = !offsets)}>
-        {t.manual}<span class="chev" aria-hidden="true">{offsets ? '▴' : '▾'}</span>
-      </button>
-    {/snippet}
-    <Card title={t.position} aside={manualToggle}>
-      <!-- One grid for heading and rows, so the columns line up. -->
-      <div class="dro" class:offsets>
-        <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">{t.work}</span><span class="head" aria-hidden="true">{t.mach}</span>
-        {#if offsets}<span class="head" aria-hidden="true"></span>{/if}
-        {#each axes as ax (ax.name)}
-          <span class="name">{ax.name}</span>
-          <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
-          <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
-          {#if offsets}
-            <!-- One axis alone: an expert action. A wrong tap offers "Rückgängig" in the notice bar. -->
-            <Button variant="quiet" disabled={!zeroOk} label={t.zeroAxis(ax.name)} onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button>
-          {/if}
-        {/each}
-      </div>
-    </Card>
-    {#if !jogInSetup}
-      <Card title={t.jogCard}>
-        <JogPad enabled={ready} reason={jogReason ?? ''} tight={bannered} />
-      </Card>
-    {/if}
-  </div>
+  {:else if !split}
+    <div class="col" class:fill={!!interrupted}>
+      {@render phaseCard()}
+      {#if !interrupted}
+        <!-- Folded: the line names any input that is on (step 1 opens it for triggered limit switches). -->
+        <SpotTarget id="inputs">
+          <Card>
+            <details class="fold" bind:open={setup.inputsOpen}>
+              <summary>
+                <span class="title">{t.inputs}</span>
+                <span class="sum" class:on={activeInputs.length > 0}>{activeInputs.length ? `${activeInputs.join(', ')} ${t.active}` : t.noneActive}</span>
+                <span class="chev" aria-hidden="true"></span>
+              </summary>
+              {@render inputList()}
+            </details>
+          </Card>
+        </SpotTarget>
+      {/if}
+    </div>
+    <div class="col">{@render positionAndJog()}</div>
   {/if}
 
   <!-- `short`: the job tab shrinks to name and facts while the job runs (see JobPanel). -->
-  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label={t.side} bind:this={sideEl} bind:clientWidth={sideWidth}>
+  <section
+    class="side"
+    class:short={job.runDisplay && shown === 'job'}
+    aria-label={tabs.map((id) => t.tabs[id]).join(', ')}
+    bind:this={sideEl}
+    bind:clientWidth={sideWidth}
+  >
     <div class="tabs" role="tablist">
-      {#each TABS as id (id)}
-        <button type="button" role="tab" aria-selected={tab === id} class:sel={tab === id} onclick={() => (tab = id)}>{t.tabs[id]}</button>
+      {#each tabs as id (id)}
+        <button type="button" role="tab" aria-selected={shown === id} class:sel={shown === id} onclick={() => (tab = id)}>
+          {t.tabs[id]}{#if id === 'inputs' && activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}
+        </button>
       {/each}
     </div>
-    <div class="panel" role="tabpanel" aria-label={t.tabs[tab]}>
-      {#if tab === 'job'}
+    <div class="panel" role="tabpanel" aria-label={t.tabs[shown]}>
+      {#if shown === 'flow'}
+        {@render phaseCard()}
+      {:else if shown === 'inputs'}
+        <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
+      {:else if shown === 'job'}
         <JobPanel {onsimulate} />
-      {:else if tab === 'thc'}
+      {:else if shown === 'thc'}
         <ThcPanel />
-      {:else if tab === 'console'}
+      {:else if shown === 'console'}
         <ConsolePanel locked={busy} />
       {:else}
         <ConnectionPanel start={wantsAddress ? 'controller' : undefined} />
       {/if}
     </div>
   </section>
+  {#if split}
+    <!-- Beside the panel, fixed: nothing scrolls under the jog pad. -->
+    <div class="col fixed">{@render positionAndJog()}</div>
+  {/if}
 </div>
 {/if}
 
@@ -337,6 +400,20 @@
   }
   .manual .chev {
     font-size: 16px;
+  }
+  /* In place of "Achsen einzeln nullen" while a job is interrupted: the lock in amber, the words calm. */
+  .zlock {
+    min-height: var(--touch);
+    margin: calc(-1 * var(--space-3)) 0;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .zlock :global(svg) {
+    color: var(--warn);
   }
   /* "Schwimmer prüfen" under the float switch line. */
   /* The button, its note below it. */
@@ -473,6 +550,13 @@
   .col > :global(.workflow) {
     flex: 0 1 auto;
     min-height: 300px;
+  }
+  /* "Unterbrochen" reaches down to the status bar: the way on sits at the bottom. */
+  .col.fill {
+    align-self: stretch;
+  }
+  .col > :global(.interrupted) {
+    flex: 1 1 auto;
   }
   .name {
     font-family: var(--font-display);
@@ -615,59 +699,51 @@
     margin-left: auto;
     color: var(--text-muted);
   }
-  /* Narrow screens: the cards in one column, the panel beside them. Set up first, the jog pad
-     right below it (the torch is jogged between its steps), then position and inputs. */
+  /* Narrow screens (1024 × 768, M5): the side panel with "Ablauf" first at the left, position and
+     jog pad fixed at the right; the notice line lies under the panel only. */
   @media (max-width: 1180px) {
     .grid {
-      overflow-y: auto; /* the cards scroll as one column, the job panel stays */
-      grid-template-columns: minmax(280px, 1fr) minmax(340px, 1.2fr);
-      grid-template-rows: none;
+      grid-template-columns: minmax(0, 1fr) 300px;
       padding: var(--space-4) var(--space-5);
       gap: var(--space-4);
-    }
-    .col {
-      display: contents;
-    }
-    .col > :global(*) {
-      grid-column: 1;
-    }
-    .col:nth-child(2) > :global(:nth-child(2)) {
-      order: 1;
-    }
-    .col:nth-child(2) > :global(:first-child) {
-      order: 2;
-    }
-    .col:first-child > :global(:nth-child(2)) {
-      order: 3;
-    }
-    /* One column scrolls as a whole; "Ablauf" is at most as high as the screen, so Start stays
-       in view below its steps (they scroll inside, the open one kept in view). */
-    .col > :global(.workflow) {
-      min-height: auto;
-      max-height: calc(var(--grid-h) - 2 * var(--space-4));
-    }
-    /* Stays in view while the cards scroll; the height is the grid's below all banners, less
-       its padding and the strip at the bottom, where the notice line lies. */
-    .side {
-      grid-column: 2;
-      grid-row: 1 / span 4;
-      align-self: start;
-      position: sticky;
-      top: 0;
-      margin-bottom: 0;
-      height: calc(var(--grid-h) - 2 * var(--space-4) - var(--strip));
     }
     /* The run display needs the room more than the job panel beside it. */
     .grid.running {
       grid-template-columns: minmax(380px, 1.4fr) minmax(340px, 1fr);
     }
-    .side.short {
-      height: auto;
-    }
     .runarea {
       grid-column: 1;
-      grid-row: 1;
-      height: calc(var(--grid-h) - 2 * var(--space-4));
     }
+  }
+  /* "Ablauf" or "Unterbrochen" in the panel: the panel is their frame, no second card inside. */
+  .panel > :global(.workflow),
+  .panel > :global(.interrupted) {
+    flex: 1 1 auto;
+  }
+  .panel > :global(.workflow > .card),
+  .panel > :global(.interrupted > .card) {
+    padding: 0;
+    border: none;
+    background: transparent;
+  }
+  .panel > :global(.spot:has(.inputs)) {
+    overflow-y: auto;
+  }
+  .grid.split .inputs {
+    gap: var(--space-2);
+    font-size: 15px;
+  }
+  .grid.split .inputs li {
+    min-height: 36px;
+  }
+  /* Active inputs: a dot on the tab, the inputs are folded away there. */
+  .tabs .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-left: var(--space-2);
+    border-radius: 50%;
+    background: var(--warn);
+    vertical-align: middle;
   }
 </style>

@@ -12,6 +12,8 @@
     ghost = null,
     current = null,
     torch = null,
+    mark = null,
+    zeroLocked = false,
     label,
   }: {
     program: Program;
@@ -23,6 +25,10 @@
     /** Run display: the contour under the torch, see DrawOptions. */
     current?: number | null;
     torch?: Vec3 | null;
+    /** A label at the `current` contour, see DrawOptions. */
+    mark?: string | null;
+    /** The work zero is locked: drawn so at the corner. */
+    zeroLocked?: boolean;
     label?: string;
   } = $props();
 
@@ -38,7 +44,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

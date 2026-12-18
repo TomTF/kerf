@@ -17,8 +17,8 @@ describe('sheetMatch', () => {
 });
 
 describe('takeStep', () => {
-  const none: TakeState = { origin: null, name: null, text: '', resumedAt: 0 };
-  const current: TakeState = { origin: SHEET, name: 'Kerf.nc', text: 'G0 X1', resumedAt: 0 };
+  const none: TakeState = { origin: null, name: null, text: '', resumedAt: 0, stopAt: null };
+  const current: TakeState = { origin: SHEET, name: 'Kerf.nc', text: 'G0 X1', resumedAt: 0, stopAt: null };
 
   it('only goes to the machine when this sheet state is the job already', () => {
     expect(takeStep(current, 'abc', 'G0 X1')).toEqual({ kind: 'open' });
@@ -37,10 +37,17 @@ describe('takeStep', () => {
       kind: 'ask',
       question: 'Die Fortsetzung ab Kontur 3 verwerfen und die Tafel laden?',
     });
-    expect(takeStep({ origin: FILE, name: 'Fusion.nc', text: 'G0 X1', resumedAt: 0 }, 'abc', 'G0 X1')).toEqual({
+    expect(takeStep({ origin: FILE, name: 'Fusion.nc', text: 'G0 X1', resumedAt: 0, stopAt: null }, 'abc', 'G0 X1')).toEqual({
       kind: 'ask',
       question: 'An der Maschine liegt „Fusion.nc“ aus einer Datei. Durch die Tafel ersetzen?',
     });
+  });
+
+  it('asks "Job beenden" first while a job is interrupted, whatever else is loaded', () => {
+    const question = 'Der Job ist bei Kontur 7 unterbrochen. Job beenden und die Tafel laden? Fortsetzen geht danach nicht mehr.';
+    expect(takeStep({ ...current, stopAt: 7 }, 'xyz', 'G0 X2')).toEqual({ kind: 'ask', question });
+    expect(takeStep({ ...current, resumedAt: 7, stopAt: 7 }, 'xyz', 'G0 X2')).toEqual({ kind: 'ask', question });
+    expect(takeStep({ ...current, origin: FILE, stopAt: 7 }, 'abc', 'G0 X1')).toEqual({ kind: 'ask', question });
   });
 });
 
@@ -112,7 +119,7 @@ describe('in English', () => {
     locale.lang = 'en';
     expect(sheetSubtitle('Mild steel', 1.5, 8, { pierces: 30, length: '4.10', duration: 192 })).toBe('Mild steel 1.5 mm · 8 parts · approx. 3:12 min');
     expect(planSummary(PLATE_WITH_HOLE).length).toMatch(/^0\.\d\d$/);
-    const cur: TakeState = { origin: { kind: 'file' }, name: 'a.nc', text: '', resumedAt: 2 };
+    const cur: TakeState = { origin: { kind: 'file' }, name: 'a.nc', text: '', resumedAt: 2, stopAt: null };
     expect(takeStep(cur, 'k', 'x')).toEqual({ kind: 'ask', question: 'Discard the resume from contour 2 and load the sheet?' });
   });
 });

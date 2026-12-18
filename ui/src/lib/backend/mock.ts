@@ -2,7 +2,11 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
 
 /**
  * A job held in contour `contour` (1-based) for screenshots, then ended as `end` says:
- * 'run' keeps it running, 'stop' as after Stopp, 'alarm' by a limit switch alarm, 'done' to the end.
+ * 'run' keeps it running, 'stop' as after Stopp, 'alarm' by a limit switch alarm (switch X stays
+ * triggered), 'unlocked' the same and then unlocked as after a tap on "Entsperren" (the mock does
+ * that itself, nothing sends `$X`), 'done' to the end. Only the first job is held: going on from a
+ * contour then runs through like any other job, and after the alarm a homing (`$H`) or unlock
+ * (`$X`) brings the mock back to Idle and lets the switch go (moving off it is not modelled).
  *
  * Browser preview URL params (parsed in backend/index.ts, started by job/run-preview.svelte.ts):
  * - `?job=sheet&demo&run=7`: the demo sheet (27 contours) running in contour 7, THC cutting;
@@ -14,7 +18,7 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
  */
 export interface MockRun {
   contour: number;
-  end: 'run' | 'stop' | 'alarm' | 'done';
+  end: 'run' | 'stop' | 'alarm' | 'unlocked' | 'done';
 }
 
 /** Lines a held job is acked past the pierce of its contour (inside the cut). */
@@ -69,6 +73,10 @@ export function createMockBackend(
   let dropped = false;
   /** State of a held job (`opts.run`); null: as `opts.alarm` says. */
   let held: 'run' | 'idle' | 'alarm' | null = null;
+  /** The first job was held as `opts.run` says; later ones run through. */
+  let heldOnce = false;
+  /** The limit switch a held job's alarm hit (X) reports "triggered". */
+  let limitHit = false;
   const mpos = { x: 452, y: 233.5, z: opts.zTop ? 0 : -12 };
   // A zero near the table corner, so the demo sheet (`?demo`) fits the travel. "Null" moves it.
   const wco = { x: 5.853, y: 25.802, z: opts.zTop ? 0 : -15.8 };
@@ -81,7 +89,7 @@ export function createMockBackend(
     wco: { ...wco },
     feed: 0,
     spindle: 0,
-    pins: { limitX: opts.alarm === 'start', limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    pins: { limitX: opts.alarm === 'start' || limitHit, limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: { feed: 100, rapid: 100, spindle: 100 },
     sd: opts.adopt === 'sd' ? { percent: 42, file: 'kerf-job.nc' } : null,
   });
@@ -121,6 +129,11 @@ export function createMockBackend(
       return reset;
     },
     async send(line) {
+      // Homing or unlocking ends the alarm a held job ended in.
+      if (held === 'alarm' && /^\$[HX]$/i.test(line.trim())) {
+        held = 'idle';
+        limitHit = false;
+      }
       setOffset(line);
       emit({ type: 'message', value: { type: 'ok' } });
     },
@@ -131,7 +144,8 @@ export function createMockBackend(
     },
     async jobStart(lines) {
       const pierces = lines.flatMap((l, i) => (/^M0*[34]\b/i.test(l) ? [i] : []));
-      if (opts.run && pierces.length) {
+      if (opts.run && pierces.length && !heldOnce) {
+        heldOnce = true;
         holdJob(lines.length, pierces, opts.run);
         return;
       }
@@ -212,9 +226,17 @@ export function createMockBackend(
     setTimeout(() => {
       emitJob({ type: 'progress', value: { acked, total } });
       if (run.end === 'run') return;
-      held = run.end === 'alarm' ? 'alarm' : 'idle';
-      if (run.end === 'alarm') emit({ type: 'message', value: { type: 'alarm', value: LIMIT_ALARM } });
-      emitJob({ type: 'end', value: run.end === 'done' ? { kind: 'done' } : run.end === 'alarm' ? { kind: 'alarm', code: LIMIT_ALARM } : { kind: 'cancelled' } });
+      const alarm = run.end === 'alarm' || run.end === 'unlocked';
+      held = alarm ? 'alarm' : 'idle';
+      limitHit = alarm;
+      if (alarm) emit({ type: 'message', value: { type: 'alarm', value: LIMIT_ALARM } });
+      emitJob({ type: 'end', value: run.end === 'done' ? { kind: 'done' } : alarm ? { kind: 'alarm', code: LIMIT_ALARM } : { kind: 'cancelled' } });
+      if (run.end === 'unlocked') {
+        setTimeout(() => {
+          held = 'idle';
+          limitHit = false;
+        }, 600);
+      }
     }, 300);
   }
 }

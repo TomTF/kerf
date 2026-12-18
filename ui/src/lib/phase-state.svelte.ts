@@ -1,0 +1,51 @@
+import { job } from './job/job.svelte';
+import { machine } from './machine.svelte';
+import { interruption, machinePhase, stopReason, zeroLock } from './phase';
+
+/**
+ * The live phase of the machine view (see phase.ts) and, while a job is interrupted, its facts.
+ * It also holds the work zero and the sheet rotation while interrupted: the machine store refuses
+ * every line that would move the zero (lockOffsets), whichever button or console line sends it,
+ * and the job store every new angle (lockRotation).
+ */
+class PhaseState {
+  current = $derived(
+    machinePhase({
+      jobRuns: job.kind === 'job' && job.busy,
+      held: machine.status?.state.kind === 'hold',
+      stopped: job.stopPoint !== null,
+      outcome: job.outcome,
+      refused: job.note?.kind === 'refused',
+    }),
+  );
+  /** Contour, cause and lock of the interruption; null in every other phase. */
+  interruption = $derived.by(() => {
+    const stop = job.stopPoint;
+    if (this.current !== 'interrupted' || !stop) return null;
+    const connected = machine.link === 'connected';
+    return interruption({
+      stop,
+      // The switch may report only after the run's end came in: the alarm's own switches then.
+      reason: stopReason({ ...stop, limits: stop.limits || (stop.cause === 'alarm' ? machine.alarmLimits : '') }),
+      resumedAt: job.resumedAt,
+      total: (job.fullProgram ?? job.program)?.contours.length ?? 0,
+      alarm: machine.alarm !== null || machine.status?.state.kind === 'alarm',
+      homed: machine.homed,
+      homedAt: machine.homedAt,
+      wco: job.wco,
+      probes: !!(job.fullProgram ?? job.program)?.contours.every((c) => c.probed),
+      target: machine.target,
+      connected,
+      idle: connected && machine.status?.state.kind === 'idle' && !machine.stale,
+    });
+  });
+  /** Why zeroing and a new sheet angle are locked now (any axis, any button); null when they may be done. */
+  zeroLock = $derived(zeroLock({ phase: this.current, resumedAt: job.resumedAt }));
+
+  constructor() {
+    machine.lockOffsets(() => this.zeroLock);
+    job.lockRotation(() => this.zeroLock);
+  }
+}
+
+export const phase = new PhaseState();

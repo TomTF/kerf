@@ -1,11 +1,19 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Icon from './Icon.svelte';
+  import type { NextState } from '../next-state';
 
   /**
    * `sim`: actions that go to the simulator, in its own violet, never the main blue.
    * `quiet`: an expert or check action beside the main ones (per-axis "Null", "Antasten testen").
+   * `link`: a small text action that asks first ("Job beenden …"); still a full touch target.
+   *
+   * `state` gives a "next" button its three looks (next-state.ts, rule 1): `ready` is the variant
+   * as given (green Start, blue otherwise); `open` is quiet but tappable, with `why` (what is
+   * missing) at its right in blue; `locked` is dashed, with a lock and `why` (the reason), and
+   * cannot be tapped.
    */
-  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet';
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet' | 'link';
   let {
     variant = 'secondary',
     size = 'm',
@@ -13,6 +21,8 @@
     label,
     type = 'button',
     autofocus = false,
+    state = 'ready',
+    why = null,
     onclick,
     children,
   }: {
@@ -25,14 +35,29 @@
     type?: 'button' | 'submit';
     /** Focus when shown (first safe choice in a confirmation). */
     autofocus?: boolean;
+    state?: NextState;
+    why?: string | null;
     onclick?: () => void;
     children: Snippet;
   } = $props();
 </script>
 
 <!-- svelte-ignore a11y_autofocus -->
-<button {type} {autofocus} class="btn {variant} {size}" {disabled} aria-label={label} {onclick}>
+<button
+  {type}
+  {autofocus}
+  class="btn {variant} {size}"
+  class:open={state === 'open'}
+  class:locked={state === 'locked'}
+  disabled={disabled || state === 'locked'}
+  aria-label={label}
+  {onclick}
+>
   {@render children()}
+  <!-- The label left, what is missing or why it is locked right. -->
+  {#if why && state !== 'ready'}
+    <span class="why">{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why}</span>
+  {/if}
 </button>
 
 <style>
@@ -107,5 +132,57 @@
     background: var(--sim-bg);
     border-color: color-mix(in srgb, var(--sim) 55%, transparent);
     color: var(--sim);
+  }
+  .link {
+    padding: 0 var(--space-2);
+    font-size: 14px;
+    font-weight: 600;
+    background: transparent;
+    color: var(--accent);
+  }
+  .link:disabled {
+    background: transparent;
+    border-color: transparent;
+  }
+  /* "Next" buttons (rule 1). Open: quiet but tappable, what is missing in blue at the right. */
+  .btn.open {
+    justify-content: flex-start;
+    padding: 0 var(--space-5);
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
+    font-weight: 600;
+  }
+  /* Locked: dashed, no fill, readable (not dimmed): the reason must be read. */
+  .btn.locked:disabled {
+    justify-content: flex-start;
+    white-space: nowrap;
+    padding: 0 var(--space-5);
+    background: transparent;
+    border: 1px dashed var(--border-strong);
+    color: var(--text-muted);
+    font-weight: 600;
+    opacity: 1;
+  }
+  .why {
+    flex: none;
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .open .why {
+    color: var(--accent);
+  }
+  /* The reason reads clearer than the dimmed label: it says what to do. */
+  .locked .why {
+    font-size: 14px;
+    color: var(--text);
+  }
+  .lock {
+    display: inline-flex;
+    color: var(--warn);
   }
 </style>

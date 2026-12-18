@@ -13,6 +13,7 @@ import {
   type Reconnect,
 } from './connection';
 import {
+  changesOffset,
   homingReply,
   homingSent,
   homingStep,
@@ -88,6 +89,8 @@ class MachineStore {
    * a controller restart).
    */
   homed = $derived(this.#homing.homed);
+  /** When the last homing finished (ms); null while not homed. */
+  homedAt = $state<number | null>(null);
   /**
    * When Kerf last set the work zero per axis, with the offset the controller then reported;
    * cleared when the target changes.
@@ -110,6 +113,11 @@ class MachineStore {
   alarmCode = $state<number | null>(null);
   /** That alarm in words, in the current language (made when read, so it follows a switch). */
   alarm = $derived(this.alarmCode === null ? null : alarmText(this.alarmCode));
+  /**
+   * Limit switches that reported "triggered" during the last alarm, e.g. `X`: kept after the unlock
+   * or homing lets them go, so the interrupted job can still say which one it hit.
+   */
+  alarmLimits = $state('');
   error = $state<string | null>(null);
   log = $state<LogLine[]>([]);
 
@@ -140,6 +148,17 @@ class MachineStore {
    */
   #lastStop = true;
   #connectedListeners: ((c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) => void)[] = [];
+  /** Why the work zero may not change now (see lockOffsets); null when it may. */
+  #offsetLock: () => string | null = () => null;
+
+  /**
+   * `why` says when no line may move the work zero (the phase "Unterbrochen", see phase-state).
+   * Checked for every line sent, so the console and every zero button hit the same lock; a job's
+   * own probe (G10 in the job) goes out with the job and is not touched.
+   */
+  lockOffsets(why: () => string | null) {
+    this.#offsetLock = why;
+  }
 
   /**
    * Calls `fn` whenever a connection is up. `busy` says what runs on a session the backend handed
@@ -332,6 +351,14 @@ class MachineStore {
   async send(line: string): Promise<boolean> {
     const text = line.trim();
     if (!text) return false;
+    const locked = changesOffset(text) ? this.#offsetLock() : null;
+    if (locked) {
+      // Not a fault of the link (no red `error`): the console line and a notice say why.
+      const why = m().machine.notSent(locked);
+      this.#push({ dir: 'in', text: why });
+      notice.show(why, null, 'warn');
+      return false;
+    }
     this.#setHoming(homingSent(this.#homing, text));
     this.#push({ dir: 'out', text });
     try {
@@ -430,7 +457,7 @@ class MachineStore {
    */
   previewPrepared() {
     if (isTauri || !this.status?.wco) return;
-    this.#homing = { homed: true, running: false, sent: false };
+    this.#setHoming({ homed: true, running: false, sent: false });
     const now = Date.now();
     this.zero = { x: now, y: now, z: now, wco: { ...this.status.wco } };
   }
@@ -467,9 +494,15 @@ class MachineStore {
           }
           // An alarm stays visible until the machine is idle again (after unlock or homing).
           if (msg.value.state.kind === 'idle') this.alarmCode = null;
+          const pins = msg.value.pins;
+          const limits = (['X', 'Y', 'Z'] as const).filter((a) => pins[`limit${a}`]).join(', ');
+          if (this.alarmCode !== null && limits) this.alarmLimits = limits;
           return;
         }
-        if (msg.type === 'alarm') this.alarmCode = msg.value;
+        if (msg.type === 'alarm') {
+          this.alarmCode = msg.value;
+          this.alarmLimits = '';
+        }
         if (msg.type === 'ok' || msg.type === 'error' || msg.type === 'alarm') this.#setHoming(homingReply(this.#homing, msg.type));
         // A restarted controller (power dip, plasma noise) has lost its position.
         if (msg.type === 'other' && isStartupBanner(msg.value)) this.#setHoming(NOT_HOMED);
@@ -490,6 +523,9 @@ class MachineStore {
   }
 
   #setHoming(h: Homing) {
+    // A homing clears `homed` while it runs, so each one that finishes sets the time anew.
+    if (h.homed && !this.#homing.homed) this.homedAt = Date.now();
+    else if (!h.homed) this.homedAt = null;
     this.#homing = h;
   }
 

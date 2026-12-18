@@ -54,4 +54,15 @@ describe('status bar state', () => {
     expect(barState(f({ link: 'connecting' })).label).toBe('Verbinde …');
     expect(barState(f()).label).toBe('Bereit');
   });
+
+  it('says "Unterbrochen" or "Alarm" at rest while a job is interrupted, never "Bereit"', () => {
+    expect(barState(f({ interrupted: true }))).toEqual({ label: 'Unterbrochen', tone: 'warn' });
+    expect(barState(f({ interrupted: true, state: { kind: 'alarm' }, alarm: 'Endschalter ausgelöst' }))).toEqual({ label: 'Alarm', tone: 'danger' });
+    // Unlocked after the alarm: the fault no longer stands, amber.
+    expect(barState(f({ interrupted: true, state: { kind: 'idle' }, alarm: null }))).toEqual({ label: 'Unterbrochen', tone: 'warn' });
+    // Jogging or homing says so; a lost link says that first.
+    expect(barState(f({ interrupted: true, state: { kind: 'jog' } })).label).toBe('Fährt (Jog)');
+    expect(barState(f({ interrupted: true, state: { kind: 'home' } })).label).toBe('Referenzfahrt');
+    expect(barState(f({ interrupted: true, reconnecting: true })).label).toBe('Verbindung verloren');
+  });
 });

@@ -8,7 +8,6 @@
   import { isTauri } from '../backend';
   import { job } from '../job/job.svelte';
   import { confirmText, thcStartLabels } from '../job/preflight';
-  import { resumeBlock } from '../job/run';
   import { StartConfirm } from '../job/start-confirm.svelte';
   import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
@@ -19,9 +18,10 @@
    * Start at the end of "Ablauf", its confirmation, and how the last run ended. Start is green
    * only once every step is done; before that it is a quiet button (thin border, muted text) with
    * the open steps under it (it stays possible: the confirmation lists them). `confirming` is bound: the card hides its
-   * steps while the confirmation is open. `onsimulate` opens the preview at a contour of the result.
+   * steps while the confirmation is open. `button`: false shows only the confirmation, opened by
+   * `ask` (the card "Unterbrochen" has its own button for going on).
    */
-  let { onsimulate, confirming = $bindable(false) }: { onsimulate: () => void; confirming?: boolean } = $props();
+  let { confirming = $bindable(false), button = true }: { confirming?: boolean; button?: boolean } = $props();
 
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
   const confirm = new StartConfirm(!isTauri && new URLSearchParams(location.search).has('confirm'));
@@ -76,10 +76,6 @@
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
-  /** The result box says why going on is locked; the line under Start does not say it again. */
-  const resumeSaysWhy = $derived(
-    !!job.outcome?.resume && resumeBlock({ connected: machine.link === 'connected', alarm: machine.status?.state.kind === 'alarm' }) !== null,
-  );
   /** The open steps by name, or how many when more than two (the list above names them). */
   const openLine = $derived.by(() => {
     const open = setup.current.open;
@@ -88,7 +84,7 @@
   });
   /** Why Start is locked; else what is still open. One line. */
   const startHint = $derived(
-    job.busy || resumeSaysWhy
+    job.busy
       ? ''
       : !p
         ? openLine
@@ -129,8 +125,14 @@
   function start() {
     confirm.start(() => void job.start());
   }
+  /** Opens the confirmation (Start, "Ab Kontur N fortsetzen"); only while the machine can start. */
+  export function ask() {
+    if (!canStart) return;
+    confirm.ask();
+    if (thc.link === 'connected') void thc.loadSettings();
+  }
   /** Every step done and nothing in the way: the one green button. */
-  const green = $derived(!job.outcome?.resume && setup.current.ready && canStart);
+  const green = $derived(setup.current.ready && canStart);
 </script>
 
 <div class="startbox" class:quiet={!green}>
@@ -174,21 +176,12 @@
         </div>
       {/if}
     </ConfirmBox>
-  {:else}
-    <!-- How the last run ended stays in view next to Start: going on is the next step. -->
-    {#if job.outcome && !job.busy}<RunResult outcome={job.outcome} onpick={onsimulate} />{/if}
+  {:else if button}
+    <!-- How the last run ended stays in view next to Start. -->
+    {#if job.outcome && !job.busy}<RunResult outcome={job.outcome} />{/if}
     <SpotTarget id="start">
-      <!-- With a resume point, going on is the main step; starting over is the quiet button. -->
-      <Button
-        variant={green ? 'ok' : 'secondary'}
-        size="l"
-        disabled={!canStart}
-        onclick={() => {
-          confirm.ask();
-          if (thc.link === 'connected') void thc.loadSettings();
-        }}
-      >
-        {job.resumedAt ? t.startFrom(job.resumedAt) : (job.outcome?.resume?.number ?? 1) > 1 ? t.startOver : t.start}
+      <Button variant={green ? 'ok' : 'secondary'} size="l" disabled={!canStart} onclick={ask}>
+        {job.resumedAt ? t.startFrom(job.resumedAt) : t.start}
       </Button>
     </SpotTarget>
     {#if startHint}<p class="hint">{startHint}</p>{/if}

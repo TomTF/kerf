@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale, m as messages } from '../i18n/i18n.svelte';
 import {
+  changesOffset,
   clockTime,
   confirmText,
   frameBlock,
@@ -95,6 +96,34 @@ describe('zeroAxes', () => {
     expect(zeroAxes('g10 l20 p1 y-1.5')).toEqual(['y']);
     expect(zeroAxes('G10 L20 P2 X0')).toEqual([]);
     expect(zeroAxes('G0 X0 Y0')).toEqual([]);
+  });
+});
+
+describe('changesOffset', () => {
+  it('knows every line that moves the work zero, and nothing else', () => {
+    for (const l of ['G10 L20 P1 X0 Y0', 'g10 l2 p1 x5.8', 'G10L20P1Z0', 'G92 X0', 'G92.1', ' g92.2', 'G43.1 Z-2', 'g43.1z1', 'G49']) expect(changesOffset(l)).toBe(true);
+    for (const l of ['G0 X0 Y0', 'G10 L1 P1', 'G1 Z1.5 F500', '$J=G91 X10 F1000', 'G90', 'G43 H1', 'G4 P1']) expect(changesOffset(l)).toBe(false);
+  });
+
+  it('is not fooled by word order, a second G word, a block number, spacing or comments', () => {
+    const forms = [
+      'G10 P1 L20 X0 Y0',
+      'G90 G10 L20 P1 X0',
+      'N10 G10 L20 P1 X0',
+      'G0G92X0',
+      'G0 G92.1',
+      'G10 (set) L20 P1 X0',
+      'G 10 L 2 P1 Z0',
+      'G10.0 L20.0 P1 X0',
+      '/G92 X0 ; block delete',
+    ];
+    for (const l of forms) expect(changesOffset(l), l).toBe(true);
+    for (const l of ['(G10 L20 P1 X0)', 'G1 X10 ; G92 X0', 'G10 L1 P1 Z5', 'G1 X920', 'G0 X10 L20']) expect(changesOffset(l), l).toBe(false);
+  });
+
+  it('blocks the reset of the offsets, never homing, unlocking or jogging', () => {
+    for (const l of ['$RST=#', '$RST=*', '$rst = #']) expect(changesOffset(l), l).toBe(true);
+    for (const l of ['$H', '$X', '$h', '$RST=$', '$#']) expect(changesOffset(l), l).toBe(false);
   });
 });
 

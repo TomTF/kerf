@@ -42,6 +42,7 @@ export const en: Messages = {
     details: 'Details',
     searching: 'Searching …',
     searchNetwork: 'Search network',
+    stepsLeft: (n: number) => (n === 1 ? '1 step left ›' : `${n} steps left ›`),
   },
 
   lang: {
@@ -70,6 +71,8 @@ export const en: Messages = {
     waitingForData: 'Waiting for data …',
     noData: 'No data from the controller',
     locked: 'Locked',
+    interrupted: 'Interrupted',
+    alarm: 'Alarm',
     state: {
       notConnected: 'Not connected',
       idle: 'Ready',

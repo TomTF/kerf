@@ -128,7 +128,7 @@
    */
   const offer = $derived(
     p
-      ? resumeOffer({ contour: contour?.index, resumedAt: job.resumedAt, atEnd: t >= p.duration, running: job.run === 'running', stopped: !!job.outcome?.resume })
+      ? resumeOffer({ contour: contour?.index, resumedAt: job.resumedAt, atEnd: t >= p.duration, running: job.run === 'running', stopped: job.stopPoint !== null })
       : null,
   );
 

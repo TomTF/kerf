@@ -145,11 +145,6 @@ export function endText(n: RunNote): string {
   }
 }
 
-/** The run ended with the link: Kerf's own word for it, or the backend's (in either language). */
-function isLinkLost(n: RunNote | null): boolean {
-  return n?.kind === 'disconnected' || (n?.kind === 'lost' && /^(Verbindung|Connection)/i.test(n.reason));
-}
-
 /** Program time (s) at the end of the last move up to line `line`. */
 export function timeAtLine(p: Program, line: number): number {
   let t = 0;
@@ -230,24 +225,14 @@ export interface OutcomeFacts {
   resumedAt: number;
   /** Last line of the loaded program the controller accepted. */
   line: number;
-  /** The controller is in alarm now (a reset during a cut ends in one, too). */
-  alarm: boolean;
-  /** A homing finished since the connect; an alarm clears it. */
-  homed: boolean;
 }
 
 export interface Outcome {
   kind: 'done' | 'stopped' | 'aborted';
   /** `Gestoppt in Kontur 7 von 12`, `Fertig` … */
   title: string;
-  /** Why it ended, in the operator's words; null when the title says it. */
+  /** Why it ended, in the operator's words; null when the title says it. Where it goes on: job.stopPoint. */
   reason: string | null;
-  /** Where the job can go on: contour index in the loaded program, and its number in the whole job. */
-  resume: { index: number; number: number } | null;
-  /** After an alarm, until the next homing: homing needed, the zero stays, the sheet must not move. */
-  alarmSteps: boolean;
-  /** It ended with the link: "Nicht verbunden" at the resume button would say it twice. */
-  linkLost: boolean;
 }
 
 /** The short word for the status bar once the job ended. */
@@ -262,22 +247,19 @@ export function runOutcome(f: OutcomeFacts): Outcome | null {
   const t = m().jobRun.outcome;
   const p = f.program;
   const total = f.full?.contours.length ?? p.contours.length;
-  const linkLost = isLinkLost(f.note);
   if (f.end === 'done') {
     // After a dropped link the controller's end is all Kerf knows; it says so.
     const reason = f.note && f.note.kind !== 'done' ? endText(f.note) : total ? t.cut(total) : null;
-    return { kind: 'done', title: m().run.done, reason, resume: null, alarmSteps: false, linkLost };
+    return { kind: 'done', title: m().run.done, reason };
   }
   const kind = f.end === 'cancelled' ? 'stopped' : 'aborted';
   const word = endWord(kind);
   const reason = f.note && f.note.kind !== 'cancelled' ? endReason(f.note) : null;
-  const alarmSteps = f.alarm || (f.end === 'alarm' && !f.homed);
   // The controller never took the job: nothing was cut, the start can simply be repeated.
-  if (f.end === 'refused') return { kind, title: t.notStarted, reason, resume: null, alarmSteps, linkLost };
+  if (f.end === 'refused') return { kind, title: t.notStarted, reason };
   const open = openContour(p, f.line);
-  if (open >= p.contours.length) return { kind, title: t.afterLast(word), reason, resume: null, alarmSteps, linkLost };
-  const number = open + (f.resumedAt || 1);
-  return { kind, title: t.inContour(word, number, total), reason, resume: { index: open, number }, alarmSteps, linkLost };
+  if (open >= p.contours.length) return { kind, title: t.afterLast(word), reason };
+  return { kind, title: t.inContour(word, open + (f.resumedAt || 1), total), reason };
 }
 
 /** The run line in "Job" beside the run display: an outline run or sequence under way, or a job. */
@@ -321,34 +303,27 @@ export function adoptedNote(via: 'sd' | 'stream', pct: number | null): string {
   return `${how} ${t.stop}`;
 }
 
-/** Why "Ab Kontur N fortsetzen" is locked after a stop or abort: no link, or the alarm before homing. */
-export type ResumeBlock = 'offline' | 'alarm';
+/**
+ * Why "Ab Kontur N fortsetzen" is locked: no link, a homing that has to come first (an alarm, or
+ * the position lost since the run), a work zero other than the one the run cut with, or a machine
+ * that is not at rest (jogging, holding, reports missing).
+ */
+export type ResumeBlock = 'offline' | 'elsewhere' | 'home' | 'zeroMoved' | 'notReady';
 
-/** Why going on is locked; null when it may be used. Its text: blockText. */
-export function resumeBlock(f: { connected: boolean; alarm: boolean }): ResumeBlock | null {
+/**
+ * Why going on is locked; null when it may be used. Its text: blockText. `elsewhere`: the stop
+ * happened on another machine (the simulator, or another controller).
+ */
+export function resumeBlock(f: { connected: boolean; elsewhere: boolean; home: boolean; zeroMoved: boolean; idle: boolean }): ResumeBlock | null {
   if (!f.connected) return 'offline';
-  if (f.alarm) return 'alarm';
+  if (f.elsewhere) return 'elsewhere';
+  if (f.home) return 'home';
+  if (f.zeroMoved) return 'zeroMoved';
+  if (!f.idle) return 'notReady';
   return null;
 }
 
-/** "Nicht verbunden", "Erst Referenzfahrt". */
+/** "nicht verbunden", "erst Referenzfahrt": the reason at the locked button. */
 export function blockText(b: ResumeBlock): string {
   return m().jobRun.block[b];
-}
-
-/**
- * The steps after an alarm in the result box. With "Erst Referenzfahrt" under the locked button
- * the homing is not said a second time.
- */
-export function alarmStepsText(block: ResumeBlock | null): string {
-  const t = m().jobRun.alarmSteps;
-  const steps = block === 'alarm' ? [t.zeroStays, t.keepSheet] : [t.homing, t.zeroStays, t.keepSheet];
-  // Non-breaking before each dot, so a wrapped line never starts with one.
-  return steps.join('\u00a0· ');
-}
-
-/** The reason line at a locked resume button; none when the stop reason above already says it. */
-export function blockLine(block: ResumeBlock | null, outcome: Pick<Outcome, 'linkLost'>): string | null {
-  if (!block || (block === 'offline' && outcome.linkLost)) return null;
-  return blockText(block);
 }

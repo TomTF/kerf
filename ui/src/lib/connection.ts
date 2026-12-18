@@ -13,6 +13,7 @@ export const DEFAULT_URL = 'ws://192.168.0.190/';
 export interface KeyStore {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
+  removeItem?(key: string): void;
 }
 
 /** The browser storage, or null where there is none (private mode, tests). */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack, type Snippet } from 'svelte';
+  import { untrack } from 'svelte';
   import Button from './Button.svelte';
   import Card from './Card.svelte';
   import EdgeAlign from './EdgeAlign.svelte';
@@ -23,14 +23,12 @@
    * and stays in view: the steps scroll above it. A later step in red or amber sits right above
    * Start, so a low screen never hides it.
    * `setup` comes from setupSteps (the view passes the live state). `tight`: a banner takes room
-   * above. `jog`: the jog pad, shown under the open X/Y or Z step where the screen has no room for
-   * it beside the card. `onsimulate` opens the preview, `onsheet` Schneiden, `onthc` the THC tab.
+   * above. `onsimulate` opens the preview, `onsheet` Schneiden, `onthc` the THC tab.
    * `start`: false leaves Start out (render tests).
    */
   let {
     setup,
     tight = false,
-    jog,
     onsimulate = () => {},
     onsheet = () => {},
     onthc = () => {},
@@ -38,7 +36,6 @@
   }: {
     setup: Setup;
     tight?: boolean;
-    jog?: Snippet;
     onsimulate?: () => void;
     onsheet?: () => void;
     onthc?: () => void;
@@ -47,8 +44,6 @@
 
   const mt = $derived(m().machine);
   const t = $derived(mt.setup);
-  /** The sheet-edge flow keeps its points while open, so it stays ready then. */
-  const zeroReady = $derived(live.jog === null && !job.resumedAt);
   const next = $derived(nextStep(setup));
   let confirming = $state(false);
 
@@ -220,7 +215,7 @@
                     </div>
                   {/if}
                 {:else if step.id === 'zero'}
-                  <EdgeAlign ready={zeroReady && !step.reason} primary={step.primary} bind:active={live.aligning} onzero={() => live.zeroXY()} />
+                  <EdgeAlign ready={!step.reason} primary={step.primary} bind:active={live.aligning} onzero={() => live.zeroXY()} />
                 {:else if step.id === 'zeroZ'}
                   <SpotTarget id="zeroZ">
                     <Button {variant} disabled={!!step.reason || step.busy} onclick={() => live.probeZ()}>
@@ -237,9 +232,6 @@
                   </SpotTarget>
                 {:else}
                   <Button {variant} onclick={onthc}>{t.thcTab}</Button>
-                {/if}
-                {#if jog && (step.id === 'zero' || step.id === 'zeroZ') && step.next}
-                  <div class="jog">{@render jog()}</div>
                 {/if}
               </div>
             </li>
@@ -267,9 +259,6 @@
           {/if}
         {/each}
       </ol>
-      {#if live.jog === null && job.resumedAt}
-        <p class="sub">{mt.resumedLock}</p>
-      {/if}
     {/if}
     {#if (!confirming && pinned.length) || start}
       <div class="start">
@@ -281,7 +270,7 @@
             {/each}
           </ol>
         {/if}
-        {#if start}<StartBox {onsimulate} bind:confirming />{/if}
+        {#if start}<StartBox bind:confirming />{/if}
       </div>
     {/if}
   </Card>
@@ -537,9 +526,6 @@
   .acts > :global(.spot) {
     width: 100%;
   }
-  .jog {
-    margin-top: var(--space-3);
-  }
   /* Start and the red or amber later steps: never scroll away. */
   .start {
     flex: none;
@@ -561,9 +547,6 @@
   @media (max-height: 780px) {
     .acts {
       margin-top: var(--space-1);
-    }
-    .jog {
-      margin-top: var(--space-2);
     }
   }
   /* Low screens: the open step says what it does by its name and button alone. */

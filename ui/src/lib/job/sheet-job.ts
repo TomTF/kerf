@@ -27,17 +27,22 @@ export interface TakeState {
   text: string;
   /** Contour a rest job starts with (0: the whole job). */
   resumedAt: number;
+  /** Contour an interrupted job goes on with (job.stopPoint); null when none is interrupted. */
+  stopAt: number | null;
 }
 
 /**
  * What taking the sheet does: `open` the job at the machine is this sheet already (only go
- * there, a rest job stays), `ask` first before a rest job or a job from a file goes, `load`.
+ * there, a rest job stays), `ask` first before an interrupted job, a rest job or a job from a file
+ * goes, `load`. After an interruption the question is "Job beenden": its yes ends the job (the
+ * job store refuses a load without it, see job.load).
  */
 export type TakeStep = { kind: 'open' } | { kind: 'ask'; question: string } | { kind: 'load' };
 
 export function takeStep(cur: TakeState, sheetKey: string, planText: string): TakeStep {
   if (cur.origin?.kind === 'sheet' && cur.origin.key === sheetKey && cur.text === planText) return { kind: 'open' };
   const t = m().sheetJob;
+  if (cur.stopAt !== null) return { kind: 'ask', question: t.endStop(cur.stopAt) };
   if (cur.resumedAt > 0) return { kind: 'ask', question: t.dropRest(cur.resumedAt) };
   if (cur.origin?.kind === 'file') return { kind: 'ask', question: t.replaceFile(cur.name ?? '') };
   return { kind: 'load' };

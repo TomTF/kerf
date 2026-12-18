@@ -313,3 +313,59 @@ describe('Z antasten', () => {
     expect(notice.current).toMatchObject({ tone: 'warn', text: 'Z antasten abgebrochen (Gestoppt). Z-Nullpunkt prüfen.' });
   });
 });
+
+describe('the phase Unterbrochen', () => {
+  it('sends nothing from any button or the console until "Job beenden" frees the corner', async () => {
+    const { machine, job, notice, zeroing, end } = await fresh();
+    const { phase } = await import('./phase-state.svelte');
+    job.load('a.nc', PLATE_WITH_HOLE);
+    job.setRotation(2);
+    await job.start();
+    await answers();
+    await end({ kind: 'cancelled' });
+    expect(phase.current).toBe('interrupted');
+    fake.sent = [];
+
+    void zeroing.zero(['x', 'y']);
+    await answers();
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Ecke gesperrt, bis der Job beendet ist' });
+    expect(job.rotation).toBe(2); // the corner's angle stays too
+    await zeroing.probeZ(1.5);
+    await machine.setOffset('G10 L20 P1 Z0');
+    expect(await machine.send('G10 L20 P1 X0 Y0')).toBe(false);
+    expect(await machine.send('g92 x0')).toBe(false);
+    expect(fake.sent).toEqual([]);
+    expect(fake.started).toHaveLength(1); // the job; no probe sequence after it
+    expect(machine.log.at(-1)?.text).toBe('Nicht gesendet: Ecke gesperrt, bis der Job beendet ist');
+    // Jogging stays possible: the torch may have to come out of the way.
+    expect(await machine.send('$J=G91 X10 F1000')).toBe(true);
+
+    job.endInterrupted();
+    expect(phase.current).toBe('setup');
+    void zeroing.zero(['x', 'y']);
+    await answers();
+    expect(fake.sent.at(-1)).toBe('G10 L20 P1 X0 Y0');
+  });
+
+  it('stays with the rest job loaded, and "Job beenden" loads the whole job again', async () => {
+    const { machine, job, end } = await fresh();
+    const { phase } = await import('./phase-state.svelte');
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    await answers();
+    const lines = fake.started[0]!;
+    // Past the hole's torch-off: the outer contour is the one to go on with.
+    const acked = lines.findIndex((l) => /^M5/.test(l)) + 2;
+    fake.jobHandler?.({ session: machine.session, event: { type: 'progress', value: { acked, total: lines.length } } });
+    await end({ kind: 'cancelled' });
+    expect(phase.interruption).toMatchObject({ contour: 2, total: 2, index: 1, stopped: true, alarm: false, lock: null });
+    expect(job.resumeFrom(1)).toBeNull();
+    expect(phase.current).toBe('interrupted');
+    expect(phase.interruption).toMatchObject({ contour: 2, total: 2, index: null });
+
+    job.endInterrupted();
+    expect(phase.current).toBe('setup');
+    expect(job.resumedAt).toBe(0);
+    expect(job.program?.contours).toHaveLength(2);
+  });
+});

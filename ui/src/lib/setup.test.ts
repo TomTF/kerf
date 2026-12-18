@@ -19,7 +19,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   used: false,
   zero: NO_ZERO,
   unhomed: false,
-  resumed: false,
+  zeroLock: null,
   aligning: false,
   probing: false,
   noRoomProbe: false,
@@ -229,12 +229,12 @@ describe('setupSteps: homing and zero', () => {
     expect(byId(facts({ alarm: true, jog: 'Erst entsperren oder Referenzfahrt' })).home!.reason).toBeNull();
   });
 
-  it('keeps zeroing locked for a rest job, homing free', () => {
-    const s = byId(facts({ homed: true, resumed: true }), loaded());
-    expect(s.zero!.reason).toBe('Fortsetzung geladen');
-    expect(s.zeroZ!.reason).toBe('Fortsetzung geladen');
+  it('keeps zeroing locked while the phase locks the corner, homing free', () => {
+    const s = byId(facts({ homed: true, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' }), loaded());
+    expect(s.zero!.reason).toBe('Ecke gesperrt, bis der Job beendet ist');
+    expect(s.zeroZ!.reason).toBe('Ecke gesperrt, bis der Job beendet ist');
     // The next step is locked: no primary anywhere.
-    expect(primaries(facts({ homed: true, resumed: true }), loaded())).toEqual([]);
+    expect(primaries(facts({ homed: true, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' }), loaded())).toEqual([]);
   });
 
   it('says that Z is being probed, and holds the button meanwhile', () => {

@@ -40,8 +40,13 @@ export const thcBackend: ThcBackend = isTauri
       hold: params.get('thc') === 'hold',
     });
 
-/** `?run=7&end=stop`: see MockRun. */
+/**
+ * `?run=7&end=stop`: see MockRun. `?interrupted` stops in contour 7, `?interrupted=alarm` aborts
+ * there by an alarm, `?interrupted=unlocked` as after "Entsperren" then.
+ */
 function mockRun(p: URLSearchParams): MockRun | undefined {
+  const cut = p.get('interrupted');
+  if (cut !== null) return { contour: 7, end: cut === 'alarm' || cut === 'unlocked' ? cut : 'stop' };
   if (!p.has('run')) return undefined;
   const end = p.get('end');
   return { contour: Number(p.get('run')) || 1, end: end === 'stop' || end === 'alarm' || end === 'done' ? end : 'run' };

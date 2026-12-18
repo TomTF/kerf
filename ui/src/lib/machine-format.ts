@@ -94,6 +94,8 @@ export interface BarFacts {
   silentMs: number;
   /** An alarm the controller reported (text), or null. */
   alarm: string | null;
+  /** A job is interrupted (phase.ts). */
+  interrupted?: boolean;
 }
 
 /**
@@ -106,6 +108,11 @@ export function barState(f: BarFacts): { label: string; tone: Tone } {
   if (f.link === 'connecting') return { label: t.connecting, tone: 'neutral' }; // as the chip
   if (f.link === 'connected' && !f.state) return { label: t.waitingForData, tone: 'warn' };
   if (f.link === 'connected' && f.silentMs > 0) return { label: t.noData, tone: f.silentMs >= DATA_LOST_MS ? 'danger' : 'warn' };
+  // At rest with a job interrupted: never a green "Bereit", it waits to go on. Red only while
+  // the controller is in alarm; once unlocked it is amber, whatever ended the run.
+  if (f.interrupted && (f.state?.kind === 'idle' || f.state?.kind === 'alarm')) {
+    return f.state.kind === 'alarm' ? { label: t.alarm, tone: 'danger' } : { label: t.interrupted, tone: 'warn' };
+  }
   // The start lock is normal, not a fault.
   if (f.state?.kind === 'alarm' && !f.alarm) return { label: t.locked, tone: 'warn' };
   return describeState(f.state ?? undefined);

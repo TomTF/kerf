@@ -1,7 +1,7 @@
 import { untrack } from 'svelte';
 import { backend } from '../backend';
 import type { JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
-import { detachedEnd } from '../connection';
+import { detachedEnd, storage } from '../connection';
 import { m } from '../i18n/i18n.svelte';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
@@ -9,9 +9,10 @@ import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
 import { checkProgram, type Finding } from './checks';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
-import { endReason, endText, lineEnds, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind, type RunNote } from './run';
+import { endReason, endText, lineEnds, openContour, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind, type RunNote } from './run';
 import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
+import { readStopPoint, restoredStop, saveStopPoint, stopCause, type StopPoint } from './stop-point';
 import { restFrom, rotateProgram } from './transform';
 
 /** `detached`: an SD job whose connection dropped; the controller keeps cutting. */
@@ -35,6 +36,8 @@ export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
 class JobStore {
   constructor() {
     machine.onConnected((c) => this.adopt(c));
+    const saved = readStopPoint(storage());
+    if (saved) this.#restore(restoredStop(saved, Date.now()));
   }
 
   name = $state<string | null>(null);
@@ -52,6 +55,16 @@ class JobStore {
   full = $state<{ name: string; text: string } | null>(null);
   /** Contour the rest job starts with (1-based), for display. */
   resumedAt = $state(0);
+  /**
+   * Where the interrupted job goes on (phase "Unterbrochen", see stop-point.ts); null when no job
+   * is interrupted. Kept over loading the rest job and over a restart, until "Job beenden" or a
+   * run that cuts the rest.
+   */
+  stopPoint = $state<StopPoint | null>(null);
+  /** The stop point of the job run under way, as it is when Kerf loses sight of it. */
+  #runStart: StopPoint | null = null;
+  /** Why the sheet rotation may not change now (set by the phase, like machine.lockOffsets). */
+  #rotationLock: () => string | null = () => null;
   /** Line mapping of the loaded rest job back to the opened file. */
   #rest = $state<{ head: number; fromLine: number } | null>(null);
   #sdPercent = $state(0);
@@ -196,8 +209,6 @@ class JobStore {
           full: this.fullProgram,
           resumedAt: this.resumedAt,
           line: this.#lastJob.line,
-          alarm: machine.alarm !== null || machine.status?.state.kind === 'alarm',
-          homed: machine.homed,
         })
       : null,
   );
@@ -212,9 +223,13 @@ class JobStore {
     return sdLinesDone(this.#lineEnds, pct);
   }
 
-  /** Loads a job; refused (false) while one runs. A job from a file is the default. */
-  load(name: string, text: string, origin: JobOrigin = { kind: 'file' }): boolean {
-    if (this.busy) return false;
+  /**
+   * Loads a job; refused (false) while one runs, and while a job is interrupted unless `end`: the
+   * operator confirmed ending it ("Job beenden"), so going on is given up. A file is the default.
+   */
+  load(name: string, text: string, origin: JobOrigin = { kind: 'file' }, end = false): boolean {
+    if (this.busy || (this.stopPoint && !end)) return false;
+    this.#setStop(null);
     const prev = this.name === null ? null : { origin: this.origin, text: this.full?.text ?? this.text, stamps: this.stamps };
     this.stamps = nextStamps(prev, origin, text, Date.now());
     this.origin = origin;
@@ -247,8 +262,9 @@ class JobStore {
     this.playhead = 0;
   }
 
-  async loadFile(file: File) {
-    this.load(file.name, await file.text(), { kind: 'file' });
+  /** A picked file as the job; false when load refuses it (a job runs or is interrupted). */
+  async loadFile(file: File): Promise<boolean> {
+    return this.load(file.name, await file.text(), { kind: 'file' });
   }
 
   /** The connection is gone; a running job cannot report its end any more. */
@@ -287,12 +303,21 @@ class JobStore {
     this.#listen().catch(() => {});
   }
 
-  /** The job taken over has ended; the loaded job's stamps and result stay as they were. */
+  /**
+   * The job taken over has ended; the loaded job's stamps and result stay as they were. When it is
+   * the interrupted job Kerf ran before the reload (its stop point was restored), it is interrupted
+   * again unless it went to its end.
+   */
   #adoptedEnded(ok: boolean, note: RunNote) {
-    machine.cutAt = Date.now();
+    const now = Date.now();
+    machine.cutAt = now;
     this.run = ok ? 'done' : 'failed';
     this.adopted = null;
     this.note = note;
+    const p = this.stopPoint;
+    if (!p) return;
+    const alarm = note.kind === 'adoptedEnd' && note.how === 'alarm';
+    this.#setStop(ok ? null : { ...p, cause: alarm ? 'alarm' : 'other', note, limits: activeLimits(), at: now });
   }
 
   /** "Job anhalten und trennen": the reset on disconnect stopped the detached SD job. */
@@ -339,11 +364,76 @@ class JobStore {
     this.#lastJob = { end, line: this.currentLine, note };
     this.endSeen = false;
     // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
-    // new start from the top. A refused start cut nothing.
-    if (end === 'refused') return;
+    // new start from the top. A refused start cut nothing: an interruption from before stays.
+    if (end === 'refused') return this.#save(this.stopPoint);
     const now = Date.now();
     this.stamps = { ...this.stamps, doneAt: now, previewSeen: false };
     machine.cutAt = now;
+    this.#setStop(this.#stopAfter(end, note, now));
+  }
+
+  /** Where the job run that ended goes on; null when it cut everything. */
+  #stopAfter(end: EndKind, note: RunNote, at: number): StopPoint | null {
+    const start = this.#runStart;
+    const p = this.program;
+    if (end === 'done' || !start || !p) return null;
+    const open = openContour(p, this.currentLine);
+    if (open >= p.contours.length) return null;
+    return { ...start, contour: open + (this.resumedAt || 1), cause: stopCause(end), note, limits: activeLimits(), at };
+  }
+
+  #setStop(p: StopPoint | null) {
+    this.stopPoint = p;
+    this.#save(p);
+  }
+
+  /** To the browser storage; when it is full the operator hears that a restart would lose the stop. */
+  #save(p: StopPoint | null) {
+    if (!saveStopPoint(storage(), p) && p) notice.show(m().machine.interrupted.notSaved, null, 'warn');
+  }
+
+  /**
+   * After a restart: the interrupted job as it was, its rest still to be loaded. A job from the
+   * sheet comes without its text; restoreSheet gives it once the sheet is loaded.
+   */
+  #restore(p: StopPoint) {
+    this.origin = p.origin;
+    this.rotation = p.rotation;
+    this.#loadWhole(p.name, p.text);
+    this.stamps = { loadedAt: Date.now(), previewSeen: false, framedAt: null, started: true, doneAt: p.at };
+    this.endSeen = true;
+    this.#setStop(p);
+  }
+
+  /** A job from the sheet was restored without its text (see #restore): it waits for restoreSheet. */
+  get awaitsSheet(): boolean {
+    return this.stopPoint !== null && this.stopPoint.text === '' && this.text === '';
+  }
+
+  /**
+   * The text of a restored sheet job, made again from the sheet in Schneiden; null when the sheet
+   * is no longer the one it was cut from: then going on is impossible and the stop is dropped.
+   */
+  restoreSheet(text: string | null) {
+    const p = this.stopPoint;
+    if (!p || !this.awaitsSheet) return;
+    if (text === null) {
+      this.dropStop();
+      notice.show(m().machine.interrupted.sheetChanged, null, 'warn');
+      return;
+    }
+    this.stopPoint = { ...p, text };
+    this.#loadWhole(p.name, text);
+  }
+
+  /**
+   * Gives up the interruption without loading anything: its record cannot be used (the sheet
+   * changed), or a browser preview starts from a known state (`?reset`). No job afterwards.
+   */
+  dropStop() {
+    if (this.busy) return;
+    this.#setStop(null);
+    this.clear();
   }
 
   /**
@@ -381,9 +471,26 @@ class JobStore {
     this.#loadWhole(name, text);
   }
 
+  /**
+   * "Job beenden" in the phase Unterbrochen: no going on. The whole job is loaded again for the
+   * next sheet; the run that cut this one marked the zero as used, so the corner is set anew.
+   */
+  endInterrupted() {
+    if (this.busy || !this.name) return;
+    const whole = this.stopPoint ?? this.full ?? { name: this.name, text: this.text };
+    this.#setStop(null);
+    this.#loadWhole(whole.name, whole.text);
+    this.endSeen = true;
+  }
+
+  /** Injected by the phase: while it gives a reason, setRotation changes nothing. */
+  lockRotation(why: () => string | null) {
+    this.#rotationLock = why;
+  }
+
   /** A new angle turns the program: a preview or outline run of the old one no longer counts. */
   setRotation(deg: number) {
-    if (this.busy || deg === this.rotation) return;
+    if (this.busy || deg === this.rotation || this.#rotationLock()) return;
     this.rotation = deg;
     this.stamps = { ...this.stamps, previewSeen: false, framedAt: null };
   }
@@ -399,7 +506,7 @@ class JobStore {
   }
 
   clear() {
-    if (this.busy) return;
+    if (this.busy || this.stopPoint) return;
     this.full = null;
     this.resumedAt = 0;
     this.#rest = null;
@@ -495,6 +602,23 @@ class JobStore {
       this.#lastJob = null;
       this.endSeen = true;
       this.starts += 1;
+      // Saved before the controller has it: a reload mid-run still knows the job and the corner.
+      const whole = this.full ?? { name: this.name ?? '', text: this.text };
+      this.#runStart = {
+        name: whole.name,
+        text: whole.text,
+        origin: this.origin,
+        rotation: this.rotation,
+        wco: this.wco,
+        target: machine.target && { ...machine.target },
+        homed: machine.homed,
+        contour: this.resumedAt || 1,
+        cause: 'other',
+        note: null,
+        limits: '',
+        at: null,
+      };
+      this.#save(this.#runStart);
       for (const fn of this.#startListeners) fn();
     }
     this.via = via;
@@ -560,6 +684,11 @@ class JobStore {
       step: this.kind === 'job' ? undefined : end.index + 1,
     };
   }
+}
+
+/** Limit switches that report "triggered" now, e.g. `X, Y`. */
+function activeLimits(): string {
+  return (['X', 'Y', 'Z'] as const).filter((a) => machine.status?.pins[`limit${a}`]).join(', ');
 }
 
 function n(v: number): string {

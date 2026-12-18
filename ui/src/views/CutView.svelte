@@ -69,7 +69,7 @@
   const match = $derived(sheetMatch(job.origin, plate.fingerprint));
   /** What the button does: only go there (this sheet is the job), ask first, or load. */
   const step = $derived(sheetStep());
-  /** The question shown before a rest job or a job from a file is replaced. */
+  /** The question shown before an interrupted job, a rest job or a job from a file is replaced. */
   let question = $state<string | null>(null);
 
   function toMachine() {
@@ -82,9 +82,10 @@
     replace();
   }
 
-  function replace() {
+  /** `confirmed`: after the question (it may end an interrupted job). */
+  function replace(confirmed = false) {
     question = null;
-    if (takeSheet()) onsimulate();
+    if (takeSheet(confirmed)) onsimulate();
   }
 
   /** Re-arranges all parts; "Rückgängig" puts them back where they stood. */
@@ -333,7 +334,7 @@
       <ConfirmBox label={t.go.replaceLabel} row oncancel={() => (question = null)}>
         <p>{question}</p>
         <Button autofocus onclick={() => (question = null)}>{m().common.cancel}</Button>
-        <Button variant="primary" disabled={!!startReason} onclick={replace}>{t.go.replace}</Button>
+        <Button variant="primary" disabled={!!startReason} onclick={() => replace(true)}>{t.go.replace}</Button>
       </ConfirmBox>
     {:else}
       {#if summary}

@@ -2,8 +2,8 @@
   /**
    * The notice line above the status bar. It lies over the bottom edge of the view, in room App
    * keeps free for it, so it never covers Stopp or a view's buttons and nothing moves under the
-   * finger when it comes or goes. In Maschine it sits under the right column only
-   * (`--notice-left`): "Ablauf" with Start and the jog pad reach down to the status bar.
+   * finger when it comes or goes. In Maschine it sits under the side panel only (`--notice-left`,
+   * `--notice-right`): the cards beside it reach down to the status bar.
    */
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -26,7 +26,7 @@
   .slot {
     position: absolute;
     left: var(--notice-left, 0px);
-    right: 0;
+    right: var(--notice-right, 0px);
     bottom: 0;
     z-index: 8;
   }

@@ -20,7 +20,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   used: false,
   zero: NO_ZERO,
   unhomed: false,
-  resumed: false,
+  zeroLock: null,
   aligning: false,
   probing: false,
   noRoomProbe: false,

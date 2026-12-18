@@ -73,8 +73,8 @@ export interface ProbeZeroFacts {
   homed: boolean;
   /** probeZero found no room below Z (or no machine position). */
   noRoom: boolean;
-  /** A rest job is loaded: it keeps the zero of the cut it continues. */
-  resumed: boolean;
+  /** Why the work zero may not change (phase.zeroLock); null when it may. */
+  zeroLock: string | null;
 }
 
 /**
@@ -85,7 +85,7 @@ export function probeZeroBlock(f: ProbeZeroFacts): string | null {
   if (f.jog) return f.jog;
   const t = m().machine.block;
   if (!f.homed) return t.homeFirst;
-  if (f.resumed) return t.resumed;
+  if (f.zeroLock) return f.zeroLock;
   if (f.noRoom) return t.zBottom;
   return null;
 }

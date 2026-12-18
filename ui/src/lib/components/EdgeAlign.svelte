@@ -8,6 +8,8 @@
   import { machine } from '../machine.svelte';
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
+  import { phase } from '../phase-state.svelte';
+  import { zeroing } from '../zeroing.svelte';
 
   /**
    * `ready`: jogging and zeroing are allowed (machine idle, connected, no job).
@@ -51,7 +53,8 @@
   }
 
   function takeFirst() {
-    if (!here) return;
+    // An interrupted job keeps its corner and angle (the machine store refuses the zero anyway).
+    if (!here || zeroing.refused()) return;
     p1 = here;
     error = null;
     // The corner becomes the X/Y zero; the rotation turns the job around it. Until point 2 is
@@ -62,7 +65,7 @@
   }
 
   function takeSecond() {
-    if (!here || !p1) return;
+    if (!here || !p1 || zeroing.refused()) return;
     const r = edgeAngle(p1, here);
     if (r.error) {
       error = r.error;
@@ -81,7 +84,7 @@
   {#if job.rotation}
     <div class="rot">
       <span>{t.rotated} <strong>{deg(job.rotation)}°</strong> {job.rotation > 0 ? t.ccw : t.cw}</span>
-      <Button disabled={job.busy} label={t.clearLabel} onclick={() => job.setRotation(0)}>{t.clear}</Button>
+      <Button disabled={job.busy || !!phase.zeroLock} label={t.clearLabel} onclick={() => job.setRotation(0)}>{t.clear}</Button>
     </div>
   {/if}
 {:else}

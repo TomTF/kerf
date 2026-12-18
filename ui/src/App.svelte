@@ -20,7 +20,7 @@
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
   import { chipLabel, DEFAULT_URL } from './lib/connection';
-  import { takeSheet } from './lib/job/take-sheet';
+  import { restoreSheetJob, takeSheet } from './lib/job/take-sheet';
   import { previewRun } from './lib/job/run-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
   import { thc } from './lib/thc.svelte';
@@ -59,7 +59,15 @@
   // - `?ready` ticks off the list "Vor dem Start" (homing, zero, preview, outline); `?confirm`
   //   opens the start confirmation (see StartBox).
   // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
-  const jobParam = isTauri ? null : params.get('job');
+  // - `?interrupted`: the phase "Unterbrochen" after Stopp in contour 7 of the demo sheet (as
+  //   `?job=sheet&demo&ready&run=7&end=stop`); `?interrupted=alarm` after a limit switch alarm
+  //   there, before the homing; `?interrupted=unlocked` the same after "Entsperren". Add
+  //   `&connect`, `&lang=de|en` as usual.
+  // - `?reset` starts without an interruption saved by an earlier preview; the params above that
+  //   load or run a job do so too, so a screenshot always starts from a known state.
+  const interrupted = !isTauri && params.has('interrupted');
+  if (!isTauri && ['reset', 'job', 'sim', 'run', 'interrupted', 'resume'].some((k) => params.has(k))) job.dropStop();
+  const jobParam = isTauri ? null : interrupted ? 'sheet' : params.get('job');
   function previewJob() {
     // Never past the end: the time would read "0:13 / 0:11" and the marker leave the chart.
     if (params.has('sim')) job.playhead = Math.min(Number(params.get('sim')) || 0, job.program?.duration ?? 0);
@@ -68,7 +76,7 @@
   }
   // `?ready` waits for the job and the first report with a work offset; the outline stays
   // untraced (it is optional) unless `?framed` is given too.
-  let prepared = isTauri || !params.has('ready');
+  let prepared = isTauri || !(params.has('ready') || interrupted);
   $effect(() => {
     if (prepared || job.name === null || !machine.status?.wco) return;
     prepared = true;
@@ -89,8 +97,9 @@
 
   // `?demo` puts a few parts on an empty sheet (screenshots).
   void plate.load().then(() => {
+    restoreSheetJob();
     if (isTauri) return;
-    if (params.has('demo') && !plate.parts.length) {
+    if ((params.has('demo') || interrupted) && !plate.parts.length) {
       const names = m().demoParts;
       plate.add({ kind: 'holePlate', w: 200, h: 120, r: 10, holeD: 14, inset: 20, nx: 2, ny: 2 }, names.basePlate, 2);
       plate.add({ kind: 'flange', d: 220, dIn: 80, n: 8, pcd: 170, holeD: 14 }, names.flange, 1);
@@ -171,9 +180,14 @@
         }}
       />
     {/if}
-    <!-- `edge`: Maschine keeps the notice strip free only under its right column; "Ablauf" and
-         the jog pad reach down to the status bar, and the notice line starts at that column. -->
-    <main class:edge={view === 'machine' && !simulating} style:--notice-left="{view === 'machine' && !simulating ? nav.noticeLeft : 0}px">
+    <!-- `edge`: Maschine keeps the notice strip free only under its side panel (right column, or
+         the left one on a narrow screen); the cards beside it reach down to the status bar, and the
+         notice line lies under that panel only. -->
+    <main
+      class:edge={view === 'machine' && !simulating}
+      style:--notice-left="{view === 'machine' && !simulating ? nav.noticeLeft : 0}px"
+      style:--notice-right="{view === 'machine' && !simulating ? nav.noticeRight : 0}px"
+    >
     {#if view === 'machine' && simulating}
       <SimulationView
         from={simFrom}
@@ -186,9 +200,9 @@
     {:else if view === 'machine'}
       <MachineView
         onsimulate={() => {
-          // From Maschine the preview starts at the beginning; after a stop RunResult has put
-          // the playhead at the contour the stop hit.
-          if (!job.outcome?.resume) job.playhead = 0;
+          // From Maschine the preview starts at the beginning; while a job is interrupted its card
+          // has put the playhead at the contour to go on with.
+          if (!job.stopPoint) job.playhead = 0;
           simFrom = 'machine';
           simulating = true;
         }}

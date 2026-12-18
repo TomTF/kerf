@@ -11,6 +11,7 @@
   import { machine } from '../machine.svelte';
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
+  import { phase } from '../phase-state.svelte';
 
   /**
    * Maschine › Job: the loaded job itself, to look at. Its preview, one line of facts, what the
@@ -32,7 +33,7 @@
   /** Why the sheet cannot be taken again now (a sheet job whose sheet changed). */
   const takeBlock = $derived(sheetReason());
   const stale = $derived(sheetMatch(job.origin, plate.fingerprint) === 'stale');
-  /** The question before a rest job is dropped for the new state of the sheet. */
+  /** The question before an interrupted or rest job is dropped for the new state of the sheet. */
   let question = $state<string | null>(null);
 
   /** Loads the sheet as the job (asking first before a rest job goes) and opens its preview. */
@@ -45,9 +46,10 @@
     take();
   }
 
-  function take() {
+  /** `confirmed`: after the question (it may end an interrupted job). */
+  function take(confirmed = false) {
     question = null;
-    if (takeSheet()) onsimulate();
+    if (takeSheet(confirmed)) onsimulate();
   }
 
   /** "2 Konturen · 0:13 · 52 × 50 mm". */
@@ -58,8 +60,9 @@
     const size = b ? ` · ${Math.round(b.maxX - b.minX)} × ${Math.round(b.maxY - b.minY)} mm` : '';
     return `${t.facts.contourCount(n, p.contours.length)} · ${minutesText(p.duration)}${size}`;
   });
+  /** How the job reaches the machine; noise while a job is interrupted (nothing goes out then). */
   const transfer = $derived(
-    machine.link === 'connected' && machine.sd !== 'unknown'
+    machine.link === 'connected' && machine.sd !== 'unknown' && !phase.interruption
       ? simulated
         ? t.facts.transferSim
         : machine.sd === 'ready'
@@ -104,7 +107,7 @@
           <p>{question}</p>
           <div class="pair">
             <Button autofocus onclick={() => (question = null)}>{m().common.cancel}</Button>
-            <Button variant="primary" disabled={!!takeBlock} onclick={take}>{t.dropAndTake}</Button>
+            <Button variant="primary" disabled={!!takeBlock} onclick={() => take(true)}>{t.dropAndTake}</Button>
           </div>
         </ConfirmBox>
       {/if}
@@ -115,14 +118,25 @@
           <strong>{t.resumedFrom(job.resumedAt)}</strong>
           <span>{t.resumedNote}</span>
         </div>
-        <Button disabled={job.busy} onclick={() => job.restoreFull()}>{t.loadWhole}</Button>
+        <!-- While interrupted only "Job beenden …" (it asks first) leaves the rest job. -->
+        {#if !phase.interruption}<Button disabled={job.busy} onclick={() => job.restoreFull()}>{t.loadWhole}</Button>{/if}
       </div>
     {/if}
     <!-- While the job runs, the run display beside the panel shows it large. A tap plays it. -->
     {#if !job.runDisplay}
+      {@const stop = phase.interruption}
       <button type="button" class="preview" aria-label={t.preview} onclick={onsimulate}>
-        <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} current={job.outcome?.resume?.index ?? null} />
+        <JobPreview
+          program={p}
+          t={job.sentT}
+          wco={job.wco}
+          ghost={job.fullProgram}
+          current={stop ? (stop.index ?? 0) : null}
+          mark={stop ? m().jobPreview.contour(stop.from) : null}
+          zeroLocked={!!stop}
+        />
       </button>
+      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{/if}
     {/if}
     <p class="facts mono">{factLine}</p>
     {#if job.rotation}<p class="muted">{t.facts.rotated}: {rotationText(job.rotation)}</p>{/if}
@@ -299,6 +313,11 @@
   }
   .transfer {
     font-size: 13px;
+  }
+  .legend {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-2);
   }
   .adopted {
     display: flex;

@@ -43,15 +43,14 @@ export const jobEn: typeof jobDe = {
       stop: 'To stop it: Stop in the status bar.',
     },
     block: {
-      offline: 'Not connected',
-      alarm: 'Home first',
-    },
-    alarmSteps: {
-      homing: 'Homing needed',
-      zeroStays: 'Work zero kept',
-      keepSheet: 'Do not move the sheet',
+      offline: 'not connected',
+      home: 'run homing first',
+      zeroMoved: 'work zero differs from the stop',
+      notReady: 'machine not ready',
+      elsewhere: 'other machine',
     },
     resumeAt: (n: number) => `Resume from contour ${n}`,
+    resumeLocked: (n: number) => `From contour ${n}`,
     pickOther: 'Pick another contour',
     task: {
       frame: 'Tracing the outline',
@@ -67,6 +66,7 @@ export const jobEn: typeof jobDe = {
       stillRunning: 'Job still running',
       noJob: 'No job loaded',
       jobRuns: 'A job is running',
+      interrupted: 'A job is interrupted: resume it or use "End job …" first.',
     },
     keptForJob: 'A job is running on the machine. Kerf stays connected so you can see it and stop it.',
   },
@@ -132,7 +132,6 @@ export const jobEn: typeof jobDe = {
     },
     start: 'Start',
     startFrom: (n: number) => `Start from contour ${n}`,
-    startOver: 'Start from the beginning',
     hint: {
       errors: (n: number) => `${n === 1 ? '1 error' : `${n} errors`} – look at the preview first`,
       offline: 'Not connected',
@@ -275,10 +274,14 @@ export const jobEn: typeof jobDe = {
     watch: 'Play to the end to mark it as viewed.',
     watchPart: (seen: number, total: number) => `Play to the end to mark it as viewed (${seen} of ${total} contours viewed).`,
     outside: 'outside the travel limits',
+    contour: (n: number) => `Contour ${n}`,
+    legend: 'Grey: cut · Orange: resumes here',
+    zeroLocked: 'Corner locked',
   },
 
   sheetJob: {
     dropRest: (n: number) => `Discard the resume from contour ${n} and load the sheet?`,
+    endStop: (n: number) => `The job stopped at contour ${n}. End the job and load the sheet? It cannot be resumed afterwards.`,
     replaceFile: (name: string) => `The machine has "${name}" from a file. Replace it with the sheet?`,
     material: (name: string, mm: string) => `${name} ${mm} mm`,
     parts: (n: number) => (n === 1 ? '1 part' : `${n} parts`),

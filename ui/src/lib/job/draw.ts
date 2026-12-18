@@ -24,6 +24,11 @@ export interface DrawOptions {
   current?: number | null;
   /** Where the machine reports the torch (work coordinates). */
   torch?: Vec3 | null;
+  /** A label at the start of the `current` contour ("Kontur 7" where an interrupted job goes on). */
+  mark?: string | null;
+  /** The work zero is locked (an interrupted job needs it): a lock at the corner, with `lockText`. */
+  zeroLocked?: boolean;
+  lockText?: string;
 }
 
 interface Palette {
@@ -85,6 +90,47 @@ export function outsideSpot(w: number, h: number, table: Rect, need = { w: 170, 
   if (!fits.length) return null;
   const best = fits.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
   return { x: best.x + best.w / 2, y: best.y + best.h / 2 };
+}
+
+/**
+ * Where a label of `size` goes beside the point `at`: above right of it, flipped to the other side
+ * where the canvas ends, and never outside it.
+ */
+export function labelSpot(at: { x: number; y: number }, size: { w: number; h: number }, w: number, h: number, gap = 10): Rect {
+  let x = at.x + gap;
+  let y = at.y - gap - size.h;
+  if (x + size.w > w - 2) x = at.x - gap - size.w;
+  if (y < 2) y = at.y + gap;
+  return { x: Math.max(2, Math.min(x, w - size.w - 2)), y: Math.max(2, Math.min(y, h - size.h - 2)), w: size.w, h: size.h };
+}
+
+/** A small padlock with its top left at (x, y), 10 × 13 px. */
+function padlock(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.arc(x + 5, y + 5, 3.2, Math.PI, 0);
+  ctx.lineTo(x + 8.2, y + 6);
+  ctx.moveTo(x + 1.8, y + 5);
+  ctx.lineTo(x + 1.8, y + 6);
+  ctx.stroke();
+  ctx.fillRect(x, y + 6, 10, 7);
+}
+
+/** A text label in a box of the canvas colour, framed in `color`. */
+function tag(ctx: CanvasRenderingContext2D, r: Rect, text: string, color: string, bg: string, pad: number) {
+  ctx.fillStyle = bg;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(r.x, r.y, r.w, r.h, 5);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, r.x + pad, r.y + r.h / 2);
+  ctx.textBaseline = 'alphabetic';
 }
 
 export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOptions) {
@@ -207,7 +253,8 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     }
     if (o.current != null) {
       const cur = mv.contour === o.current;
-      const cut = mv.t1 <= o.t && !cur;
+      // Contours before the current one are cut, also when no run of this program says so (after a restart).
+      const cut = (mv.t1 <= o.t || mv.contour < o.current) && !cur;
       ctx.globalAlpha = cut ? 0.3 : 1;
       ctx.strokeStyle = cur ? c.arc : cut ? c.rapid : c.open;
       ctx.lineWidth = cur ? 3.5 : cut ? 4 : 2;
@@ -237,6 +284,37 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.fill();
   }
   ctx.globalAlpha = 1;
+
+  const font = getComputedStyle(canvas).fontFamily;
+  const mark = o.mark ? p.contours.find((ct) => ct.index === o.current) : undefined;
+  if (mark && o.mark) {
+    ctx.font = `600 13px ${font}`;
+    const pt = { x: T.x(mark.pierce[0]), y: T.y(mark.pierce[1]) };
+    tag(ctx, labelSpot(pt, { w: ctx.measureText(o.mark).width + 16, h: 22 }, w, h), o.mark, c.arc, c.bg, 8);
+  }
+  if (o.zeroLocked) {
+    // The corner the rest needs: the zero cross and a lock in amber, the words where there is room.
+    const z = { x: T.x(0), y: T.y(0) };
+    ctx.strokeStyle = c.highlight;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(z.x - 8, z.y);
+    ctx.lineTo(z.x + 8, z.y);
+    ctx.moveTo(z.x, z.y - 8);
+    ctx.lineTo(z.x, z.y + 8);
+    ctx.stroke();
+    const text = h >= 160 && o.lockText ? o.lockText : '';
+    ctx.font = `600 12px ${font}`;
+    const r = labelSpot({ x: z.x, y: z.y + 34 }, { w: 28 + (text ? ctx.measureText(text).width + 4 : 0), h: 22 }, w, h, 6);
+    tag(ctx, r, '', c.highlight, c.bg, 0);
+    padlock(ctx, r.x + 9, r.y + 4.5, c.highlight);
+    if (text) {
+      ctx.fillStyle = c.highlight;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, r.x + 26, r.y + r.h / 2);
+      ctx.textBaseline = 'alphabetic';
+    }
+  }
 
   const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
   if (at) {

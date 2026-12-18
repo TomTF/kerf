@@ -34,8 +34,8 @@ export interface SetupFacts {
   zero: ZeroTimes;
   /** The X/Y zero there was set before the homing (zeroUnhomed). */
   unhomed: boolean;
-  /** A rest job is loaded: it keeps the zero of the cut it continues. */
-  resumed: boolean;
+  /** Why the work zero may not change (phase.zeroLock: an interrupted job or its rest job); null when it may. */
+  zeroLock: string | null;
   /** The sheet-edge flow is open: X/Y is not done until its second point is taken. */
   aligning: boolean;
   /** "Z antasten" runs. */
@@ -124,9 +124,9 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
   const offline = !f.connected ? t.block.notConnected : f.busy ? t.block.job : null;
   // Locked by an alarm: step 1 offers both ways out (homing, or unlocking only).
   const jog = f.alarm && f.jog !== null ? t.block.homeFirst : f.jog;
-  const zeroReason = jog ?? (f.resumed ? t.block.resumed : null);
+  const zeroReason = jog ?? f.zeroLock;
   const probeReason =
-    probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, resumed: f.resumed }) ?? (f.aligning ? t.block.aligning : null);
+    probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, zeroLock: f.zeroLock }) ?? (f.aligning ? t.block.aligning : null);
   // Homing cannot pass a switch that already reports "triggered": the wiring comes first.
   const limitNote = f.alarm && f.limits ? s.limits(f.limits) : null;
   const item = (id: PreflightItem['id']) => j.items?.find((i) => i.id === id) ?? null;

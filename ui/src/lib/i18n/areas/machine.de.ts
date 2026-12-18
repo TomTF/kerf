@@ -2,9 +2,8 @@
 export const machineDe = {
   /** Maschine: the view, the jog pad, zeroing and the sheet edge (MachineView, JogPad, EdgeAlign, zeroing). */
   machine: {
-    tabs: { job: 'Job', thc: 'THC', console: 'Konsole', conn: 'Verbindung' },
-    /** aria-label of the side panel with the tabs. */
-    side: 'Job, THC, Konsole und Verbindung',
+    /** `flow` and `inputs` only on narrow screens, where the side panel is the left column. */
+    tabs: { flow: 'Ablauf', job: 'Job', thc: 'THC', inputs: 'Eingänge', console: 'Konsole', conn: 'Verbindung' },
     connectNow: 'Jetzt verbinden',
     /** The banner while an alarm holds the machine. */
     alarmNext: 'Erst Referenzfahrt, dann weiterarbeiten.',
@@ -20,7 +19,63 @@ export const machineDe = {
     zeroAxis: (axis: string) => `${axis} hier auf null setzen`,
     probeZ: 'Z antasten',
     probingZ: 'Z wird angetastet …',
-    resumedLock: 'Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.',
+    /** In place of "Achsen einzeln nullen" while a job is interrupted. */
+    zeroLocked: 'Nullen gesperrt',
+    /** Console: a line Kerf did not send, and why. */
+    notSent: (why: string) => `Nicht gesendet: ${why}`,
+    /** The phase "Unterbrochen" (InterruptedCard): a job stopped or aborted with contours left. */
+    interrupted: {
+      label: 'Unterbrochen',
+      alarmLabel: 'Alarm · Unterbrochen',
+      /** The time the run ended; after Stopp with the word. */
+      stoppedAt: (time: string) => `Stopp ${time}`,
+      alarmAt: (time: string) => `Alarm ${time}`,
+      at: (n: number, total: number) => `Bei Kontur ${n} von ${total}`,
+      progress: (done: number, left: number) =>
+        `${done === 0 ? 'Noch keine Kontur ist' : done === 1 ? '1 Kontur ist' : `${done} Konturen sind`} geschnitten, ${left === 1 ? '1 fehlt' : `${left} fehlen`} noch.`,
+      keeps: 'Bleibt für die Fortsetzung',
+      /** The same in one line, after an alarm (the homing needs the room). */
+      keepsShort: 'Blech, Ecke, Job und Schnittdaten',
+      sheet: 'Blech und Ecke links vorne',
+      sheetNote: 'Blech nicht verschieben. Ecke ist gesperrt, bis der Job beendet ist.',
+      jobData: 'Job und Schnittdaten',
+      probes: 'Vor jeder Zündung wird neu angetastet.',
+      noProbe: 'Der Job tastet nicht an: Z bleibt, wie es gesetzt ist.',
+      homeDone: 'erledigt',
+      homeAfter: (time: string) => `erledigt · nach dem Stopp, ${time}`,
+      homeNow: 'jetzt dran',
+      homeNote: 'Danach passt die Ecke wieder wie vorher.',
+      /** After an alarm, beside the homing: `$X` only, to move off a limit switch. */
+      unlock: 'Entsperren',
+      unlockNote: 'Nur zum Wegfahren vom Endschalter, danach Referenzfahrt.',
+      /** In the homing step while a limit switch still reports "triggered": the next thing to do. */
+      unlockFirst: 'Erst entsperren und vom Schalter wegfahren.',
+      limitHit: (axes: string) => `Endschalter ${axes} ausgelöst`,
+      plasmaOff: 'Plasma ist aus',
+      /** The run went on while Kerf was closed or reloaded: how it ended is unknown. */
+      lostSight: 'Kerf wurde neu gestartet, während der Job lief',
+      /** Under the resume buttons: what going on does. */
+      resumeNote: 'Fährt zur Kontur, tastet an und zündet neu.',
+      resumeNoteNoProbe: 'Fährt zur Kontur und zündet neu.',
+      end: 'Job beenden …',
+      endNote: '(fragt nach, gibt die Ecke frei)',
+      endLabel: 'Job beenden bestätigen',
+      endQuestion: 'Job beenden? Fortsetzen geht danach nicht mehr. Die Ecke wird frei: Fürs nächste Blech setzt du sie neu.',
+      endYes: 'Job beenden',
+      /** The stop happened on another machine than the one connected (or chosen) now. */
+      onSimulator: 'Unterbrochen am Simulator',
+      onController: (host: string) => `Unterbrochen an der Steuerung ${host}`,
+      elsewhereNote: 'Fortsetzen geht nur dort. Mit dieser Maschine verbinden oder den Eintrag verwerfen.',
+      discard: 'Eintrag verwerfen …',
+      discardNote: '(fragt nach)',
+      discardLabel: 'Eintrag verwerfen bestätigen',
+      discardQuestion: 'Eintrag verwerfen? Der Job bleibt geladen, Fortsetzen geht danach nicht mehr. Die Ecke wird frei.',
+      discardYes: 'Verwerfen',
+      /** The browser storage refused the record (full). */
+      notSaved: 'Unterbrechung nicht gespeichert: Der Browser-Speicher ist voll. Nach einem Neustart weiß Kerf nichts mehr davon.',
+      /** After a restart: the sheet job cannot be made again, the sheet in Schneiden changed. */
+      sheetChanged: 'Unterbrochenen Job verworfen: Die Tafel in Schneiden ist nicht mehr die, von der er stammt.',
+    },
     inputs: 'Eingänge',
     limit: (axis: string) => `Endschalter ${axis}`,
     probe: 'Höhenfühler (Schwimmer)',
@@ -46,9 +101,12 @@ export const machineDe = {
       noData: 'Keine Daten von der Steuerung',
       notReady: 'Maschine ist nicht bereit',
       homeFirst: 'Erst Referenzfahrt',
-      resumed: 'Fortsetzung geladen',
       zBottom: 'Z steht ganz unten',
       aligning: 'Ausrichten läuft',
+      /** Zeroing while a job is interrupted (phase.zeroLock). */
+      interrupted: 'Ecke gesperrt, bis der Job beendet ist',
+      /** The same while a rest job is loaded without an interruption (from the preview). */
+      restLoaded: 'Ecke gesperrt, solange der Restjob geladen ist. „Ganzen Job laden“ gibt sie frei.',
     },
     /** The card "Ablauf" (WorkflowCard, setup.ts): every step from the homing to Start. */
     setup: {
