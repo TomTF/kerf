@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { NO_ZERO } from './job/preflight';
-import { axisList, backAtBefore, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult } from './zero-undo';
+import { axisList, backAtBefore, probeFailedText, settle, takeUndo, undoBlock, undoLine, undoText, zeroResult } from './zero-undo';
 
 const before = { x: 5.853, y: 25.802, z: -15.8 };
 const after = { x: 452, y: 25.802, z: -15.8 };
@@ -55,5 +55,18 @@ describe('zero undo', () => {
     expect(undoText(['x'])).toBe('X auf null gesetzt.');
     expect(undoText(['x', 'y'])).toBe('X und Y auf null gesetzt.');
     expect(axisList(['x', 'y', 'z'])).toBe('X, Y und Z');
+  });
+});
+
+describe('Z antasten', () => {
+  it('undoes the Z offset alone', () => {
+    const u = takeUndo(['z'], { x: 5.853, y: 25.802, z: 0 }, { x: 1, y: 2, z: -3 }, NO_ZERO, null, 0, 1);
+    expect(undoLine(u)).toBe('G10 L2 P1 Z0');
+  });
+
+  it('says why it ended early', () => {
+    expect(probeFailedText('Antasten: kein Blech gefunden')).toBe('Z antasten abgebrochen (Antasten: kein Blech gefunden). Z-Nullpunkt prüfen.');
+    expect(probeFailedText('Gestoppt')).toBe('Z antasten abgebrochen (Gestoppt). Z-Nullpunkt prüfen.');
+    expect(probeFailedText('')).toBe('Z antasten abgebrochen. Z-Nullpunkt prüfen.');
   });
 });

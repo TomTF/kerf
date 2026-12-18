@@ -29,8 +29,8 @@
       ? { text: barText(job.progress), tone: 'run' }
       : job.adopted && job.busy
         ? { text: ADOPTED_TEXT + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
-        : job.kind === 'frame' && job.run === 'running'
-        ? { text: 'Umriss läuft', tone: 'frame' }
+        : job.task && job.run === 'running'
+        ? { text: job.task, tone: 'frame' }
         : job.outcome && !job.endSeen
           ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }
           : null,

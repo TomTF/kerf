@@ -12,10 +12,21 @@ import { arcPoints, arcTolerance, type Box, type Contour, type Program, type Vec
 const PROBE_SNAP = Math.hypot(0.5 / 13.333, 0.5 / 13.333);
 
 /**
- * Who can fix an error: `zero` at the machine (work zero, sheet rotation), `sheet` only a changed
- * program (for a Kerf job: the sheet in Schneiden; for a file: another file).
+ * Who can fix an error: `zero` at the machine (X/Y work zero, sheet rotation), `zeroZ` at the
+ * machine with "Z antasten", `sheet` only a changed program (for a Kerf job: the sheet in
+ * Schneiden; for a file: another file).
  */
-export type Fix = 'zero' | 'sheet';
+export type Fix = 'zero' | 'zeroZ' | 'sheet';
+
+/** Z0 this close (mm) to the top of the travel was never set on a sheet (FluidNC starts with 0). */
+export const Z_TOP_ROOM = 1;
+
+/** The Z work zero sits at the top of the travel: not on a sheet. */
+export function zeroZAtTop(wcoZ: number): boolean {
+  return wcoZ > TRAVEL.z[1] - Z_TOP_ROOM;
+}
+
+const PROBE_HERE = 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.';
 
 export interface Finding {
   level: 'error' | 'hint';
@@ -28,6 +39,11 @@ export interface Finding {
 
 export interface CheckResult {
   findings: Finding[];
+  /**
+   * X and Y stay inside the travel: the outline run can go, also while the Z zero is not on the
+   * sheet (it moves at a height clamped below the top).
+   */
+  xyTravelOk: boolean;
   /** One entry per check, for the checklist in the simulation view. */
   summary: { label: string; ok: boolean; level: 'error' | 'hint' }[];
 }
@@ -71,6 +87,7 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   const procFindings = findings.filter((f) => !travel.includes(f) && !order.includes(f) && !rapids.includes(f));
   return {
     findings,
+    xyTravelOk: travel.every((f) => f.fix === 'zeroZ'),
     summary: [
       { label: wco ? 'Alle Bahnen im Verfahrweg' : 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)', ok: travel.length === 0, level: 'error' },
       { label: 'Vor jedem Zünden Höhe gemessen, Höhenregelung vor Brenner aus beendet', ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
@@ -91,14 +108,33 @@ function checkTravel(p: Program, wco: Vec3 | null): Finding[] {
   const out: Finding[] = [];
   const axis = (name: string, lo: number, hi: number, [min, max]: readonly [number, number], fix: Fix) => {
     if (lo < min - 1e-6 || hi > max + 1e-6) {
-      out.push({ level: 'error', text: `${name} verlässt den Verfahrweg (${fmt(lo)} … ${fmt(hi)} mm, erlaubt ${min} … ${max}). Nullpunkt prüfen.`, fix });
+      const then = fix === 'zero' ? 'Nullpunkt X/Y neu setzen.' : 'Der Job ist größer als der Tisch.';
+      out.push({ level: 'error', text: `${name} verlässt den Verfahrweg (${fmt(lo)} … ${fmt(hi)} mm, erlaubt ${fmt(min)} … ${fmt(max)}). ${then}`, fix });
     }
   };
   const xy = fits ? 'zero' : 'sheet';
   axis('X', b.minX + wco[0], b.maxX + wco[0], TRAVEL.x, xy);
   axis('Y', b.minY + wco[1], b.maxY + wco[1], TRAVEL.y, xy);
-  if (p.zRange) axis('Z', p.zRange[0] + wco[2], p.zRange[1] + wco[2], TRAVEL.z, 'zero');
+  const z = p.zRange && checkZ(p.zRange, wco[2]);
+  if (z) out.push(z);
   return out;
+}
+
+/**
+ * The job's Z range against the travel at this Z zero. The numbers are work coordinates, as in
+ * the program: the job's heights against the room above and below Z0.
+ */
+function checkZ([lo, hi]: [number, number], wcoZ: number): Finding | null {
+  const [min, max] = TRAVEL.z;
+  const error = (text: string): Finding => ({ level: 'error', text: `${text} ${PROBE_HERE}`, fix: 'zeroZ' });
+  if (hi + wcoZ > max + 1e-6) {
+    if (zeroZAtTop(wcoZ)) return error('Z-Nullpunkt liegt nicht auf dem Blech.');
+    return error(`Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z ${fmt(hi)} mm, über dem Nullpunkt ist nur Platz bis Z ${fmt(max - wcoZ)} mm.`);
+  }
+  if (lo + wcoZ < min - 1e-6) {
+    return error(`Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z ${fmt(lo)} mm, unter dem Nullpunkt ist nur Platz bis Z ${fmt(min - wcoZ)} mm.`);
+  }
+  return null;
 }
 
 function contains(outer: Box, inner: Box): boolean {

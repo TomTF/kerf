@@ -1505,6 +1505,40 @@ mod tests {
         );
     }
 
+    /// "Z antasten" as the UI sends it (ui/src/lib/jog.ts `probeZero`, switch travel 1.5 mm),
+    /// from just below the top of the travel, where Z stands after homing.
+    #[test]
+    fn z_probe_puts_the_work_zero_on_the_sheet() {
+        let mut m = unlocked();
+        m.execute("G0 X300 Y200 Z-1");
+        settle(&mut m);
+        assert_eq!(m.wco, [0.0; 3], "Z0 still at the top");
+        for line in [
+            "G91 G21",
+            "G38.2 Z-98.5 F300",
+            "G10 L20 P1 Z-1.5",
+            "G90 G54",
+            "G0 Z5",
+        ] {
+            assert_eq!(send(&mut m, line), vec!["ok"], "{line}");
+        }
+        let said = settle(&mut m);
+        assert!(said.is_empty(), "{said:?}");
+        assert_eq!(m.state, State::Idle);
+        // Where the switch triggers is Z -1.5: Z0 lies the switch travel above it.
+        assert!((m.wco[2] - (SHEET_Z + 1.5)).abs() < 1e-9, "{:?}", m.wco);
+        assert!((m.mpos[2] - (m.wco[2] + 5.0)).abs() < 1e-9, "{:?}", m.mpos);
+        assert_eq!(m.wco[..2], [0.0, 0.0], "X/Y untouched");
+        // X/Y stay, but for the step grid the probe ends on.
+        for (i, want) in [300.0, 200.0].into_iter().enumerate() {
+            assert!(
+                (m.mpos[i] - want).abs() <= 0.5 / STEPS_PER_MM[i],
+                "{:?}",
+                m.mpos
+            );
+        }
+    }
+
     #[test]
     fn probe_target_outside_the_travel_raises_alarm_2() {
         let mut m = unlocked();

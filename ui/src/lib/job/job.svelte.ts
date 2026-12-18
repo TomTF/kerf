@@ -5,10 +5,11 @@ import { detachedEnd } from '../connection';
 import { alarmText } from '../machine-format';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
+import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
 import { checkProgram, type Finding } from './checks';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
-import { lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
+import { endReason, lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
 import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { restFrom, rotateProgram } from './transform';
@@ -77,7 +78,13 @@ class JobStore {
   via = $state<Via | null>(null);
   acked = $state(0);
   total = $state(0);
+  /**
+   * How the last job run ended, for the panel. An outline run or a sequence leaves it alone: they
+   * say how they ended in a notice, so nothing reads as a job that ran.
+   */
   result = $state<string | null>(null);
+  /** What the outline run or sequence under way does ("Umriss läuft", "Z wird angetastet …"); null otherwise. */
+  task = $state<string | null>(null);
   /** Simulation playhead in seconds; shared by the preview and the simulation view. */
   playhead = $state(0);
 
@@ -331,8 +338,8 @@ class JobStore {
 
   #ended(run: 'done' | 'failed', end: EndKind, result: string) {
     this.run = run;
+    if (this.kind !== 'job') return this.#sideEnded(run === 'done' ? null : endReason(result));
     this.result = result;
-    if (this.kind !== 'job') return;
     this.#lastJob = { end, line: this.currentLine, result };
     this.endSeen = false;
     // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
@@ -421,12 +428,26 @@ class JobStore {
     await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
   }
 
+  /**
+   * An outline run or sequence ended: `why` it stopped early, null when it went through. The
+   * outline run says so in a notice; a sequence's caller does (see sequence).
+   */
+  #sideEnded(why: string | null) {
+    this.task = null;
+    const waiters = this.#endWaiters;
+    this.#endWaiters = [];
+    for (const done of waiters) done(why);
+    if (this.kind !== 'frame') return;
+    if (why === null) notice.show('Umriss abgefahren.');
+    else notice.show(`Umriss abfahren abgebrochen (${why}).`, null, 'warn');
+  }
+
   /** Moves around the job's outline at safe height, torch off: does the sheet fit? */
   async frame() {
     const b = this.program?.bounds;
     const wco = this.wco;
     if (!b || !wco || this.busy || machine.offsetPending) return;
-    if (!this.checks?.summary[0]?.ok) return; // out of travel: framing would end in ALARM:2
+    if (!this.checks?.xyTravelOk) return; // out of travel: framing would end in ALARM:2
     // Z15 above work zero may be above the top of travel when the zero sits high.
     const z = Math.min(FRAME_Z, TRAVEL.z[1] - FRAME_TOP_MARGIN - wco[2]);
     const lines = [
@@ -438,16 +459,32 @@ class JobStore {
       `G0 X${n(b.minX)}`,
       `G0 Y${n(b.minY)}`,
     ];
-    await this.#send(lines, lines.map(() => 0), 'stream', 'frame');
+    await this.#send(lines, lines.map(() => 0), 'stream', 'frame', 'Umriss läuft');
   }
 
-  /** Short command sequences that must not interleave with the console (probe test). */
-  async sequence(lines: string[]) {
-    if (this.busy) return;
-    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence');
+  /**
+   * Short command sequences that must not interleave with the console (probe test, "Z antasten").
+   * `task` shows while it runs. Resolves once it ended: null when the controller took every line,
+   * else why it stopped ("Gestoppt", the alarm …). The caller tells the operator.
+   */
+  async sequence(lines: string[], task: string): Promise<string | null> {
+    if (this.busy) return 'Ein Job läuft';
+    const ended = new Promise<string | null>((done) => this.#endWaiters.push(done));
+    await this.#send(lines, lines.map(() => 0), 'stream', 'sequence', task);
+    return ended;
   }
 
-  async #send(lines: string[], sourceLine: number[], via: Via, kind: RunKind) {
+  /** "Antasten testen": down until the float switch triggers, then back up (see probeTest). */
+  async testProbe(lines: string[]) {
+    const why = await this.sequence(lines, 'Antasten wird getestet …');
+    if (why === null) notice.show('Antasten getestet: Der Schwimmer hat ausgelöst.');
+    else notice.show(`Antasten testen abgebrochen (${why}).`, null, 'warn');
+  }
+
+  /** Waiting for the end of the sequence under way (see sequence). */
+  #endWaiters: ((why: string | null) => void)[] = [];
+
+  async #send(lines: string[], sourceLine: number[], via: Via, kind: RunKind, task: string | null = null) {
     // Claimed before the first await, so a double tap cannot start a second run.
     if (this.run === 'running' || this.run === 'detached') return;
     this.run = 'running';
@@ -466,7 +503,8 @@ class JobStore {
     this.ranOn = machine.target;
     this.acked = 0;
     this.total = lines.length;
-    this.result = null;
+    this.task = task;
+    if (kind === 'job') this.result = null;
     try {
       await this.#listen();
       await backend.jobStart(lines, via === 'sd');
@@ -511,8 +549,7 @@ class JobStore {
   #endText(end: JobEnd): string {
     switch (end.kind) {
       case 'done':
-        // The outline run is no job: it must not read as one that was cut.
-        return this.kind === 'frame' ? 'Umriss abgefahren' : 'Fertig';
+        return 'Fertig';
       case 'rejected':
         // An SD job reports the lines surely done before the error, not the line itself.
         return rejectedText({

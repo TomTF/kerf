@@ -21,6 +21,13 @@ export interface MockRun {
 const HOLD_INSIDE = 4;
 /** Hard limit alarm: what `end: 'alarm'` reports. */
 const LIMIT_ALARM = 1;
+/** A probe that reached its target without touching the sheet. */
+const PROBE_ALARM = 5;
+/**
+ * Machine Z where the float switch triggers on the sheet. With the switch travel of 1,5 mm the
+ * default zero below (Z −15,8) lies on its surface, as after "Z antasten".
+ */
+const SHEET_Z = -17.3;
 
 /**
  * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
@@ -34,7 +41,8 @@ const LIMIT_ALARM = 1;
 /**
  * `adopt`: the connect takes over a session on which a job runs (the window was reloaded mid-job):
  * 'sd' a file job at 42 %, 'stream' a job the backend sends. `lateMs`: the first status report
- * comes this late (the disconnect question waits for it).
+ * comes this late (the disconnect question waits for it). `zTop`: the Z zero still at the top of
+ * the travel, the torch up there too (after power-on and homing, before "Z antasten").
  */
 export function createMockBackend(
   opts: {
@@ -46,6 +54,7 @@ export function createMockBackend(
     run?: MockRun;
     adopt?: 'sd' | 'stream';
     lateMs?: number;
+    zTop?: boolean;
   } = {},
 ): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
@@ -57,9 +66,11 @@ export function createMockBackend(
   let dropped = false;
   /** State of a held job (`opts.run`); null: as `opts.alarm` says. */
   let held: 'run' | 'idle' | 'alarm' | null = null;
-  const mpos = { x: 452, y: 233.5, z: -12 };
+  const mpos = { x: 452, y: 233.5, z: opts.zTop ? 0 : -12 };
   // A zero near the table corner, so the demo sheet (`?demo`) fits the travel. "Null" moves it.
-  const wco = { x: 5.853, y: 25.802, z: -15.8 };
+  const wco = { x: 5.853, y: 25.802, z: opts.zTop ? 0 : -15.8 };
+  /** G91 is on (a probe sequence). */
+  let relative = false;
   const status = (): MachineStatus => ({
     state: { kind: opts.adopt ? 'run' : (held ?? (opts.alarm ? 'alarm' : 'idle')) },
     mpos: { ...mpos },
@@ -124,6 +135,13 @@ export function createMockBackend(
       // Pretends the controller accepts one line every 50 ms.
       let acked = 0;
       const tick = setInterval(() => {
+        if (!moveZ(lines[acked] ?? '')) {
+          clearInterval(tick);
+          held = 'alarm';
+          emit({ type: 'message', value: { type: 'alarm', value: PROBE_ALARM } });
+          emitJob({ type: 'end', value: { kind: 'alarm', code: PROBE_ALARM } });
+          return;
+        }
         acked += 1;
         emitJob({ type: 'progress', value: { acked, total: lines.length } });
         if (acked >= lines.length) {
@@ -153,6 +171,31 @@ export function createMockBackend(
       const a = axis!.toLowerCase() as 'x' | 'y' | 'z';
       wco[a] = m[1] === '2' ? Number(value) : mpos[a] - Number(value);
     }
+  }
+
+  /**
+   * What a job line does to Z, as far as the preview needs it: G90/G91, Z moves, a probe that
+   * stops on the sheet, G10. False when a probe found no sheet (the controller raises ALARM:5).
+   */
+  function moveZ(line: string): boolean {
+    const l = line.toUpperCase();
+    if (/G91(?![.\d])/.test(l)) relative = true;
+    if (/G90(?![.\d])/.test(l)) relative = false;
+    if (/^G10\b/.test(l)) {
+      setOffset(line);
+      return true;
+    }
+    const m = /Z\s*([-+]?[\d.]+)/.exec(l);
+    if (!m) return true;
+    const v = Number(m[1]);
+    const target = /G53/.test(l) ? v : relative ? mpos.z + v : wco.z + v;
+    if (!/G38\.2/.test(l)) {
+      mpos.z = target;
+      return true;
+    }
+    if (target > SHEET_Z) return false;
+    mpos.z = SHEET_Z;
+    return true;
   }
 
   /** Acks the job into contour `run.contour` at once and holds or ends it there. */

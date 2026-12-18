@@ -272,16 +272,36 @@ describe('work zero time', () => {
     report(machine, 'idle', null, OLD);
     vi.setSystemTime(new Date(2026, 11, 17, 10, 42));
     await machine.setOffset('G10 L20 P1 X0 Y0');
-    expect(machine.zero).toEqual({ x: null, y: null, wco: null }); // not taken yet
+    expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null }); // not taken yet
     vi.setSystemTime(new Date(2026, 11, 17, 10, 43));
     report(machine, 'idle', null, NEW);
     const t = Date.now();
-    expect(machine.zero).toEqual({ x: t, y: t, wco: { x: 210, y: 80 } });
-    expect(machine.zeroTimes).toEqual({ x: t, y: t });
-    // Z alone leaves the X/Y stamp.
+    expect(machine.zero).toEqual({ x: t, y: t, z: null, wco: { x: 210, y: 80, z: -10 } });
+    expect(machine.zeroTimes).toEqual({ x: t, y: t, z: null });
+    // Z alone leaves the X/Y stamp and stamps Z.
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 44));
     await machine.setOffset('G10 L20 P1 Z0');
     report(machine, 'idle', null, { ...NEW, z: -12 });
-    expect(machine.zero.x).toBe(t);
+    expect(machine.zero).toEqual({ x: t, y: t, z: Date.now(), wco: { x: 210, y: 80, z: -12 } });
+    expect(machine.zeroTimes).toEqual({ x: t, y: t, z: Date.now() });
+  });
+
+  it('stamps Z after a probe sequence once its offset shows, or after the short wait', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    report(machine, 'idle', null, OLD);
+    // The report during the probe already showed the new offset.
+    report(machine, 'idle', null, { ...OLD, z: -78.5 });
+    machine.offsetTaken(['z'], OLD, 1500);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero).toMatchObject({ x: null, y: null, z: Date.now(), wco: { z: -78.5 } });
+    // The same offset again: stamped once the wait is over.
+    vi.setSystemTime(Date.now() + 60_000);
+    machine.offsetTaken(['z'], { ...OLD, z: -78.5 }, 1500);
+    expect(machine.offsetPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero.z).toBe(Date.now());
   });
 
   it('the same zero again is stamped after the wait', async () => {
@@ -291,7 +311,7 @@ describe('work zero time', () => {
     await machine.setOffset('G10 L20 P1 X0 Y0');
     await vi.advanceTimersByTimeAsync(6000);
     expect(machine.offsetPending).toBe(false);
-    expect(machine.zero.wco).toEqual({ x: 100, y: 50 });
+    expect(machine.zero.wco).toEqual({ x: 100, y: 50, z: -10 });
   });
 
   it('is not stamped when the line did not get out', async () => {
@@ -303,7 +323,7 @@ describe('work zero time', () => {
     fake.sendFails = false;
     expect(machine.offsetPending).toBe(false);
     report(machine, 'idle', null, NEW);
-    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+    expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null });
   });
 
   it('no longer counts once the offset changed elsewhere (console)', async () => {
@@ -314,7 +334,7 @@ describe('work zero time', () => {
     report(machine, 'idle', null, NEW);
     expect(machine.zeroTimes.x).not.toBeNull();
     report(machine, 'idle', null, { x: 300, y: 80, z: -10 }); // G92 or G10 typed in the console
-    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+    expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
   });
 
   it('is kept over a reconnect to the same target and forgotten on another', async () => {
@@ -328,7 +348,7 @@ describe('work zero time', () => {
     await machine.connect({ kind: 'simulator' });
     expect(machine.zero).toEqual(stamp);
     await machine.switchTo(CONTROLLER, false);
-    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+    expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null });
   });
 });
 
@@ -354,11 +374,11 @@ describe('undo of a zero', () => {
     expect(fake.sent).toEqual(['G10 L2 P1 X101']);
     expect(machine.offsetPending).toBe(true);
     // Until the controller shows the old offset, the stamp does not count.
-    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+    expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
     report(machine, 'idle', null, { x: 101, y: 51, z: -10 });
     expect(machine.offsetPending).toBe(false);
     expect(machine.zero).toEqual(first);
-    expect(machine.zeroTimes).toEqual({ x: first.x, y: first.y });
+    expect(machine.zeroTimes).toEqual({ x: first.x, y: first.y, z: null });
   });
 
   it('keeps the new zero when the undo did not get out', async () => {
@@ -369,7 +389,7 @@ describe('undo of a zero', () => {
     report(machine, 'idle', null, NEW);
     const stamp = { ...machine.zero };
     fake.sendFails = true;
-    await machine.restoreOffset('G10 L2 P1 X100 Y50', { x: null, y: null, wco: null });
+    await machine.restoreOffset('G10 L2 P1 X100 Y50', { x: null, y: null, z: null, wco: null });
     expect(machine.offsetPending).toBe(false);
     expect(machine.zero).toEqual(stamp);
   });

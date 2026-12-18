@@ -11,7 +11,8 @@
   import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
-  import { jogBlock, probeTest, type Axis } from '../lib/jog';
+  import { jogBlock, probeTest, probeZero, probeZeroBlock, type Axis } from '../lib/jog';
+  import { plate } from '../lib/cam/plate.svelte';
   import { machine } from '../lib/machine.svelte';
   import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
@@ -99,6 +100,15 @@
   const probeLines = $derived(probeTest(machine.status?.mpos));
   /** A loaded rest job relies on the zero and rotation of the cut it continues. */
   const zeroOk = $derived(ready && !job.resumedAt);
+  /** Why "Z antasten" is locked; the switch travel is the one the jobs probe with. */
+  const probeZReason = $derived(
+    probeZeroBlock({
+      jog: jogReason,
+      homed: machine.homed,
+      noRoom: !probeZero(machine.status?.mpos, plate.options.probeOffset),
+      resumed: !!job.resumedAt,
+    }),
+  );
   const limitsActive = $derived(
     [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
   );
@@ -168,7 +178,21 @@
         {/each}
       </div>
       <!-- A wrong tap on "Null" loses the sheet's zero: the notice bar offers "Rückgängig". -->
-      <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={() => zeroing.zero(['x', 'y'])} />
+      <!-- The zero buttons as one group, a little closer together than the card's rows. -->
+      <div class="zeros">
+        <EdgeAlign ready={zeroOk} bind:active={aligning} onzero={() => zeroing.zero(['x', 'y'])} />
+        <!-- Z0 on the sheet surface: the job travels and probes relative to it. -->
+        <div class="zprobe">
+          <SpotTarget id="zeroZ">
+            <Button disabled={!!probeZReason || aligning || zeroing.probing} onclick={() => zeroing.probeZ(plate.options.probeOffset)}>
+              <span class="moves-dot"></span>Z antasten
+            </Button>
+          </SpotTarget>
+          <span class="zhint" class:busy={zeroing.probing}>
+            {zeroing.probing ? 'Z wird angetastet …' : (probeZReason ?? 'Setzt Z0 hier auf das Blech')}
+          </span>
+        </div>
+      </div>
       {#if ready && job.resumedAt}
         <p class="lock">Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.</p>
       {/if}
@@ -193,7 +217,7 @@
           <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
         </SpotTarget>
       </div>
-      <Button disabled={!ready || !probeLines} onclick={() => probeLines && job.sequence(probeLines)}><span class="moves-dot"></span>Antasten testen</Button>
+      <Button disabled={!ready || !probeLines} onclick={() => probeLines && job.testProbe(probeLines)}><span class="moves-dot"></span>Antasten testen</Button>
       <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
     </Card>
   </div>
@@ -424,6 +448,29 @@
     grid-column: 1 / span 2;
     align-self: stretch;
     min-height: 0;
+  }
+  .zeros {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  .zprobe {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .zprobe :global(button) {
+    white-space: nowrap;
+  }
+  .zhint {
+    min-width: 0;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--text-muted);
+  }
+  .zhint.busy {
+    color: var(--text);
+    font-weight: 600;
   }
   .lock {
     margin: 0;

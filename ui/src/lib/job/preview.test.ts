@@ -6,6 +6,7 @@ import { readProgram } from './program';
 
 const travel: Finding = { level: 'error', text: 'X verlässt den Verfahrweg', fix: 'zero' };
 const probe: Finding = { level: 'error', text: 'Kontur 1: Zündung ohne vorheriges Antasten.', fix: 'sheet' };
+const zTop: Finding = { level: 'error', text: 'Z-Nullpunkt liegt nicht auf dem Blech.', fix: 'zeroZ' };
 
 describe('previewNext', () => {
   it('goes on without errors', () => {
@@ -16,6 +17,13 @@ describe('previewNext', () => {
   it('sends errors the zero can fix to the machine', () => {
     expect(previewNext([travel, travel], true)).toBe('zero');
     expect(previewNext([travel], false)).toBe('zero');
+  });
+
+  it('sends a Z zero error to "Z antasten", after the X/Y zero when both are wrong', () => {
+    expect(previewNext([zTop], true)).toBe('zeroZ');
+    expect(previewNext([zTop], false)).toBe('zeroZ');
+    expect(previewNext([zTop, travel], true)).toBe('zero');
+    expect(previewNext([zTop, probe], true)).toBe('sheet');
   });
 
   it('sends other errors back to the sheet, or nowhere for a file', () => {
@@ -54,7 +62,11 @@ describe('who can fix a check error', () => {
 
   it('a Z out of travel: the Z zero', () => {
     const errors = checkProgram(p, [10, 10, 5]).findings.filter((f) => f.level === 'error');
-    expect(errors.map((f) => f.fix)).toEqual(['zero']);
+    expect(errors.map((f) => f.fix)).toEqual(['zeroZ']);
+    // The case from the simulator: X/Y set, Z0 still at the top after homing.
+    const top = checkProgram(p, [100, 100, 0]).findings.filter((f) => f.level === 'error');
+    expect(top.map((f) => f.text)).toEqual(['Z-Nullpunkt liegt nicht auf dem Blech. An der Maschine den Brenner über das Blech fahren und „Z antasten“.']);
+    expect(previewNext(top, true)).toBe('zeroZ');
   });
 
   it('a job larger than the table: the program, with or without a zero', () => {

@@ -2,7 +2,7 @@
  * A control another place pointed to (a line of "Vor dem Start", the preview's next step) is
  * ringed for a moment, so the eye finds it. Pointing never presses it.
  */
-export type SpotId = 'home' | 'zero' | 'frame' | 'start';
+export type SpotId = 'home' | 'zero' | 'zeroZ' | 'frame' | 'start';
 
 /** How long the ring stays (ms). */
 const RING_MS = 2500;

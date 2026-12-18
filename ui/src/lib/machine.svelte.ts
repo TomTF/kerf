@@ -91,7 +91,7 @@ class MachineStore {
    */
   homed = $derived(this.#homing.homed);
   /**
-   * When Kerf last set the X and Y work zero, with the offset the controller then reported;
+   * When Kerf last set the work zero per axis, with the offset the controller then reported;
    * cleared when the target changes.
    */
   zero = $state<ZeroStamp>(NO_ZERO);
@@ -362,13 +362,23 @@ class MachineStore {
     return new Promise((done) => this.#offsetWaiters.push(done));
   }
 
+  /**
+   * A sequence the job store sent ("Z antasten") set the offset of `axes`; `before` is the offset
+   * from before it. Stamps them once a report shows the new offset, or after `waitMs` (the same
+   * offset again changes nothing). The sequence ended without error, so the controller took it.
+   */
+  offsetTaken(axes: Axis[], before: Position, waitMs: number) {
+    this.#holdChecks(axes, before, waitMs);
+    if (this.status?.wco && wcoKey(this.status.wco) !== this.#offsetBefore) this.#offsetSettled();
+  }
+
   /** Checks wait for the new offset; `axes` are stamped once it shows. */
-  #holdChecks(axes: Axis[]) {
+  #holdChecks(axes: Axis[], before = this.status?.wco, waitMs = OFFSET_WAIT_MS) {
     this.#zeroAxes = axes;
-    this.#offsetBefore = this.status?.wco ? wcoKey(this.status.wco) : '';
+    this.#offsetBefore = before ? wcoKey(before) : '';
     this.offsetPending = true;
     clearTimeout(this.#offsetTimer);
-    this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
+    this.#offsetTimer = setTimeout(() => this.#offsetSettled(), waitMs);
   }
 
   /** Drops the offset change under way unstamped; its waiters learn nothing (null). */
@@ -384,7 +394,7 @@ class MachineStore {
 
   /**
    * The new offset shows in a report (or the wait is over: the same zero again changes nothing).
-   * Only then is the X/Y zero stamped, with the offset the controller reports.
+   * Only then is the zero stamped, with the offset the controller reports.
    */
   #offsetSettled() {
     clearTimeout(this.#offsetTimer);
@@ -395,20 +405,21 @@ class MachineStore {
     const waiters = this.#offsetWaiters;
     this.#offsetWaiters = [];
     for (const done of waiters) done(wco ? { ...wco } : null);
-    if (!wco || !(axes.includes('x') || axes.includes('y'))) return;
+    if (!wco || !axes.length) return;
     const now = Date.now();
-    this.zero = { x: axes.includes('x') ? now : this.zero.x, y: axes.includes('y') ? now : this.zero.y, wco: { x: wco.x, y: wco.y } };
+    const at = (a: Axis) => (axes.includes(a) ? now : this.zero[a]);
+    this.zero = { x: at('x'), y: at('y'), z: at('z'), wco: { ...wco } };
   }
 
   /**
-   * Browser preview only (`?ready`, screenshots): as if homed and the X/Y zero just set at the
+   * Browser preview only (`?ready`, screenshots): as if homed and the zero just set at the
    * reported offset.
    */
   previewPrepared() {
     if (isTauri || !this.status?.wco) return;
     this.#homing = { homed: true, running: false, sent: false };
     const now = Date.now();
-    this.zero = { x: now, y: now, wco: { x: this.status.wco.x, y: this.status.wco.y } };
+    this.zero = { x: now, y: now, z: now, wco: { ...this.status.wco } };
   }
 
   async realtime(command: Realtime) {

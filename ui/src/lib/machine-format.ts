@@ -36,6 +36,8 @@ const ALARMS: Record<number, string> = {
   1: 'Endschalter ausgelöst',
   2: 'Soft-Limit: Ziel außerhalb des Verfahrwegs',
   3: 'Abbruch während einer Bewegung – Position neu referenzieren',
+  4: 'Antasten: Schwimmer war schon ausgelöst',
+  5: 'Antasten: kein Blech gefunden',
 };
 
 export function alarmText(code: number): string {

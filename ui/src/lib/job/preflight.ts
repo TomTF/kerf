@@ -57,18 +57,19 @@ export function zeroAxes(line: string): Axis[] {
   return (['x', 'y', 'z'] as const).filter((a) => new RegExp(`${a}\\s*[-+]?[\\d.]`, 'i').test(m[1]!));
 }
 
-/** When the X and Y work zero were last set in Kerf (ms), per axis. */
+/** When the work zero was last set in Kerf (ms), per axis. Z by "Z antasten" or "Null". */
 export interface ZeroTimes {
   x: number | null;
   y: number | null;
+  z: number | null;
 }
 
-/** The zero times together with the work offset (X/Y) the controller reported when it took them. */
+/** The zero times together with the work offset the controller reported when it took them. */
 export interface ZeroStamp extends ZeroTimes {
-  wco: { x: number; y: number } | null;
+  wco: { x: number; y: number; z: number } | null;
 }
 
-export const NO_ZERO: ZeroStamp = { x: null, y: null, wco: null };
+export const NO_ZERO: ZeroStamp = { x: null, y: null, z: null, wco: null };
 
 /** Within this (mm), the reported work offset is still the stamped one. */
 const SAME_WCO = 1e-3;
@@ -76,12 +77,14 @@ const SAME_WCO = 1e-3;
 /**
  * The zero times while the controller still has the zero Kerf stamped. A zero changed elsewhere
  * (G10 or G92 typed in the console, another program) is not known to be for this sheet. With no
- * report at hand the stamp stands.
+ * report at hand the stamp stands. X/Y and Z count apart: every probe of a job moves the Z zero.
  */
-export function zeroNow(z: ZeroStamp, wco: { x: number; y: number } | null | undefined): ZeroTimes {
-  if (!z.wco) return { x: null, y: null };
-  if (wco && (Math.abs(wco.x - z.wco.x) > SAME_WCO || Math.abs(wco.y - z.wco.y) > SAME_WCO)) return { x: null, y: null };
-  return { x: z.x, y: z.y };
+export function zeroNow(z: ZeroStamp, wco: { x: number; y: number; z: number } | null | undefined): ZeroTimes {
+  const stamped = z.wco;
+  if (!stamped) return { x: null, y: null, z: null };
+  const moved = (a: 'x' | 'y' | 'z') => !!wco && Math.abs(wco[a] - stamped[a]) > SAME_WCO;
+  const xy = moved('x') || moved('y');
+  return { x: xy ? null : z.x, y: xy ? null : z.y, z: moved('z') ? null : z.z };
 }
 
 export type PreflightId = 'home' | 'zero' | 'preview' | 'frame' | 'thc';
@@ -90,6 +93,8 @@ export interface PreflightFacts {
   homed: boolean;
   /** The controller reports a work offset. */
   wcoKnown: boolean;
+  /** The Z work zero sits at the top of the travel: never set on a sheet (see zeroZAtTop). */
+  zTop: boolean;
   zero: ZeroTimes;
   /** When the job was loaded (see JobStamps). */
   loadedAt: number;
@@ -116,6 +121,8 @@ export interface PreflightItem {
   open: string;
   /** Open and worth a warning (amber): a zero from before, a THC set point that differs. */
   warn: boolean;
+  /** The control a tap rings, when not the one named by `id` (the Z zero is open alone). */
+  ring?: 'zeroZ';
 }
 
 /** Wall-clock time as `10:42`. */
@@ -177,12 +184,32 @@ export function restZeroMoved(zero: ZeroTimes, restAfter: number | null | undefi
   return (zero.x !== null && zero.x > restAfter) || (zero.y !== null && zero.y > restAfter);
 }
 
+/**
+ * Z0 lies on this sheet: probed (or zeroed) after the job was loaded, or a run of this job
+ * probed since, as it does before every pierce; for a rest job the run it continues. Never at the
+ * top of the travel, where the safe height has no room.
+ */
+export function zeroZForJob(f: Pick<PreflightFacts, 'zTop' | 'zero' | 'loadedAt' | 'doneAt' | 'restAfter'>): boolean {
+  if (f.zTop) return false;
+  const probed = f.zero.z !== null && f.zero.z >= f.loadedAt;
+  const ran = (f.doneAt !== null && f.doneAt >= f.loadedAt) || (f.restAfter !== null && f.restAfter !== undefined);
+  return probed || ran;
+}
+
+const Z_MISSING = 'Z-Nullpunkt fehlt';
+
 export function preflight(f: PreflightFacts): PreflightItem[] {
   const since = countsFrom(f.loadedAt, f.doneAt);
   const moved = restZeroMoved(f.zero, f.restAfter);
-  const zeroOk = zeroForJob(f.zero, since) && !moved;
+  const xyOk = zeroForJob(f.zero, since) && !moved;
+  const zOk = zeroZForJob(f);
+  const zeroOk = xyOk && zOk;
   const zeroAt = xyZeroAt(f.zero);
   const usedZero = cutBefore(f.zero, f.doneAt) && zeroForJob(f.zero, f.loadedAt);
+  /** Why X/Y is open, in a few words; `check` adds "prüfen" where it stands alone. */
+  const xyState = (check: boolean) =>
+    moved ? 'seit dem Abbruch geändert' : usedZero ? `schon geschnitten${check ? ', prüfen' : ''}` : f.wcoKnown ? `von früher${check ? ', prüfen' : ''}` : 'unbekannt';
+  const xyOpen = moved ? 'Nullpunkt seit dem Abbruch geändert' : usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher';
   // An outline run before the latest zero went around a different place.
   const lastZero = Math.max(f.zero.x ?? 0, f.zero.y ?? 0);
   const framedOk = f.framedAt !== null && f.framedAt >= since && f.framedAt >= lastZero;
@@ -199,17 +226,18 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       id: 'zero',
       label: 'Nullpunkt für dieses Blech',
       ok: zeroOk,
-      state: moved
-        ? 'seit dem Abbruch geändert'
-        : zeroOk && zeroAt !== null
+      // X/Y first: Z is probed over the sheet once the job's place on it is known.
+      state:
+        zeroOk && zeroAt !== null
           ? `gesetzt ${clockTime(zeroAt)}`
-          : usedZero
-            ? 'schon geschnitten, prüfen'
-            : f.wcoKnown
-              ? 'von früher, prüfen'
-              : 'unbekannt',
-      open: moved ? 'Nullpunkt seit dem Abbruch geändert' : usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher',
+          : xyOk
+            ? Z_MISSING
+            : zOk || !f.wcoKnown
+              ? xyState(true)
+              : `X/Y ${xyState(false)}, Z fehlt`,
+      open: xyOk ? Z_MISSING : zOk ? xyOpen : `${xyOpen}, ${Z_MISSING}`,
       warn: moved || (!zeroOk && f.wcoKnown),
+      ...(xyOk && !zOk ? { ring: 'zeroZ' as const } : {}),
     },
     {
       id: 'preview',
@@ -265,7 +293,7 @@ export interface FrameFacts {
   /** Connected, status fresh and idle. */
   idle: boolean;
   running: boolean;
-  /** The job stays inside the machine travel. */
+  /** The job stays inside the machine travel on X and Y. */
   travelOk: boolean;
   offsetPending: boolean;
 }
@@ -276,7 +304,7 @@ export function frameBlock(f: FrameFacts): string | null {
   if (f.running) return 'Ein Job läuft';
   if (f.offsetPending) return 'Neuer Nullpunkt wird übernommen …';
   if (!f.idle) return 'Maschine nicht bereit';
-  if (!f.travelOk) return 'Der Job verlässt den Verfahrweg: erst Nullpunkt prüfen';
+  if (!f.travelOk) return 'Der Job verlässt den Verfahrweg: erst Nullpunkt X/Y prüfen';
   return null;
 }
 

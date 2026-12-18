@@ -88,9 +88,9 @@
   /** Errors decide the main step: a new zero at the machine, or a change on the sheet. */
   const next = $derived(previewNext(job.errors, job.origin?.kind === 'sheet'));
 
-  /** To the machine, with the zero button ringed. */
-  function toZero() {
-    ring('zero');
+  /** To the machine, with the button for the zero ringed ("Nullpunkt X/Y" or "Z antasten"). */
+  function toZero(id: 'zero' | 'zeroZ') {
+    ring(id);
     onmachine();
   }
 
@@ -230,7 +230,9 @@
           {:else}
             <p class="small err">{errorLine(job.errors)}</p>
             {#if next === 'zero'}
-              <Button variant="primary" size="l" onclick={toZero}>Zur Maschine, Nullpunkt setzen</Button>
+              <Button variant="primary" size="l" onclick={() => toZero('zero')}>Zur Maschine, Nullpunkt X/Y setzen</Button>
+            {:else if next === 'zeroZ'}
+              <Button variant="primary" size="l" onclick={() => toZero('zeroZ')}>Zur Maschine, Z antasten</Button>
             {:else}
               {#if next === 'sheet'}<Button variant="primary" size="l" onclick={onsheet}>Zurück zur Tafel</Button>{/if}
               <Button size="l" disabled onclick={onmachine}>Weiter zur Maschine</Button>

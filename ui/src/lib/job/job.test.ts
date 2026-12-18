@@ -64,7 +64,8 @@ async function fresh() {
   vi.resetModules();
   const { machine } = await import('../machine.svelte');
   const { job } = await import('./job.svelte');
-  return { machine, job };
+  const { notice } = await import('../notice.svelte');
+  return { machine, job, notice };
 }
 
 function report(session: number, kind: 'idle' | 'run' | 'alarm' = 'idle', wco: MachineStatus['wco'] = { x: 100, y: 100, z: -15 }, sd: MachineStatus['sd'] = null) {
@@ -146,18 +147,22 @@ describe('stamps', () => {
   });
 
   it('records a finished outline run, and a started job, never while running replaces it', async () => {
-    const { machine, job } = await fresh();
+    const { machine, job, notice } = await fresh();
     await machine.connect({ kind: 'simulator' });
     report(machine.session);
     job.load('a.nc', PLATE_WITH_HOLE);
     await job.frame();
     expect(fake.started).toHaveLength(1);
+    expect(job.task).toBe('Umriss läuft');
     expect(job.load('b.nc', PLATE_WITH_HOLE)).toBe(false);
     expect(job.name).toBe('a.nc');
     vi.setSystemTime(new Date(2026, 11, 17, 10, 45));
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
     expect(job.stamps.framedAt).toBe(Date.now());
-    expect(job.result).toBe('Umriss abgefahren');
+    // Said in a notice: no result stays behind that reads as a job that ran.
+    expect(job.result).toBeNull();
+    expect(job.task).toBeNull();
+    expect(notice.current?.text).toBe('Umriss abgefahren.');
     expect(job.stamps.started).toBe(false);
 
     await job.start();
@@ -168,6 +173,44 @@ describe('stamps', () => {
     // The next job is for a new plate.
     expect(job.load('a.nc', PLATE_WITH_HOLE)).toBe(true);
     expect(job.stamps).toMatchObject({ previewSeen: false, framedAt: null, started: false });
+  });
+
+  it('runs the outline while only the Z zero is wrong, below the top of the travel', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session, 'idle', { x: 100, y: 100, z: 0 });
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.errors.map((f) => f.fix)).toEqual(['zeroZ']);
+    await job.frame();
+    expect(fake.started.at(-1)?.slice(0, 2)).toEqual(['G90 G21 G54', 'G0 Z-1']);
+  });
+
+  it('a probe test shows while it runs and ends in a notice, with the reason when stopped or alarmed', async () => {
+    const { machine, job, notice } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    const lines = ['G91 G21', 'G38.2 Z-30 F300', 'G0 Z5', 'G90'];
+    const done = job.testProbe(lines);
+    await vi.waitFor(() => expect(fake.started).toHaveLength(1));
+    expect(job.task).toBe('Antasten wird getestet …');
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    await done;
+    expect(notice.current).toMatchObject({ tone: 'info', text: 'Antasten getestet: Der Schwimmer hat ausgelöst.' });
+    expect(job.result).toBeNull();
+    expect(job.task).toBeNull();
+
+    const stopped = job.testProbe(lines);
+    await vi.waitFor(() => expect(fake.started).toHaveLength(2));
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'cancelled' } } });
+    await stopped;
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Antasten testen abgebrochen (Gestoppt).' });
+
+    const alarmed = job.testProbe(lines);
+    await vi.waitFor(() => expect(fake.started).toHaveLength(3));
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'alarm', code: 5 } } });
+    await alarmed;
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Antasten testen abgebrochen (Antasten: kein Blech gefunden).' });
+    expect(job.result).toBeNull();
   });
 
   it('an outline run that ends early is not recorded', async () => {
@@ -627,8 +670,12 @@ describe('the last job run', () => {
 
     await machine.send('$H');
     report(machine.session);
-    await job.sequence(['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90']);
+    const result = job.result;
+    const probed = job.sequence(['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90'], 'Antasten wird getestet …');
+    await vi.waitFor(() => expect(fake.started.at(-1)?.[1]).toBe('G38.2 Z-100 F300'));
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
+    expect(await probed).toBeNull();
+    expect(job.result).toBe(result); // the stopped job's, not "Fertig"
     await job.frame();
     // While the outline runs and after it: still the same way on.
     expect(job.outcome?.resume).toEqual({ index: 1, number: 2 });
@@ -794,8 +841,8 @@ describe('frame', () => {
   it('is refused when the job leaves the travel', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
-    // The reference job goes up to Z 15: with the zero 5 mm below the top that is beyond it.
-    report(machine.session, 'idle', { x: 100, y: 100, z: -5 });
+    // The reference job is 52 mm wide: from X 990 it runs off the table.
+    report(machine.session, 'idle', { x: 990, y: 100, z: -15 });
     job.load('a.nc', PLATE_WITH_HOLE);
     expect(job.checks!.summary[0]!.ok).toBe(false);
     await job.frame();
@@ -912,7 +959,9 @@ describe('a rejected line', () => {
     job.load('a.nc', PLATE_WITH_HOLE);
     await job.frame();
     end(machine.session, { kind: 'rejected', index: 2, code: 15 });
-    expect(job.result).toBe('Abgebrochen: Befehl 3 abgelehnt (error:15 – Ziel liegt außerhalb des Verfahrwegs)');
+    const { notice } = await import('../notice.svelte');
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Umriss abfahren abgebrochen (Befehl 3 abgelehnt (error:15 – Ziel liegt außerhalb des Verfahrwegs)).' });
+    expect(job.result).toBeNull();
   });
 });
 

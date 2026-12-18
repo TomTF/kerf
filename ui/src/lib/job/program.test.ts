@@ -211,7 +211,7 @@ describe('checkProgram', () => {
   describe('travel', () => {
     const travel = (gcode: string, wco: Vec3 | null) =>
       checkProgram(readProgram(gcode), wco)
-        .findings.filter((f) => f.text.includes('Verfahrweg') || f.text.includes('Tisch'))
+        .findings.filter((f) => /Verfahrweg|Tisch|Z-Nullpunkt/.test(f.text))
         .map((f) => f.text);
 
     it('takes the travel edges themselves', () => {
@@ -221,18 +221,36 @@ describe('checkProgram', () => {
     });
 
     it('names each axis that leaves it, a thousandth beyond the edge', () => {
-      expect(travel('G0 X1000.001', [0, 0, 0])).toEqual(['X verlässt den Verfahrweg (0 … 1000 mm, erlaubt 0 … 1000). Nullpunkt prüfen.']);
-      expect(travel('G0 Y1500.01', [0, 0, 0])).toEqual(['Y verlässt den Verfahrweg (0 … 1500 mm, erlaubt 0 … 1500). Nullpunkt prüfen.']);
-      expect(travel('G0 X10 Y10 Z0.5', [0, 0, 0])).toEqual(['Z verlässt den Verfahrweg (0 … 0,5 mm, erlaubt -100 … 0). Nullpunkt prüfen.']);
-      // In work coordinates: the work offset moves the job on the table.
-      expect(travel('G0 X10 Y10', [-20, 0, 0])).toEqual(['X verlässt den Verfahrweg (−20 … −10 mm, erlaubt 0 … 1000). Nullpunkt prüfen.']);
-      expect(travel('G0 X10 Y10 Z-50', [0, 0, -60])).toEqual(['Z verlässt den Verfahrweg (−110 … −60 mm, erlaubt -100 … 0). Nullpunkt prüfen.']);
+      expect(travel('G0 X1000.001', [0, 0, 0])).toEqual(['X verlässt den Verfahrweg (0 … 1000 mm, erlaubt 0 … 1000). Der Job ist größer als der Tisch.']);
+      expect(travel('G0 Y1500.01', [0, 0, 0])).toEqual(['Y verlässt den Verfahrweg (0 … 1500 mm, erlaubt 0 … 1500). Der Job ist größer als der Tisch.']);
+      // In machine coordinates: the work offset moves the job on the table.
+      expect(travel('G0 X10 Y10', [-20, 0, 0])).toEqual(['X verlässt den Verfahrweg (−20 … −10 mm, erlaubt 0 … 1000). Nullpunkt X/Y neu setzen.']);
       const r = checkProgram(readProgram('G0 X1000.001'), [0, 0, 0]);
       expect(r.summary[0]!.ok).toBe(false);
       // Wider than the table: only another program helps.
       expect(r.findings[0]!.fix).toBe('sheet');
       // A job that fits the table needs another zero.
       expect(checkProgram(readProgram('G0 X500'), [600, 0, 0]).findings[0]!.fix).toBe('zero');
+    });
+
+    it('names the Z zero, in work coordinates, and leads to "Z antasten"', () => {
+      const probe = 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.';
+      // Z0 still at the top of the travel (power-on, homing): never set on a sheet.
+      expect(travel('G0 X10 Y10 Z15\nG1 Z-1.5 F500', [0, 0, 0])).toEqual([`Z-Nullpunkt liegt nicht auf dem Blech. ${probe}`]);
+      expect(travel('G0 X10 Y10 Z1', [0, 0, -0.9])).toEqual([`Z-Nullpunkt liegt nicht auf dem Blech. ${probe}`]);
+      expect(travel('G0 X10 Y10 Z15', [0, 0, -10])).toEqual([
+        `Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z 15 mm, über dem Nullpunkt ist nur Platz bis Z 10 mm. ${probe}`,
+      ]);
+      expect(travel('G0 X10 Y10 Z-50', [0, 0, -60])).toEqual([
+        `Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z −50 mm, unter dem Nullpunkt ist nur Platz bis Z −40 mm. ${probe}`,
+      ]);
+      const r = checkProgram(readProgram('G0 X10 Y10 Z15'), [0, 0, 0]);
+      expect(r.findings.map((f) => f.fix)).toEqual(['zeroZ']);
+      expect(r.summary[0]!.ok).toBe(false);
+      // The outline run goes: it stays below the top of the travel.
+      expect(r.xyTravelOk).toBe(true);
+      expect(checkProgram(readProgram('G0 X10 Y10 Z15'), [-20, 0, 0]).xyTravelOk).toBe(false);
+      expect(travel('G0 X10 Y10 Z15\nG1 Z-1.5 F500', [0, 0, -60])).toEqual([]);
     });
 
     it('without a zero only asks whether the job fits on the table', () => {
@@ -246,7 +264,7 @@ describe('checkProgram', () => {
     it('counts an arc’s bulge, not only its ends', () => {
       // Ends at Y 1495, the arc reaches Y 1505 at its top.
       expect(travel('G0 X500 Y1495\nG2 X520 Y1495 I10 J0 F3000', [0, 0, 0])).toEqual([
-        'Y verlässt den Verfahrweg (0 … 1505 mm, erlaubt 0 … 1500). Nullpunkt prüfen.',
+        'Y verlässt den Verfahrweg (0 … 1505 mm, erlaubt 0 … 1500). Der Job ist größer als der Tisch.',
       ]);
     });
   });

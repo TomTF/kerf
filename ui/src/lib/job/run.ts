@@ -197,27 +197,36 @@ export function runOutcome(f: OutcomeFacts): Outcome | null {
   return { kind, title: `${word} in Kontur ${number} von ${total}`, reason, resume: { index: open, number }, alarmSteps };
 }
 
-/** The run line in "Job" for a run beside the run display: an outline or probe run, or a job's end. */
+/** Why a run ended early, without the "Abgebrochen:" most end texts start with. */
+export function endReason(result: string): string {
+  return result.replace(/^Abgebrochen:\s*/, '');
+}
+
+/** The run line in "Job" beside the run display: an outline run or sequence under way, or a job. */
 export interface SideRun {
   text: string;
-  /** Show the progress bar: an ended outline run has none, so it never reads as a cut job. */
+  /** Show the progress bar: only for a job, so an outline run or a probe never reads as one. */
   bar: boolean;
 }
 
 export function sideRun(f: {
   kind: 'job' | 'frame' | 'sequence';
   running: boolean;
+  /** What an outline run or sequence does (job.task). */
+  task: string | null;
   via: 'sd' | 'stream' | null;
   /** Last line the controller accepted, in the opened file (0: none yet). */
   fileLine: number;
   result: string | null;
   /** Share of an SD file read after a reconnect, or null. */
   detachedPct: number | null;
-}): SideRun {
-  if (f.kind === 'frame') return { text: f.running ? 'Umriss läuft' : (f.result ?? ''), bar: f.running };
+}): SideRun | null {
+  // Their end goes to a notice: nothing stays behind that reads as a job that ran.
+  if (f.kind !== 'job') return f.running ? { text: f.task ?? '', bar: false } : null;
   if (f.running) return { text: `Läuft ${f.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile ${f.fileLine || '–'}`, bar: true };
+  if (!f.result) return null;
   const read = f.detachedPct !== null ? ` · ${Math.round(f.detachedPct)} % der Datei gelesen` : '';
-  return { text: `${f.result ?? ''}${read}`, bar: true };
+  return { text: `${f.result}${read}`, bar: true };
 }
 
 /**

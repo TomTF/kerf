@@ -19,9 +19,9 @@
     preflight,
     restTimes,
     thcStartLabels,
-    type PreflightId,
     type PreflightItem,
   } from '../job/preflight';
+  import { zeroZAtTop } from '../job/checks';
   import { adoptedNote, resumeBlock, sideRun } from '../job/run';
   import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
   import { StartConfirm } from '../job/start-confirm.svelte';
@@ -77,7 +77,8 @@
     `${Math.abs(deg).toLocaleString('de-AT', { maximumFractionDigits: 2 })}° ${deg > 0 ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`;
   /** SD job after a reconnect: progress straight from the controller's report. */
   const detachedPct = $derived(job.run === 'detached' ? (machine.status?.sd?.percent ?? null) : null);
-  const travelOk = $derived(job.checks?.summary[0]?.ok ?? false);
+  /** The outline run needs X/Y inside the travel; it clamps its height below the top. */
+  const travelOk = $derived(job.checks?.xyTravelOk ?? false);
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
@@ -142,6 +143,7 @@
     preflight({
       homed: machine.homed,
       wcoKnown: job.wco !== null,
+      zTop: job.wco !== null && zeroZAtTop(job.wco[2]),
       zero: machine.zeroTimes,
       loadedAt: job.stamps.loadedAt,
       previewSeen: job.stamps.previewSeen,
@@ -194,10 +196,10 @@
   );
 
   /** Shows where an open point is resolved. Never moves the machine. */
-  function go(id: PreflightId) {
-    if (id === 'preview') onsimulate();
-    else if (id === 'thc') onthc();
-    else ring(id);
+  function go(it: PreflightItem) {
+    if (it.id === 'preview') onsimulate();
+    else if (it.id === 'thc') onthc();
+    else ring(it.ring ?? it.id);
   }
 
   async function onfile(e: Event) {
@@ -227,7 +229,7 @@
   {#if it.ok}
     <div class="row ok"><span class="mark" aria-hidden="true">✓</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span></div>
   {:else}
-    <button type="button" class="row open" class:warned={it.warn} onclick={() => go(it.id)}>
+    <button type="button" class="row open" class:warned={it.warn} onclick={() => go(it)}>
       <span class="mark" aria-hidden="true">○</span><span class="lbl">{it.label}</span><span class="st">{it.state}</span><span class="chev" aria-hidden="true">›</span>
     </button>
   {/if}
@@ -328,14 +330,16 @@
           </div>
         </dl>
 
-        <!-- A frame or probe test after a stopped job keeps the job's result below; its own shows here. -->
+        <!-- An outline run or probe shows here while it runs; a stopped job's result stays below. -->
         {@render adoptedBox()}
-        {#if !job.adopted && !job.runDisplay && (running || job.result) && (job.kind !== 'job' || !job.outcome)}
-          {@const side = sideRun({ kind: job.kind, running, via: job.via, fileLine: job.currentFileLine, result: job.result, detachedPct })}
-          <div class="run" role="status">
-            {#if side.bar}<div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>{/if}
-            <span>{side.text}</span>
-          </div>
+        {#if !job.adopted && !job.runDisplay && (job.kind !== 'job' || !job.outcome)}
+          {@const side = sideRun({ kind: job.kind, running, task: job.task, via: job.via, fileLine: job.currentFileLine, result: job.result, detachedPct })}
+          {#if side}
+            <div class="run" role="status">
+              {#if side.bar}<div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>{/if}
+              <span>{side.text}</span>
+            </div>
+          {/if}
         {/if}
 
         <!-- While the job runs the panel shrinks to name and facts; the run display has the rest. -->

@@ -65,18 +65,71 @@ export function jogBlock(f: JogFacts): string | null {
   return null;
 }
 
-/** The probe test searches at most this far down (mm). */
-const PROBE_TEST_DEPTH = 30;
+export interface ProbeZeroFacts {
+  /** What jogBlock says. */
+  jog: string | null;
+  homed: boolean;
+  /** probeZero found no room below Z (or no machine position). */
+  noRoom: boolean;
+  /** A rest job is loaded: it keeps the zero of the cut it continues. */
+  resumed: boolean;
+}
 
 /**
- * Test probe: down until the float switch triggers, then 5 mm back up. It searches at most
- * 30 mm and never below the soft limit (FluidNC refuses a target outside the travel with
- * ALARM:2); `null` when Z is already at the bottom. Without a known machine position, 30 mm.
+ * Why "Z antasten" is locked; null when it can run. It needs a homing: the search reaches down to
+ * the soft limit, which is only where Kerf thinks it is once the machine knows its position.
  */
+export function probeZeroBlock(f: ProbeZeroFacts): string | null {
+  if (f.jog) return f.jog;
+  if (!f.homed) return 'Erst Referenzfahrt';
+  if (f.resumed) return 'Fortsetzung geladen';
+  if (f.noRoom) return 'Z steht ganz unten';
+  return null;
+}
+
+/** The probe test searches at most this far down (mm). */
+const PROBE_TEST_DEPTH = 30;
+/** Feed of the probe test and of "Z antasten" (mm/min): slow, so the float switch stops it in time. */
+const PROBE_FEED = 300;
+/** "Z antasten" lifts this far above the new Z0 (mm). */
+const PROBE_LIFT = 5;
+
+/**
+ * How far a probe may search down from `mpos`: at most `depth`, never below the soft limit
+ * (FluidNC refuses a target outside the travel with ALARM:2); `null` when Z is already at the
+ * bottom. Without a known machine position, `depth`.
+ */
+function probeRoom(mpos: Position | null | undefined, depth: number): number | null {
+  const room = mpos ? mpos.z - TRAVEL.z[0] - LIMIT_MARGIN : depth;
+  return room <= 0.01 ? null : Math.min(room, depth);
+}
+
+/** Test probe: down until the float switch triggers (at most 30 mm), then 5 mm back up. */
 export function probeTest(mpos: Position | null | undefined): string[] | null {
-  const room = mpos ? mpos.z - TRAVEL.z[0] - LIMIT_MARGIN : PROBE_TEST_DEPTH;
-  if (room <= 0.01) return null;
-  return ['G91 G21', `G38.2 Z${fmt(-Math.min(room, PROBE_TEST_DEPTH))} F300`, 'G0 Z5', 'G90'];
+  const room = probeRoom(mpos, PROBE_TEST_DEPTH);
+  if (room === null) return null;
+  return ['G91 G21', `G38.2 Z${fmt(-room)} F${PROBE_FEED}`, 'G0 Z5', 'G90'];
+}
+
+/**
+ * "Z antasten": down until the float switch triggers, Z0 on the sheet surface, then 5 mm above
+ * it. Where the switch triggers the head has pressed in by the switch travel (`Schaltweg`), so
+ * that point is Z −switchTravel, as in the job's own probes. It searches down to the soft limit:
+ * after homing the torch stands at the top, far above the sheet. Needs a known machine position;
+ * `null` without one or at the bottom.
+ */
+export function probeZero(mpos: Position | null | undefined, switchTravel: number): string[] | null {
+  if (!mpos) return null;
+  const room = probeRoom(mpos, TRAVEL.z[1] - TRAVEL.z[0]);
+  if (room === null) return null;
+  return [
+    'G91 G21',
+    `G38.2 Z${fmt(-room)} F${PROBE_FEED}`,
+    `G10 L20 P1 Z${fmt(-switchTravel)}`,
+    // G10 L20 P1 sets G54: the lift is meant in it.
+    'G90 G54',
+    `G0 Z${PROBE_LIFT}`,
+  ];
 }
 
 function fmt(v: number): string {

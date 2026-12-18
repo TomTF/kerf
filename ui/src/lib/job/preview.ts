@@ -5,15 +5,16 @@
 import type { Finding } from './checks';
 
 /**
- * `go`: on to the machine. `zero`: the errors go away with another zero or rotation at the
- * machine. `sheet`: the program has to change, and it came from the sheet. `stuck`: it has to
- * change, but it came from a file (another file is needed).
+ * `go`: on to the machine. `zero`: the errors go away with another X/Y zero or rotation at the
+ * machine; `zeroZ`: with "Z antasten" there. `sheet`: the program has to change, and it came
+ * from the sheet. `stuck`: it has to change, but it came from a file (another file is needed).
  */
-export type NextStep = 'go' | 'zero' | 'sheet' | 'stuck';
+export type NextStep = 'go' | 'zero' | 'zeroZ' | 'sheet' | 'stuck';
 
+/** Errors of both zeros: X/Y first, Z is probed over the sheet once it lies where the job runs. */
 export function previewNext(errors: Finding[], fromSheet: boolean): NextStep {
   if (errors.length === 0) return 'go';
-  if (errors.every((e) => e.fix === 'zero')) return 'zero';
+  if (errors.every((e) => e.fix === 'zero' || e.fix === 'zeroZ')) return errors.some((e) => e.fix === 'zero') ? 'zero' : 'zeroZ';
   return fromSheet ? 'sheet' : 'stuck';
 }
 

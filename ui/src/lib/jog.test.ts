@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdJog, jogBlock, probeTest, stepJog, zeroHere, type JogFacts } from './jog';
+import { holdJog, jogBlock, probeTest, probeZero, probeZeroBlock, stepJog, zeroHere, type JogFacts } from './jog';
 
 describe('jog', () => {
   it('builds step jogs with axis feed', () => {
@@ -19,6 +19,25 @@ describe('jog', () => {
     expect(probeTest({ x: 0, y: 0, z: -85 })?.[1]).toBe('G38.2 Z-14.5 F300');
     expect(probeTest({ x: 0, y: 0, z: -99.6 })).toBeNull();
     expect(probeTest(null)?.[1]).toBe('G38.2 Z-30 F300');
+  });
+
+  it('"Z antasten" searches down to the soft limit and puts Z0 the switch travel above the trigger point', () => {
+    // The same lines the kerf-sim test z_probe_puts_the_work_zero_on_the_sheet sends.
+    expect(probeZero({ x: 300, y: 200, z: -1 }, 1.5)).toEqual(['G91 G21', 'G38.2 Z-98.5 F300', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']);
+    expect(probeZero({ x: 0, y: 0, z: -60 }, 2)?.slice(1, 3)).toEqual(['G38.2 Z-39.5 F300', 'G10 L20 P1 Z-2']);
+    expect(probeZero({ x: 0, y: 0, z: -60 }, 0)?.[2]).toBe('G10 L20 P1 Z0');
+    expect(probeZero({ x: 0, y: 0, z: -99.6 }, 1.5)).toBeNull();
+    // Without a machine position the depth is unknown.
+    expect(probeZero(null, 1.5)).toBeNull();
+  });
+
+  it('names why "Z antasten" is locked', () => {
+    const ok = { jog: null, homed: true, noRoom: false, resumed: false };
+    expect(probeZeroBlock(ok)).toBeNull();
+    expect(probeZeroBlock({ ...ok, jog: 'Nicht verbunden', homed: false })).toBe('Nicht verbunden');
+    expect(probeZeroBlock({ ...ok, homed: false })).toBe('Erst Referenzfahrt');
+    expect(probeZeroBlock({ ...ok, resumed: true })).toBe('Fortsetzung geladen');
+    expect(probeZeroBlock({ ...ok, noRoom: true })).toBe('Z steht ganz unten');
   });
 
   it('sets work zero on the chosen axes', () => {

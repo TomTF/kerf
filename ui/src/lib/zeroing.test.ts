@@ -1,11 +1,13 @@
 // "Null" with its undo in the notice bar, against a fake backend.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MachineBackend, MachineStatus, Position, SessionEvent } from './backend/types';
+import type { JobEvent, MachineBackend, MachineStatus, Position, SessionEvent, SessionJobEvent } from './backend/types';
 import { PLATE_WITH_HOLE } from './job/fixtures';
 
 const fake = vi.hoisted(() => ({
   handler: null as ((ev: SessionEvent) => void) | null,
+  jobHandler: null as ((ev: SessionJobEvent) => void) | null,
   sent: [] as string[],
+  started: [] as string[][],
 }));
 
 vi.mock('./backend', () => {
@@ -26,14 +28,17 @@ vi.mock('./backend', () => {
       fake.handler = handler;
       return () => {};
     },
-    async jobStart() {},
+    async jobStart(lines) {
+      fake.started.push(lines);
+    },
     async sdReady() {
       return false;
     },
     async scan() {
       return [];
     },
-    async onJobEvent() {
+    async onJobEvent(handler) {
+      fake.jobHandler = handler;
       return () => {};
     },
   };
@@ -69,12 +74,19 @@ async function fresh() {
     await answers();
   };
   await report(OLD);
-  return { machine, job, notice, zeroing, report };
+  /** The run under way ends as `end` says. */
+  const end = async (value: Extract<JobEvent, { type: 'end' }>['value']) => {
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value } });
+    await answers();
+  };
+  return { machine, job, notice, zeroing, report, end };
 }
 
 beforeEach(() => {
   fake.handler = null;
+  fake.jobHandler = null;
   fake.sent = [];
+  fake.started = [];
   vi.useFakeTimers();
 });
 
@@ -169,10 +181,10 @@ describe('zero with undo', () => {
     await machine.switchTo({ kind: 'controller', url: 'ws://192.168.0.190/' }, false);
     expect(machine.offsetPending).toBe(false);
     expect(machine.status).toBeNull();
-    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+    expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null });
     // The real machine's first report has another offset: it must not count as the zero.
     await report({ x: 300, y: 400, z: -20 });
-    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+    expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
     expect(notice.current).toBeNull();
     await vi.advanceTimersByTimeAsync(6000);
     expect(notice.current).toBeNull();
@@ -205,5 +217,65 @@ describe('zero with undo', () => {
     await vi.advanceTimersByTimeAsync(6000);
     await answers();
     expect(notice.current).toBeNull();
+  });
+});
+
+describe('Z antasten', () => {
+  /** Where the probe sets Z0: the switch triggered at Z −80, 1,5 mm below the surface. */
+  const PROBED = { ...OLD, z: -78.5 };
+
+  it('probes as a sequence, stamps Z once the offset shows, and offers the undo', async () => {
+    const { machine, job, notice, zeroing, report, end } = await fresh();
+    const done = zeroing.probeZ(1.5);
+    await answers();
+    expect(fake.started).toEqual([['G91 G21', 'G38.2 Z-87.5 F300', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']]);
+    expect(fake.sent).toEqual([]); // not past the job lock, so Stopp ends it
+    expect(job.busy).toBe(true);
+    expect(zeroing.probing).toBe(true);
+    expect(job.task).toBe('Z wird angetastet …');
+    await report(PROBED);
+    await end({ kind: 'done' });
+    await done;
+    expect(zeroing.probing).toBe(false);
+    expect(job.result).toBeNull(); // no "Fertig" that reads as a job
+    expect(job.task).toBeNull();
+    expect(machine.zeroTimes.z).toBe(Date.now());
+    expect(notice.current?.text).toBe('Z auf Blechoberfläche gesetzt.');
+    expect(notice.current?.action?.label).toBe('Rückgängig');
+
+    notice.act();
+    await answers();
+    expect(fake.sent.at(-1)).toBe('G10 L2 P1 Z-15.8');
+    await report(OLD);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero.z).toBeNull(); // the stamp from before
+  });
+
+  it('a probe that lands on the same Z0 again says so, without an undo', async () => {
+    const { notice, zeroing, report, end } = await fresh();
+    await report(PROBED);
+    const done = zeroing.probeZ(1.5);
+    await answers();
+    await end({ kind: 'done' });
+    await vi.advanceTimersByTimeAsync(1500);
+    await done;
+    expect(notice.current).toMatchObject({ tone: 'info', text: 'Z auf Blechoberfläche gesetzt.', action: null });
+  });
+
+  it('an alarm or Stopp leaves the Z stamp alone and says why', async () => {
+    const { machine, notice, zeroing, end } = await fresh();
+    const done = zeroing.probeZ(1.5);
+    await answers();
+    await end({ kind: 'alarm', code: 5 });
+    await done;
+    expect(machine.zero.z).toBeNull();
+    expect(machine.offsetPending).toBe(false);
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Z antasten abgebrochen (Antasten: kein Blech gefunden). Z-Nullpunkt prüfen.' });
+
+    const stopped = zeroing.probeZ(1.5);
+    await answers();
+    await end({ kind: 'cancelled' });
+    await stopped;
+    expect(notice.current).toMatchObject({ tone: 'warn', text: 'Z antasten abgebrochen (Gestoppt). Z-Nullpunkt prüfen.' });
   });
 });

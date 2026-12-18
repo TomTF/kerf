@@ -1,5 +1,5 @@
 /**
- * Undo for "Null" and "Nullpunkt X/Y": one tap sets the work zero, so a wrong tap must be easy to
+ * Undo for "Null", "Nullpunkt X/Y" and "Z antasten": one tap sets the work zero, so a wrong tap must be easy to
  * take back. The undo puts the old work offset back with G10 L2, which does not move the machine.
  * The flow (notice, waiting for the controller) is in zeroing.svelte.ts.
  */
@@ -87,6 +87,14 @@ export function undoBlock(u: ZeroUndo, f: UndoFacts): string | null {
 /** The controller reports the old offset again: only then do the sheet rotation and stamps follow. */
 export function backAtBefore(u: ZeroUndo, wco: Position | null | undefined): boolean {
   return !!wco && same(wco, u.before);
+}
+
+/** The notice after "Z antasten". */
+export const PROBED_TEXT = 'Z auf Blechoberfläche gesetzt.';
+
+/** "Z antasten" ended early, `why` as the job store says ("Gestoppt", the alarm …). */
+export function probeFailedText(why: string): string {
+  return `Z antasten abgebrochen${why ? ` (${why})` : ''}. Z-Nullpunkt prüfen.`;
 }
 
 /** "X auf null gesetzt.", "X und Y auf null gesetzt." */
