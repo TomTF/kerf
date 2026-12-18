@@ -5,6 +5,7 @@
 //! keeps cutting on its own), the UI only shows that its values are missing.
 
 use crate::machine::MachineState;
+use kerf_i18n::pick;
 use kerf_thc::{Settings, ThcClient, ThcStatus};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -54,7 +55,7 @@ impl ThcState {
         let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         slot.as_ref()
             .map(|s| Arc::clone(&s.client))
-            .ok_or_else(|| "THC nicht verbunden".into())
+            .ok_or_else(|| pick("THC nicht verbunden", "THC not connected").into())
     }
 }
 
@@ -73,6 +74,11 @@ pub struct ThcConnected {
     url: String,
 }
 
+/// A connect overtaken by a newer connect or a disconnect; the UI drops its answer.
+fn superseded() -> String {
+    pick("überholt", "superseded").into()
+}
+
 #[tauri::command]
 pub async fn thc_connect(
     app: AppHandle,
@@ -83,18 +89,19 @@ pub async fn thc_connect(
     let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let _one_at_a_time = state.connecting.lock().await;
     if state.generation.load(Ordering::SeqCst) != generation {
-        return Err("überholt".into());
+        return Err(superseded());
     }
     drop(state.replace(None));
     let url = match target {
-        ThcTarget::Simulator => machine
-            .sim_thc_url()
-            .ok_or("Der THC-Simulator läuft nur zusammen mit dem Maschinen-Simulator")?,
+        ThcTarget::Simulator => machine.sim_thc_url().ok_or(pick(
+            "Der THC-Simulator läuft nur zusammen mit dem Maschinen-Simulator",
+            "The THC simulator only runs together with the machine simulator",
+        ))?,
         ThcTarget::Url { url } => url,
     };
     let client = ThcClient::connect(&url).await.map_err(|e| e.to_string())?;
     if state.generation.load(Ordering::SeqCst) != generation {
-        return Err("überholt".into()); // disconnected or reconnected meanwhile; drops `client`
+        return Err(superseded()); // disconnected or reconnected meanwhile; drops `client`
     }
     let session = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let mut status = client.status();

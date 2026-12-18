@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kerf-cam = { path = "../kerf-cam" }
+kerf-i18n.workspace = true
 wasm-bindgen = "=0.2.130"
 serde.workspace = true
 serde_json.workspace = true

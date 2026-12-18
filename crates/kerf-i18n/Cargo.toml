@@ -1,0 +1,16 @@
+[package]
+name = "kerf-i18n"
+description = "The language of the texts Kerf's Rust side shows the operator (German or English)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

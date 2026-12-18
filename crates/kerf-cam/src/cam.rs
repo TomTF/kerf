@@ -12,7 +12,7 @@ use crate::geom::{
 use crate::motion::Planner;
 use crate::order::{self, Node};
 use crate::table::CutParams;
-use crate::{Placement, Shape};
+use crate::{Lang, Placement, Shape};
 use cavalier_contours::core::math::Vector2;
 use cavalier_contours::polyline::{PlineSource, Polyline};
 use serde::{Deserialize, Serialize};
@@ -55,6 +55,9 @@ pub struct CamOptions {
     /// Feed from pierce to cut height (mm/min).
     pub plunge_feed: f64,
     pub probe_feed: f64,
+    /// Language of the program's comments and of the plan's warnings and default part names
+    /// (`"de"` / `"en"`); German when missing.
+    pub lang: Lang,
 }
 
 impl Default for CamOptions {
@@ -70,8 +73,17 @@ impl Default for CamOptions {
             probe_start: 6.0,
             plunge_feed: 500.0,
             probe_feed: 1000.0,
+            lang: Lang::De,
         }
     }
+}
+
+/// Warning for a lead-in that touches a neighbouring part.
+fn touches(l: Lang) -> &'static str {
+    l.pick(
+        "Anschnitt berührt ein Nachbarteil, Teile weiter auseinanderlegen",
+        "lead-in touches a neighbouring part, move the parts further apart",
+    )
 }
 
 /// The probe never starts lower than this above the sheet probed last (mm).
@@ -162,7 +174,7 @@ pub struct Plan {
     pub toolpaths: Vec<Toolpath>,
     /// Things the operator must know (e.g. a hole too small for the kerf).
     pub warnings: Vec<String>,
-    /// Name of each part, by [`Toolpath::part`] ("Teil 3" when it has none).
+    /// Name of each part, by [`Toolpath::part`] ("Teil 3" / "Part 3" when it has none).
     #[serde(default)]
     pub parts: Vec<String>,
 }
@@ -202,13 +214,15 @@ pub fn plan(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Plan {
 
 /// [`plan`], with the order improved afterwards or not (to compare).
 fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool) -> Plan {
+    // Warnings and default names in the program's language: everything a plan says goes with it.
+    let l = o.lang;
     let mut warnings = Vec::new();
     let names: Vec<String> = parts
         .iter()
         .enumerate()
         .map(|(i, p)| {
             if p.name.trim().is_empty() {
-                format!("Teil {}", i + 1)
+                format!("{} {}", l.pick("Teil", "Part"), i + 1)
             } else {
                 p.name.clone()
             }
@@ -226,28 +240,47 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         for (n, h) in s.holes.iter().enumerate() {
             let size = hole_size(h);
             if size < cut.thickness && size > cut.kerf {
-                warnings.push(format!(
-                    "{name}: Loch {} ist kleiner als die Blechdicke und wird unsauber, besser bohren",
-                    n + 1
+                warnings.push(l.pick(
+                    format!(
+                        "{name}: Loch {} ist kleiner als die Blechdicke und wird unsauber, besser bohren",
+                        n + 1
+                    ),
+                    format!(
+                        "{name}: hole {} is smaller than the sheet thickness and will be rough, better drill it",
+                        n + 1
+                    ),
                 ));
             }
             match kerf_offset(h, k) {
                 Offset::Done(pieces) => {
                     if pieces.len() > 1 {
-                        warnings.push(format!(
-                            "{name}: Loch {} hat eine Engstelle schmaler als die Fuge: wird in {} Stücken geschnitten, die Engstelle bleibt stehen",
-                            n + 1,
-                            pieces.len()
+                        warnings.push(l.pick(
+                            format!(
+                                "{name}: Loch {} hat eine Engstelle schmaler als die Fuge: wird in {} Stücken geschnitten, die Engstelle bleibt stehen",
+                                n + 1,
+                                pieces.len()
+                            ),
+                            format!(
+                                "{name}: hole {} has a neck narrower than the kerf: cut in {} pieces, the neck stays",
+                                n + 1,
+                                pieces.len()
+                            ),
                         ));
                     }
                     holes.push((Some(n), pieces));
                 }
-                Offset::Empty => warnings.push(format!(
-                    "{name}: Loch {} ist kleiner als die Fuge und wird nicht geschnitten",
-                    n + 1
+                Offset::Empty => warnings.push(l.pick(
+                    format!(
+                        "{name}: Loch {} ist kleiner als die Fuge und wird nicht geschnitten",
+                        n + 1
+                    ),
+                    format!(
+                        "{name}: hole {} is smaller than the kerf and is not cut",
+                        n + 1
+                    ),
                 )),
                 Offset::Wrong => {
-                    wrong.get_or_insert((format!("Loch {}", n + 1), h));
+                    wrong.get_or_insert((format!("{} {}", l.pick("Loch", "hole"), n + 1), h));
                 }
             }
         }
@@ -255,28 +288,40 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             Offset::Done(mut c) => {
                 let outline = c.remove(0).reversed();
                 if !c.is_empty() {
-                    warnings.push(format!(
-                        "{name}: Schlitz schmaler als die Fuge: Innenform wird getrennt geschnitten, der Schlitz bleibt geschlossen"
+                    warnings.push(l.pick(
+                        format!(
+                            "{name}: Schlitz schmaler als die Fuge: Innenform wird getrennt geschnitten, der Schlitz bleibt geschlossen"
+                        ),
+                        format!(
+                            "{name}: slot narrower than the kerf: the inner shape is cut on its own, the slot stays closed"
+                        ),
                     ));
                     holes.push((None, c));
                 }
                 Some(outline)
             }
             _ => {
-                wrong.get_or_insert(("Außenkontur".into(), &s.outer));
+                wrong.get_or_insert((l.pick("Außenkontur", "outline").into(), &s.outer));
                 None
             }
         };
         match (wrong, outline) {
             (None, Some(outline)) => cuts.push(Some(PartCut { holes, outline })),
             (what, _) => {
-                let (what, c) = what.unwrap_or_else(|| ("Außenkontur".into(), &s.outer));
+                let (what, c) =
+                    what.unwrap_or_else(|| (l.pick("Außenkontur", "outline").into(), &s.outer));
                 let why = if c.to_pline().scan_for_self_intersect() {
-                    "überkreuzt sich selbst"
+                    l.pick("überkreuzt sich selbst", "crosses itself")
                 } else {
-                    "nicht berechenbar (winzige Kanten oder Bögen in der Zeichnung?)"
+                    l.pick(
+                        "nicht berechenbar (winzige Kanten oder Bögen in der Zeichnung?)",
+                        "cannot be computed (tiny edges or arcs in the drawing?)",
+                    )
                 };
-                warnings.push(format!("{name}: {what} {why}, Teil wird nicht geschnitten"));
+                warnings.push(l.pick(
+                    format!("{name}: {what} {why}, Teil wird nicht geschnitten"),
+                    format!("{name}: {what} {why}, the part is not cut"),
+                ));
                 cuts.push(None);
             }
         }
@@ -348,15 +393,17 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                 tp.hole = n;
                 let what = match note {
                     HoleNote::Fine => None,
-                    HoleNote::Touches => {
-                        Some("Anschnitt berührt ein Nachbarteil, Teile weiter auseinanderlegen")
-                    }
-                    HoleNote::NoPierce => {
-                        Some("kein Einstichpunkt im Loch gefunden, Einstich prüfen")
-                    }
+                    HoleNote::Touches => Some(touches(l)),
+                    HoleNote::NoPierce => Some(l.pick(
+                        "kein Einstichpunkt im Loch gefunden, Einstich prüfen",
+                        "no pierce point found in the hole, check the pierce",
+                    )),
                 };
                 if let Some(what) = what {
-                    let hole = n.map_or_else(|| "Innenform".into(), |n| format!("Loch {}", n + 1));
+                    let hole = n.map_or_else(
+                        || l.pick("Innenform", "inner shape").into(),
+                        |n| format!("{} {}", l.pick("Loch", "hole"), n + 1),
+                    );
                     warnings.push(format!("{}: {hole}: {what}", names[i]));
                 }
                 tps.push(tp);
@@ -432,10 +479,7 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             let towards = to_next.unwrap_or_else(|| nearest_corner(&c.bbox(), at));
             let (tp, clear) = outer_path(i, &c, towards, cut, o, &others[i]);
             if !clear {
-                warnings.push(format!(
-                    "{}: Anschnitt berührt ein Nachbarteil, Teile weiter auseinanderlegen",
-                    names[i]
-                ));
+                warnings.push(format!("{}: {}", names[i], touches(l)));
             }
             at = tp.end();
             done.push(c.bbox());
@@ -1532,9 +1576,24 @@ mod tests {
             nx: 1,
             ny: 1,
         };
-        let p = plan(&[part(f, 0.0, 0.0)], &cut, &CamOptions::default());
+        let p = plan(&[part(f.clone(), 0.0, 0.0)], &cut, &CamOptions::default());
         assert_eq!(p.warnings.len(), 1);
         assert_eq!(p.toolpaths.len(), 1);
+        assert_eq!(
+            p.warnings[0],
+            "Teil 1: Loch 1 ist kleiner als die Fuge und wird nicht geschnitten"
+        );
+        // In the program's language.
+        let en = CamOptions {
+            lang: Lang::En,
+            ..CamOptions::default()
+        };
+        let p = plan(&[part(f, 0.0, 0.0)], &cut, &en);
+        assert_eq!(
+            p.warnings,
+            ["Part 1: hole 1 is smaller than the kerf and is not cut"]
+        );
+        assert_eq!(p.parts, ["Part 1"]);
     }
 
     #[test]

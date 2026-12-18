@@ -3,10 +3,17 @@
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
+//! Texts for the operator follow the language set with `set_language` (German until then).
 
 mod fonts;
 mod machine;
 mod thc;
+
+/// Language of the messages from here on: `{ lang: "de" | "en" }`.
+#[tauri::command]
+fn set_language(lang: kerf_i18n::Lang) {
+    kerf_i18n::set(lang);
+}
 
 pub fn run() {
     tracing_subscriber::fmt()
@@ -32,6 +39,7 @@ pub fn run() {
             thc::thc_set,
             fonts::font_list,
             fonts::font_read,
+            set_language,
         ])
         .setup(|app| {
             // The window starts hidden and the UI shows it after its first frame. Should the UI

@@ -1664,6 +1664,7 @@ version = "0.1.0"
 dependencies = [
  "kerf-cam",
  "kerf-fluidnc",
+ "kerf-i18n",
  "kerf-sim",
  "kerf-thc",
  "serde",
@@ -1680,6 +1681,7 @@ name = "kerf-cam"
 version = "0.1.0"
 dependencies = [
  "cavalier_contours",
+ "kerf-i18n",
  "serde",
  "serde_json",
  "ttf-parser",
@@ -1690,6 +1692,7 @@ name = "kerf-fluidnc"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "kerf-i18n",
  "kerf-sim",
  "serde",
  "serde_json",
@@ -1700,12 +1703,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerf-i18n"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kerf-sim"
 version = "0.1.0"
 dependencies = [
  "axum",
  "futures-util",
  "kerf-cam",
+ "kerf-i18n",
  "serde",
  "serde_json",
  "tokio",
@@ -1719,6 +1731,7 @@ version = "0.1.0"
 dependencies = [
  "futures-util",
  "kerf-fluidnc",
+ "kerf-i18n",
  "kerf-sim",
  "serde",
  "serde_json",
@@ -1733,6 +1746,7 @@ name = "kerf-wasm"
 version = "0.1.0"
 dependencies = [
  "kerf-cam",
+ "kerf-i18n",
  "serde",
  "serde_json",
  "wasm-bindgen",

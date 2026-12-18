@@ -14,6 +14,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+kerf-i18n.workspace = true
 
 [dev-dependencies]
 kerf-sim.workspace = true

@@ -1,5 +1,6 @@
 //! Messages of the THC WebSocket: flat JSON objects, flags as 0/1.
 
+use kerf_i18n::pick;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -149,7 +150,12 @@ pub fn confirmed(asked: &Settings, answer: &Settings) -> Result<(), String> {
         };
         match answer.get(k) {
             Some(got) if (got - v).abs() <= tolerance => {}
-            _ => return Err(format!("THC hat {k} nicht übernommen")),
+            _ => {
+                return Err(pick(
+                    format!("THC hat {k} nicht übernommen"),
+                    format!("THC did not take {k}"),
+                ));
+            }
         }
     }
     Ok(())
@@ -158,14 +164,20 @@ pub fn confirmed(asked: &Settings, answer: &Settings) -> Result<(), String> {
 /// Checks values against [`SETTABLE`] before they go out; the THC checks again.
 pub fn check(values: &Settings) -> Result<(), String> {
     if values.is_empty() {
-        return Err("keine Werte".into());
+        return Err(pick("keine Werte", "no values").into());
     }
     for (k, v) in values {
         let Some(&(_, lo, hi)) = SETTABLE.iter().find(|(name, _, _)| name == k) else {
-            return Err(format!("{k} ist über das Netz nicht einstellbar"));
+            return Err(pick(
+                format!("{k} ist über das Netz nicht einstellbar"),
+                format!("{k} cannot be set over the network"),
+            ));
         };
         if !v.is_finite() || *v < lo || *v > hi {
-            return Err(format!("{k} = {v} liegt außerhalb {lo} … {hi}"));
+            return Err(pick(
+                format!("{k} = {v} liegt außerhalb {lo} … {hi}"),
+                format!("{k} = {v} is outside {lo} … {hi}"),
+            ));
         }
     }
     Ok(())
@@ -188,6 +200,27 @@ pub fn request(id: i64, values: Option<&Settings>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::ThcError;
+    use kerf_i18n::{Lang, scoped};
+
+    #[test]
+    fn messages_in_the_set_language() {
+        let values: Settings = [("targetVolts".to_string(), 999.0)].into();
+        let err = |lang| scoped(lang, || check(&values).unwrap_err());
+        assert!(
+            err(Lang::De).ends_with(" liegt außerhalb 50 … 220"),
+            "{}",
+            err(Lang::De)
+        );
+        assert!(
+            err(Lang::En).ends_with(" is outside 50 … 220"),
+            "{}",
+            err(Lang::En)
+        );
+        let closed = |lang| scoped(lang, || ThcError::Closed.to_string());
+        assert_eq!(closed(Lang::De), "Verbindung zum THC getrennt");
+        assert_eq!(closed(Lang::En), "Connection to the THC lost");
+    }
 
     #[test]
     fn reads_firmware_status() {

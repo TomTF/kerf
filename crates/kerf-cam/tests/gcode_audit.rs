@@ -13,7 +13,7 @@ use kerf_cam::geom::{Contour, Vertex};
 use kerf_cam::nest::{Sheet, arrange};
 use kerf_cam::table::{CutParams, builtin};
 use kerf_cam::templates::Template;
-use kerf_cam::{Placement, Shape};
+use kerf_cam::{Lang, Placement, Shape};
 use std::f64::consts::PI;
 
 type P = (f64, f64);
@@ -724,17 +724,58 @@ impl Audit {
     }
 }
 
+/// The lines without their comments and blank lines, as they go to the controller.
+fn machine_lines(g: &str) -> Vec<String> {
+    g.lines()
+        .map(|l| {
+            let mut depth = 0;
+            let code: String = l
+                .chars()
+                .filter(|&c| {
+                    depth += i32::from(c == '(');
+                    let keep = depth == 0;
+                    depth -= i32::from(c == ')');
+                    keep
+                })
+                .collect();
+            code.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+        .filter(|l| !l.is_empty())
+        .collect()
+}
+
 fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
+    // The same job in the other language: the same machine lines, its comments as clean.
+    let other = CamOptions {
+        lang: o.lang.pick(Lang::En, Lang::De),
+        ..o.clone()
+    };
+    let other_gcode = program("Audit", &plan(parts, cut, &other), cut, &other).expect("program");
+    let other_read = read(&other_gcode);
     let plan = plan(parts, cut, o);
     let gcode = program("Audit", &plan, cut, o).expect("program");
     let read = read(&gcode);
     let mut f = read.issues.clone();
+    f.extend(
+        other_read
+            .issues
+            .iter()
+            .map(|i| format!("{:?} program: {i}", other.lang)),
+    );
+    if machine_lines(&other_gcode) != machine_lines(&gcode) {
+        f.push(format!(
+            "{:?} program differs beyond its comments",
+            other.lang
+        ));
+    }
     let k = cut.kerf / 2.0;
     let nominal: Vec<Nominal> = parts.iter().map(Nominal::new).collect();
-    if read.cuts.len() != plan.toolpaths.len() {
+    if read.cuts.len() != plan.toolpaths.len() || other_read.cuts.len() != plan.toolpaths.len() {
         f.push(format!(
-            "{} cuts in the program, {} toolpaths planned",
+            "{} cuts in the program ({} in the {:?} one), {} toolpaths planned",
             read.cuts.len(),
+            other_read.cuts.len(),
+            other.lang,
             plan.toolpaths.len()
         ));
         return Audit {
@@ -756,11 +797,18 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
         let own = &nominal[tp.part];
         // Names beyond ASCII are spelled out in the program (see the byte check in `read`).
         let name = &parts[tp.part].name;
-        let label = format!("Kontur {}/{} - ", n + 1, plan.toolpaths.len());
-        if !c.comment.starts_with(&label)
-            || (name.is_ascii() && !c.comment[label.len()..].starts_with(&format!("{name}:")))
-        {
-            f.push(format!("{tag}: comment '{}' names another part", c.comment));
+        for (lang, c) in [(o.lang, c), (other.lang, &other_read.cuts[n])] {
+            let label = format!(
+                "{} {}/{} - ",
+                lang.pick("Kontur", "Contour"),
+                n + 1,
+                plan.toolpaths.len()
+            );
+            if !c.comment.starts_with(&label)
+                || (name.is_ascii() && !c.comment[label.len()..].starts_with(&format!("{name}:")))
+            {
+                f.push(format!("{tag}: comment '{}' names another part", c.comment));
+            }
         }
         if (c.pierce_z - cut.pierce_height).abs() > HALF_DIGIT {
             f.push(format!("{tag}: pierced at Z{}", c.pierce_z));
@@ -844,7 +892,10 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
         if void
             && !plan.warnings.iter().any(|w| {
                 w.starts_with(&format!("{}:", parts[tp.part].name))
-                    && w.contains("Schlitz schmaler als die Fuge")
+                    && w.contains(o.lang.pick(
+                        "Schlitz schmaler als die Fuge",
+                        "slot narrower than the kerf",
+                    ))
             })
         {
             f.push(format!(
@@ -936,7 +987,11 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             .enumerate()
             .filter(|(_, t)| t.part == i)
             .collect();
-        if warned("Teil wird nicht geschnitten") > 0 {
+        if warned(
+            o.lang
+                .pick("Teil wird nicht geschnitten", "the part is not cut"),
+        ) > 0
+        {
             if !mine.is_empty() {
                 f.push(format!("part {}: cut although given up", i + 1));
             }
@@ -966,7 +1021,7 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
         let pieces = cut_holes.len();
         cut_holes.sort_unstable();
         cut_holes.dedup();
-        let skipped = warned("kleiner als die Fuge");
+        let skipped = warned(o.lang.pick("kleiner als die Fuge", "smaller than the kerf"));
         if cut_holes.len() + skipped != drawn.len() {
             f.push(format!(
                 "part {}: {} holes cut + {skipped} skipped of {}",
@@ -975,7 +1030,7 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
                 drawn.len()
             ));
         }
-        if pieces > cut_holes.len() && warned("Engstelle") == 0 {
+        if pieces > cut_holes.len() && warned(o.lang.pick("Engstelle", "neck")) == 0 {
             f.push(format!(
                 "part {}: a hole cut in pieces without a warning",
                 i + 1
@@ -1549,15 +1604,18 @@ fn names_cannot_break_out_of_a_comment() {
         &cut,
         &o,
     );
-    let g = program(&"Ä".repeat(1200), &p, &cut, &o).unwrap();
-    assert!(read(&g).issues.is_empty());
-    assert!(
-        !g.chars()
-            .any(|c| c != '\n' && c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-    );
-    let head: String = g.chars().take(2000).collect();
-    assert!(head.contains("(THC-Soll: ") && head.contains("(Zuendungen: "));
-    assert!(g.lines().all(|l| l.chars().count() <= 120), "names are cut");
+    for (lang, thc) in [(Lang::De, "(THC-Soll: "), (Lang::En, "(THC target: ")] {
+        let o = CamOptions { lang, ..o.clone() };
+        let g = program(&"Ä".repeat(1200), &p, &cut, &o).unwrap();
+        assert!(read(&g).issues.is_empty());
+        assert!(
+            !g.chars()
+                .any(|c| c != '\n' && c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        );
+        let head: String = g.chars().take(2000).collect();
+        assert!(head.contains(thc), "{lang:?}");
+        assert!(g.lines().all(|l| l.chars().count() <= 120), "names are cut");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1584,11 +1642,16 @@ fn option_variants() {
         hole_factor: 6.0,
         ..Default::default()
     };
+    let english = CamOptions {
+        lang: Lang::En,
+        ..Default::default()
+    };
     for (what, o) in [
         ("ohne Auslauf", &no_lead_out),
         ("lange Anschnitte", &long_leads),
         ("Lochfaktor 1", &few_small),
         ("Lochfaktor 6", &many_small),
+        ("englisch", &english),
     ] {
         let a = audit(&parts, &steel(3.0), o);
         assert!(a.faults.is_empty(), "{what}: {:#?}", a.faults);
@@ -1613,6 +1676,9 @@ fn option_variants() {
     let a = audit(&parts, &steel(10.0), &CamOptions::default());
     a.assert_clean();
     assert!(a.gcode.contains(" Z4.5 (Zuendhoehe)") && a.gcode.contains("F820"));
+    let a = audit(&parts, &steel(10.0), &english);
+    a.assert_clean();
+    assert!(a.gcode.contains(" Z4.5 (pierce height)") && a.gcode.contains("F820"));
 }
 
 #[test]

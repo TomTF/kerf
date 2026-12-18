@@ -15,6 +15,7 @@ pub mod templates;
 pub mod text;
 
 use geom::Contour;
+pub use kerf_i18n::Lang;
 use serde::{Deserialize, Serialize};
 
 /// A part: one outline and the holes in it, in part coordinates.

@@ -7,6 +7,7 @@
 use kerf_fluidnc::http::{self, Device};
 use kerf_fluidnc::job::{self, JobEnd, Progress};
 use kerf_fluidnc::{Connection, Event, Message, Realtime};
+use kerf_i18n::pick;
 use kerf_sim::Simulator;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -103,10 +104,15 @@ impl Seen {
 impl MachineState {
     /// Runs `f` on the open session under the lock; `f` must not block.
     fn with_session<R>(&self, f: impl FnOnce(&mut Session) -> CmdResult<R>) -> CmdResult<R> {
-        let mut slot = self.slot.lock().map_err(|_| "interner Fehler (Sperre)")?;
-        let session = slot.as_mut().ok_or("Nicht verbunden")?;
+        let mut slot = self
+            .slot
+            .lock()
+            .map_err(|_| pick("interner Fehler (Sperre)", "internal error (lock)"))?;
+        let session = slot
+            .as_mut()
+            .ok_or(pick("Nicht verbunden", "Not connected"))?;
         if !session.conn.is_open() {
-            return Err("Verbindung getrennt".into());
+            return Err(pick("Verbindung getrennt", "Connection lost").into());
         }
         f(session)
     }
@@ -141,7 +147,12 @@ impl MachineState {
             Target::Simulator => {
                 let sim = Simulator::start(([127, 0, 0, 1], 0).into())
                     .await
-                    .map_err(|e| format!("Simulator konnte nicht starten: {e}"))?;
+                    .map_err(|e| {
+                        pick(
+                            format!("Simulator konnte nicht starten: {e}"),
+                            format!("The simulator could not start: {e}"),
+                        )
+                    })?;
                 (sim.ws_url(), Some(sim))
             }
             Target::Controller { url } => (url, None),
@@ -165,7 +176,10 @@ impl MachineState {
                 if let Some(task) = lookup {
                     task.abort();
                 }
-                return Err(format!("Keine Verbindung zu {url}: {e}"));
+                return Err(pick(
+                    format!("Keine Verbindung zu {url}: {e}"),
+                    format!("No connection to {url}: {e}"),
+                ));
             }
         };
         let name = match lookup {
@@ -241,18 +255,24 @@ impl MachineState {
 
     /// Sends one console line and holds jobs back until it is answered.
     pub(crate) async fn send(&self, line: &str) -> CmdResult {
-        check_line(line).map_err(|e| format!("Nicht gesendet: {e}"))?;
+        check_line(line)
+            .map_err(|e| pick(format!("Nicht gesendet: {e}"), format!("Not sent: {e}")))?;
         // While a job streams, every `ok` belongs to the job; a console line would confuse it.
         // Checked and counted under the session lock, so `job_start` cannot slip in between.
         let (conn, _sending) = self.with_session(|s| {
             if s.job_running() {
-                return Err("Während ein Job läuft, ist die Konsole gesperrt".into());
+                return Err(pick(
+                    "Während ein Job läuft, ist die Konsole gesperrt",
+                    "The console is locked while a job runs",
+                )
+                .into());
             }
             if s.seen().sd {
-                return Err(
-                    "Die Steuerung arbeitet noch einen Job von der SD-Karte ab, die Konsole ist gesperrt"
-                        .into(),
-                );
+                return Err(pick(
+                    "Die Steuerung arbeitet noch einen Job von der SD-Karte ab, die Konsole ist gesperrt",
+                    "The controller is still running a job from the SD card, the console is locked",
+                )
+                .into());
             }
             self.console_sends.fetch_add(1, Ordering::SeqCst);
             Ok((s.conn.clone(), ConsoleSend(&self.console_sends)))
@@ -303,17 +323,26 @@ impl MachineState {
         via_sd: bool,
     ) -> CmdResult {
         if lines.is_empty() {
-            return Err("Der Job ist leer".into());
+            return Err(pick("Der Job ist leer", "The job is empty").into());
         }
         for (i, line) in lines.iter().enumerate() {
-            check_line(line).map_err(|e| format!("Job nicht gestartet: Zeile {} {e}", i + 1))?;
+            check_line(line).map_err(|e| {
+                pick(
+                    format!("Job nicht gestartet: Zeile {} {e}", i + 1),
+                    format!("Job not started: line {} {e}", i + 1),
+                )
+            })?;
         }
         self.with_session(|s| {
             if s.job_running() || s.seen().sd {
-                return Err("Es läuft schon ein Job".into());
+                return Err(pick("Es läuft schon ein Job", "A job is already running").into());
             }
             if self.console_sends.load(Ordering::SeqCst) > 0 {
-                return Err("Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal".into());
+                return Err(pick(
+                    "Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal",
+                    "A console command is still on its way, please try again in a moment",
+                )
+                .into());
             }
             let conn = s.conn.clone();
             let session = s.id;
@@ -379,11 +408,18 @@ fn check_line(line: &str) -> CmdResult {
         .bytes()
         .find(|&b| (b < 0x20 && b != b'\t') || b >= 0x80)
     {
-        Some(b'\r' | b'\n') => Err("enthält einen Zeilenumbruch".into()),
-        Some(0x80..) => {
-            Err("enthält Zeichen, die die Steuerung als Sofortbefehl liest (z. B. Umlaute)".into())
+        Some(b'\r' | b'\n') => {
+            Err(pick("enthält einen Zeilenumbruch", "contains a line break").into())
         }
-        Some(b) => Err(format!("enthält das Steuerzeichen 0x{b:02X}")),
+        Some(0x80..) => Err(pick(
+            "enthält Zeichen, die die Steuerung als Sofortbefehl liest (z. B. Umlaute)",
+            "contains characters the controller reads as realtime commands (e.g. umlauts)",
+        )
+        .into()),
+        Some(b) => Err(pick(
+            format!("enthält das Steuerzeichen 0x{b:02X}"),
+            format!("contains the control character 0x{b:02X}"),
+        )),
         None => Ok(()),
     }
 }

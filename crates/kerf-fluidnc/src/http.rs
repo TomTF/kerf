@@ -8,6 +8,7 @@
 //! file part `myfile[]` named with the full path). Checked against the simulator only so far;
 //! the real SD card is not readable yet (Hardware-ToDo H1).
 
+use kerf_i18n::pick;
 use serde::Serialize;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::time::Duration;
@@ -24,18 +25,36 @@ const MAX_RESPONSE: usize = 1 << 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum HttpError {
-    #[error("{0}")]
     Io(#[from] std::io::Error),
-    #[error("keine Antwort innerhalb von {0} s")]
     Timeout(u64),
-    #[error("Antwort nicht lesbar")]
     Malformed,
-    #[error("HTTP {0}")]
     Status(u16),
-    #[error("Adresse nicht lesbar: {0}")]
     Address(String),
-    #[error("Hochladen nicht bestätigt: {0}")]
     Upload(String),
+}
+
+/// In the language set with [`kerf_i18n::set`].
+impl std::fmt::Display for HttpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Self::Io(e) => e.to_string(),
+            Self::Timeout(s) => pick(
+                format!("keine Antwort innerhalb von {s} s"),
+                format!("no answer within {s} s"),
+            ),
+            Self::Malformed => pick("Antwort nicht lesbar", "answer not readable").into(),
+            Self::Status(code) => format!("HTTP {code}"),
+            Self::Address(a) => pick(
+                format!("Adresse nicht lesbar: {a}"),
+                format!("address not readable: {a}"),
+            ),
+            Self::Upload(why) => pick(
+                format!("Hochladen nicht bestätigt: {why}"),
+                format!("upload not confirmed: {why}"),
+            ),
+        };
+        f.write_str(&text)
+    }
 }
 
 /// `host:port` of the HTTP server behind a WebSocket URL (`ws://192.168.0.190/` → `192.168.0.190:80`).
@@ -98,18 +117,26 @@ pub async fn upload_sd(host: &str, name: &str, data: &[u8]) -> Result<(), HttpEr
     let _ = command(host, &format!("$SD/Delete=/{name}")).await;
     if sd_file_size(host, name).await?.is_some() {
         return Err(HttpError::Upload(
-            "die alte Datei ließ sich nicht löschen".into(),
+            pick(
+                "die alte Datei ließ sich nicht löschen",
+                "the old file could not be deleted",
+            )
+            .into(),
         ));
     }
     post_file(host, name, data).await?;
     match sd_file_size(host, name).await? {
         Some(n) if n == data.len() => Ok(()),
-        Some(n) => Err(HttpError::Upload(format!(
-            "auf der Karte {n} statt {} Bytes",
-            data.len()
+        Some(n) => Err(HttpError::Upload(pick(
+            format!("auf der Karte {n} statt {} Bytes", data.len()),
+            format!("{n} instead of {} bytes on the card", data.len()),
         ))),
         None => Err(HttpError::Upload(
-            "Datei nach dem Hochladen nicht auf der Karte".into(),
+            pick(
+                "Datei nach dem Hochladen nicht auf der Karte",
+                "file not on the card after the upload",
+            )
+            .into(),
         )),
     }
 }
@@ -323,6 +350,37 @@ fn encode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::ConnectionError;
+    use kerf_i18n::{Lang, scoped};
+
+    #[test]
+    fn messages_in_the_set_language() {
+        let both = |e: &dyn std::fmt::Display| {
+            (
+                scoped(Lang::De, || e.to_string()),
+                scoped(Lang::En, || e.to_string()),
+            )
+        };
+        assert_eq!(
+            both(&HttpError::Timeout(5)),
+            (
+                "keine Antwort innerhalb von 5 s".into(),
+                "no answer within 5 s".into()
+            )
+        );
+        assert_eq!(
+            both(&http_host("http://x").unwrap_err()),
+            (
+                "Adresse nicht lesbar: http://x".into(),
+                "address not readable: http://x".into()
+            )
+        );
+        assert_eq!(
+            both(&ConnectionError::Closed),
+            ("Verbindung getrennt".into(), "Connection lost".into())
+        );
+        assert_eq!(both(&HttpError::Status(404)).1, "HTTP 404");
+    }
 
     #[test]
     fn host_from_ws_url() {

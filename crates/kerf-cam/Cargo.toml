@@ -10,6 +10,7 @@ publish.workspace = true
 cavalier_contours = "0.9"
 ttf-parser = "0.25"
 serde.workspace = true
+kerf-i18n.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

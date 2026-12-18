@@ -4,6 +4,7 @@
 
 use crate::Shape;
 use crate::geom::{Contour, QUARTER, Vertex};
+use kerf_i18n::pick;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::PI;
 
@@ -68,11 +69,15 @@ pub enum Template {
     },
 }
 
-fn pos(name: &str, v: f64) -> Result<(), String> {
+/// `v` must be a number above 0; `name` in German and English.
+fn pos((de, en): (&str, &str), v: f64) -> Result<(), String> {
     if v.is_finite() && v > 0.0 {
         Ok(())
     } else {
-        Err(format!("{name} muss größer als 0 sein"))
+        Err(pick(
+            format!("{de} muss größer als 0 sein"),
+            format!("{en} must be greater than 0"),
+        ))
     }
 }
 
@@ -106,10 +111,14 @@ impl Template {
     pub fn shape(&self) -> Result<Shape, String> {
         match *self {
             Template::Rect { w, h, r } => {
-                pos("Breite", w)?;
-                pos("Höhe", h)?;
+                pos(("Breite", "Width"), w)?;
+                pos(("Höhe", "Height"), h)?;
                 if r < 0.0 || 2.0 * r > w.min(h) {
-                    return Err("Eckenradius höchstens halbe Seitenlänge".into());
+                    return Err(pick(
+                        "Eckenradius höchstens halbe Seitenlänge",
+                        "Corner radius at most half the side length",
+                    )
+                    .into());
                 }
                 Ok(Shape {
                     outer: rounded_rect(0.0, 0.0, w, h, r),
@@ -117,17 +126,21 @@ impl Template {
                 })
             }
             Template::Circle { d } => {
-                pos("Durchmesser", d)?;
+                pos(("Durchmesser", "Diameter"), d)?;
                 Ok(Shape {
                     outer: Contour::circle(d / 2.0, d / 2.0, d / 2.0),
                     holes: vec![],
                 })
             }
             Template::Ring { d, d_in } => {
-                pos("Außendurchmesser", d)?;
-                pos("Innendurchmesser", d_in)?;
+                pos(("Außendurchmesser", "Outer diameter"), d)?;
+                pos(("Innendurchmesser", "Inner diameter"), d_in)?;
                 if d_in >= d - 2.0 {
-                    return Err("Innendurchmesser muss mindestens 2 mm kleiner sein".into());
+                    return Err(pick(
+                        "Innendurchmesser muss mindestens 2 mm kleiner sein",
+                        "Inner diameter must be at least 2 mm smaller",
+                    )
+                    .into());
                 }
                 let c = d / 2.0;
                 Ok(Shape {
@@ -142,21 +155,31 @@ impl Template {
                 pcd,
                 hole_d,
             } => {
-                pos("Außendurchmesser", d)?;
-                pos("Lochkreis", pcd)?;
-                pos("Lochdurchmesser", hole_d)?;
+                pos(("Außendurchmesser", "Outer diameter"), d)?;
+                pos(("Lochkreis", "Pitch circle"), pcd)?;
+                pos(("Lochdurchmesser", "Hole diameter"), hole_d)?;
                 if n == 0 || n > 64 {
-                    return Err("Anzahl Löcher 1 bis 64".into());
+                    return Err(pick("Anzahl Löcher 1 bis 64", "Number of holes 1 to 64").into());
                 }
                 if pcd + hole_d > d - 2.0 {
-                    return Err("Löcher reichen bis an den Rand".into());
+                    return Err(
+                        pick("Löcher reichen bis an den Rand", "Holes reach the edge").into(),
+                    );
                 }
                 if d_in > 0.0 && d_in + 2.0 > pcd - hole_d {
-                    return Err("Bohrung reicht bis an die Löcher".into());
+                    return Err(pick(
+                        "Bohrung reicht bis an die Löcher",
+                        "Centre hole reaches the holes",
+                    )
+                    .into());
                 }
                 let gap = pcd * (PI / f64::from(n)).sin();
                 if n > 1 && gap < hole_d + 2.0 {
-                    return Err("Löcher liegen zu dicht auf dem Lochkreis".into());
+                    return Err(pick(
+                        "Löcher liegen zu dicht auf dem Lochkreis",
+                        "Holes too close together on the pitch circle",
+                    )
+                    .into());
                 }
                 let c = d / 2.0;
                 let mut holes = Vec::new();
@@ -186,12 +209,18 @@ impl Template {
                 ny,
             } => {
                 let base = Template::Rect { w, h, r }.shape()?;
-                pos("Lochdurchmesser", hole_d)?;
+                pos(("Lochdurchmesser", "Hole diameter"), hole_d)?;
                 if nx == 0 || ny == 0 || nx > 50 || ny > 50 {
-                    return Err("Löcher je Richtung 1 bis 50".into());
+                    return Err(
+                        pick("Löcher je Richtung 1 bis 50", "Holes per direction 1 to 50").into(),
+                    );
                 }
                 if inset < hole_d / 2.0 + 1.0 {
-                    return Err("Randabstand zu klein für den Lochdurchmesser".into());
+                    return Err(pick(
+                        "Randabstand zu klein für den Lochdurchmesser",
+                        "Edge distance too small for the hole diameter",
+                    )
+                    .into());
                 }
                 let span = |len: f64, k: u32| {
                     if k == 1 {
@@ -205,7 +234,11 @@ impl Template {
                     || (ny > 1 && sy < hole_d + 2.0)
                     || 2.0 * inset > w.min(h)
                 {
-                    return Err("Löcher passen nicht auf die Platte".into());
+                    return Err(pick(
+                        "Löcher passen nicht auf die Platte",
+                        "Holes do not fit on the plate",
+                    )
+                    .into());
                 }
                 let mut holes = Vec::new();
                 for j in 0..ny {
@@ -229,10 +262,14 @@ impl Template {
                 })
             }
             Template::Slot { l, w } => {
-                pos("Länge", l)?;
-                pos("Breite", w)?;
+                pos(("Länge", "Length"), l)?;
+                pos(("Breite", "Width"), w)?;
                 if l <= w {
-                    return Err("Länge muss größer als die Breite sein".into());
+                    return Err(pick(
+                        "Länge muss größer als die Breite sein",
+                        "Length must be greater than the width",
+                    )
+                    .into());
                 }
                 let r = w / 2.0;
                 Ok(Shape {
@@ -248,10 +285,14 @@ impl Template {
                 })
             }
             Template::Gusset { a, b, c } => {
-                pos("Schenkel a", a)?;
-                pos("Schenkel b", b)?;
+                pos(("Schenkel a", "Leg a"), a)?;
+                pos(("Schenkel b", "Leg b"), b)?;
                 if c < 0.0 || c >= a.min(b) / 2.0 {
-                    return Err("Eckausschnitt höchstens halbe Schenkellänge".into());
+                    return Err(pick(
+                        "Eckausschnitt höchstens halbe Schenkellänge",
+                        "Corner cut-out at most half the leg length",
+                    )
+                    .into());
                 }
                 let pts: Vec<(f64, f64)> = if c > 0.0 {
                     vec![(c, 0.0), (a, 0.0), (0.0, b), (0.0, c)]
@@ -274,16 +315,24 @@ impl Template {
                     || !shape.holes.iter().all(ok)
                     || shape.outer.area().abs() < 1e-6
                 {
-                    return Err("Die Form hat keine gültige Außenkontur".into());
+                    return Err(pick(
+                        "Die Form hat keine gültige Außenkontur",
+                        "The shape has no valid outline",
+                    )
+                    .into());
                 }
                 Ok(shape.clone())
             }
             Template::Angle { a, b, t } => {
-                pos("Schenkel a", a)?;
-                pos("Schenkel b", b)?;
-                pos("Breite", t)?;
+                pos(("Schenkel a", "Leg a"), a)?;
+                pos(("Schenkel b", "Leg b"), b)?;
+                pos(("Breite", "Width"), t)?;
                 if t >= a.min(b) {
-                    return Err("Breite muss kleiner als die Schenkel sein".into());
+                    return Err(pick(
+                        "Breite muss kleiner als die Schenkel sein",
+                        "Width must be smaller than the legs",
+                    )
+                    .into());
                 }
                 Ok(Shape {
                     outer: poly(&[(0.0, 0.0), (a, 0.0), (a, t), (t, t), (t, b), (0.0, b)]),
@@ -297,6 +346,24 @@ impl Template {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Lang;
+
+    #[test]
+    fn errors_in_the_set_language() {
+        let t = Template::Circle { d: 0.0 };
+        assert_eq!(t.shape().unwrap_err(), "Durchmesser muss größer als 0 sein");
+        assert_eq!(
+            kerf_i18n::scoped(Lang::En, || t.shape().unwrap_err()),
+            "Diameter must be greater than 0"
+        );
+        let unit = |lang| {
+            kerf_i18n::scoped(lang, || {
+                crate::dxf::import("0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n").unwrap_err()
+            })
+        };
+        assert!(unit(Lang::De).starts_with("Die Zeichnung enthält keine Elemente"));
+        assert!(unit(Lang::En).starts_with("The drawing has no elements"));
+    }
 
     #[test]
     fn areas() {

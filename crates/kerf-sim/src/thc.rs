@@ -8,6 +8,7 @@
 //! only comes from ACTIVE; at the end of the cut it drives the correction back (RETRACT).
 
 use crate::machine::SHEET_Z;
+use kerf_i18n::pick;
 use serde_json::{Map, Value, json};
 
 /// Settings the network may change, with their range; same table as the firmware.
@@ -215,7 +216,9 @@ impl Thc {
             "get" => Some(answer(Ok(&self.settings))),
             "set" => {
                 if self.phase != Phase::Off {
-                    return Some(answer(Err("THC ist nicht aus".into())));
+                    return Some(answer(Err(
+                        pick("THC ist nicht aus", "THC is not off").into()
+                    )));
                 }
                 let mut changes = Vec::new();
                 for (k, v) in req
@@ -223,7 +226,10 @@ impl Thc {
                     .filter(|(k, _)| !matches!(k.as_str(), "cmd" | "id"))
                 {
                     let Some(&(_, lo, hi)) = SETTABLE.iter().find(|(n, _, _)| n == k) else {
-                        return Some(answer(Err(format!("{k} nicht einstellbar"))));
+                        return Some(answer(Err(pick(
+                            format!("{k} nicht einstellbar"),
+                            format!("{k} cannot be set"),
+                        ))));
                     };
                     match v.as_f64() {
                         // Like the firmware: the pierce delay is whole milliseconds.
@@ -233,7 +239,12 @@ impl Thc {
                                 if k == "pierceDelayMs" { x.round() } else { x },
                             ));
                         }
-                        _ => return Some(answer(Err(format!("{k} außerhalb {lo} … {hi}")))),
+                        _ => {
+                            return Some(answer(Err(pick(
+                                format!("{k} außerhalb {lo} … {hi}"),
+                                format!("{k} outside {lo} … {hi}"),
+                            ))));
+                        }
                     }
                 }
                 // All or nothing, like the firmware.

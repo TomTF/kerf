@@ -90,9 +90,19 @@ pub async fn font_read(file: String) -> Result<Response, String> {
         .iter()
         .find(|(f, _)| f.file == file)
         .map(|(_, p)| p.clone())
-        .ok_or_else(|| format!("Schrift {file} nicht gefunden"))?;
+        .ok_or_else(|| {
+            kerf_i18n::pick(
+                format!("Schrift {file} nicht gefunden"),
+                format!("Font {file} not found"),
+            )
+        })?;
     tokio::fs::read(&path)
         .await
         .map(Response::new)
-        .map_err(|e| format!("Schrift {file} nicht lesbar: {e}"))
+        .map_err(|e| {
+            kerf_i18n::pick(
+                format!("Schrift {file} nicht lesbar: {e}"),
+                format!("Font {file} not readable: {e}"),
+            )
+        })
 }

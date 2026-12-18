@@ -6,8 +6,9 @@
 //! become short line segments. Everything else (text, dimensions, hatches, blocks) is skipped
 //! and named in the warnings.
 
-use crate::Shape;
 use crate::geom::{Contour, Vertex};
+use crate::{Lang, Shape};
+use kerf_i18n::pick;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
@@ -42,17 +43,27 @@ type Pair<'a> = (i32, &'a str);
 fn pairs(text: &str) -> Result<Vec<Pair<'_>>, String> {
     let lines: Vec<&str> = text.lines().collect();
     if lines.len() < 2 {
-        return Err("Die Datei ist leer oder keine DXF-Datei".into());
+        return Err(pick(
+            "Die Datei ist leer oder keine DXF-Datei",
+            "The file is empty or not a DXF file",
+        )
+        .into());
     }
     let mut out = Vec::with_capacity(lines.len() / 2);
     for (k, ch) in lines.chunks(2).enumerate() {
         let [code, value] = ch else { break };
         let code: i32 = code.trim().parse().map_err(|_| {
             if k == 0 && text.starts_with("AutoCAD Binary DXF") {
-                "Binäre DXF-Dateien werden nicht gelesen. Bitte als ASCII-DXF speichern."
-                    .to_string()
+                pick(
+                    "Binäre DXF-Dateien werden nicht gelesen. Bitte als ASCII-DXF speichern.",
+                    "Binary DXF files are not read. Please save as ASCII DXF.",
+                )
+                .to_string()
             } else {
-                format!("Keine lesbare DXF-Datei (Zeile {})", 2 * k + 1)
+                pick(
+                    format!("Keine lesbare DXF-Datei (Zeile {})", 2 * k + 1),
+                    format!("Not a readable DXF file (line {})", 2 * k + 1),
+                )
             }
         })?;
         out.push((code, value.trim()));
@@ -414,19 +425,27 @@ pub fn import(text: &str) -> Result<Import, String> {
     let p = pairs(text)?;
     let (unit, ents) = sections(&p);
     if ents.is_empty() {
-        return Err(
-            "Die Zeichnung enthält keine Elemente (Abschnitt ENTITIES fehlt oder ist leer)".into(),
-        );
+        return Err(pick(
+            "Die Zeichnung enthält keine Elemente (Abschnitt ENTITIES fehlt oder ist leer)",
+            "The drawing has no elements (section ENTITIES is missing or empty)",
+        )
+        .into());
     }
     let mut warnings = Vec::new();
     let (scale, unit) = match unit {
-        Some(1) => (25.4, "Zoll"),
-        Some(2) => (304.8, "Fuß"),
+        Some(1) => (25.4, pick("Zoll", "inch")),
+        Some(2) => (304.8, pick("Fuß", "feet")),
         Some(5) => (10.0, "cm"),
         Some(6) => (1000.0, "m"),
         Some(4) => (1.0, "mm"),
         _ => {
-            warnings.push("Die Zeichnung nennt keine Einheit, Kerf nimmt Millimeter an".into());
+            warnings.push(
+                pick(
+                    "Die Zeichnung nennt keine Einheit, Kerf nimmt Millimeter an",
+                    "The drawing names no unit, Kerf takes millimetres",
+                )
+                .into(),
+            );
             (1.0, "mm")
         }
     };
@@ -473,12 +492,18 @@ pub fn import(text: &str) -> Result<Import, String> {
             .iter()
             .map(|(k, n)| format!("{n} × {}", plain_kind(k)))
             .collect();
-        warnings.push(format!("Nicht geschnitten: {}", list.join(", ")));
+        warnings.push(format!(
+            "{}: {}",
+            pick("Nicht geschnitten", "Not cut"),
+            list.join(", ")
+        ));
     }
     if contours.is_empty() {
-        return Err(
-            "Keine geschlossene Kontur gefunden. Kerf schneidet nur geschlossene Formen.".into(),
-        );
+        return Err(pick(
+            "Keine geschlossene Kontur gefunden. Kerf schneidet nur geschlossene Formen.",
+            "No closed contour found. Kerf cuts closed shapes only.",
+        )
+        .into());
     }
 
     Ok(Import {
@@ -500,32 +525,41 @@ pub(crate) fn close_up(
     let open: Vec<Seg> = open.into_iter().flatten().collect();
     let (joined, still_open) = join(open, JOIN_LOOSE);
     if !joined.is_empty() {
-        warnings.push(format!(
-            "{} Kontur{} mit kleinen Lücken (bis {} mm) geschlossen",
-            joined.len(),
-            if joined.len() == 1 { "" } else { "en" },
-            crate::gcode::num(JOIN_LOOSE)
+        let (n, gap) = (joined.len(), crate::gcode::num(JOIN_LOOSE));
+        warnings.push(pick(
+            format!(
+                "{n} Kontur{} mit kleinen Lücken (bis {gap} mm) geschlossen",
+                if n == 1 { "" } else { "en" }
+            ),
+            format!(
+                "{n} contour{} with small gaps (up to {gap} mm) closed",
+                if n == 1 { "" } else { "s" }
+            ),
         ));
     }
     contours.extend(joined);
     if !still_open.is_empty() {
-        warnings.push(if still_open.len() == 1 {
-            "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"
-                .to_string()
-        } else {
-            format!(
-                "{} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht",
-                still_open.len()
-            )
+        let n = still_open.len();
+        warnings.push(match (n, kerf_i18n::lang()) {
+            (1, Lang::De) => {
+                "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"
+                    .into()
+            }
+            (1, Lang::En) => "An open polyline is not cut: its ends do not meet".into(),
+            (n, Lang::De) => format!(
+                "{n} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht"
+            ),
+            (n, Lang::En) => format!("{n} open polylines are not cut: their ends do not meet"),
         });
     }
     // Drop contours without area (e.g. a line drawn twice).
     let before = contours.len();
     contours.retain(|c| c.verts.len() >= 2 && c.area().abs() > 1e-6);
     if contours.len() < before {
-        warnings.push(format!(
-            "{} Konturen ohne Fläche übergangen",
-            before - contours.len()
+        let n = before - contours.len();
+        warnings.push(pick(
+            format!("{n} Konturen ohne Fläche übergangen"),
+            format!("{n} contours without area skipped"),
         ));
     }
     contours
@@ -587,13 +621,13 @@ pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
 fn plain_kind(k: &str) -> &str {
     match k {
         "TEXT" | "MTEXT" | "ATTRIB" | "ATTDEF" => "Text",
-        "DIMENSION" | "LEADER" | "MLEADER" => "Bemaßung",
-        "HATCH" | "SOLID" => "Schraffur",
+        "DIMENSION" | "LEADER" | "MLEADER" => pick("Bemaßung", "dimension"),
+        "HATCH" | "SOLID" => pick("Schraffur", "hatch"),
         "INSERT" => "Block",
-        "POINT" => "Punkt",
-        "IMAGE" => "Bild",
-        "3DFACE" | "3DSOLID" | "MESH" | "BODY" | "REGION" => "3D-Element",
-        "SPLINE (unvollständig)" => "unvollständige Kurve",
+        "POINT" => pick("Punkt", "point"),
+        "IMAGE" => pick("Bild", "image"),
+        "3DFACE" | "3DSOLID" | "MESH" | "BODY" | "REGION" => pick("3D-Element", "3D element"),
+        "SPLINE (unvollständig)" => pick("unvollständige Kurve", "incomplete curve"),
         other => other,
     }
 }

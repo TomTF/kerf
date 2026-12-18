@@ -411,3 +411,30 @@ async fn events_carry_their_session() {
         "no late event of session 1"
     );
 }
+
+/// Refusals follow the language the UI set (German until then).
+#[test]
+fn refusals_in_the_set_language() {
+    use kerf_i18n::{Lang, scoped};
+    let state = MachineState::default();
+    let rec = Arc::new(Recorder::default());
+    let both = |f: &dyn Fn() -> CmdResult| (scoped(Lang::De, f), scoped(Lang::En, f));
+    assert_eq!(
+        both(&|| state.job_start(rec.clone(), vec![], false)),
+        (
+            Err("Der Job ist leer".into()),
+            Err("The job is empty".into())
+        )
+    );
+    assert_eq!(
+        both(&|| state.realtime(Realtime::Reset)),
+        (Err("Nicht verbunden".into()), Err("Not connected".into()))
+    );
+    assert_eq!(
+        both(&|| state.job_start(rec.clone(), vec!["G0 X1\n".into()], false)),
+        (
+            Err("Job nicht gestartet: Zeile 1 enthält einen Zeilenumbruch".into()),
+            Err("Job not started: line 1 contains a line break".into())
+        )
+    );
+}

@@ -15,6 +15,7 @@ use crate::client::{Connection, Event};
 use crate::message::Message;
 use crate::realtime::Realtime;
 use crate::status::MachineState;
+use kerf_i18n::pick;
 use serde::Serialize;
 use std::time::Duration;
 use tokio::sync::broadcast::error::RecvError;
@@ -111,7 +112,10 @@ async fn sd(
 
     if let Err(e) = crate::http::upload_sd(http_host, SD_FILE, text.as_bytes()).await {
         let end = JobEnd::Lost {
-            reason: format!("Hochladen auf die SD-Karte fehlgeschlagen: {e}"),
+            reason: pick(
+                format!("Hochladen auf die SD-Karte fehlgeschlagen: {e}"),
+                format!("Upload to the SD card failed: {e}"),
+            ),
         };
         return (end, false);
     }
@@ -156,7 +160,11 @@ async fn follow(
         Ok(Err(code)) => return JobEnd::Rejected { index: 0, code },
         Err(_) => {
             return JobEnd::Lost {
-                reason: "Steuerung hat den Start von der SD-Karte nicht bestätigt".into(),
+                reason: pick(
+                    "Steuerung hat den Start von der SD-Karte nicht bestätigt",
+                    "The controller did not confirm the start from the SD card",
+                )
+                .into(),
             };
         }
     }
@@ -202,7 +210,7 @@ async fn follow(
                 Ok(_) => {}
                 // The controller runs the file on its own; a missed report changes nothing.
                 Err(RecvError::Lagged(_)) => {}
-                Err(RecvError::Closed) => return JobEnd::Detached { reason: "Verbindung getrennt".into() },
+                Err(RecvError::Closed) => return JobEnd::Detached { reason: connection_lost() },
             },
             reason = closed.wait_for(Option::is_some) => {
                 let reason = reason.ok().and_then(|r| r.clone()).unwrap_or_default();
@@ -306,7 +314,10 @@ async fn run(
                             if idle_since.get_or_insert_with(Instant::now).elapsed() > patience {
                                 let _ = conn.realtime(Realtime::Reset);
                                 return JobEnd::Lost {
-                                    reason: format!("Steuerung hat Zeile {} nicht bestätigt, Maschine zurückgesetzt", index + 1),
+                                    reason: pick(
+                                        format!("Steuerung hat Zeile {} nicht bestätigt, Maschine zurückgesetzt", index + 1),
+                                        format!("The controller did not confirm line {}, machine reset", index + 1),
+                                    ),
                                 };
                             }
                         }
@@ -314,7 +325,7 @@ async fn run(
                     },
                     Ok(_) => {}
                     Err(RecvError::Lagged(n)) => return lost(conn, n),
-                    Err(RecvError::Closed) => return JobEnd::Lost { reason: "Verbindung getrennt".into() },
+                    Err(RecvError::Closed) => return JobEnd::Lost { reason: connection_lost() },
                 },
                 reason = closed.wait_for(Option::is_some) => {
                     let reason = reason.ok().and_then(|r| r.clone()).unwrap_or_default();
@@ -347,7 +358,7 @@ async fn run(
                 Ok(Event::Message(Message::Alarm(code))) => return JobEnd::Alarm { code },
                 Ok(_) => {}
                 Err(RecvError::Lagged(_)) => {} // only waiting for a status, a newer one follows
-                Err(RecvError::Closed) => return JobEnd::Lost { reason: "Verbindung getrennt".into() },
+                Err(RecvError::Closed) => return JobEnd::Lost { reason: connection_lost() },
             },
             reason = closed.wait_for(Option::is_some) => {
                 let reason = reason.ok().and_then(|r| r.clone()).unwrap_or_default();
@@ -390,8 +401,15 @@ fn words(line: &str) -> Vec<(char, String)> {
 fn lost(conn: &Connection, missed: u64) -> JobEnd {
     let _ = conn.realtime(Realtime::Reset);
     JobEnd::Lost {
-        reason: format!("{missed} Meldungen verpasst, Maschine zurückgesetzt"),
+        reason: pick(
+            format!("{missed} Meldungen verpasst, Maschine zurückgesetzt"),
+            format!("{missed} messages missed, machine reset"),
+        ),
     }
+}
+
+fn connection_lost() -> String {
+    pick("Verbindung getrennt", "Connection lost").into()
 }
 
 #[cfg(test)]

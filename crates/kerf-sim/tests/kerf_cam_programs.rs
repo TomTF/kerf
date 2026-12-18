@@ -2,7 +2,7 @@
 //! the checks FluidNC makes, and the job must end idle with the torch off.
 //!
 //! Same samples as the G-code audit in `kerf-cam/tests/gcode_audit.rs`: the `?demo` sheet and
-//! text cut from Arial.
+//! text cut from Arial, with German and with English comments.
 //!
 //! The demo sheet runs with soft limits on (the probe aims at most 20 mm under the sheet, which
 //! stays in the travel); the text runs without, as its sign is wider than the table.
@@ -15,7 +15,7 @@ use kerf_cam::gcode::program;
 use kerf_cam::nest::{Sheet, arrange};
 use kerf_cam::table::{CutParams, builtin};
 use kerf_cam::templates::Template;
-use kerf_cam::{Placement, Shape};
+use kerf_cam::{Lang, Placement, Shape};
 use kerf_sim::machine::{Machine, SHEET_Z, State};
 
 fn steel(t: f64) -> CutParams {
@@ -30,8 +30,24 @@ fn gcode(parts: &[Placement]) -> String {
 }
 
 fn gcode_for(parts: &[Placement], cut: &CutParams) -> String {
-    let o = CamOptions::default();
+    gcode_in(parts, cut, Lang::De)
+}
+
+fn gcode_in(parts: &[Placement], cut: &CutParams, lang: Lang) -> String {
+    let o = CamOptions {
+        lang,
+        ..CamOptions::default()
+    };
     program("Sim", &plan(parts, cut, &o), cut, &o).expect("program")
+}
+
+/// Runs the program in both languages: the same arcs and the same end.
+fn run_both(parts: &[Placement], soft_limits: bool) -> usize {
+    let de = run(&gcode(parts), soft_limits).unwrap();
+    let en = gcode_in(parts, &steel(3.0), Lang::En);
+    assert!(en.contains("(THC target: "));
+    assert_eq!(run(&en, soft_limits).unwrap(), de);
+    de
 }
 
 /// Runs `g` like the controller would, after the operator set X0 Y0 at the sheet corner and Z0
@@ -174,7 +190,7 @@ fn letters(text: &str, height: f64) -> Option<Vec<Placement>> {
 
 #[test]
 fn demo_sheet_runs_on_the_controller() {
-    let arcs = run(&gcode(&demo_sheet()), true).unwrap();
+    let arcs = run_both(&demo_sheet(), true);
     assert!(arcs > 50, "{arcs} arcs");
 }
 
@@ -228,11 +244,11 @@ fn text_runs_on_the_controller() {
     let Some(short) = letters("BeSWag\nRK%", 60.0) else {
         return;
     };
-    assert!(run(&gcode(&short), false).unwrap() > 50);
+    assert!(run_both(&short, false) > 50);
     let sign = letters(
         "Sehr geehrte Damen und Herren, wir bedanken uns fuer Ihre Anfrage.\nGrosse Mengen BBB888%%%@@@ werden hier geschnitten; Qualitaet 8 & 0\nabcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789&@%$",
         20.0,
     )
     .unwrap();
-    assert!(run(&gcode(&sign), false).unwrap() > 500);
+    assert!(run_both(&sign, false) > 500);
 }

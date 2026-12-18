@@ -2,6 +2,7 @@
 
 use crate::protocol::{self, Incoming, Settings, ThcStatus};
 use futures_util::{SinkExt, StreamExt};
+use kerf_i18n::pick;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
@@ -14,15 +15,29 @@ const SILENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThcError {
-    #[error("THC nicht erreichbar: {0}")]
     Connect(String),
-    #[error("THC antwortet nicht")]
     Timeout,
-    #[error("Verbindung zum THC getrennt")]
     Closed,
     /// Refused by Kerf's own range check or by the THC, with the reason.
-    #[error("{0}")]
     Refused(String),
+}
+
+/// In the language set with [`kerf_i18n::set`].
+impl std::fmt::Display for ThcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Connect(e) => f.write_str(&pick(
+                format!("THC nicht erreichbar: {e}"),
+                format!("THC not reachable: {e}"),
+            )),
+            Self::Timeout => f.write_str(pick("THC antwortet nicht", "THC does not answer")),
+            Self::Closed => f.write_str(pick(
+                "Verbindung zum THC getrennt",
+                "Connection to the THC lost",
+            )),
+            Self::Refused(why) => f.write_str(why),
+        }
+    }
 }
 
 type Reply = oneshot::Sender<Result<Settings, String>>;
@@ -39,7 +54,7 @@ impl ThcClient {
     pub async fn connect(url: &str) -> Result<Self, ThcError> {
         let (ws, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(url))
             .await
-            .map_err(|_| ThcError::Connect("keine Antwort".into()))?
+            .map_err(|_| ThcError::Connect(pick("keine Antwort", "no answer").into()))?
             .map_err(|e| ThcError::Connect(e.to_string()))?;
         let (requests, requests_rx) = mpsc::channel(4);
         let (status_tx, status) = watch::channel(None);
@@ -156,7 +171,12 @@ async fn pump(
             }
             _ = check.tick() => {
                 if last_status.elapsed() > SILENCE {
-                    return if unreadable { "THC-Status nicht lesbar" } else { "THC sendet nichts mehr" }.into();
+                    return if unreadable {
+                        pick("THC-Status nicht lesbar", "THC status not readable")
+                    } else {
+                        pick("THC sendet nichts mehr", "THC sends nothing any more")
+                    }
+                    .into();
                 }
                 // The caller has given up after ANSWER_TIMEOUT; free the slot for the next one.
                 if waiting.as_ref().is_some_and(|(_, r, t)| r.is_closed() || t.elapsed() > ANSWER_TIMEOUT) {

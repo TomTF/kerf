@@ -1,12 +1,14 @@
 //! `kerf-cam` for the web view. Every function takes and returns JSON text, so the TypeScript
 //! side has one small, typed wrapper (`ui/src/lib/cam/wasm.ts`) and no generated classes.
-//! Errors come back as `{"error": "…"}` with German text for the operator.
+//! Errors come back as `{"error": "…"}` with text for the operator, in the language set with
+//! `setLanguage` (German until then). `planJob` speaks the language of its CAM options
+//! (`options.lang`), like the program it writes.
 
 use kerf_cam::cam::{CamOptions, plan};
 use kerf_cam::nest::{Sheet, arrange};
 use kerf_cam::table::CutParams;
 use kerf_cam::templates::Template;
-use kerf_cam::{Placement, Shape, gcode};
+use kerf_cam::{Lang, Placement, Shape, gcode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wasm_bindgen::prelude::*;
@@ -17,9 +19,17 @@ fn run<T: for<'de> Deserialize<'de>>(
 ) -> String {
     let out = match serde_json::from_str::<T>(input) {
         Ok(v) => f(v).unwrap_or_else(|e| json!({ "error": e })),
-        Err(e) => json!({ "error": format!("Eingabe nicht lesbar: {e}") }),
+        Err(e) => {
+            json!({ "error": kerf_i18n::pick(format!("Eingabe nicht lesbar: {e}"), format!("Input not readable: {e}")) })
+        }
     };
     out.to_string()
+}
+
+/// Language of the messages: `"de"` or `"en"`; anything else is German.
+#[wasm_bindgen(js_name = setLanguage)]
+pub fn set_language(lang: &str) {
+    kerf_i18n::set(if lang == "en" { Lang::En } else { Lang::De });
 }
 
 /// The built-in cut table.
@@ -49,7 +59,11 @@ struct JobIn {
 pub fn plan_job(input: &str) -> String {
     run(input, |j: JobIn| {
         if j.parts.is_empty() {
-            return Err("Keine Teile auf der Tafel".into());
+            return Err(j
+                .options
+                .lang
+                .pick("Keine Teile auf der Tafel", "No parts on the sheet")
+                .into());
         }
         let p = plan(&j.parts, &j.cut, &j.options);
         let gcode = gcode::program(&j.name, &p, &j.cut, &j.options)?;
@@ -111,4 +125,46 @@ pub fn text_shapes(font: &[u8], input: &str) -> String {
 #[wasm_bindgen(js_name = fontName)]
 pub fn font_name(font: &[u8]) -> String {
     kerf_cam::text::font_name(font).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(options: Value) -> Value {
+        let ring = Placement {
+            shape: Template::Ring {
+                d: 80.0,
+                d_in: 30.0,
+            }
+            .shape()
+            .unwrap(),
+            x: 20.0,
+            y: 20.0,
+            rot: 0.0,
+            name: "Ring".into(),
+        };
+        let cut = kerf_cam::table::builtin().swap_remove(0);
+        let mut input = json!({ "name": "T", "parts": [ring], "cut": cut });
+        if !options.is_null() {
+            input["options"] = options;
+        }
+        serde_json::from_str(&plan_job(&input.to_string())).unwrap()
+    }
+
+    #[test]
+    fn plan_job_comments_in_the_language_of_the_options() {
+        let gcode = |v: Value| v["gcode"].as_str().unwrap().to_string();
+        let en = gcode(job(json!({ "lang": "en" })));
+        assert!(en.contains("(THC target: "), "{en}");
+        for de in [json!({ "lang": "de" }), json!({ "leadIn": 4 }), Value::Null] {
+            let de = gcode(job(de));
+            assert!(de.contains("(THC-Soll: "), "{de}");
+        }
+        let wrong = job(json!({ "lang": "fr" }));
+        assert!(
+            wrong["error"].as_str().unwrap().contains("unknown variant"),
+            "{wrong}"
+        );
+    }
 }

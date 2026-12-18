@@ -16,6 +16,7 @@ use crate::message::Message;
 use crate::realtime::Realtime;
 use crate::status::Position;
 use futures_util::{SinkExt, StreamExt};
+use kerf_i18n::pick;
 use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::task::JoinHandle;
@@ -34,12 +35,26 @@ const LINE_QUEUE: usize = 64;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConnectionError {
-    #[error("WebSocket: {0}")]
     WebSocket(#[from] Box<tungstenite::Error>),
-    #[error("keine Antwort innerhalb von {} s", CONNECT_TIMEOUT.as_secs())]
     Timeout,
-    #[error("Verbindung getrennt")]
     Closed,
+}
+
+/// In the language set with [`kerf_i18n::set`].
+impl std::fmt::Display for ConnectionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::WebSocket(e) => write!(f, "WebSocket: {e}"),
+            Self::Timeout => {
+                let s = CONNECT_TIMEOUT.as_secs();
+                f.write_str(&pick(
+                    format!("keine Antwort innerhalb von {s} s"),
+                    format!("no answer within {s} s"),
+                ))
+            }
+            Self::Closed => f.write_str(pick("Verbindung getrennt", "Connection lost")),
+        }
+    }
 }
 
 impl From<tungstenite::Error> for ConnectionError {
@@ -192,7 +207,7 @@ impl Io {
                             let _ = self.events.send(Event::Session(t.to_string()));
                         }
                         Some(Ok(WsMessage::Close(_))) | None => {
-                            return "vom Controller geschlossen".into();
+                            return pick("vom Controller geschlossen", "closed by the controller").into();
                         }
                         Some(Ok(_)) => {} // ping/pong is answered by tungstenite
                         Some(Err(e)) => return e.to_string(),
@@ -202,7 +217,8 @@ impl Io {
                 Some(line) = self.lines.recv() => line,
                 _ = ticker.tick() => {
                     if last_frame.elapsed() > SILENCE_LIMIT {
-                        return format!("keine Antwort seit {} s", SILENCE_LIMIT.as_secs());
+                        let s = SILENCE_LIMIT.as_secs();
+                        return pick(format!("keine Antwort seit {s} s"), format!("no answer for {s} s"));
                     }
                     vec![Realtime::StatusReport.byte()]
                 }
@@ -212,7 +228,13 @@ impl Io {
             {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => return e.to_string(),
-                Err(_) => return format!("Senden hängt seit {} s", SILENCE_LIMIT.as_secs()),
+                Err(_) => {
+                    let s = SILENCE_LIMIT.as_secs();
+                    return pick(
+                        format!("Senden hängt seit {s} s"),
+                        format!("sending stuck for {s} s"),
+                    );
+                }
             }
         }
     }

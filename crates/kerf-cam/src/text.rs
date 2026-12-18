@@ -7,6 +7,7 @@ use crate::dxf::{Import, ImportedPart, sort_into_parts};
 use crate::geom::{Contour, Vertex};
 use crate::templates::Template;
 use cavalier_contours::polyline::{BooleanOp, PlineSource};
+use kerf_i18n::pick;
 use serde::Deserialize;
 use ttf_parser::{Face, OutlineBuilder};
 
@@ -164,13 +165,22 @@ fn simplify(pts: Vec<(f64, f64)>) -> Contour {
 
 /// Text as parts (letters) or as one plate. Positions in mm, the text's lower left near (0, 0).
 pub fn text(font: &[u8], o: &TextOptions) -> Result<Import, String> {
-    let face =
-        Face::parse(font, 0).map_err(|_| "Die Schriftdatei lässt sich nicht lesen".to_string())?;
+    let face = Face::parse(font, 0).map_err(|_| {
+        pick(
+            "Die Schriftdatei lässt sich nicht lesen",
+            "The font file cannot be read",
+        )
+        .to_string()
+    })?;
     if o.text.trim().is_empty() {
-        return Err("Bitte einen Text eingeben".into());
+        return Err(pick("Bitte einen Text eingeben", "Please enter a text").into());
     }
     if !o.height.is_finite() || o.height <= 0.0 {
-        return Err("Schrifthöhe muss größer als 0 sein".into());
+        return Err(pick(
+            "Schrifthöhe muss größer als 0 sein",
+            "Text height must be greater than 0",
+        )
+        .into());
     }
     let cap = face
         .capital_height()
@@ -220,7 +230,10 @@ pub fn text(font: &[u8], o: &TextOptions) -> Result<Import, String> {
         lines.push((x - o.spacing, glyphs));
     }
     if !missing.is_empty() {
-        warnings.push(format!("Diese Zeichen fehlen in der Schrift: {missing}"));
+        warnings.push(pick(
+            format!("Diese Zeichen fehlen in der Schrift: {missing}"),
+            format!("These characters are missing in the font: {missing}"),
+        ));
     }
     let widest = lines.iter().map(|l| l.0).fold(0.0, f64::max);
     let glyphs: Vec<Vec<Contour>> = lines
@@ -235,7 +248,11 @@ pub fn text(font: &[u8], o: &TextOptions) -> Result<Import, String> {
         })
         .collect();
     if glyphs.is_empty() {
-        return Err("Die Schrift hat für diesen Text keine Umrisse".into());
+        return Err(pick(
+            "Die Schrift hat für diesen Text keine Umrisse",
+            "The font has no outlines for this text",
+        )
+        .into());
     }
 
     // Each letter on its own: its outer forms with their inner forms as holes.
@@ -306,7 +323,11 @@ fn plate(
     warnings: &mut Vec<String>,
 ) -> Result<ImportedPart, String> {
     if o.bridge.is_nan() || o.bridge <= 0.0 {
-        return Err("Stegbreite muss größer als 0 sein".into());
+        return Err(pick(
+            "Stegbreite muss größer als 0 sein",
+            "Bridge width must be greater than 0",
+        )
+        .into());
     }
     let mut holes = Vec::new();
     let (mut x0, mut y0, mut x1, mut y1) = (
@@ -372,15 +393,27 @@ fn plate(
         );
     }
     if narrow > 0 {
-        warnings.push(format!(
-            "{narrow} Steg{} schmaler als eingestellt, weil die Innenform klein ist",
-            if narrow == 1 { "" } else { "e" }
+        warnings.push(pick(
+            format!(
+                "{narrow} Steg{} schmaler als eingestellt, weil die Innenform klein ist",
+                if narrow == 1 { "" } else { "e" }
+            ),
+            format!(
+                "{narrow} bridge{} narrower than set, because the inner shape is small",
+                if narrow == 1 { "" } else { "s" }
+            ),
         ));
     }
     if loose > 0 {
-        warnings.push(format!(
-            "{loose} Innenform{} ohne Steg: Stegbreite kleiner wählen",
-            if loose == 1 { "" } else { "en" }
+        warnings.push(pick(
+            format!(
+                "{loose} Innenform{} ohne Steg: Stegbreite kleiner wählen",
+                if loose == 1 { "" } else { "en" }
+            ),
+            format!(
+                "{loose} inner shape{} without a bridge: choose a smaller bridge width",
+                if loose == 1 { "" } else { "s" }
+            ),
         ));
     }
     let m = o.margin.max(0.0);

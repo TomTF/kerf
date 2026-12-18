@@ -30,9 +30,11 @@ pub fn shapes(segs: &[SketchSeg]) -> Result<Import, String> {
     let mut warnings = Vec::new();
     let contours = close_up(segs, Vec::new(), &mut warnings);
     if contours.is_empty() {
-        return Err(
-            "Noch keine geschlossene Form: die Linien müssen sich an den Enden treffen".into(),
-        );
+        return Err(kerf_i18n::pick(
+            "Noch keine geschlossene Form: die Linien müssen sich an den Enden treffen",
+            "No closed shape yet: the lines must meet at their ends",
+        )
+        .into());
     }
     Ok(Import {
         parts: sort_into_parts(contours),

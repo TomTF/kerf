@@ -8,10 +8,12 @@
 //! soft limits on FluidNC refuses it (ALARM:2). A repeated G0/G1 is left out (modal); G2/G3 are
 //! always written.
 //!
-//! Comments say what each contour is and what the machine lines do. Kerf removes them before
+//! Comments say what each contour is and what the machine lines do, in German or English
+//! ([`CamOptions::lang`]); the machine lines are the same in both. Kerf removes comments before
 //! sending; they are for the job view and for anyone reading the file. Kerf's UI reads the head
-//! lines `(THC-Soll: … V)` and `(Zündungen: …, Schnittlänge: … mm, Zeit ca. …)`: keep their form.
+//! line `(THC-Soll: … V)`, in English `(THC target: … V)`: keep its form.
 
+use crate::Lang;
 use crate::cam::{CamOptions, PathKind, Plan, Toolpath, estimate_seconds};
 use crate::geom::{Vertex, arc_center};
 use crate::table::CutParams;
@@ -40,6 +42,11 @@ pub fn num(v: f64) -> String {
 
 fn comma(v: f64) -> String {
     num(v).replace('.', ",")
+}
+
+/// A number in a comment: decimal comma in German, point in English.
+fn dec(l: Lang, v: f64) -> String {
+    l.pick(comma(v), num(v))
 }
 
 pub fn clock(secs: f64) -> String {
@@ -187,8 +194,9 @@ pub(crate) fn as_line(a: Vertex, b: Vertex) -> bool {
     a.b == 0.0 || flat || tiny
 }
 
-/// "Kontur 3/27 – Fußplatte 1: Loch 1 von 4, Ø14" for each toolpath.
-fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
+/// "Kontur 3/27 - Fussplatte 1: Bohrung 1, D14" ("Contour 3/27 - …: round hole 1, D14") for each
+/// toolpath.
+fn labels(plan: &Plan, cut: &CutParams, l: Lang) -> Vec<String> {
     let total = plan.toolpaths.len();
     // Pieces of the same hole (or the part's voids): how many, and which one this is.
     let same = |a: &Toolpath, b: &Toolpath| {
@@ -198,34 +206,40 @@ fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
         .iter()
         .enumerate()
         .map(|(i, tp)| {
-            let name = plan
-                .parts
-                .get(tp.part)
-                .map_or_else(|| format!("Teil {}", tp.part + 1), |n| plain(n));
+            let name = plan.parts.get(tp.part).map_or_else(
+                || format!("{} {}", l.pick("Teil", "Part"), tp.part + 1),
+                |n| plain(n),
+            );
             let what = match tp.kind {
-                PathKind::Outer => "Aussenkontur".to_string(),
+                PathKind::Outer => l.pick("Aussenkontur", "outline").to_string(),
                 PathKind::Hole | PathKind::SmallHole => {
                     let pieces = plan.toolpaths.iter().filter(|t| same(tp, t)).count();
                     let piece = plan.toolpaths[..=i].iter().filter(|t| same(tp, t)).count();
                     let diameter = tp
                         .path
                         .circle_diameter()
-                        .map(|d| comma(((d + cut.kerf) * 10.0).round() / 10.0));
+                        .map(|d| dec(l, ((d + cut.kerf) * 10.0).round() / 10.0));
                     let mut what = match (tp.hole, &diameter) {
-                        (Some(n), Some(d)) => format!("Bohrung {}, D{d}", n + 1),
-                        (Some(n), None) => format!("Loch {}", n + 1),
-                        (None, _) => "Innenform".to_string(),
+                        (Some(n), Some(d)) => {
+                            format!("{} {}, D{d}", l.pick("Bohrung", "round hole"), n + 1)
+                        }
+                        (Some(n), None) => format!("{} {}", l.pick("Loch", "hole"), n + 1),
+                        (None, _) => l.pick("Innenform", "inner shape").to_string(),
                     };
                     if pieces > 1 {
-                        what += &format!(", Stueck {piece}/{pieces}");
+                        what += &format!(", {} {piece}/{pieces}", l.pick("Stueck", "piece"));
                     }
                     if tp.kind == PathKind::SmallHole {
-                        what += ", klein, ohne THC";
+                        what += l.pick(", klein, ohne THC", ", small, no THC");
                     }
                     what
                 }
             };
-            format!("Kontur {}/{total} - {name}: {what}", i + 1)
+            format!(
+                "{} {}/{total} - {name}: {what}",
+                l.pick("Kontur", "Contour"),
+                i + 1
+            )
         })
         .collect()
 }
@@ -249,109 +263,198 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     .iter()
     .all(|v| v.is_finite());
     if !finite {
-        return Err("Schneidbahn mit ungültigen Zahlen, kein G-Code erzeugt".into());
+        return Err(o
+            .lang
+            .pick(
+                "Schneidbahn mit ungültigen Zahlen, kein G-Code erzeugt",
+                "Toolpath with invalid numbers, no G-code made",
+            )
+            .into());
     }
+    let l = o.lang;
     let mut out = Out::new();
     let g = &mut out.g;
     let pierces = plan.toolpaths.len();
     let length: f64 = plan.toolpaths.iter().map(|t| t.length()).sum();
     let secs = estimate_seconds(plan, cut, o);
     let _ = writeln!(g, "%");
-    // Kerf reads these two lines from the start of the file: the THC voltage to set and check
-    // before the start, and the summary on the sheet.
-    let _ = writeln!(g, "(THC-Soll: {} V)", num(cut.volts));
+    // Kerf reads the THC voltage from the start of the file, to set and check it before the
+    // start.
     let _ = writeln!(
         g,
-        "(Zuendungen: {pierces}, Schnittlaenge: {} mm, Zeit ca. {})",
-        num(length.round()),
-        clock(secs)
+        "({}: {} V)",
+        l.pick("THC-Soll", "THC target"),
+        num(cut.volts)
+    );
+    let _ = writeln!(
+        g,
+        "{}",
+        l.pick(
+            format!(
+                "(Zuendungen: {pierces}, Schnittlaenge: {} mm, Zeit ca. {})",
+                num(length.round()),
+                clock(secs)
+            ),
+            format!(
+                "(Pierces: {pierces}, cut length: {} mm, time approx. {})",
+                num(length.round()),
+                clock(secs)
+            ),
+        )
     );
     let _ = writeln!(g, "(Kerf: {})", plain(name));
     let _ = writeln!(
         g,
         "(Material: {} {} mm, {} A, {}{})",
         plain(&cut.material),
-        comma(cut.thickness),
+        dec(l, cut.thickness),
         num(cut.current),
         plain(&cut.torch),
-        if cut.checked { "" } else { ", Richtwerte" }
+        if cut.checked {
+            ""
+        } else {
+            l.pick(", Richtwerte", ", guide values")
+        }
     );
     let parts = plan
         .toolpaths
         .iter()
         .filter(|t| t.kind == PathKind::Outer)
         .count();
-    let _ = writeln!(g, "(Teile: {parts}, Fuge {} mm)", comma(cut.kerf));
     let _ = writeln!(
         g,
-        "(Vorschub {} mm/min, Zuendhoehe {} mm, Schnitthoehe {} mm, Einstechzeit {} s)",
+        "({}: {parts}, {} {} mm)",
+        l.pick("Teile", "Parts"),
+        l.pick("Fuge", "kerf width"),
+        dec(l, cut.kerf)
+    );
+    let (feed, pierce_h, cut_h, delay) = (
         num(cut.feed),
-        comma(cut.pierce_height),
-        comma(cut.cut_height),
-        comma(cut.pierce_delay),
+        dec(l, cut.pierce_height),
+        dec(l, cut.cut_height),
+        dec(l, cut.pierce_delay),
+    );
+    let _ = writeln!(
+        g,
+        "{}",
+        l.pick(
+            format!(
+                "(Vorschub {feed} mm/min, Zuendhoehe {pierce_h} mm, Schnitthoehe {cut_h} mm, Einstechzeit {delay} s)"
+            ),
+            format!(
+                "(Feed {feed} mm/min, pierce height {pierce_h} mm, cut height {cut_h} mm, pierce delay {delay} s)"
+            ),
+        )
     );
     let probe_from = o.probe_from();
     let probe_to = -(cut.thickness + PROBE_BELOW).min(PROBE_MAX);
+    let (from, to, travel) = (dec(l, probe_from), dec(l, probe_to), dec(l, o.probe_offset));
+    let probe_feed = num(o.probe_feed);
     let _ = writeln!(
         g,
-        "(Antasten ab Z{} bis Z{}, F{}, Schaltweg {} mm)",
-        comma(probe_from),
-        comma(probe_to),
-        num(o.probe_feed),
-        comma(o.probe_offset)
+        "{}",
+        l.pick(
+            format!("(Antasten ab Z{from} bis Z{to}, F{probe_feed}, Schaltweg {travel} mm)"),
+            format!("(Probe from Z{from} to Z{to}, F{probe_feed}, switch travel {travel} mm)"),
+        )
+    );
+    let (lead_in, lead_out, overburn) = (dec(l, o.lead_in), dec(l, o.lead_out), dec(l, o.overburn));
+    let _ = writeln!(
+        g,
+        "{}",
+        l.pick(
+            format!("(Anschnitt {lead_in} mm, Auslauf {lead_out} mm, Overburn {overburn} mm)"),
+            format!("(Lead-in {lead_in} mm, lead-out {lead_out} mm, overburn {overburn} mm)"),
+        )
     );
     let _ = writeln!(
         g,
-        "(Anschnitt {} mm, Auslauf {} mm, Overburn {} mm)",
-        comma(o.lead_in),
-        comma(o.lead_out),
-        comma(o.overburn)
+        "{}",
+        l.pick(
+            "(Nullpunkt: X0 Y0 = Tafelecke, Z0 = Blechoberflaeche, vor jeder Kontur angetastet)",
+            "(Work zero: X0 Y0 = sheet corner, Z0 = sheet surface, probed before each contour)",
+        )
     );
     let _ = writeln!(
         g,
-        "(Nullpunkt: X0 Y0 = Tafelecke, Z0 = Blechoberflaeche, vor jeder Kontur angetastet)"
+        "({} {})",
+        l.pick("Erzeugt mit Kerf", "Made with Kerf"),
+        env!("CARGO_PKG_VERSION")
     );
-    let _ = writeln!(g, "(Erzeugt mit Kerf {})", env!("CARGO_PKG_VERSION"));
-    let _ = writeln!(g, "G17 G21 G90 G94 (XY-Ebene, mm, absolut, mm/min)");
-    out.rapid(&format!("Z{} (sichere Hoehe)", num(o.safe_z)));
+    let _ = writeln!(
+        g,
+        "G17 G21 G90 G94 ({})",
+        l.pick(
+            "XY-Ebene, mm, absolut, mm/min",
+            "XY plane, mm, absolute, mm/min"
+        )
+    );
+    let safe = format!(
+        "Z{} ({})",
+        num(o.safe_z),
+        l.pick("sichere Hoehe", "safe height")
+    );
+    out.rapid(&safe);
 
-    for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut)) {
+    for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut, l)) {
         out.line(format_args!(""));
         out.line(format_args!("({label})"));
-        out.rapid_to(tp.pierce, None, "zum Einstich");
+        out.rapid_to(tp.pierce, None, l.pick("zum Einstich", "to pierce point"));
         if probe_from < o.safe_z {
-            out.rapid(&format!("Z{} (Antasten ab)", num(probe_from)));
+            out.rapid(&format!(
+                "Z{} ({})",
+                num(probe_from),
+                l.pick("Antasten ab", "probe start")
+            ));
         }
         out.line(format_args!(
-            "G38.2 Z{} F{} (Blech antasten)",
+            "G38.2 Z{} F{} ({})",
             num(probe_to),
-            num(o.probe_feed)
+            num(o.probe_feed),
+            l.pick("Blech antasten", "probe sheet")
         ));
         out.motion = Some(38);
         out.line(format_args!(
-            "G10 L20 P1 Z{} (Z0 = Blech)",
-            num(-o.probe_offset)
+            "G10 L20 P1 Z{} ({})",
+            num(-o.probe_offset),
+            l.pick("Z0 = Blech", "Z0 = sheet")
         ));
         // After a probe FluidNC takes its position from the step counters, on the step grid
         // (0.075 mm on the X/Y axes); the first arc would start there and fail the arc check
         // (error 33). Restating X and Y puts the position back on the program's.
-        out.rapid_to(tp.pierce, Some(cut.pierce_height), "Zuendhoehe");
-        out.line(format_args!("M3 S1000 (Brenner ein)"));
-        out.line(format_args!("G4 P{} (Einstechen)", num(cut.pierce_delay)));
+        out.rapid_to(
+            tp.pierce,
+            Some(cut.pierce_height),
+            l.pick("Zuendhoehe", "pierce height"),
+        );
+        out.line(format_args!(
+            "M3 S1000 ({})",
+            l.pick("Brenner ein", "torch on")
+        ));
+        out.line(format_args!(
+            "G4 P{} ({})",
+            num(cut.pierce_delay),
+            l.pick("Einstechen", "pierce")
+        ));
         out.feed(&format!(
-            "Z{} F{} (Schnitthoehe)",
+            "Z{} F{} ({})",
             num(cut.cut_height),
-            num(o.plunge_feed)
+            num(o.plunge_feed),
+            l.pick("Schnitthoehe", "cut height")
         ));
         let start = tp.path.verts[0];
         let mut feed = Some(tp.feed);
         for (i, a) in tp.lead_in.iter().enumerate() {
             let b = tp.lead_in.get(i + 1).copied().unwrap_or(start);
-            let note = if i == 0 { "Anschnitt" } else { "" };
+            let note = if i == 0 {
+                l.pick("Anschnitt", "lead-in")
+            } else {
+                ""
+            };
             out.segment(*a, b, &mut feed, note);
         }
         if tp.thc {
-            out.line(format_args!("M62 P0 (THC ein)"));
+            out.line(format_args!("M62 P0 ({})", l.pick("THC ein", "THC on")));
         }
         let n = tp.path.verts.len();
         for i in 0..n {
@@ -359,23 +462,33 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             out.segment(a, b, &mut feed, "");
         }
         if tp.thc {
-            out.line(format_args!("M63 P0 (THC aus, Hoehe halten)"));
+            out.line(format_args!(
+                "M63 P0 ({})",
+                l.pick("THC aus, Hoehe halten", "THC off, hold height")
+            ));
         }
         for (i, w) in tp.lead_out.windows(2).enumerate() {
             let note = match (i, tp.kind) {
-                (0, PathKind::SmallHole) => "Ueberbrennen",
-                (0, _) => "Auslauf",
+                (0, PathKind::SmallHole) => l.pick("Ueberbrennen", "overburn"),
+                (0, _) => l.pick("Auslauf", "lead-out"),
                 _ => "",
             };
             out.segment(w[0], w[1], &mut None, note);
         }
-        out.line(format_args!("M5 (Brenner aus)"));
-        out.rapid(&format!("Z{} (sichere Hoehe)", num(o.safe_z)));
+        out.line(format_args!("M5 ({})", l.pick("Brenner aus", "torch off")));
+        out.rapid(&safe);
     }
     let g = &mut out.g;
     g.push('\n');
     // No move home at the end: it would cross the cut parts. The head stays up where it is.
-    let _ = writeln!(g, "(Ende: {pierces} Konturen geschnitten)");
+    let _ = writeln!(
+        g,
+        "{}",
+        l.pick(
+            format!("(Ende: {pierces} Konturen geschnitten)"),
+            format!("(End: {pierces} contours cut)"),
+        )
+    );
     let _ = writeln!(g, "M30");
     let _ = writeln!(g, "%");
     Ok(out.g)
@@ -384,10 +497,10 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Placement;
     use crate::cam::plan;
     use crate::table::builtin;
     use crate::templates::Template;
+    use crate::{Lang, Placement};
 
     #[test]
     fn numbers() {
@@ -488,6 +601,93 @@ mod tests {
         let g = program("Blech ß", &p, &cut, &o).unwrap();
         assert!(g.is_ascii(), "{g}");
         assert!(g.contains("(Zuendungen: 2,"), "{g}");
+    }
+
+    /// The lines without their comments, as they go to the controller.
+    fn machine_lines(g: &str) -> Vec<String> {
+        g.lines()
+            .map(|l| {
+                let mut depth = 0;
+                l.chars()
+                    .filter(|&c| {
+                        depth += i32::from(c == '(');
+                        let keep = depth == 0;
+                        depth -= i32::from(c == ')');
+                        keep
+                    })
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn english_differs_only_in_comments() {
+        let cut = builtin().into_iter().find(|c| c.thickness == 3.0).unwrap();
+        let ring = |name: &str| Placement {
+            shape: Template::Ring {
+                d: 80.0,
+                d_in: 30.0,
+            }
+            .shape()
+            .unwrap(),
+            x: 20.0,
+            y: 20.0,
+            rot: 0.0,
+            name: name.into(),
+        };
+        let small = Placement {
+            shape: Template::Ring { d: 40.0, d_in: 5.0 }.shape().unwrap(),
+            x: 120.0,
+            y: 20.0,
+            rot: 0.0,
+            name: String::new(),
+        };
+        let parts = [ring("Zündöl (Ø)"), small];
+        let de = CamOptions::default();
+        let en = CamOptions {
+            lang: Lang::En,
+            ..CamOptions::default()
+        };
+        let g_de = program("Blech", &plan(&parts, &cut, &de), &cut, &de).unwrap();
+        let g_en = program("Blech", &plan(&parts, &cut, &en), &cut, &en).unwrap();
+        assert_ne!(g_de, g_en);
+        assert_eq!(machine_lines(&g_de), machine_lines(&g_en));
+        for g in [&g_de, &g_en] {
+            assert!(g.is_ascii(), "{g}");
+            for line in g.lines() {
+                let open = line.matches('(').count();
+                assert!(open <= 1 && open == line.matches(')').count(), "{line}");
+                assert!(open == 0 || line.trim_end().ends_with(')'), "{line}");
+            }
+        }
+        assert!(
+            g_en.starts_with("%\n(THC target: 127 V)\n(Pierces: 4, cut length: "),
+            "{g_en}"
+        );
+        assert!(
+            g_en.contains("(Contour 2/4 - Zuendoel D: outline)"),
+            "{g_en}"
+        );
+        assert!(
+            g_en.contains(": round hole 1, D5, small, no THC)"),
+            "{g_en}"
+        );
+        assert!(g_en.contains("- Part 2: outline)"), "{g_en}");
+        assert!(g_en.contains("(Probe from Z6 to Z-8, F1000, switch travel 1.5 mm)"));
+        assert!(
+            g_en.contains(" (pierce height)\nM3 S1000 (torch on)\n"),
+            "{g_en}"
+        );
+        assert!(g_en.contains("\n(End: 4 contours cut)\nM30\n"));
+        // No German left in the English comments.
+        for word in [
+            "Kontur", "Brenner", "Hoehe", "hoehe", "Antasten", "Blech ", "Teil", "Bohrung",
+        ] {
+            assert!(!g_en.contains(word), "{word} in {g_en}");
+        }
+        assert!(g_de.contains("- Teil 2: Aussenkontur)"), "{g_de}");
     }
 
     #[test]
