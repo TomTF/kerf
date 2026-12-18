@@ -247,17 +247,18 @@
     </div>
 
     <div class="timeline">
+      {#if zPath}
+        <!-- Height strip in its own row, its labels in the column above the play button. -->
+        <span class="zlabel" aria-hidden="true"><span>{tx.zHeight}</span><span class="zrange"><span class="mono">{fmtZ(p.zRange?.[1])}</span><span class="mono">{fmtZ(p.zRange?.[0])}</span></span></span>
+        <svg class="zprof" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label={tx.zProfile}>
+          <path d={zPath} />
+          <line x1={(1000 * t) / Math.max(p.duration, 1e-9)} x2={(1000 * t) / Math.max(p.duration, 1e-9)} y1="0" y2="40" />
+        </svg>
+      {/if}
       <Button variant="primary" size="l" label={playing ? tx.pauseLabel : tx.playLabel} onclick={toggle}>
         {playing ? tx.pause : t >= p.duration ? tx.again : tx.play}
       </Button>
       <div class="track">
-        {#if zPath}
-          <svg class="zprof" viewBox="0 0 1000 40" preserveAspectRatio="none" role="img" aria-label={tx.zProfile}>
-            <path d={zPath} />
-            <line x1={(1000 * t) / Math.max(p.duration, 1e-9)} x2={(1000 * t) / Math.max(p.duration, 1e-9)} y1="0" y2="40" />
-          </svg>
-          <span class="zlabel" aria-hidden="true"><span>{tx.zHeight}</span><span class="mono">{fmtZ(p.zRange?.[1])}</span><span class="mono">{fmtZ(p.zRange?.[0])}</span></span>
-        {/if}
         <input
           type="range"
           min="0"
@@ -530,31 +531,40 @@
   .line {
     color: var(--text-muted);
   }
+  /* Row 1: height strip (label column above the play button), row 2: play, slider, time, speed. */
   .timeline {
-    display: flex;
-    align-items: flex-end;
-    gap: var(--space-4);
+    display: grid;
+    grid-template-columns: 150px 1fr auto auto;
+    align-items: center;
+    column-gap: var(--space-4);
+    row-gap: var(--space-1);
   }
   /* One width for "Abspielen", "Anhalten" and "Nochmal": the slider does not jump. */
-  .timeline > :global(.btn:first-child) {
-    flex: none;
+  .timeline > :global(.btn) {
+    grid-column: 1;
+    grid-row: 2;
     width: 150px;
   }
   .track {
-    flex: 1;
+    grid-column: 2;
+    grid-row: 2;
     position: relative;
   }
   .track input {
+    display: block;
     width: 100%;
     height: var(--touch);
+    margin: 0;
     accent-color: var(--accent);
   }
-  /* Pierce markers sit on the slider rail (centre of the 44 px input). */
+  /* Same inset as the slider thumb travel, so the playhead line meets the thumb. */
   .zprof {
+    grid-column: 2;
+    grid-row: 1;
     display: block;
     width: calc(100% - 16px);
     height: 40px;
-    margin: 0 8px 16px;
+    margin: 0 8px;
     overflow: visible;
     border-bottom: 1px solid var(--border);
   }
@@ -569,28 +579,26 @@
     stroke-width: 2;
     vector-effect: non-scaling-stroke;
   }
-  /* Left of the strip, in the gap next to the play button. */
   .zlabel {
-    position: absolute;
-    top: 0;
-    right: calc(100% + 4px);
-    height: 40px;
-    display: grid;
-    grid-template-rows: auto 1fr auto;
-    justify-items: end;
+    grid-column: 1;
+    grid-row: 1;
+    align-self: stretch;
+    display: flex;
+    justify-content: space-between;
+    gap: var(--space-2);
     font-size: 13px;
     line-height: 1.1;
     color: var(--text-muted);
     white-space: nowrap;
-    pointer-events: none;
   }
-  .zlabel span:first-child {
-    position: absolute;
-    bottom: calc(100% + 8px);
-    right: 0;
+  .zlabel > span:first-child {
+    align-self: center;
   }
-  .zlabel span:nth-child(3) {
-    align-self: end;
+  .zrange {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    align-items: flex-end;
   }
   .pierces {
     position: absolute;
@@ -609,6 +617,8 @@
     background: var(--arc);
   }
   .time {
+    grid-column: 3;
+    grid-row: 2;
     /* Centred on the slider. */
     line-height: var(--touch);
     min-width: 96px;
@@ -616,6 +626,8 @@
     color: var(--text-2);
   }
   .speeds {
+    grid-column: 4;
+    grid-row: 2;
     display: flex;
     gap: var(--space-1);
     background: var(--bg);
