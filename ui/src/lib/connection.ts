@@ -204,30 +204,44 @@ export function connectBlock(to: Target, c: ConnectContext): string | null {
   return null;
 }
 
+/** One way to disconnect while a job runs. */
+export interface DisconnectChoice {
+  label: string;
+  /** The backend resets the controller, which stops the job. */
+  stop: boolean;
+}
+
 /** What disconnecting does to a job; null when no job runs. */
 export interface DisconnectWarning {
   text: string;
-  confirm: string;
-  /** Disconnecting stops the cut. */
-  stops: boolean;
+  /** The choices besides "Abbrechen"; the one that stops the job is red. */
+  choices: DisconnectChoice[];
 }
 
 /**
  * Asked before disconnecting while a job runs. A job Kerf sends (streamed, or SD while Kerf
- * watches) gets a reset on disconnect (src-tauri machine.rs `close`); a detached SD job does not.
+ * watches) gets a reset on disconnect (src-tauri machine.rs `close`). A detached SD job may go on
+ * or be stopped: the backend resets only when asked to. With the link down nothing reaches the
+ * controller either way, so the job goes on.
  */
-export function disconnectWarning(run: string): DisconnectWarning | null {
+export function disconnectWarning(run: string, link: Link): DisconnectWarning | null {
   if (run === 'running') {
     return {
       text: 'Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.',
-      confirm: 'Trennen und Job abbrechen',
-      stops: true,
+      choices: [{ label: 'Trennen und Job abbrechen', stop: true }],
     };
   }
-  if (run === 'detached') {
-    return { text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', confirm: 'Trotzdem trennen', stops: false };
+  if (run !== 'detached') return null;
+  if (link !== 'connected') {
+    return { text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', choices: [{ label: 'Trotzdem trennen', stop: false }] };
   }
-  return null;
+  return {
+    text: 'Auf der Steuerung läuft ein Job von der SD-Karte. Er kann nach dem Trennen weiterlaufen, oder Kerf hält ihn an (danach braucht die Maschine eine Referenzfahrt).',
+    choices: [
+      { label: 'Trennen, Job läuft weiter', stop: false },
+      { label: 'Job anhalten und trennen', stop: true },
+    ],
+  };
 }
 
 /** What a network search found, compared with the address used last. */

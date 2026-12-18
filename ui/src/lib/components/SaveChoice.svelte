@@ -22,7 +22,9 @@
 
 <ConfirmBox label={text} {oncancel}>
   <p>{text}</p>
-  <Button variant="primary" onclick={onreplace}>Überschreiben</Button>
+  <!-- No blue here: "Auf die Tafel" above stays the one main action, and overwriting is not
+       the choice to push. -->
+  <Button onclick={onreplace}>Überschreiben</Button>
   <Button onclick={onnew}>{many ? 'Als neue Teile speichern' : 'Als neues Teil speichern'}</Button>
   <Button onclick={oncancel}>Abbrechen</Button>
 </ConfirmBox>

@@ -24,10 +24,25 @@ export interface CutBefore {
   override: CutOverride | undefined;
 }
 
-/** A part taken off the sheet, with its place in the list, for "Rückgängig". */
+/**
+ * A part taken off the sheet, with its place in the list, for "Rückgängig": its index and its
+ * neighbours then, so parts taken off one by one come back in their order too.
+ */
 export interface Removed {
   part: Part;
   index: number;
+  /** Id of the part before it in the list (null: it was the first). */
+  after: number | null;
+  /** Id of the part after it (null: it was the last). */
+  next: number | null;
+}
+
+/** Where a part stood, for the undo of "Anordnen". */
+export interface Spot {
+  id: number;
+  x: number;
+  y: number;
+  rot: number;
 }
 
 export const DEFAULT_OPTIONS: CamOptions = {
@@ -38,6 +53,7 @@ export const DEFAULT_OPTIONS: CamOptions = {
   overburn: 1.5,
   probeOffset: 1.5,
   safeZ: 15,
+  probeStart: 6,
   plungeFeed: 500,
   probeFeed: 1000,
 };
@@ -46,6 +62,14 @@ const KEY = 'kerf.plate';
 /** The operator's own cut values, apart from the sheet: they hold for every sheet. */
 const CUTS_KEY = 'kerf.cuts';
 const DEFAULT_SHEET: Sheet = { w: 1000, h: 1500, margin: 10, gap: 10 };
+/** Why the layout holds the job back; "Anordnen" next to it fixes all three. */
+export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number> }, clearance: number): string {
+  const mm = `${String(clearance).replace('.', ',')} mm`;
+  if (f.beyond.size) return 'Teile ragen über die Tafel. Anordnen?';
+  if (f.edge.size) return `Teile zu nah am Rand (mindestens ${mm}). Anordnen?`;
+  return `Teile zu nah beieinander (mindestens ${mm}). Anordnen?`;
+}
+
 /** Pierce crater allowance beyond the lead-in and kerf (mm). */
 const CRATER = 1.5;
 
@@ -60,9 +84,11 @@ interface Saved {
   options: CamOptions;
 }
 
+/** The stored layout; anything but an object (also `null`, a list or a number) counts as none. */
 function read(): Partial<Saved> {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Saved>;
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown;
+    return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<Saved>) : {};
   } catch {
     return {};
   }
@@ -100,7 +126,7 @@ class Plate {
     if (Array.isArray(s.parts)) {
       let id = 1;
       this.parts = s.parts
-        .filter((p) => p && typeof p.template === 'object' && finite(p.x) && finite(p.y))
+        .filter((p) => p && typeof p.template === 'object' && p.template !== null && finite(p.x) && finite(p.y))
         .map((p) => ({ ...p, id: id++, name: String(p.name ?? ''), rot: finite(p.rot) ? p.rot : 0 }));
     }
     if (s.sheet) {
@@ -188,23 +214,32 @@ class Plate {
 
   boxes = $derived(new Map([...this.placed].map(([id, s]) => [id, contourBox(s.outer)] as const)));
 
-  /** Parts that overlap another one (with the gap) or leave the usable sheet. */
-  clashes = $derived.by(() => {
-    const bad = new Set<number>();
+  /** Parts that reach beyond the sheet, stand in its margin, or come too close to another one. */
+  layoutFaults = $derived.by(() => {
+    const beyond = new Set<number>();
+    const edge = new Set<number>();
+    const close = new Set<number>();
     const list = [...this.boxes];
-    const edge = { ...this.sheet, margin: Math.max(this.sheet.margin, this.clearance) };
+    const margin = { ...this.sheet, margin: Math.max(this.sheet.margin, this.clearance) };
     list.forEach(([id, box], i) => {
-      if (!inside(box, edge)) bad.add(id);
+      if (!inside(box, { ...this.sheet, margin: 0 })) beyond.add(id);
+      else if (!inside(box, margin)) edge.add(id);
       for (const [other, b] of list.slice(i + 1)) {
         // The set gap is a recommendation; closer than the clearance is the fault.
         if (overlap(box, b, this.clearance - 1e-6)) {
-          bad.add(id);
-          bad.add(other);
+          close.add(id);
+          close.add(other);
         }
       }
     });
-    return bad;
+    return { beyond, edge, close };
   });
+
+  /** Parts that overlap another one (with the gap) or leave the usable sheet. */
+  clashes = $derived(new Set([...this.layoutFaults.beyond, ...this.layoutFaults.edge, ...this.layoutFaults.close]));
+
+  /** The layout is what holds the job back: "Anordnen" fixes it. */
+  arrangeHelps = $derived(this.ready && this.parts.length > 0 && !this.broken.size && !!this.cut && this.clashes.size > 0);
 
   /** Why no job can be made, or null. */
   blocker = $derived(
@@ -217,7 +252,7 @@ class Plate {
           : !this.cut
           ? 'Material und Dicke wählen'
           : this.clashes.size
-            ? `Teile zu nah beieinander oder am Rand (mindestens ${String(this.clearance).replace('.', ',')} mm)`
+            ? layoutText(this.layoutFaults, this.clearance)
             : null,
   );
 
@@ -357,32 +392,68 @@ class Plate {
     const index = this.parts.findIndex((p) => p.id === id);
     if (index < 0) return null;
     const part = $state.snapshot(this.parts[index]!);
+    const r: Removed = { part, index, after: this.parts[index - 1]?.id ?? null, next: this.parts[index + 1]?.id ?? null };
     this.parts.splice(index, 1);
     if (this.selected === id) this.selected = null;
     this.save();
-    return { part, index };
+    return r;
   }
 
-  /** Puts removed parts back where they were (in list order); parts already there stay once. */
+  /**
+   * Puts removed parts back where they were, given in any order; parts already there stay once.
+   * Each goes before the part that followed it, or after the one before it, and only when
+   * neither is there by its index.
+   */
   restore(removed: Removed | Removed[]) {
     const list = (Array.isArray(removed) ? removed : [removed]).toSorted((a, b) => a.index - b.index);
     let last: number | null = null;
     for (const r of list) {
       if (this.parts.some((p) => p.id === r.part.id)) continue;
-      this.parts.splice(Math.min(r.index, this.parts.length), 0, r.part);
+      this.parts.splice(this.#placeOf(r), 0, r.part);
       last = r.part.id;
     }
     if (last !== null) this.selected = last;
     this.save();
   }
 
+  #placeOf(r: Removed): number {
+    const at = (id: number | null) => (id === null ? -1 : this.parts.findIndex((p) => p.id === id));
+    const next = at(r.next);
+    if (next >= 0) return next;
+    const after = at(r.after);
+    if (after >= 0) return after + 1;
+    if (r.after === null) return 0;
+    if (r.next === null) return this.parts.length;
+    return Math.min(r.index, this.parts.length);
+  }
+
   /** Takes every part off the sheet; returns them for undo. */
   clear(): Removed[] {
-    const removed = $state.snapshot(this.parts).map((part, index) => ({ part, index }));
+    const all = $state.snapshot(this.parts);
+    const removed = all.map((part, index) => ({ part, index, after: all[index - 1]?.id ?? null, next: all[index + 1]?.id ?? null }));
     this.parts = [];
     this.selected = null;
     this.save();
     return removed;
+  }
+
+  /** Where every part stands now, for the undo of "Anordnen". */
+  spots(): Spot[] {
+    return this.parts.map((p) => ({ id: p.id, x: p.x, y: p.y, rot: p.rot }));
+  }
+
+  /** Puts the parts back on `spots`; parts taken off since stay off. */
+  placeAt(spots: Spot[]) {
+    const byId = new Map(spots.map((s) => [s.id, s]));
+    for (const p of this.parts) {
+      const s = byId.get(p.id);
+      if (s) {
+        p.x = s.x;
+        p.y = s.y;
+        p.rot = s.rot;
+      }
+    }
+    this.save();
   }
 
   /** Re-arranges all parts in rows, turning long ones flat. Returns how many did not fit. */
@@ -411,8 +482,14 @@ class Plate {
     const mats = [...new Set(this.table.filter((c) => c.torch === torch).map((c) => c.material))];
     this.material = mats.includes(material) ? material : (mats[0] ?? material);
     const ts = this.table.filter((c) => c.torch === torch && c.material === this.material).map((c) => c.thickness);
-    // Keep the thickness if it exists, else the nearest one.
-    this.thickness = ts.length ? ts.reduce((a, b) => (Math.abs(b - thickness) < Math.abs(a - thickness) ? b : a)) : thickness;
+    // Keep the thickness if it exists, else the nearest one; of two as near the thicker, whose
+    // values surely cut through.
+    const nearer = (a: number, b: number) => {
+      const da = Math.abs(a - thickness);
+      const db = Math.abs(b - thickness);
+      return db < da || (db === da && b > a) ? b : a;
+    };
+    this.thickness = ts.length ? ts.reduce(nearer) : thickness;
     this.save();
   }
 

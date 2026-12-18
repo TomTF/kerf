@@ -55,7 +55,9 @@ pub fn run() {
             std::process::exit(1);
         })
         .run(|app, event| {
-            // Quitting mid-job or mid-jog: stop the machine before the socket goes away.
+            // Quitting mid-job or mid-jog: stop the machine before the socket goes away. This
+            // includes a file job on the controller, which "Trennen" may leave running: no one
+            // was asked here (see machine.rs `shutdown`).
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 use tauri::Manager;
                 let state = app.state::<machine::MachineState>();

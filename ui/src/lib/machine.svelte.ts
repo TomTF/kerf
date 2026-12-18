@@ -156,6 +156,12 @@ class MachineStore {
     this.failure = null;
     this.#session = 0;
     this.#early = [];
+    // What the last connection reported belongs to it: a zero still waiting for its offset must
+    // not settle on the next controller's first report, nor its alarm or SD card show there.
+    this.#dropOffsetChange();
+    this.status = null;
+    this.sd = 'unknown';
+    this.alarm = null;
     try {
       this.#listening ??= backend.onEvent((ev) => this.#onEvent(ev)).catch((e: unknown) => {
         this.#listening = null; // try to listen again with the next connect
@@ -167,7 +173,7 @@ class MachineStore {
         // Cancelled meanwhile. After "Trennen" the late connection is closed; a newer connect
         // replaces it in the backend anyway, and closing here could hit that newer one.
         // `link` may have changed while awaiting; TypeScript still sees 'connecting'.
-        if ((this.link as Link) === 'disconnected') await backend.disconnect();
+        if ((this.link as Link) === 'disconnected') await backend.disconnect(true);
         return false;
       }
       this.#session = c.session;
@@ -255,7 +261,11 @@ class MachineStore {
     this.reconnect = null;
   }
 
-  async disconnect() {
+  /**
+   * Closes the connection on the operator's request. A running job is stopped; with `stop` false a
+   * file job on the controller goes on (see disconnectWarning).
+   */
+  async disconnect(stop = true) {
     this.#stopReconnect();
     this.#setHoming(NOT_HOMED);
     this.target = null;
@@ -264,7 +274,7 @@ class MachineStore {
     this.name = null;
     this.#attempt++;
     try {
-      await backend.disconnect();
+      await backend.disconnect(stop);
     } catch (e) {
       this.error = String(e);
     } finally {
@@ -323,6 +333,17 @@ class MachineStore {
     this.offsetPending = true;
     clearTimeout(this.#offsetTimer);
     this.#offsetTimer = setTimeout(() => this.#offsetSettled(), OFFSET_WAIT_MS);
+  }
+
+  /** Drops the offset change under way unstamped; its waiters learn nothing (null). */
+  #dropOffsetChange() {
+    clearTimeout(this.#offsetTimer);
+    this.offsetPending = false;
+    this.#zeroAxes = [];
+    this.#offsetBefore = '';
+    const waiters = this.#offsetWaiters;
+    this.#offsetWaiters = [];
+    for (const done of waiters) done(null);
   }
 
   /**

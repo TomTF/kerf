@@ -8,7 +8,7 @@ const JOB_EVENT = 'machine://job';
 
 export const tauriBackend: MachineBackend = {
   connect: (target) => invoke<Connected>('machine_connect', { target }),
-  disconnect: () => invoke('machine_disconnect'),
+  disconnect: (stop) => invoke('machine_disconnect', { stop }),
   send: (line) => invoke('machine_send', { line }),
   realtime: (command) => invoke('machine_realtime', { command }),
   onEvent: (handler) => listen<SessionEvent>(EVENT, (e) => handler(e.payload)),

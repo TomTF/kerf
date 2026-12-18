@@ -11,7 +11,16 @@
   grid-template-columns: minmax(220px, 0.8fr) minmax(240px, 1.4fr) var(--draw-side);
   gap: var(--space-5);
   align-items: start;
+  /* Each column scrolls on its own, the view never: a longer field list (Lochplatte, Schild)
+     then neither moves the preview nor shifts the view sideways for a scrollbar. */
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+.draw-grid:not(.sketch) > * {
+  max-height: 100%;
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 @media (max-width: 1180px) {
   .draw-grid {
@@ -83,4 +92,7 @@
 .draw-seg button:disabled {
   opacity: 0.4;
   cursor: default;
+}
+.draw-grid:not(.sketch) > .draw-preview {
+  scrollbar-gutter: auto;
 }

@@ -63,6 +63,29 @@ export function fit(box: Box, w: number, h: number, margin = 24) {
   return { s, x: (x: number) => ox + x * s, y: (y: number) => oy - y * s };
 }
 
+/** A rectangle on the canvas (px). */
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * Where the note "außerhalb des Verfahrwegs" fits: the centre of the largest strip of the canvas
+ * outside the table (left, right, above; the legend of the preview covers the bottom), or null
+ * when none is wide and high enough.
+ */
+export function outsideSpot(w: number, h: number, table: Rect, need = { w: 170, h: 28 }): { x: number; y: number } | null {
+  const left = { x: 0, y: 0, w: Math.max(0, table.x), h };
+  const right = { x: table.x + table.w, y: 0, w: Math.max(0, w - table.x - table.w), h };
+  const top = { x: 0, y: 0, w, h: Math.max(0, table.y) };
+  const fits = [left, right, top].filter((r) => r.w >= need.w && r.h >= need.h);
+  if (!fits.length) return null;
+  const best = fits.reduce((a, b) => (b.w * b.h > a.w * a.h ? b : a));
+  return { x: best.x + best.w / 2, y: best.y + best.h / 2 };
+}
+
 export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOptions) {
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
@@ -94,12 +117,40 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   const T = fit(area, w, h, 12);
 
   if (table) {
+    const r = { x: T.x(table.minX), y: T.y(table.maxY), w: (table.maxX - table.minX) * T.s, h: (table.maxY - table.minY) * T.s };
+    // Outside the travel: lightly hatched, so the dark area does not read as a missing picture.
+    ctx.save();
+    ctx.strokeStyle = c.grid;
+    ctx.globalAlpha = 0.45;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -h; d < w; d += 14) {
+      ctx.moveTo(d, h);
+      ctx.lineTo(d + h, 0);
+    }
+    ctx.stroke();
+    ctx.restore();
     ctx.fillStyle = c.table;
-    ctx.fillRect(T.x(table.minX), T.y(table.maxY), (table.maxX - table.minX) * T.s, (table.maxY - table.minY) * T.s);
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    // Not in the small picture of the job tab: the hatch says enough there.
+    const spot = h >= 160 ? outsideSpot(w, h, r) : null;
+    if (spot) {
+      const text = 'außerhalb des Verfahrwegs';
+      ctx.font = `13px ${getComputedStyle(canvas).fontFamily}`;
+      const tw = ctx.measureText(text).width;
+      ctx.fillStyle = c.bg;
+      ctx.fillRect(spot.x - tw / 2 - 6, spot.y - 11, tw + 12, 22);
+      ctx.fillStyle = c.rapid;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, spot.x, spot.y);
+      ctx.textAlign = 'start';
+      ctx.textBaseline = 'alphabetic';
+    }
     // The edge of the table, so a visible edge reads as such and not as a drawing fault.
     ctx.strokeStyle = c.grid;
     ctx.lineWidth = 1;
-    ctx.strokeRect(T.x(table.minX), T.y(table.maxY), (table.maxX - table.minX) * T.s, (table.maxY - table.minY) * T.s);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
   }
   // Work zero cross.
   ctx.strokeStyle = c.grid;

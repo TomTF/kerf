@@ -5,13 +5,13 @@ import { axisList, backAtBefore, settle, takeUndo, undoBlock, undoLine, undoText
 const before = { x: 5.853, y: 25.802, z: -15.8 };
 const after = { x: 452, y: 25.802, z: -15.8 };
 const wpos = { x: 446.147, y: 207.698, z: 3.8 };
-const take = (axes: ('x' | 'y' | 'z')[] = ['x'], at = wpos) => takeUndo(axes, before, at, NO_ZERO, null, 3);
+const take = (axes: ('x' | 'y' | 'z')[] = ['x'], at = wpos) => takeUndo(axes, before, at, NO_ZERO, null, 3, 1);
 
 describe('zero undo', () => {
   it('sets the old offset of the zeroed axes back, without a move', () => {
     expect(undoLine(take(['x']))).toBe('G10 L2 P1 X5.853');
     expect(undoLine(take(['x', 'y']))).toBe('G10 L2 P1 X5.853 Y25.802');
-    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, wpos, NO_ZERO, null, 0))).toBe('G10 L2 P1 Z-15.8');
+    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, wpos, NO_ZERO, null, 0, 1))).toBe('G10 L2 P1 Z-15.8');
   });
 
   it('is offered only for a zero the controller took', () => {
@@ -27,10 +27,11 @@ describe('zero undo', () => {
 
   it('can be done only at rest, with no job and no other zero since', () => {
     const u = settle(take(), after);
-    const ok = { wco: after, idle: true, starts: 3 };
+    const ok = { wco: after, idle: true, starts: 3, session: 1 };
     expect(undoBlock(u, ok)).toBeNull();
     expect(undoBlock(u, { ...ok, wco: { ...after, x: after.x + 0.0005 } })).toBeNull();
     expect(undoBlock(u, { ...ok, starts: 4 })).toBe('inzwischen lief ein Job');
+    expect(undoBlock(u, { ...ok, session: 2 })).toBe('die Verbindung wurde inzwischen neu aufgebaut');
     expect(undoBlock(u, { ...ok, idle: false })).toBe('die Maschine muss stehen');
     expect(undoBlock(u, { ...ok, wco: { ...after, z: -14 } })).toBe('der Nullpunkt wurde inzwischen geändert');
     expect(undoBlock(take(), ok)).toBe('der Nullpunkt wurde inzwischen geändert'); // not taken yet
@@ -45,14 +46,14 @@ describe('zero undo', () => {
 
   it('keeps its own copy of the old offset', () => {
     const wco = { ...before };
-    const u = takeUndo(['x'], wco, wpos, NO_ZERO, null, 0);
+    const u = takeUndo(['x'], wco, wpos, NO_ZERO, null, 0, 1);
     wco.x = 99;
     expect(u.before.x).toBe(5.853);
   });
 
   it('names the axes', () => {
-    expect(undoText(['x'])).toBe('X auf null gesetzt');
-    expect(undoText(['x', 'y'])).toBe('X und Y auf null gesetzt');
+    expect(undoText(['x'])).toBe('X auf null gesetzt.');
+    expect(undoText(['x', 'y'])).toBe('X und Y auf null gesetzt.');
     expect(axisList(['x', 'y', 'z'])).toBe('X, Y und Z');
   });
 });

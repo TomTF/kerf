@@ -216,17 +216,30 @@ describe('detached SD job', () => {
 
 describe('disconnect warning', () => {
   it('says that disconnecting stops a job Kerf sends', () => {
-    const w = disconnectWarning('running');
+    const w = disconnectWarning('running', 'connected');
     expect(w?.text).toBe('Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.');
-    expect(w?.confirm).toBe('Trennen und Job abbrechen');
-    expect(w?.stops).toBe(true);
+    expect(w?.choices).toEqual([{ label: 'Trennen und Job abbrechen', stop: true }]);
   });
 
-  it('says that a detached SD job goes on, and is quiet otherwise', () => {
-    expect(disconnectWarning('detached')).toMatchObject({ text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.', stops: false });
-    expect(disconnectWarning('idle')).toBeNull();
-    expect(disconnectWarning('done')).toBeNull();
-    expect(disconnectWarning('failed')).toBeNull();
+  it('offers to leave a detached SD job running or to stop it, while connected', () => {
+    const w = disconnectWarning('detached', 'connected');
+    expect(w?.text).toContain('Er kann nach dem Trennen weiterlaufen, oder Kerf hält ihn an');
+    expect(w?.choices).toEqual([
+      { label: 'Trennen, Job läuft weiter', stop: false },
+      { label: 'Job anhalten und trennen', stop: true },
+    ]);
+  });
+
+  it('with the link down only says the job goes on, and is quiet without a job', () => {
+    for (const link of ['disconnected', 'connecting'] as const) {
+      expect(disconnectWarning('detached', link)).toEqual({
+        text: 'Der Job läuft auf der Steuerung weiter. Anhalten nur an der Maschine.',
+        choices: [{ label: 'Trotzdem trennen', stop: false }],
+      });
+    }
+    expect(disconnectWarning('idle', 'connected')).toBeNull();
+    expect(disconnectWarning('done', 'connected')).toBeNull();
+    expect(disconnectWarning('failed', 'disconnected')).toBeNull();
   });
 });
 

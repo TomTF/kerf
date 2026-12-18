@@ -25,7 +25,46 @@ export function errorLine(errors: Finding[]): string {
   return more ? `${first.text} (und ${more} ${more === 1 ? 'weiterer Fehler' : 'weitere Fehler'})` : first.text;
 }
 
-/** The playhead reached the end once (played or dragged there): the preview counts as seen. */
+/** The playhead reached the end (played or dragged there). A program without contours counts as seen then. */
 export function reachedEnd(t: number, duration: number): boolean {
   return duration > 0 && t >= duration;
+}
+
+/** A playhead step up to this much program time (s) passes the contours on the way, e.g. a drag. */
+const WATCH_STEP = 5;
+
+/**
+ * The preview counts as seen once the playback (or a drag along the timeline) passed every
+ * contour. A jump to the end skips them: it does not count.
+ * `playing`: the step came from the playback, which never skips.
+ */
+export function watchStep(
+  seen: ReadonlySet<number>,
+  contours: readonly { index: number; t0: number; t1: number }[],
+  from: number,
+  to: number,
+  playing: boolean,
+): Set<number> {
+  const next = new Set(seen);
+  if (to < from || (!playing && to - from > WATCH_STEP)) return next;
+  for (const c of contours) if (c.t0 <= to && c.t1 >= from) next.add(c.index);
+  return next;
+}
+
+/** "Bis zum Ende abspielen, …" while the preview is not seen yet; null once it is. */
+export function watchHint(seen: number, total: number, done: boolean): string | null {
+  if (done) return null;
+  const part = total > 1 && seen > 0 ? ` (${seen} von ${total} Konturen gesehen)` : '';
+  return `Bis zum Ende abspielen, dann gilt sie als angesehen${part}.`;
+}
+
+/**
+ * How "Ab Kontur N fortsetzen" is offered: `stop` after a stopped or aborted run (with the
+ * explanation), `plain` otherwise (button only), null at the end or the first contour, or while
+ * the job runs.
+ */
+export function resumeOffer(f: { contour: number | undefined; resumedAt: number; atEnd: boolean; running: boolean; stopped: boolean }): 'stop' | 'plain' | null {
+  if (f.contour === undefined || f.atEnd || f.running) return null;
+  if (f.contour === 0 && f.resumedAt <= 1) return null;
+  return f.stopped ? 'stop' : 'plain';
 }

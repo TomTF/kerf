@@ -119,7 +119,7 @@ async fn disconnect_during_a_job_resets() {
     let sim = sim().await;
     let (state, _rec) = cutting(&sim).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
-    state.disconnect().await;
+    state.disconnect(true).await;
     assert_eq!(alarm_seen(&mut rx, Duration::from_secs(2)).await, Some(3));
     let m = sim.machine();
     assert_eq!(m.state, SimState::Alarm);
@@ -144,7 +144,7 @@ async fn disconnect_while_jogging_cancels_the_jog() {
     state.send("$J=G91 X500 F1000").await.unwrap();
     until("jogging", || sim.machine().state == SimState::Jog).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
-    state.disconnect().await;
+    state.disconnect(true).await;
     assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
     let x = {
         let m = sim.machine();
@@ -156,11 +156,9 @@ async fn disconnect_while_jogging_cancels_the_jog() {
     assert_eq!(sim.machine().mpos[0], x, "stands still");
 }
 
-/// After a reconnect the session knows nothing of a file job still running on the controller;
-/// the reports show it, and the console, a new job and a disconnect respect it.
-#[tokio::test]
-async fn file_job_on_the_controller_locks_the_console_and_is_reset_on_disconnect() {
-    let sim = sim().await;
+/// Connected to the simulator while it runs a file job that this session did not start (as
+/// after a reconnect): the session knows of it only from the reports.
+async fn file_job_running(sim: &Simulator) -> (MachineState, Arc<Recorder>) {
     let (state, rec) = connected(&sim.ws_url()).await;
     {
         let mut m = sim.machine();
@@ -169,16 +167,126 @@ async fn file_job_on_the_controller_locks_the_console_and_is_reset_on_disconnect
         assert_eq!(m.execute("$SD/Run=/kerf-job.nc"), ["ok"]);
     }
     until("SD report", || rec.saw_sd()).await;
+    (state, rec)
+}
+
+/// After a reconnect the session knows nothing of a file job still running on the controller;
+/// the reports show it, and the console, a new job and a disconnect that stops respect it.
+#[tokio::test]
+async fn file_job_on_the_controller_locks_the_console_and_is_reset_on_disconnect() {
+    let sim = sim().await;
+    let (state, rec) = file_job_running(&sim).await;
     let err = state.send("G0 X1").await.unwrap_err();
     assert!(err.contains("SD-Karte"), "{err}");
     assert_eq!(
         state.job_start(rec.clone(), lines("G0 X1"), false),
         Err("Es läuft schon ein Job".into())
     );
-    state.disconnect().await;
+    state.disconnect(true).await;
     let m = sim.machine();
     assert_eq!(m.state, SimState::Alarm, "the reset stopped the file");
     assert!(m.mpos[0] < 900.0);
+}
+
+/// "Trennen, Job läuft weiter": the file job goes on, and nothing at all is sent.
+#[tokio::test]
+async fn file_job_on_the_controller_goes_on_when_disconnecting_without_stop() {
+    let sim = sim().await;
+    let (state, _rec) = file_job_running(&sim).await;
+    let (_watch, mut rx) = observer(&sim.ws_url()).await;
+    state.disconnect(false).await;
+    assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
+    let x = sim.machine().mpos[0];
+    until("still running", || {
+        let m = sim.machine();
+        m.state == SimState::Run && m.mpos[0] > x
+    })
+    .await;
+}
+
+/// Without `stop`, a job this session streams is reset all the same: it cannot go on alone.
+#[tokio::test]
+async fn own_job_is_reset_even_when_disconnecting_without_stop() {
+    let sim = sim().await;
+    let (state, _rec) = cutting(&sim).await;
+    let (_watch, mut rx) = observer(&sim.ws_url()).await;
+    state.disconnect(false).await;
+    assert_eq!(alarm_seen(&mut rx, Duration::from_secs(2)).await, Some(3));
+    assert!(!sim.machine().torch);
+}
+
+/// A connect to the same controller while a job runs (the window was reloaded) keeps the
+/// session: no reset, the same id, and a later disconnect still stops the job.
+#[tokio::test]
+async fn connect_to_the_same_target_during_a_job_takes_the_session_over() {
+    let sim = sim().await;
+    let (state, rec) = cutting(&sim).await;
+    let (_watch, mut rx) = observer(&sim.ws_url()).await;
+    let again = state
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .await
+        .unwrap();
+    assert_eq!(again.session, 1);
+    assert_eq!(alarm_seen(&mut rx, Duration::from_millis(300)).await, None);
+    {
+        let m = sim.machine();
+        assert!(m.state == SimState::Run && m.torch, "still cutting");
+    }
+    state.disconnect(true).await;
+    assert_eq!(alarm_seen(&mut rx, Duration::from_secs(2)).await, Some(3));
+}
+
+/// A line break or a control byte would split a line or act at once (Ctrl-X resets).
+#[tokio::test]
+async fn lines_with_control_bytes_are_refused() {
+    let sim = sim().await;
+    let (state, rec) = connected(&sim.ws_url()).await;
+    assert_eq!(
+        state.send("G0 X1\nG0 X900").await,
+        Err("Nicht gesendet: enthält einen Zeilenumbruch".into())
+    );
+    assert_eq!(
+        state.send("G0 X1\r").await,
+        Err("Nicht gesendet: enthält einen Zeilenumbruch".into())
+    );
+    assert_eq!(
+        state.send("G0 X1\u{18}").await,
+        Err("Nicht gesendet: enthält das Steuerzeichen 0x18".into())
+    );
+    assert_eq!(
+        state.job_start(
+            rec.clone(),
+            vec!["G0 X1".into(), "G0 X2\rG0 X3".into()],
+            false
+        ),
+        Err("Job nicht gestartet: Zeile 2 enthält einen Zeilenumbruch".into())
+    );
+    state.send("G0\tX1").await.unwrap();
+}
+
+/// FluidNC reads every byte from 0x80 up as a realtime command: "ü" (0xC3 0xBC) must not go out.
+#[tokio::test]
+async fn lines_beyond_ascii_are_refused() {
+    let sim = sim().await;
+    let (state, rec) = connected(&sim.ws_url()).await;
+    let why = "enthält Zeichen, die die Steuerung als Sofortbefehl liest (z. B. Umlaute)";
+    assert_eq!(
+        state.send("G0 X1 (Tür)").await,
+        Err(format!("Nicht gesendet: {why}"))
+    );
+    assert_eq!(
+        state.send("G0 X1 \u{85}").await,
+        Err(format!("Nicht gesendet: {why}"))
+    );
+    assert_eq!(
+        state.job_start(
+            rec.clone(),
+            vec!["G0 X1".into(), "G0 X2".into(), "M117 Größe".into()],
+            false
+        ),
+        Err(format!("Job nicht gestartet: Zeile 3 {why}"))
+    );
+    state.send("G0 X1 (Tuer)").await.unwrap();
 }
 
 #[tokio::test]

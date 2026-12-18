@@ -11,7 +11,7 @@
   import StartCard from '../lib/components/StartCard.svelte';
   import { isTauri } from '../lib/backend';
   import { job } from '../lib/job/job.svelte';
-  import { jogBlock, PROBE_TEST, type Axis } from '../lib/jog';
+  import { jogBlock, probeTest, type Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { LOSS_NOTE, lossText, showStartCard } from '../lib/connection';
   import { nav } from '../lib/nav.svelte';
@@ -81,6 +81,8 @@
   const busy = $derived(job.busy);
   const jogReason = $derived(jogBlock({ connected, stale: machine.stale, run: job.run, state: st?.state.kind }));
   const ready = $derived(jogReason === null);
+  /** The probe test for where Z is now; none at the bottom of the travel. */
+  const probeLines = $derived(probeTest(machine.status?.mpos));
   /** A loaded rest job relies on the zero and rotation of the cut it continues. */
   const zeroOk = $derived(ready && !job.resumedAt);
   const limitsActive = $derived(
@@ -170,7 +172,7 @@
           <Button disabled={!connected || busy} onclick={() => machine.send('$H')}><span class="moves-dot"></span>Referenzfahrt</Button>
         </SpotTarget>
       </div>
-      <Button disabled={!ready} onclick={() => job.sequence(PROBE_TEST)}><span class="moves-dot"></span>Antasten testen</Button>
+      <Button disabled={!ready || !probeLines} onclick={() => probeLines && job.sequence(probeLines)}><span class="moves-dot"></span>Antasten testen</Button>
       <p class="legend" class:off={!connected}><span class="moves-dot"></span>Maschine bewegt sich</p>
     </Card>
   </div>

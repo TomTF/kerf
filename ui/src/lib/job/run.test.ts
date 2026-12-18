@@ -10,6 +10,7 @@ import {
   rejectedText,
   remainingSeconds,
   runOutcome,
+  sideRun,
   runProgress,
   SD_PERCENT_STEP,
   sdLinesDone,
@@ -288,5 +289,21 @@ describe('sdLinesDone', () => {
     const p2 = readProgram(lines.join('\n'));
     expect(openContour(p2, sdLinesDone(ends, reported(ends[m5]!)))).toBe(0);
     expect(openContour(p2, sdLinesDone(ends, reported(ends[m5 + 1]!) + SD_PERCENT_STEP))).toBe(1);
+  });
+});
+
+describe('run line beside the run display', () => {
+  const base = { kind: 'frame' as const, running: true, via: 'stream' as const, fileLine: 4, result: null, detachedPct: null };
+
+  it('says an outline run is one, and shows no full bar at its end', () => {
+    expect(sideRun(base)).toEqual({ text: 'Umriss läuft', bar: true });
+    expect(sideRun({ ...base, running: false, result: 'Umriss abgefahren' })).toEqual({ text: 'Umriss abgefahren', bar: false });
+    expect(sideRun({ ...base, running: false, result: 'Gestoppt' })).toEqual({ text: 'Gestoppt', bar: false });
+  });
+
+  it('keeps the wording of other runs', () => {
+    expect(sideRun({ ...base, kind: 'sequence' })).toEqual({ text: 'Läuft · gesendet bis Zeile 4', bar: true });
+    expect(sideRun({ ...base, kind: 'job', via: 'sd', fileLine: 0 })).toEqual({ text: 'Läuft von der SD-Karte · gelesen bis Zeile –', bar: true });
+    expect(sideRun({ ...base, kind: 'job', running: false, result: 'Fertig', detachedPct: 99.6 })).toEqual({ text: 'Fertig · 100 % der Datei gelesen', bar: true });
   });
 });

@@ -95,7 +95,8 @@ describe('parts too close', () => {
   it('marks both parts closer than that and holds back the job', async () => {
     const { plate, a, b } = await two(62);
     expect([...plate.clashes].sort()).toEqual([a, b].sort());
-    expect(plate.blocker).toBe('Teile zu nah beieinander oder am Rand (mindestens 7 mm)');
+    expect(plate.blocker).toBe('Teile zu nah beieinander (mindestens 7 mm). Anordnen?');
+    expect(plate.arrangeHelps).toBe(true);
     expect(plate.planned).toBeNull();
   });
 
@@ -117,6 +118,16 @@ describe('parts too close', () => {
     // And at the far edge.
     plate.move(a, 1000 - 7 - 49, 20);
     expect([...plate.clashes]).toEqual([a]);
+    expect(plate.blocker).toBe('Teile zu nah am Rand (mindestens 7 mm). Anordnen?');
+  });
+
+  it('says so when a part reaches beyond the sheet', async () => {
+    const { plate, a } = await two(200);
+    plate.move(a, 980, 20);
+    expect(plate.blocker).toBe('Teile ragen über die Tafel. Anordnen?');
+    expect(plate.arrangeHelps).toBe(true);
+    plate.move(a, 10, 20);
+    expect(plate.arrangeHelps).toBe(false);
   });
 
   it('grows with a wider lead-in', async () => {
@@ -168,6 +179,19 @@ describe('the stored layout', () => {
     expect(again.sheet.w).toBe(1200);
   });
 
+  it('starts empty from a stored null, list or number, and skips a part whose template is null', async () => {
+    for (const raw of ['null', '[1, 2]', '5', '"Tafel"']) {
+      stored.set('kerf.plate', raw);
+      stored.set('kerf.cuts', raw);
+      const plate = await fresh();
+      expect(plate.parts).toEqual([]);
+      expect(plate.overrides).toEqual({});
+      expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+    }
+    stored.set('kerf.plate', JSON.stringify({ parts: [{ template: null, x: 1, y: 2 }, { template: square(10), x: 5, y: 5 }] }));
+    expect((await fresh()).parts.map((p) => p.x)).toEqual([5]);
+  });
+
   it('a part that no longer makes a shape is named, not dropped', async () => {
     stored.set('kerf.plate', JSON.stringify({ parts: [{ template: square(10), x: 20, y: 20 }, { template: square(-1), x: 100, y: 20 }] }));
     const plate = await loaded();
@@ -185,13 +209,15 @@ describe('cut data for a thickness', () => {
     expect(plate.cut?.thickness).toBe(5);
   });
 
-  it('takes the nearest one, the thinner of two as near', async () => {
+  it('takes the nearest one, the thicker of two as near (it surely cuts through)', async () => {
     const plate = await loaded();
     plate.setCut('Maschinenbrenner', 'Baustahl', 6);
     expect(plate.thickness).toBe(5);
     plate.setCut('Maschinenbrenner', 'Baustahl', 2.4);
     expect(plate.thickness).toBe(2);
     plate.setCut('Maschinenbrenner', 'Baustahl', 4);
+    expect(plate.thickness).toBe(5);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 2.5);
     expect(plate.thickness).toBe(3);
     expect(plate.thicknesses).toEqual([2, 3, 5]);
   });
@@ -242,5 +268,28 @@ describe('remove and restore', () => {
     expect(names(plate)).toEqual(['A', 'B', 'C']);
     plate.restore(all);
     expect(names(plate)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('puts parts taken off one by one back in their order, in any order', async () => {
+    for (const reverse of [false, true]) {
+      stored.clear();
+      const plate = await abc();
+      plate.add(square(20), 'D', 1);
+      const b = plate.remove(plate.parts[1]!.id)!; // B
+      const c = plate.remove(plate.parts[1]!.id)!; // C, now at the same index
+      expect(names(plate)).toEqual(['A', 'D']);
+      plate.restore(reverse ? [c, b] : [b, c]);
+      expect(names(plate)).toEqual(['A', 'B', 'C', 'D']);
+    }
+  });
+
+  it('"Anordnen" can be taken back', async () => {
+    const plate = await abc();
+    plate.move(plate.parts[0]!.id, 300, 400);
+    const before = plate.spots();
+    plate.placeAt(before.map((s) => ({ ...s, x: s.x + 1 })));
+    plate.remove(plate.parts[2]!.id);
+    plate.placeAt(before);
+    expect(plate.spots()).toEqual(before.slice(0, 2));
   });
 });

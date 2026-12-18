@@ -44,9 +44,9 @@ describe('takeStep', () => {
 });
 
 describe('nextStamps', () => {
-  const done: JobStamps = { loadedAt: 1000, previewSeen: true, framedAt: 2000, started: false };
+  const done: JobStamps = { loadedAt: 1000, previewSeen: true, framedAt: 2000, started: false, doneAt: null };
   const loaded = (over: Partial<LoadedJob> = {}): LoadedJob => ({ origin: SHEET, text: 'G0 X1', stamps: done, ...over });
-  const fresh = { loadedAt: 5000, previewSeen: false, framedAt: null, started: false };
+  const fresh = { loadedAt: 5000, previewSeen: false, framedAt: null, started: false, doneAt: null };
 
   it('starts fresh without a job before', () => {
     expect(nextStamps(null, SHEET, 'G0 X1', 5000)).toEqual(fresh);

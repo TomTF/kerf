@@ -10,6 +10,7 @@ const DEFAULT_OPTIONS: CamOptions = {
   overburn: 1.5,
   probeOffset: 1.5,
   safeZ: 15,
+  probeStart: 6,
   plungeFeed: 500,
   probeFeed: 1000,
 };

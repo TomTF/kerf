@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkProgram, type Finding } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
-import { errorLine, previewNext, reachedEnd } from './preview';
+import { errorLine, previewNext, reachedEnd, resumeOffer, watchHint, watchStep } from './preview';
 import { readProgram } from './program';
 
 const travel: Finding = { level: 'error', text: 'X verlässt den Verfahrweg', fix: 'zero' };
@@ -73,5 +73,53 @@ describe('who can fix a check error', () => {
   it('decimal comma in the travel message', () => {
     const errors = checkProgram(p, [990.25, 10, -15]).findings.filter((f) => f.level === 'error');
     expect(errors[0]!.text).toContain('988,3 … 1040,3');
+  });
+});
+
+describe('preview watched', () => {
+  const contours = [
+    { index: 0, t0: 0, t1: 2 },
+    { index: 1, t0: 3, t1: 3.2 },
+    { index: 2, t0: 20, t1: 25 },
+  ];
+
+  it('counts the contours the playback passes, also short ones between two frames', () => {
+    let seen = watchStep(new Set(), contours, 0, 2.5, true);
+    seen = watchStep(seen, contours, 2.5, 3.5, true);
+    expect([...seen]).toEqual([0, 1]);
+    seen = watchStep(seen, contours, 3.5, 25, true);
+    expect(seen.size).toBe(3);
+  });
+
+  it('does not count a jump to the end, but a drag along the way', () => {
+    expect(watchStep(new Set(), contours, 0, 25, false).size).toBe(0);
+    let seen = new Set<number>();
+    for (let t = 0; t < 25; t += 1) seen = watchStep(seen, contours, t, t + 1, false);
+    expect(seen.size).toBe(3);
+    // Backwards counts nothing.
+    expect(watchStep(new Set(), contours, 25, 20, false).size).toBe(0);
+  });
+
+  it('says how to make it count', () => {
+    expect(watchHint(0, 12, false)).toBe('Bis zum Ende abspielen, dann gilt sie als angesehen.');
+    expect(watchHint(3, 12, false)).toBe('Bis zum Ende abspielen, dann gilt sie als angesehen (3 von 12 Konturen gesehen).');
+    expect(watchHint(12, 12, true)).toBeNull();
+  });
+});
+
+describe('resume offer', () => {
+  const base = { contour: 4, resumedAt: 0, atEnd: false, running: false, stopped: false };
+
+  it('is plain without a stop, with its explanation after one', () => {
+    expect(resumeOffer(base)).toBe('plain');
+    expect(resumeOffer({ ...base, stopped: true })).toBe('stop');
+  });
+
+  it('is not offered at the end, at the first contour, or while running', () => {
+    expect(resumeOffer({ ...base, atEnd: true })).toBeNull();
+    expect(resumeOffer({ ...base, contour: 0 })).toBeNull();
+    expect(resumeOffer({ ...base, contour: 0, resumedAt: 3 })).toBe('plain');
+    expect(resumeOffer({ ...base, running: true })).toBeNull();
+    expect(resumeOffer({ ...base, contour: undefined })).toBeNull();
   });
 });

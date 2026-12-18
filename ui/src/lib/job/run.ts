@@ -196,3 +196,26 @@ export function runOutcome(f: OutcomeFacts): Outcome | null {
   const number = open + (f.resumedAt || 1);
   return { kind, title: `${word} in Kontur ${number} von ${total}`, reason, resume: { index: open, number }, alarmSteps };
 }
+
+/** The run line in "Job" for a run beside the run display: an outline or probe run, or a job's end. */
+export interface SideRun {
+  text: string;
+  /** Show the progress bar: an ended outline run has none, so it never reads as a cut job. */
+  bar: boolean;
+}
+
+export function sideRun(f: {
+  kind: 'job' | 'frame' | 'sequence';
+  running: boolean;
+  via: 'sd' | 'stream' | null;
+  /** Last line the controller accepted, in the opened file (0: none yet). */
+  fileLine: number;
+  result: string | null;
+  /** Share of an SD file read after a reconnect, or null. */
+  detachedPct: number | null;
+}): SideRun {
+  if (f.kind === 'frame') return { text: f.running ? 'Umriss läuft' : (f.result ?? ''), bar: f.running };
+  if (f.running) return { text: `Läuft ${f.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile ${f.fileLine || '–'}`, bar: true };
+  const read = f.detachedPct !== null ? ` · ${Math.round(f.detachedPct)} % der Datei gelesen` : '';
+  return { text: `${f.result ?? ''}${read}`, bar: true };
+}

@@ -3,6 +3,11 @@
 //! delay, down to cut height, lead-in, THC on (M62 P0), contour, THC off (M63 P0), lead-out,
 //! torch off, up. The program ends with M30.
 //!
+//! Probing starts from a low height ([`CamOptions::probe_from`]) and searches only a little
+//! below the sheet: a target far below the work zero would lie outside the Z travel, and with
+//! soft limits on FluidNC refuses it (ALARM:2). A repeated G0/G1 is left out (modal); G2/G3 are
+//! always written.
+//!
 //! Comments say what each contour is and what the machine lines do. Kerf removes them before
 //! sending; they are for the job view and for anyone reading the file. Kerf's UI reads the head
 //! lines `(THC-Soll: … V)` and `(Zündungen: …, Schnittlänge: … mm, Zeit ca. …)`: keep their form.
@@ -12,8 +17,9 @@ use crate::geom::{Vertex, arc_center};
 use crate::table::CutParams;
 use std::fmt::Write;
 
-/// Probe target below the work zero (work Z, mm), as the post writes it.
-const PROBE_TO: f64 = -50.0;
+/// The probe searches this far (mm) below the sheet's underside at the work zero: a sheet a
+/// bit lower than the one probed before is still found, and the target stays in the travel.
+const PROBE_BELOW: f64 = 5.0;
 /// Arcs that bulge less than this (mm) are written as lines: FluidNC computes in 32-bit floats,
 /// and a nearly straight arc has a radius so large that its own arc check fails (error 33).
 const MIN_SAGITTA: f64 = 0.002;
@@ -38,76 +44,132 @@ pub fn clock(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// Text for a comment: parentheses would end it early or nest it, a line break (also the
-/// Unicode ones) or another control character would end or garble it, and readers that strip
-/// `;` comments first would cut it. Long names are cut to [`MAX_NAME`] characters.
+/// Text for a comment: parentheses would end it early or nest it, a line break or another
+/// control character would end or garble it, and readers that strip `;` comments first would cut
+/// it. Only ASCII: FluidNC takes every byte from 0x80 up as a realtime command (overrides, jog
+/// cancel, door), also inside a comment of a file it runs from SD. Umlauts and the usual signs
+/// are spelled out, anything else becomes `?`. Long names are cut to [`MAX_NAME`] characters.
 fn plain(s: &str) -> String {
-    let s: String = s
-        .chars()
-        .filter(|c| !matches!(c, '(' | ')'))
-        .map(|c| {
-            if c == ';' || c == '\u{2028}' || c == '\u{2029}' || c.is_control() {
-                ' '
-            } else {
-                c
-            }
-        })
-        .collect();
-    let s = s.trim();
-    if s.chars().count() <= MAX_NAME {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '(' | ')' => {}
+            ';' => out.push(' '),
+            c if c.is_ascii_control() => out.push(' '),
+            c if c.is_ascii() => out.push(c),
+            c => out.push_str(spelled(c)),
+        }
+    }
+    let s = out.trim();
+    if s.len() <= MAX_NAME {
         return s.to_string();
     }
-    let mut cut: String = s.chars().take(MAX_NAME - 1).collect();
-    cut.truncate(cut.trim_end().len());
-    cut.push('…');
+    let mut cut = s[..MAX_NAME - 3].trim_end().to_string();
+    cut.push_str("...");
     cut
 }
 
-/// Writes the segment from `a` to `b` (line or arc by `a`'s bulge), with `note` as comment.
-/// `at` is the position as last written; a move that ends there after rounding is left out (an
-/// arc would even be a full circle). `feed` is written with the first move and then cleared.
-fn segment(
-    out: &mut String,
-    at: &mut (String, String),
-    a: Vertex,
-    b: Vertex,
-    feed: &mut Option<f64>,
-    note: &str,
-) {
-    let to = (num(b.x), num(b.y));
-    if to == *at {
-        return;
+/// An ASCII spelling of a character beyond ASCII.
+fn spelled(c: char) -> &'static str {
+    match c {
+        'ä' => "ae",
+        'ö' => "oe",
+        'ü' => "ue",
+        'Ä' => "Ae",
+        'Ö' => "Oe",
+        'Ü' => "Ue",
+        'ß' => "ss",
+        'Ø' | 'ø' | '⌀' => "D",
+        '°' => "deg",
+        '–' | '—' => "-",
+        '‘' | '’' | '‚' | '‹' | '›' => "'",
+        '“' | '”' | '„' | '«' | '»' => "\"",
+        '…' => "...",
+        c if c.is_control() || c == '\u{2028}' || c == '\u{2029}' => " ",
+        c if c.is_whitespace() => " ",
+        _ => "?",
     }
-    let f = feed
-        .take()
-        .map(|f| format!(" F{}", num(f)))
-        .unwrap_or_default();
-    let note = if note.is_empty() {
-        String::new()
-    } else {
-        format!(" ({note})")
-    };
-    let chord = (b.x - a.x).hypot(b.y - a.y);
-    // A tiny arc would come out with start = end after rounding, which the controller takes as
-    // a full circle; a nearly straight one fails the controller's arc check. As lines both are
-    // harmless.
-    let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
-    let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
-    if a.b == 0.0 || flat || tiny {
-        let _ = writeln!(out, "G1 X{} Y{}{f}{note}", to.0, to.1);
-    } else {
-        let ((cx, cy), _) = arc_center(a, b);
-        let g = if a.b > 0.0 { 3 } else { 2 };
-        let _ = writeln!(
-            out,
-            "G{g} X{} Y{} I{} J{}{f}{note}",
-            to.0,
-            to.1,
-            num(cx - a.x),
-            num(cy - a.y)
-        );
+}
+
+/// The program text, with what the controller keeps between lines: the motion mode and the
+/// XY position as written.
+struct Out {
+    g: String,
+    /// 0…3 for G0…G3, 38 after G38.2.
+    motion: Option<u8>,
+    at: (String, String),
+}
+
+impl Out {
+    fn new() -> Self {
+        Self {
+            g: String::new(),
+            motion: None,
+            at: (String::new(), String::new()),
+        }
     }
-    *at = to;
+
+    fn line(&mut self, text: std::fmt::Arguments) {
+        let _ = self.g.write_fmt(text);
+        self.g.push('\n');
+    }
+
+    /// A G0 or G1 move: the G word only when the motion mode changes.
+    fn linear(&mut self, code: u8, words: &str) {
+        if self.motion == Some(code) {
+            self.line(format_args!("{words}"));
+        } else {
+            self.line(format_args!("G{code} {words}"));
+            self.motion = Some(code);
+        }
+    }
+
+    /// A rapid to `x`, `y` (no Z change).
+    fn rapid_xy(&mut self, x: f64, y: f64) {
+        self.at = (num(x), num(y));
+        let words = format!("X{} Y{}", self.at.0, self.at.1);
+        self.linear(0, &words);
+    }
+
+    /// Writes the segment from `a` to `b` (line or arc by `a`'s bulge), with `note` as comment.
+    /// A move that ends where the last one did after rounding is left out (an arc would even be
+    /// a full circle). `feed` is written with the first move and then cleared.
+    fn segment(&mut self, a: Vertex, b: Vertex, feed: &mut Option<f64>, note: &str) {
+        let to = (num(b.x), num(b.y));
+        if to == self.at {
+            return;
+        }
+        let f = feed
+            .take()
+            .map(|f| format!(" F{}", num(f)))
+            .unwrap_or_default();
+        let note = if note.is_empty() {
+            String::new()
+        } else {
+            format!(" ({note})")
+        };
+        let chord = (b.x - a.x).hypot(b.y - a.y);
+        // A tiny arc would come out with start = end after rounding, which the controller takes
+        // as a full circle; a nearly straight one fails the controller's arc check. As lines both
+        // are harmless.
+        let flat = a.b.abs() * chord / 2.0 < MIN_SAGITTA;
+        let tiny = chord < 0.01 || (a.b != 0.0 && arc_center(a, b).1 < MIN_RADIUS);
+        if a.b == 0.0 || flat || tiny {
+            self.linear(1, &format!("X{} Y{}{f}{note}", to.0, to.1));
+        } else {
+            let ((cx, cy), _) = arc_center(a, b);
+            let g = if a.b > 0.0 { 3 } else { 2 };
+            self.line(format_args!(
+                "G{g} X{} Y{} I{} J{}{f}{note}",
+                to.0,
+                to.1,
+                num(cx - a.x),
+                num(cy - a.y)
+            ));
+            self.motion = Some(g);
+        }
+        self.at = to;
+    }
 }
 
 /// "Kontur 3/27 – Fußplatte 1: Loch 1 von 4, Ø14" for each toolpath.
@@ -129,7 +191,7 @@ fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
                 .get(tp.part)
                 .map_or_else(|| format!("Teil {}", tp.part + 1), |n| plain(n));
             let what = match tp.kind {
-                PathKind::Outer => "Außenkontur".to_string(),
+                PathKind::Outer => "Aussenkontur".to_string(),
                 PathKind::Hole | PathKind::SmallHole => {
                     let n = match seen.iter_mut().find(|(p, _)| *p == tp.part) {
                         Some((_, n)) => {
@@ -144,7 +206,7 @@ fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
                     let size = tp
                         .path
                         .circle_diameter()
-                        .map(|d| format!(", Ø{}", comma(((d + cut.kerf) * 10.0).round() / 10.0)))
+                        .map(|d| format!(", D{}", comma(((d + cut.kerf) * 10.0).round() / 10.0)))
                         .unwrap_or_default();
                     let small = if tp.kind == PathKind::SmallHole {
                         ", klein, ohne THC"
@@ -154,7 +216,7 @@ fn labels(plan: &Plan, cut: &CutParams) -> Vec<String> {
                     format!("Loch {n} von {}{size}{small}", holes_of(tp.part))
                 }
             };
-            format!("Kontur {}/{total} – {name}: {what}", i + 1)
+            format!("Kontur {}/{total} - {name}: {what}", i + 1)
         })
         .collect()
 }
@@ -180,7 +242,8 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     if !finite {
         return Err("Schneidbahn mit ungültigen Zahlen, kein G-Code erzeugt".into());
     }
-    let mut g = String::new();
+    let mut out = Out::new();
+    let g = &mut out.g;
     let pierces = plan.toolpaths.len();
     let length: f64 = plan.toolpaths.iter().map(|t| t.length()).sum();
     let secs = estimate_seconds(plan, cut, o);
@@ -190,7 +253,7 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     let _ = writeln!(g, "(THC-Soll: {} V)", num(cut.volts));
     let _ = writeln!(
         g,
-        "(Zündungen: {pierces}, Schnittlänge: {} mm, Zeit ca. {})",
+        "(Zuendungen: {pierces}, Schnittlaenge: {} mm, Zeit ca. {})",
         num(length.round()),
         clock(secs)
     );
@@ -212,7 +275,7 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     let _ = writeln!(g, "(Teile: {parts}, Fuge {} mm)", comma(cut.kerf));
     let _ = writeln!(
         g,
-        "(Vorschub {} mm/min, Zündhöhe {} mm, Schnitthöhe {} mm, Einstechzeit {} s)",
+        "(Vorschub {} mm/min, Zuendhoehe {} mm, Schnitthoehe {} mm, Einstechzeit {} s)",
         num(cut.feed),
         comma(cut.pierce_height),
         comma(cut.cut_height),
@@ -220,65 +283,75 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     );
     let _ = writeln!(
         g,
-        "(Nullpunkt: X0 Y0 = Tafelecke, Z0 = Blechoberfläche, vor jeder Kontur angetastet)"
+        "(Nullpunkt: X0 Y0 = Tafelecke, Z0 = Blechoberflaeche, vor jeder Kontur angetastet)"
     );
     let _ = writeln!(g, "G17 G21 G90 G94 (XY-Ebene, mm, absolut, mm/min)");
-    let _ = writeln!(g, "G0 Z{} (sichere Höhe)", num(o.safe_z));
+    out.linear(0, &format!("Z{} (sichere Hoehe)", num(o.safe_z)));
+    let probe_from = o.probe_from();
+    let probe_to = -(cut.thickness + PROBE_BELOW);
 
     for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut)) {
-        let _ = writeln!(g, "({label})");
-        let _ = writeln!(g, "G0 X{} Y{}", num(tp.pierce.0), num(tp.pierce.1));
-        let _ = writeln!(
-            g,
+        out.line(format_args!("({label})"));
+        out.rapid_xy(tp.pierce.0, tp.pierce.1);
+        if probe_from < o.safe_z {
+            out.linear(0, &format!("Z{} (Antasten ab)", num(probe_from)));
+        }
+        out.line(format_args!(
             "G38.2 Z{} F{} (Blech antasten)",
-            num(PROBE_TO),
+            num(probe_to),
             num(o.probe_feed)
+        ));
+        out.motion = Some(38);
+        out.line(format_args!(
+            "G10 L20 P1 Z{} (Z0 = Blech)",
+            num(-o.probe_offset)
+        ));
+        out.linear(0, &format!("Z{} (Zuendhoehe)", num(cut.pierce_height)));
+        out.line(format_args!("M3 S1000 (Brenner ein)"));
+        out.line(format_args!("G4 P{} (Einstechen)", num(cut.pierce_delay)));
+        out.linear(
+            1,
+            &format!(
+                "Z{} F{} (Schnitthoehe)",
+                num(cut.cut_height),
+                num(o.plunge_feed)
+            ),
         );
-        let _ = writeln!(g, "G10 L20 P1 Z{} (Z0 = Blech)", num(-o.probe_offset));
-        let _ = writeln!(g, "G0 Z{} (Zündhöhe)", num(cut.pierce_height));
-        let _ = writeln!(g, "M3 S1000 (Brenner ein)");
-        let _ = writeln!(g, "G4 P{} (Einstechen)", num(cut.pierce_delay));
-        let _ = writeln!(
-            g,
-            "G1 Z{} F{} (Schnitthöhe)",
-            num(cut.cut_height),
-            num(o.plunge_feed)
-        );
-        let mut at = (num(tp.pierce.0), num(tp.pierce.1));
         let start = tp.path.verts[0];
         let mut feed = Some(tp.feed);
         for (i, a) in tp.lead_in.iter().enumerate() {
             let b = tp.lead_in.get(i + 1).copied().unwrap_or(start);
             let note = if i == 0 { "Anschnitt" } else { "" };
-            segment(&mut g, &mut at, *a, b, &mut feed, note);
+            out.segment(*a, b, &mut feed, note);
         }
         if tp.thc {
-            let _ = writeln!(g, "M62 P0 (THC ein)");
+            out.line(format_args!("M62 P0 (THC ein)"));
         }
         let n = tp.path.verts.len();
         for i in 0..n {
             let (a, b) = (tp.path.verts[i], tp.path.verts[(i + 1) % n]);
-            segment(&mut g, &mut at, a, b, &mut feed, "");
+            out.segment(a, b, &mut feed, "");
         }
         if tp.thc {
-            let _ = writeln!(g, "M63 P0 (THC aus, Höhe halten)");
+            out.line(format_args!("M63 P0 (THC aus, Hoehe halten)"));
         }
         for (i, w) in tp.lead_out.windows(2).enumerate() {
             let note = match (i, tp.kind) {
-                (0, PathKind::SmallHole) => "Überbrennen",
+                (0, PathKind::SmallHole) => "Ueberbrennen",
                 (0, _) => "Auslauf",
                 _ => "",
             };
-            segment(&mut g, &mut at, w[0], w[1], &mut None, note);
+            out.segment(w[0], w[1], &mut None, note);
         }
-        let _ = writeln!(g, "M5 (Brenner aus)");
-        let _ = writeln!(g, "G0 Z{}", num(o.safe_z));
+        out.line(format_args!("M5 (Brenner aus)"));
+        out.linear(0, &format!("Z{}", num(o.safe_z)));
     }
+    let g = &mut out.g;
     // No move home at the end: it would cross the cut parts. The head stays up where it is.
     let _ = writeln!(g, "(Ende: {pierces} Konturen geschnitten)");
     let _ = writeln!(g, "M30");
     let _ = writeln!(g, "%");
-    Ok(g)
+    Ok(out.g)
 }
 
 #[cfg(test)]
@@ -325,6 +398,8 @@ mod tests {
         let i63 = g.find("M63").unwrap();
         let i5 = g.find("M5").unwrap();
         assert!(i62 < i63 && i63 < i5);
+        // Probing from 6 mm, to 8 mm below the surface probed before.
+        assert!(g.contains("\nZ6 (Antasten ab)\nG38.2 Z-8 F1000"), "{g}");
         // First XY move after the plunge carries the cut feed.
         let after = &g[g.find("G1 Z1.5 F500").unwrap()..];
         assert!(
@@ -336,8 +411,8 @@ mod tests {
             "{after}"
         );
         assert!(g.contains("G3 ") || g.contains("G2 "));
-        assert!(g.contains("(Kontur 1/2 – Ring: Loch 1 von 1, Ø30)"), "{g}");
-        assert!(g.contains("(Kontur 2/2 – Ring: Außenkontur)"));
+        assert!(g.contains("(Kontur 1/2 - Ring: Loch 1 von 1, D30)"), "{g}");
+        assert!(g.contains("(Kontur 2/2 - Ring: Aussenkontur)"));
         assert!(g.trim_end().ends_with("M30\n%"));
     }
 
@@ -349,73 +424,73 @@ mod tests {
             "a G0 b c d e"
         );
         let long = plain(&"Ä".repeat(200));
-        assert_eq!(long.chars().count(), MAX_NAME);
-        assert!(long.ends_with("Ä…"));
+        assert_eq!(long.len(), MAX_NAME);
+        assert!(long.ends_with("AeA..."), "{long}");
+    }
+
+    #[test]
+    fn comments_are_ascii() {
+        assert_eq!(
+            plain("Flansch Ø80 – „Größe“ 45° Öl Übermaß ‘x’ 漢"),
+            "Flansch D80 - \"Groesse\" 45deg Oel Uebermass 'x' ?"
+        );
+        let cut = builtin().into_iter().find(|c| c.thickness == 3.0).unwrap();
+        let o = CamOptions::default();
+        let parts = [Placement {
+            shape: Template::Ring {
+                d: 80.0,
+                d_in: 30.0,
+            }
+            .shape()
+            .unwrap(),
+            x: 20.0,
+            y: 20.0,
+            rot: 0.0,
+            name: "Zündöl – Ø".into(),
+        }];
+        let p = plan(&parts, &cut, &o);
+        let g = program("Blech ß", &p, &cut, &o).unwrap();
+        assert!(g.is_ascii(), "{g}");
+        assert!(g.contains("(Zuendungen: 2,"), "{g}");
     }
 
     #[test]
     fn flat_and_tiny_arcs_become_lines() {
-        let mut g = String::new();
-        let mut at = ("0".to_string(), "0".to_string());
+        let mut out = Out::new();
+        out.at = ("0".into(), "0".into());
         // 100 mm chord, bulge 1e-7: radius 2.5e8 mm.
         let a = Vertex::new(0.0, 0.0, 1e-7);
-        segment(
-            &mut g,
-            &mut at,
-            a,
-            Vertex::new(100.0, 0.0, 0.0),
-            &mut None,
-            "",
-        );
+        out.segment(a, Vertex::new(100.0, 0.0, 0.0), &mut None, "");
         // Half circle of radius 0.008 mm.
         let a = Vertex::new(0.0, 0.0, 1.0);
-        segment(
-            &mut g,
-            &mut at,
-            a,
-            Vertex::new(0.016, 0.0, 0.0),
+        out.segment(a, Vertex::new(0.016, 0.0, 0.0), &mut None, "");
+        // A real arc stays one, and takes the feed; the line after it needs its G1 again.
+        let mut feed = Some(900.0);
+        out.segment(a, Vertex::new(10.0, 0.0, 0.0), &mut feed, "x");
+        out.segment(
+            Vertex::new(10.0, 0.0, 0.0),
+            Vertex::new(20.0, 0.0, 0.0),
             &mut None,
             "",
         );
-        // A real arc stays one, and takes the feed.
-        let mut feed = Some(900.0);
-        segment(
-            &mut g,
-            &mut at,
-            a,
-            Vertex::new(10.0, 0.0, 0.0),
-            &mut feed,
-            "x",
+        assert_eq!(
+            out.g,
+            "G1 X100 Y0\nX0.016 Y0\nG3 X10 Y0 I5 J0 F900 (x)\nG1 X20 Y0\n"
         );
-        assert_eq!(g, "G1 X100 Y0\nG1 X0.016 Y0\nG3 X10 Y0 I5 J0 F900 (x)\n");
         assert_eq!(feed, None);
     }
 
     #[test]
     fn moves_to_the_current_position_are_left_out() {
-        let mut g = String::new();
-        let mut at = ("10".to_string(), "0".to_string());
+        let mut out = Out::new();
+        out.at = ("10".into(), "0".into());
         let mut feed = Some(900.0);
         // Ends 0.0004 mm away: the same point in 3 decimals. As an arc it would be a full circle.
         let a = Vertex::new(9.9996, 0.0, 1.0);
-        segment(
-            &mut g,
-            &mut at,
-            a,
-            Vertex::new(10.0004, 0.0, 0.0),
-            &mut feed,
-            "",
-        );
-        assert_eq!(g, "");
+        out.segment(a, Vertex::new(10.0004, 0.0, 0.0), &mut feed, "");
+        assert_eq!(out.g, "");
         assert_eq!(feed, Some(900.0), "the feed goes with the next move");
-        segment(
-            &mut g,
-            &mut at,
-            a,
-            Vertex::new(12.0, 0.0, 0.0),
-            &mut feed,
-            "",
-        );
-        assert_eq!(g, "G3 X12 Y0 I1 J0 F900\n");
+        out.segment(a, Vertex::new(12.0, 0.0, 0.0), &mut feed, "");
+        assert_eq!(out.g, "G3 X12 Y0 I1 J0 F900\n");
     }
 }

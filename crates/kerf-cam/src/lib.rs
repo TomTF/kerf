@@ -7,6 +7,7 @@ pub mod dxf;
 pub mod gcode;
 pub mod geom;
 pub mod nest;
+mod order;
 pub mod sketch;
 pub mod table;
 pub mod templates;

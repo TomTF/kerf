@@ -81,11 +81,15 @@
     if (takeSheet()) onsimulate();
   }
 
+  /** Re-arranges all parts; "Rückgängig" puts them back where they stood. */
   function arrange() {
     try {
+      const before = plate.spots();
       const left = plate.arrange();
       refit++;
-      if (left) notice.show(`${left} ${left === 1 ? 'Teil passt' : 'Teile passen'} nicht mehr auf die Tafel.`, null, 'warn');
+      const undo = { label: 'Rückgängig', run: () => plate.placeAt(before) };
+      if (left) notice.show(`${left} ${left === 1 ? 'Teil passt' : 'Teile passen'} nicht mehr auf die Tafel.`, undo, 'warn');
+      else notice.show('Teile neu angeordnet.', undo);
     } catch (e) {
       notice.show(`Anordnen nicht möglich: ${e instanceof Error ? e.message : String(e)}`, null, 'warn');
     }
@@ -215,9 +219,15 @@
           <NumberField label="Schnitthöhe" value={cut.cutHeight} {...fieldRange('cutHeight', cut)} onchange={(v) => setCut('cutHeight', v)} />
         </div>
         <p class="muted">Strom {n(cut.current)} A, am Powermax einstellen.</p>
-        {#if !cut.checked}<Button onclick={checked}>Nach Probeschnitt geprüft</Button>{/if}
-        {#if plate.cutOverride}<Button onclick={resetCut}>Auf Richtwerte zurücksetzen</Button>{/if}
+        <!-- Once tapped, "geprüft" turns into a line of the same height: a second tap (gloves) hits
+             nothing. The reset sits apart, after "Fertig". -->
+        {#if !cut.checked}
+          <Button onclick={checked}>Nach Probeschnitt geprüft</Button>
+        {:else}
+          <p class="checkedline">✓ Geprüft</p>
+        {/if}
         <Button onclick={() => ((adjusting = false), (materialOpen = false))}>Fertig</Button>
+        {#if plate.cutOverride}<Button onclick={resetCut}>Auf Richtwerte zurücksetzen</Button>{/if}
       {:else}
         {#if torches.length > 1}
           <div class="seg" role="group" aria-label="Brenner">
@@ -305,6 +315,7 @@
         <NumberField label="Vorschub kleine Löcher" value={plate.options.holeFeedPct} unit="%" min={20} max={100} onchange={(v) => plate.setOptions({ holeFeedPct: v })} />
         <NumberField label="Overburn" value={plate.options.overburn} min={0} max={10} onchange={(v) => plate.setOptions({ overburn: v })} />
         <NumberField label="Schaltweg Antasten" value={plate.options.probeOffset} min={0} max={10} onchange={(v) => plate.setOptions({ probeOffset: v })} />
+        <NumberField label="Antasten ab" value={plate.options.probeStart} min={3} max={plate.options.safeZ} onchange={(v) => plate.setOptions({ probeStart: v })} />
       </div>
     </details>
   </aside>
@@ -325,6 +336,7 @@
         {#if plate.needsAck}<Button onclick={() => (plate.warningsSeen = plate.warnText)}>Gesehen</Button>{/if}
       {/if}
       <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
+      {#if step?.kind !== 'open' && plate.arrangeHelps && startReason === plate.blocker}<Button onclick={arrange}>Anordnen</Button>{/if}
       <div class="goal">
         {#if step?.kind === 'open'}
           <Button variant="primary" size="l" onclick={toMachine}>Zur Maschine</Button>
@@ -572,6 +584,15 @@
     margin: 0;
     font-size: 13px;
     color: var(--text-muted);
+  }
+  .checkedline {
+    margin: 0;
+    min-height: var(--touch);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 15px;
+    color: var(--ok);
   }
   .parts {
     list-style: none;

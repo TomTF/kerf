@@ -65,8 +65,19 @@ export function jogBlock(f: JogFacts): string | null {
   return null;
 }
 
-/** Test probe: down until the float switch triggers (max. 100 mm), then 5 mm back up. */
-export const PROBE_TEST = ['G91 G21', 'G38.2 Z-100 F300', 'G0 Z5', 'G90'];
+/** The probe test searches at most this far down (mm). */
+const PROBE_TEST_DEPTH = 30;
+
+/**
+ * Test probe: down until the float switch triggers, then 5 mm back up. It searches at most
+ * 30 mm and never below the soft limit (FluidNC refuses a target outside the travel with
+ * ALARM:2); `null` when Z is already at the bottom. Without a known machine position, 30 mm.
+ */
+export function probeTest(mpos: Position | null | undefined): string[] | null {
+  const room = mpos ? mpos.z - TRAVEL.z[0] - LIMIT_MARGIN : PROBE_TEST_DEPTH;
+  if (room <= 0.01) return null;
+  return ['G91 G21', `G38.2 Z${fmt(-Math.min(room, PROBE_TEST_DEPTH))} F300`, 'G0 Z5', 'G90'];
+}
 
 function fmt(v: number): string {
   return String(Math.round(v * 1000) / 1000);

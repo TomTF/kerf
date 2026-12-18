@@ -81,7 +81,9 @@ export function createMockBackend(
       if (opts.alarm === 'code') setTimeout(() => emit({ type: 'message', value: { type: 'alarm', value: 2 } }), 300);
       return target.kind === 'controller' ? { session, url: target.url, name: 'fluidnc' } : { session, url: 'mock://vorschau', name: null };
     },
-    async disconnect() {
+    async disconnect(stop) {
+      // The reset on disconnect stops a held job; without `stop` it goes on, as a file job would.
+      if (stop && held === 'run') held = 'alarm';
       clearInterval(timer);
       emit({ type: 'disconnected', value: 'getrennt' });
     },

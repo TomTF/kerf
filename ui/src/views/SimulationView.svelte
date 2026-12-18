@@ -4,7 +4,8 @@
   import { headAt, moveAt } from '../lib/job/draw';
   import { job } from '../lib/job/job.svelte';
   import { minutesText } from '../lib/job/preflight';
-  import { errorLine, previewNext, reachedEnd } from '../lib/job/preview';
+  import { errorLine, previewNext, reachedEnd, resumeOffer, watchHint, watchStep } from '../lib/job/preview';
+  import type { Program } from '../lib/job/program';
   import { formatMm } from '../lib/machine-format';
   import { ring } from '../lib/spot.svelte';
 
@@ -53,10 +54,35 @@
 
   const fmtZ = (z: number | undefined) => (z === undefined ? '' : (Math.round(z * 10) / 10).toLocaleString('de-AT'));
 
-  // Seen once the playhead reached the end, played or dragged there (list "Vor dem Start").
+  // Seen once the playback, or a drag along the timeline, passed every contour (list "Vor dem
+  // Start"). A jump to the end does not count. A new program (another rotation) starts over.
+  let watchedOf: Program | null = null;
+  let watched = new Set<number>();
+  let lastT = 0;
+  /** Playing before this step: the step that ends the playback at the end came from it too. */
+  let wasPlaying = false;
+  let watchedCount = $state(0);
   $effect(() => {
-    if (p && reachedEnd(t, p.duration)) job.markPreviewSeen();
+    const now = t;
+    if (!p) return;
+    if (watchedOf !== p) {
+      watchedOf = p;
+      watched = new Set();
+      lastT = now;
+    }
+    watched = watchStep(watched, p.contours, lastT, now, playing || wasPlaying);
+    lastT = now;
+    wasPlaying = playing;
+    watchedCount = watched.size;
+    if (p.contours.length ? watched.size === p.contours.length : reachedEnd(now, p.duration)) job.markPreviewSeen();
   });
+  const hint = $derived(p ? watchHint(watchedCount, p.contours.length, job.stamps.previewSeen) : null);
+
+  /** The findings list; the chips above scroll to it. */
+  let checksEl: HTMLElement | undefined = $state();
+  function showFindings(level: 'error' | 'hint') {
+    checksEl?.querySelector(`.finding.${level}`)?.scrollIntoView({ block: 'nearest' });
+  }
 
   /** Errors decide the main step: a new zero at the machine, or a change on the sheet. */
   const next = $derived(previewNext(job.errors, job.origin?.kind === 'sheet'));
@@ -91,8 +117,15 @@
   }
 
   let resumeError = $state<string | null>(null);
-  /** Contour shown in "Jetzt"; a rest job can start there (not with the first one of the job). */
-  const canResume = $derived(!!contour && job.run !== 'running' && (contour.index > 0 || job.resumedAt > 1));
+  /**
+   * Contour shown in "Jetzt"; a rest job can start there (not with the first one of the job, nor
+   * at the end). After a stop it comes with its explanation; otherwise it is a plain button.
+   */
+  const offer = $derived(
+    p
+      ? resumeOffer({ contour: contour?.index, resumedAt: job.resumedAt, atEnd: t >= p.duration, running: job.run === 'running', stopped: !!job.outcome?.resume })
+      : null,
+  );
 
   function resume() {
     if (!contour) return;
@@ -134,8 +167,10 @@
             .join(' · ')}
         </span>
       </div>
-      <span class="chip" class:bad={job.errors.length}>{job.errors.length} Fehler</span>
-      <span class="chip" class:warn={job.hints.length}>{job.hints.length} Hinweis{job.hints.length === 1 ? '' : 'e'}</span>
+      <button type="button" class="chip" class:bad={job.errors.length} disabled={!job.errors.length} onclick={() => showFindings('error')}>{job.errors.length} Fehler</button>
+      <button type="button" class="chip" class:warn={job.hints.length} disabled={!job.hints.length} onclick={() => showFindings('hint')}>
+        {job.hints.length} Hinweis{job.hints.length === 1 ? '' : 'e'}
+      </button>
     </div>
 
     <div class="body">
@@ -165,13 +200,13 @@
               <div><dt>THC</dt><dd>{move?.thc ? 'an' : 'aus'}</dd></div>
             </dl>
           {/if}
-          {#if canResume && contour}
+          {#if offer && contour}
             <Button onclick={resume}>Ab Kontur {contour.index + (job.resumedAt || 1)} fortsetzen</Button>
-            <p class="small">Lädt den Job ab dieser Kontur, mit Antasten und Zünden wie im Original. Für den Neustart nach einem Abbruch.</p>
+            {#if offer === 'stop'}<p class="small">Lädt den Job ab dieser Kontur, mit Antasten und Zünden wie im Original.</p>{/if}
           {/if}
           {#if resumeError}<p class="small err">{resumeError}</p>{/if}
         </section>
-        <section class="checks" aria-label="Prüfungen">
+        <section class="checks" aria-label="Prüfungen" bind:this={checksEl}>
           <span class="label">Prüfungen</span>
           <ul>
             {#each job.checks?.summary ?? [] as s (s.label)}
@@ -182,12 +217,13 @@
           </ul>
           {#each job.findings as f, i (i)}
             <button type="button" class="finding {f.level}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
-              {f.text}{#if f.line}<span class="line"> (Zeile {f.line})</span>{/if}
+              {f.text}{#if f.line}{' '}<span class="line">(Zeile {f.line})</span>{/if}
             </button>
           {/each}
         </section>
         </div>
         <section class="next" aria-label="Nächster Schritt">
+          {#if hint && next === 'go'}<p class="small">{hint}</p>{/if}
           {#if next === 'go'}
             <Button variant="primary" size="l" onclick={onmachine}>Weiter zur Maschine</Button>
           {:else}
@@ -285,13 +321,21 @@
     font-size: 13px;
     color: var(--text-muted);
   }
+  /* Tappable: scrolls to the findings. */
   .chip {
-    padding: 6px 12px;
+    min-height: var(--touch);
+    padding: 0 var(--space-4);
+    border: none;
     border-radius: 999px;
     background: var(--chip);
+    font: inherit;
     font-size: 14px;
     font-weight: 600;
     color: var(--text-2);
+    cursor: pointer;
+  }
+  .chip:disabled {
+    cursor: default;
   }
   .chip.bad {
     color: var(--danger);
@@ -387,6 +431,17 @@
     flex-shrink: 0;
     padding: var(--space-3);
   }
+  /* Low screens (1280 × 720, 1024 × 768): "Jetzt" gets compact (the head's position shows in the
+     picture), so the resume button and the top of "Prüfungen" stay in view. */
+  @media (max-height: 780px) {
+    aside section {
+      padding: var(--space-3) var(--space-4);
+    }
+    aside .now dl,
+    aside .now .label {
+      display: none;
+    }
+  }
   .label {
     font-size: 13px;
     font-weight: 600;
@@ -468,6 +523,11 @@
     display: flex;
     align-items: flex-end;
     gap: var(--space-4);
+  }
+  /* One width for "Abspielen", "Anhalten" and "Nochmal": the slider does not jump. */
+  .timeline > :global(.btn:first-child) {
+    flex: none;
+    width: 150px;
   }
   .track {
     flex: 1;

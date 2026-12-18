@@ -35,8 +35,8 @@ vi.mock('./backend', () => {
       fake.session += 1;
       return { session: fake.session, url: target.kind === 'controller' ? target.url : 'ws://127.0.0.1:9000/', name: target.kind === 'controller' ? 'plasma' : null };
     },
-    async disconnect() {
-      fake.sent.push('disconnect');
+    async disconnect(stop) {
+      fake.sent.push(stop ? 'disconnect' : 'disconnect, job goes on');
     },
     async send(line) {
       if (fake.sendFails) throw new Error('nicht verbunden');
@@ -531,6 +531,37 @@ describe('alarm text', () => {
     expect(machine.alarm).toBe(alarmText(2));
     report(machine, 'idle');
     expect(machine.alarm).toBeNull();
+  });
+
+  it('and the last status and SD card go with a new connect: they belong to the old one', async () => {
+    const machine = await freshMachine();
+    const { alarmText } = await import('./machine-format');
+    await machine.connect(CONTROLLER);
+    report(machine, 'alarm');
+    fake.handler?.({ session: machine.session, event: { type: 'message', value: { type: 'alarm', value: 2 } } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(machine.alarm).toBe(alarmText(2));
+    expect(machine.sd).toBe('ready');
+    fake.answer = 'hold';
+    const switching = machine.connect({ kind: 'simulator' });
+    expect(machine.alarm).toBeNull();
+    expect(machine.status).toBeNull();
+    expect(machine.sd).toBe('unknown');
+    await vi.advanceTimersByTimeAsync(0); // the attempt reaches the backend and waits there
+    fake.held.shift()?.(true);
+    await switching;
+    expect(machine.link).toBe('connected');
+  });
+});
+
+describe('disconnect on purpose', () => {
+  it('stops a job unless asked to leave a file job running', async () => {
+    const machine = await freshMachine();
+    await machine.connect(CONTROLLER);
+    await machine.disconnect();
+    await machine.connect(CONTROLLER);
+    await machine.disconnect(false);
+    expect(fake.sent).toEqual(['disconnect', 'disconnect, job goes on']);
   });
 });
 

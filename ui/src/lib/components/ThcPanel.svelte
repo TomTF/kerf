@@ -1,6 +1,8 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
+  import NumberField from './NumberField.svelte';
+  import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
   import { DEFAULT_THC_URL, thc } from '../thc.svelte';
   import { formatOffset, formatVolts, signalText, thcFaults, thcPhase } from '../thc-format';
@@ -101,16 +103,23 @@
         <span>Soll-Spannung</span>
         <div class="step">
           <Button disabled={!canEdit} label="0,5 V weniger" onclick={() => (volts = clamp(volts - 0.5, 50, 220))}><Icon name="minus" size={22} /></Button>
-          <span class="mono val" class:pending={volts !== thc.settings?.targetVolts}>{formatVolts(volts)} V</span>
+          <!-- A tap on the value opens the keypad; − and + step by 0,5 V. -->
+          <span class="val" class:pending={volts !== thc.settings?.targetVolts}>
+            <NumberField compact label="Soll-Spannung" unit="V" value={volts} min={50} max={220} disabled={!canEdit} onchange={(v) => (volts = clamp(v, 50, 220))} />
+          </span>
           <Button disabled={!canEdit} label="0,5 V mehr" onclick={() => (volts = clamp(volts + 0.5, 50, 220))}><Icon name="plus" size={22} /></Button>
         </div>
       </div>
+      <!-- Not the material's "Einstechzeit" (the machine waits that, in the job): the THC only
+           holds the height this long after the arc stands, then it regulates. Seconds like there. -->
       <div class="field">
-        <span>Einstechzeit</span>
+        <span>THC wartet nach dem Zünden<small class="sub">dann regelt er die Höhe</small></span>
         <div class="step">
-          <Button disabled={!canEdit} label="50 ms weniger" onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
-          <span class="mono val" class:pending={pierce !== thc.settings?.pierceDelayMs}>{pierce} ms</span>
-          <Button disabled={!canEdit} label="50 ms mehr" onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
+          <Button disabled={!canEdit} label="0,05 s weniger" onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
+          <span class="val" class:pending={pierce !== thc.settings?.pierceDelayMs}>
+            <NumberField compact label="THC wartet nach dem Zünden" unit="s" value={pierce / 1000} min={0} max={5} disabled={!canEdit} onchange={(v) => (pierce = Math.round(v * 1000))} />
+          </span>
+          <Button disabled={!canEdit} label="0,05 s mehr" onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
         </div>
       </div>
       <div class="row">
@@ -255,14 +264,18 @@
     gap: var(--space-2);
   }
   .val {
-    text-align: center;
     font-size: 18px;
     font-weight: 700;
   }
-  .val.pending {
+  .val.pending :global(.value) {
     color: var(--warn);
   }
-  .locked .val {
+  .locked .val :global(.value) {
+    color: var(--text-muted);
+  }
+  .sub {
+    display: block;
+    font-size: 13px;
     color: var(--text-muted);
   }
   .sethead {

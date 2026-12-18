@@ -144,6 +144,7 @@ describe('stamps', () => {
     vi.setSystemTime(new Date(2026, 11, 17, 10, 45));
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'done' } } });
     expect(job.stamps.framedAt).toBe(Date.now());
+    expect(job.result).toBe('Umriss abgefahren');
     expect(job.stamps.started).toBe(false);
 
     await job.start();
@@ -188,6 +189,59 @@ describe('stamps and rotation', () => {
 });
 
 describe('start', () => {
+  it('is refused for a program with characters beyond ASCII outside its comments', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE.replace('G0 X25 Y20', 'G0 X25 Y20 ſ0'));
+    expect(job.errors).toContainEqual(expect.objectContaining({ text: 'Zeichen wie Umlaute außerhalb eines Kommentars; die Steuerung liest sie als Sofortbefehl', line: 6 }));
+    await job.start();
+    expect(fake.started).toEqual([]);
+    // In a comment it is fine: comments are not sent.
+    job.load('b.nc', PLATE_WITH_HOLE.replace('(Loch)', '(Loch für Größe)'));
+    expect(job.errors).toEqual([]);
+    await job.start();
+    expect(fake.started).toHaveLength(1);
+  });
+
+  it('stamps the end of a run that cut, and opens the preview again; a refused start cut nothing', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    job.markPreviewSeen();
+    fake.failStart = true;
+    await job.start();
+    expect(job.stamps).toMatchObject({ doneAt: null, previewSeen: true });
+    fake.failStart = false;
+    await job.start();
+    vi.setSystemTime(new Date(2026, 11, 17, 10, 50));
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'cancelled' } } });
+    expect(job.stamps).toMatchObject({ doneAt: Date.now(), previewSeen: false });
+    // A resume still works after the stop.
+    expect(job.resumeFrom(1)).toBeNull();
+    expect(job.resumedAt).toBe(2);
+  });
+
+  it('is refused unless connected, idle and the report fresh', async () => {
+    const { machine, job } = await fresh();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start(); // not connected
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session, 'alarm');
+    await job.start();
+    report(machine.session, 'run');
+    await job.start();
+    report(machine.session);
+    await vi.advanceTimersByTimeAsync(2000); // no report since: stale
+    await job.start();
+    expect(fake.started).toEqual([]);
+    expect(job.run).toBe('idle');
+    report(machine.session);
+    await job.start();
+    expect(fake.started).toHaveLength(1);
+  });
+
   it('counts as started only once the controller took the job', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
@@ -234,6 +288,21 @@ describe('detached SD job', () => {
     // An idle simulator says nothing about the job on the controller.
     expect(detachedEnd(job.ranOn, { kind: 'simulator' }, machine.status)).toBeNull();
     expect(detachedEnd(job.ranOn, controller, machine.status)).toEqual({ alarm: false });
+  });
+  it('ends when the operator stops it on disconnect, and goes on otherwise', async () => {
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'controller', url: 'ws://192.168.0.190/' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.start();
+    fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
+    await machine.disconnect(false);
+    job.connectionLost(false);
+    expect(job.run).toBe('detached');
+    job.stoppedOnDisconnect();
+    expect(job.run).toBe('failed');
+    expect(job.result).toBe('Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+    expect(job.busy).toBe(false);
   });
 });
 

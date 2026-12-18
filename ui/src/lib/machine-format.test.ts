@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarmText, describeState, formatMm, messageText } from './machine-format';
+import { alarmText, describeState, formatMm, formatSeconds, messageText } from './machine-format';
 
 describe('machine-format', () => {
   it('labels states with a tone', () => {
@@ -18,5 +18,15 @@ describe('machine-format', () => {
   it('explains alarms and falls back to the code', () => {
     expect(messageText({ type: 'alarm', value: 3 })).toContain('Abbruch');
     expect(alarmText(42)).toBe('Alarm 42');
+  });
+});
+
+describe('formatSeconds', () => {
+  it('shows milliseconds as seconds with a comma', () => {
+    expect(formatSeconds(500)).toBe('0,5');
+    expect(formatSeconds(550)).toBe('0,55');
+    expect(formatSeconds(1000)).toBe('1');
+    expect(formatSeconds(0)).toBe('0');
+    expect(formatSeconds(undefined)).toBe('–');
   });
 });

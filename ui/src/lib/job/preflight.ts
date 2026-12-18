@@ -95,6 +95,11 @@ export interface PreflightFacts {
   loadedAt: number;
   previewSeen: boolean;
   framedAt: number | null;
+  /**
+   * When a run of this job last ended (see JobStamps); null for a rest job, which goes on with
+   * the zero of the run it continues.
+   */
+  doneAt: number | null;
   /** Set point of the job and of the THC; null hides the line (no THC value in the job, or no THC). */
   thc: { job: number; set: number } | null;
 }
@@ -129,12 +134,27 @@ export function zeroForJob(z: ZeroTimes, loadedAt: number): boolean {
 
 const volts = (v: number) => `${v.toLocaleString('de-AT', { maximumFractionDigits: 1 })} V`;
 
+/** Points of the list count from the load, or from the end of the last run of this job. */
+function countsFrom(loadedAt: number, doneAt: number | null): number {
+  return Math.max(loadedAt, doneAt ?? 0);
+}
+
+/**
+ * The job already ran with the zero it has now: starting it from the top cuts the same place
+ * again. A zero set since is a new place.
+ */
+export function cutBefore(zero: ZeroTimes, doneAt: number | null): boolean {
+  return doneAt !== null && !zeroForJob(zero, doneAt);
+}
+
 export function preflight(f: PreflightFacts): PreflightItem[] {
-  const zeroOk = zeroForJob(f.zero, f.loadedAt);
+  const since = countsFrom(f.loadedAt, f.doneAt);
+  const zeroOk = zeroForJob(f.zero, since);
   const zeroAt = xyZeroAt(f.zero);
+  const usedZero = cutBefore(f.zero, f.doneAt) && zeroForJob(f.zero, f.loadedAt);
   // An outline run before the latest zero went around a different place.
   const lastZero = Math.max(f.zero.x ?? 0, f.zero.y ?? 0);
-  const framedOk = f.framedAt !== null && f.framedAt >= f.loadedAt && f.framedAt >= lastZero;
+  const framedOk = f.framedAt !== null && f.framedAt >= since && f.framedAt >= lastZero;
   const items: PreflightItem[] = [
     {
       id: 'home',
@@ -148,8 +168,9 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       id: 'zero',
       label: 'Nullpunkt für dieses Blech',
       ok: zeroOk,
-      state: zeroOk && zeroAt !== null ? `gesetzt ${clockTime(zeroAt)}` : f.wcoKnown ? 'von früher, prüfen' : 'unbekannt',
-      open: 'Nullpunkt von früher',
+      state:
+        zeroOk && zeroAt !== null ? `gesetzt ${clockTime(zeroAt)}` : usedZero ? 'schon geschnitten, prüfen' : f.wcoKnown ? 'von früher, prüfen' : 'unbekannt',
+      open: usedZero ? 'Nullpunkt schon geschnitten' : 'Nullpunkt von früher',
       warn: !zeroOk && f.wcoKnown,
     },
     {
@@ -164,7 +185,14 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
       id: 'frame',
       label: 'Umriss abgefahren',
       ok: framedOk,
-      state: framedOk && f.framedAt !== null ? `um ${clockTime(f.framedAt)}` : f.framedAt !== null && f.framedAt >= f.loadedAt ? 'vor dem neuen Nullpunkt' : 'noch nicht',
+      state:
+        framedOk && f.framedAt !== null
+          ? `um ${clockTime(f.framedAt)}`
+          : f.framedAt !== null && f.framedAt >= since
+            ? 'vor dem neuen Nullpunkt'
+            : f.framedAt !== null && f.framedAt >= f.loadedAt
+              ? 'vor dem letzten Schnitt'
+              : 'noch nicht',
       open: 'Umriss nicht abgefahren',
       warn: false,
     },
@@ -181,6 +209,12 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     });
   }
   return items;
+}
+
+/** Above Start when the list is out of view: "4 Punkte offen"; null when none is. */
+export function openText(items: PreflightItem[]): string | null {
+  const n = items.filter((i) => !i.ok).length;
+  return n ? `${n} ${n === 1 ? 'Punkt' : 'Punkte'} offen` : null;
 }
 
 /** The folded line for the points done: "3 von 5 erledigt". */
@@ -220,6 +254,10 @@ export interface ConfirmFacts {
   loadedAt: number;
   /** Contour a rest job starts with (0: the whole job). */
   resumedAt: number;
+  /** See PreflightFacts. */
+  doneAt: number | null;
+  /** Now (ms), for "vor N min". */
+  now: number;
   items: PreflightItem[];
 }
 
@@ -230,6 +268,8 @@ export interface ConfirmText {
   facts: string[];
   /** Points of the list still open, or null. The THC has its own lines in the confirmation. */
   open: string | null;
+  /** Amber: the job already ran with this zero; null otherwise. */
+  again: string | null;
   /** The start button: in the simulator it says so. */
   start: string;
 }
@@ -238,6 +278,13 @@ export interface ConfirmText {
 export function thcStartLabels(simulated: boolean, jobVolts: string, thcVolts: string): { set: string; keep: string } {
   const where = simulated ? 'im Simulator starten' : 'starten';
   return { set: `Auf ${jobVolts} V setzen und ${where}`, keep: `Mit ${thcVolts} V ${where}` };
+}
+
+/** `vor 5 min`, `vor 2 h`; under a minute `gerade eben`. */
+export function agoText(ms: number): string {
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return 'gerade eben';
+  return min < 60 ? `vor ${min} min` : `vor ${Math.floor(min / 60)} h`;
 }
 
 /** `m:ss` */
@@ -263,6 +310,10 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
       f.wco ? `Nullpunkt X ${mm1(f.wco[0])} · Y ${mm1(f.wco[1])}, ${zeroWhen}` : 'Nullpunkt unbekannt',
     ],
     open: open.length ? `Offen: ${open.join(', ')}.` : null,
+    again:
+      f.doneAt !== null && cutBefore(f.zero, f.doneAt)
+        ? `Dieser Job wurde mit diesem Nullpunkt schon geschnitten (${agoText(f.now - f.doneAt)}).`
+        : null,
     start: f.simulated ? 'Im Simulator starten' : 'Starten',
   };
 }

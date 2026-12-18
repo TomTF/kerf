@@ -34,7 +34,7 @@ class JobStore {
   /** Sheet (with the state it was made from) or file; null without a job. */
   origin = $state<JobOrigin | null>(null);
   /** What happened with this job before the start (list "Vor dem Start"). */
-  stamps = $state<JobStamps>({ loadedAt: 0, previewSeen: false, framedAt: null, started: false });
+  stamps = $state<JobStamps>({ loadedAt: 0, previewSeen: false, framedAt: null, started: false, doneAt: null });
   /**
    * Sheet rotation in degrees (from the edge measurement), applied to every loaded job.
    * Cleared by "Nullpunkt X/Y hier" (a new sheet corner, see MachineView).
@@ -231,6 +231,12 @@ class JobStore {
     this.#ended('failed', 'lost', 'Abgebrochen: Verbindung getrennt');
   }
 
+  /** "Job anhalten und trennen": the reset on disconnect stopped the detached SD job. */
+  stoppedOnDisconnect() {
+    if (this.run !== 'detached') return;
+    this.#ended('failed', 'cancelled', 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+  }
+
   /** After reconnecting, the controller no longer runs the SD job it ran when the link dropped. */
   detachedEnded(alarm: boolean) {
     if (this.run !== 'detached') return;
@@ -254,6 +260,9 @@ class JobStore {
     if (this.kind !== 'job') return;
     this.#lastJob = { end, line: this.currentLine, result };
     this.endSeen = false;
+    // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
+    // new start from the top. A refused start cut nothing.
+    if (end !== 'refused') this.stamps = { ...this.stamps, doneAt: Date.now(), previewSeen: false };
   }
 
   /**
@@ -319,9 +328,11 @@ class JobStore {
     this.result = null;
   }
 
-  /** Starts the loaded job on the machine. */
+  /** Starts the loaded job on the machine; refused unless connected, idle and the report is fresh. */
   async start() {
     if (!this.program || this.errors.length || this.run === 'running' || this.run === 'detached' || machine.offsetPending || !this.wco) return;
+    // The panel checks this too, but a start can come late (after the THC set point was awaited).
+    if (machine.link !== 'connected' || machine.stale || machine.status?.state.kind !== 'idle') return;
     const lines: string[] = [JOB_PREAMBLE];
     const sourceLine = [0];
     this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
@@ -412,7 +423,8 @@ class JobStore {
   #endText(end: JobEnd): string {
     switch (end.kind) {
       case 'done':
-        return 'Fertig';
+        // The outline run is no job: it must not read as one that was cut.
+        return this.kind === 'frame' ? 'Umriss abgefahren' : 'Fertig';
       case 'rejected':
         // An SD job reports the lines surely done before the error, not the line itself.
         return rejectedText({

@@ -7,6 +7,11 @@ import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import './lib/theme/tokens.css';
 import App from './App.svelte';
+import { isTauri } from './lib/backend';
+import { guardReload } from './lib/reload-guard';
+
+// In the app a reload would forget a running job; the browser preview keeps it for development.
+if (isTauri) guardReload(window);
 
 const target = document.getElementById('app');
 if (!target) throw new Error('#app fehlt in index.html');

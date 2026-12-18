@@ -10,6 +10,7 @@
    * works too). The value only changes on "Übernehmen" and only within min…max.
    */
   import Button from './Button.svelte';
+  import { entryValue, keyOf, press, type Key } from '../keypad';
 
   let {
     label,
@@ -19,6 +20,7 @@
     max = 10000,
     int = false,
     disabled = false,
+    compact = false,
     onchange,
   }: {
     label: string;
@@ -28,6 +30,8 @@
     max?: number;
     int?: boolean;
     disabled?: boolean;
+    /** Only the value in the field (the label names the keypad), e.g. between − and + buttons. */
+    compact?: boolean;
     onchange: (v: number) => void;
   } = $props();
 
@@ -38,7 +42,9 @@
   /** The first key replaces the old value, later keys append. */
   let fresh = $state(true);
 
-  const parsed = $derived(entry === '' || entry === ',' ? NaN : Number(entry.replace(',', '.')));
+  /** Below zero allowed: the keypad gets a sign key, the keyboard takes "-". */
+  const signed = $derived(min < 0);
+  const parsed = $derived(entryValue(entry));
   const problem = $derived(
     Number.isNaN(parsed)
       ? 'Wert eingeben'
@@ -61,20 +67,10 @@
     start();
   }
 
-  function key(k: string) {
-    if (k === 'del') {
-      entry = fresh ? '' : entry.slice(0, -1);
-    } else if (k === ',') {
-      if (int) return;
-      if (fresh) entry = '0,';
-      else if (!entry.includes(',')) entry = (entry || '0') + ',';
-    } else {
-      const next = fresh ? k : entry === '0' ? k : entry + k;
-      const decimals = next.split(',')[1];
-      if (next.replace(',', '').length > 7 || (decimals && decimals.length > 2)) return;
-      entry = next;
-    }
-    fresh = false;
+  function key(k: Key) {
+    const next = press({ text: entry, fresh }, k, { int, signed });
+    entry = next.text;
+    fresh = next.fresh;
   }
 
   function take() {
@@ -84,20 +80,19 @@
   }
 
   function onkeydown(e: KeyboardEvent) {
-    if (/^[0-9]$/.test(e.key)) key(e.key);
-    else if (e.key === ',' || e.key === '.') key(',');
-    else if (e.key === 'Backspace') key('del');
+    const k = keyOf(e.key);
+    if (k) key(k);
     else if (e.key === 'Enter') take();
     else if (e.key === 'Escape') shown = false;
     else return;
     e.preventDefault();
   }
 
-  const KEYS = ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', 'del'];
+  const KEYS: Key[] = ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', 'del'];
 </script>
 
-<button type="button" class="field" {disabled} onclick={start}>
-  <span class="label">{label}</span>
+<button type="button" class="field" class:compact {disabled} aria-label={compact ? `${label}: ${show(value)} ${unit}`.trim() : undefined} onclick={start}>
+  {#if !compact}<span class="label">{label}</span>{/if}
   <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
 </button>
 
@@ -115,6 +110,9 @@
             {k === 'del' ? '⌫' : k}
           </button>
         {/each}
+        {#if signed}
+          <button type="button" class="key sign" aria-label="Vorzeichen wechseln" onclick={() => key('±')}>+/−</button>
+        {/if}
       </div>
       <div class="actions">
         <Button onclick={() => (shown = false)}>Abbrechen</Button>
@@ -140,6 +138,9 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+  .field.compact {
+    justify-content: center;
   }
   .field:hover:not(:disabled) {
     border-color: var(--border-strong);
@@ -230,6 +231,10 @@
   }
   .key:disabled {
     opacity: 0.35;
+  }
+  /* Below the digits across the pad, so the usual keys stay where they always are. */
+  .key.sign {
+    grid-column: 1 / -1;
   }
   .actions {
     display: grid;

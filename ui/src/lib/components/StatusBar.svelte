@@ -36,9 +36,11 @@
   const jobNote = $derived(
     job.progress
       ? { text: barText(job.progress), tone: 'run' }
-      : job.outcome && !job.endSeen
-        ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }
-        : null,
+      : job.kind === 'frame' && job.run === 'running'
+        ? { text: 'Umriss läuft', tone: 'frame' }
+        : job.outcome && !job.endSeen
+          ? { text: endWord(job.outcome.kind), tone: job.outcome.kind === 'done' ? 'ok' : 'warn' }
+          : null,
   );
   function openJob() {
     if (!job.busy) job.markEndSeen();
@@ -59,7 +61,7 @@
   {/if}
   {#if st?.wpos && !machine.stale}
     <span class="mono pos">
-      X {formatMm(st.wpos.x)} &nbsp; Y {formatMm(st.wpos.y)} &nbsp; Z {formatMm(st.wpos.z)}
+      X <span class="num">{formatMm(st.wpos.x)}</span> Y <span class="num">{formatMm(st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
     </span>
   {/if}
   {#if thc.link === 'connected' && thc.status && !thc.stale}
@@ -134,7 +136,11 @@
     border-left: 1px solid var(--border);
   }
   .thc .mono {
+    display: inline-block;
+    min-width: 5ch;
+    text-align: right;
     font-size: 16px;
+    font-variant-numeric: tabular-nums;
   }
   .soll {
     font-weight: 400;
@@ -195,6 +201,16 @@
   .pos {
     color: var(--text-2);
     font-size: 15px;
+    font-variant-numeric: tabular-nums;
+  }
+  /* Fixed width: "0,00" after "446,15" does not pull the rest of the bar left. */
+  .pos .num {
+    display: inline-block;
+    min-width: 7ch;
+    margin-right: 1ch;
+  }
+  .pos .num:last-child {
+    margin-right: 0;
   }
   /* Keep Stopp distinct from the red alarm background. */
   footer.alarmed :global(.btn.danger:not(:disabled)) {

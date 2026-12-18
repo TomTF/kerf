@@ -29,7 +29,7 @@ export const COMMANDS: Command[] = [
 
   { group: 'Nullpunkt', code: 'G10 L20 P1 X0 Y0', label: 'Werkstück-Nullpunkt X/Y hier', hint: 'Die aktuelle Brennerposition wird zur Ecke X 0 / Y 0 des Werkstücks (G54).', risk: 'offset' },
   { group: 'Nullpunkt', code: 'G10 L20 P1 Z0', label: 'Z-Nullpunkt hier', hint: 'Die aktuelle Höhe wird zu Z 0 (Blechoberfläche).', risk: 'offset' },
-  { group: 'Nullpunkt', code: 'G38.2 Z-100 F300', label: 'Blech antasten', hint: 'Senkt Z langsam, bis der Schwimmer das Blech meldet, höchstens 100 mm.', risk: 'moves', editable: true },
+  { group: 'Nullpunkt', code: 'G38.2 Z-10 F300', label: 'Blech antasten', hint: 'Senkt Z langsam, bis der Schwimmer das Blech meldet, höchstens bis 10 mm unter den Z-Nullpunkt.', risk: 'moves', editable: true },
 
   { group: 'Fahren', code: 'G53 G0 Z0', label: 'Z ganz nach oben', hint: 'Fährt Z im Eilgang auf die oberste Maschinenposition. Sicher vor jeder X/Y-Fahrt.', risk: 'moves' },
   { group: 'Fahren', code: 'G90 G0 X0 Y0', label: 'Zum Werkstück-Nullpunkt', hint: 'Fährt im Eilgang zu X 0 / Y 0 des Werkstücks. Vorher Z hochfahren.', risk: 'moves' },

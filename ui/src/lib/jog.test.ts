@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { holdJog, jogBlock, stepJog, zeroHere, type JogFacts } from './jog';
+import { holdJog, jogBlock, probeTest, stepJog, zeroHere, type JogFacts } from './jog';
 
 describe('jog', () => {
   it('builds step jogs with axis feed', () => {
@@ -12,6 +12,13 @@ describe('jog', () => {
     expect(holdJog('z', -1, { x: 0, y: 0, z: -40 })).toBe('$J=G91 G21 Z-59.5 F800');
     expect(holdJog('y', -1, { x: 0, y: 0.2, z: 0 })).toBeNull();
     expect(holdJog('y', 1, null)).toBe('$J=G91 G21 Y1500 F3000');
+  });
+
+  it('probes at most 30 mm and never below the soft limit', () => {
+    expect(probeTest({ x: 0, y: 0, z: -10 })).toEqual(['G91 G21', 'G38.2 Z-30 F300', 'G0 Z5', 'G90']);
+    expect(probeTest({ x: 0, y: 0, z: -85 })?.[1]).toBe('G38.2 Z-14.5 F300');
+    expect(probeTest({ x: 0, y: 0, z: -99.6 })).toBeNull();
+    expect(probeTest(null)?.[1]).toBe('G38.2 Z-30 F300');
   });
 
   it('sets work zero on the chosen axes', () => {

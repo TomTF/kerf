@@ -10,9 +10,12 @@
   import { isTauri } from '../backend';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
-  import { confirmText, doneText, frameBlock, minutesText, preflight, thcStartLabels, type PreflightId, type PreflightItem } from '../job/preflight';
+  import { confirmText, doneText, frameBlock, minutesText, openText, preflight, thcStartLabels, type PreflightId, type PreflightItem } from '../job/preflight';
+  import { sideRun } from '../job/run';
   import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
+  import { StartConfirm } from '../job/start-confirm.svelte';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
+  import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
   import { ring } from '../spot.svelte';
 
@@ -21,7 +24,9 @@
 
   let fileInput: HTMLInputElement | undefined = $state();
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
-  let confirming = $state(!isTauri && new URLSearchParams(location.search).has('confirm'));
+  const confirm = new StartConfirm(!isTauri && new URLSearchParams(location.search).has('confirm'));
+  // Leaving the panel takes back a start that still waits for the THC.
+  $effect(() => () => confirm.cancel());
 
   const p = $derived(job.program);
   const idle = $derived(machine.link === 'connected' && machine.status?.state.kind === 'idle' && !machine.stale);
@@ -45,22 +50,17 @@
       thc.status.code === 0 &&
       !thc.status.enable,
   );
-  let targetBusy = $state(false);
-  let targetError = $state<string | null>(null);
 
-  /** Sets the job's THC set point, checks the THC took it, then starts. */
-  async function setAndStart() {
-    if (jobTarget === null) return;
-    targetBusy = true;
-    targetError = await thc.set({ targetVolts: jobTarget });
-    targetBusy = false;
-    if (targetError) return;
-    const read = thc.settings?.targetVolts;
-    if (read === undefined || Math.abs(read - jobTarget) > 0.05) {
-      targetError = `THC meldet ${formatVolts(read)} V zurück`;
-      return;
-    }
-    start();
+  /** Sets the job's THC set point, checks the THC took it, then starts (unless cancelled meanwhile). */
+  function setAndStart() {
+    const target = jobTarget;
+    if (target === null) return;
+    void confirm.setThenStart({
+      target,
+      set: () => thc.set({ targetVolts: target }),
+      readBack: () => thc.settings?.targetVolts,
+      start: () => void job.start(),
+    });
   }
   const rotationText = (deg: number) =>
     `${Math.abs(deg).toLocaleString('de-AT', { maximumFractionDigits: 2 })}° ${deg > 0 ? 'gegen den Uhrzeigersinn' : 'im Uhrzeigersinn'}`;
@@ -68,6 +68,8 @@
   const detachedPct = $derived(job.run === 'detached' ? (machine.status?.sd?.percent ?? null) : null);
   const travelOk = $derived(job.checks?.summary[0]?.ok ?? false);
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
+  // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
+  $effect(() => confirm.follow(canStart));
   const startHint = $derived(
     !p || job.busy
       ? ''
@@ -81,12 +83,8 @@
               ? 'Neuer Nullpunkt wird übernommen …'
               : '',
   );
-  /** Why "Umriss abfahren" is locked; without a connection the start hint says it already. */
-  const frameReason = $derived(
-    machine.link === 'connected'
-      ? frameBlock({ connected: true, idle, running, travelOk, offsetPending: machine.offsetPending })
-      : null,
-  );
+  /** Why "Umriss abfahren" is locked (also without a connection: the button must not look ready). */
+  const frameReason = $derived(frameBlock({ connected: machine.link === 'connected', idle, running, travelOk, offsetPending: machine.offsetPending }));
 
   /** The sheet in Schneiden, offered when no job is loaded and checked against a sheet job. */
   const sheetSummary = $derived.by(() => {
@@ -118,6 +116,8 @@
   const thcFacts = $derived(
     jobTarget !== null && thc.link === 'connected' && !thc.stale && thc.status ? { job: jobTarget, set: thc.status.target } : null,
   );
+  /** A rest job goes on with the zero of the run it continues: no "schon geschnitten" for it. */
+  const doneAt = $derived(job.resumedAt ? null : job.stamps.doneAt);
   const items = $derived(
     preflight({
       homed: machine.homed,
@@ -126,6 +126,7 @@
       loadedAt: job.stamps.loadedAt,
       previewSeen: job.stamps.previewSeen,
       framedAt: job.stamps.framedAt,
+      doneAt,
       thc: thcFacts,
     }),
   );
@@ -133,6 +134,23 @@
   const doneItems = $derived(items.filter((i) => i.ok));
   /** The points done are folded into one line; a tap shows them. */
   let showDone = $state(false);
+  /**
+   * On low screens the list sits below the fold of the job's facts. Then a line above Start
+   * counts the open points; a tap scrolls the list into view.
+   */
+  let bodyEl: HTMLElement | undefined = $state();
+  let listEl: HTMLElement | undefined = $state();
+  let listCut = $state(false);
+  $effect(() => {
+    if (!bodyEl || !listEl) return;
+    const io = new IntersectionObserver(([e]) => (listCut = (e?.intersectionRatio ?? 1) < 0.99), {
+      root: bodyEl,
+      threshold: [0, 0.25, 0.5, 0.75, 0.99, 1],
+    });
+    io.observe(listEl);
+    return () => io.disconnect();
+  });
+  const openLine = $derived(showList && listCut ? openText(items) : null);
   const confirmation = $derived(
     p
       ? confirmText({
@@ -144,6 +162,8 @@
           zero: machine.zeroTimes,
           loadedAt: job.stamps.loadedAt,
           resumedAt: job.resumedAt,
+          doneAt,
+          now: Date.now(),
           items,
         })
       : null,
@@ -163,12 +183,11 @@
     const file = (e.currentTarget as HTMLInputElement).files?.[0];
     if (file) await job.loadFile(file);
     (e.currentTarget as HTMLInputElement).value = '';
-    confirming = false;
+    confirm.cancel();
   }
 
   function start() {
-    confirming = false;
-    job.start();
+    confirm.start(() => void job.start());
   }
 </script>
 
@@ -212,13 +231,13 @@
 {:else}
   <div class="job">
     <!-- The confirmation names the job itself and needs the room on small screens. -->
-    {#if !confirming}
+    {#if !confirm.open}
       <div class="head">
         <span class="name" title={job.name}>{job.name}</span>
         <Button disabled={job.busy} onclick={() => fileInput?.click()}>Anderer Job</Button>
       </div>
       <!-- `result`: low screens give the result box in the footer the room of preview and facts. -->
-      <div class="body" class:result={!!job.outcome}>
+      <div class="body" class:result={!!job.outcome} bind:this={bodyEl}>
         {#if stale}
           <div class="strip">
             <div>
@@ -277,15 +296,10 @@
 
         <!-- A frame or probe test after a stopped job keeps the job's result below; its own shows here. -->
         {#if !job.runDisplay && (running || job.result) && (job.kind !== 'job' || !job.outcome)}
+          {@const side = sideRun({ kind: job.kind, running, via: job.via, fileLine: job.currentFileLine, result: job.result, detachedPct })}
           <div class="run" role="status">
-            <div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>
-            <span>
-              {#if running}
-                Läuft {job.via === 'sd' ? 'von der SD-Karte · gelesen' : '· gesendet'} bis Zeile {job.currentFileLine || '–'}
-              {:else}
-                {job.result}{#if detachedPct !== null} · {Math.round(detachedPct)} % der Datei gelesen{/if}
-              {/if}
-            </span>
+            {#if side.bar}<div class="bar"><span style:width="{detachedPct ?? (job.total ? (100 * job.acked) / job.total : 0)}%"></span></div>{/if}
+            <span>{side.text}</span>
           </div>
         {/if}
 
@@ -298,9 +312,10 @@
             </SpotTarget>
           </div>
         {/if}
-        {#if frameReason && !running}<p class="muted">Umriss abfahren: {frameReason}</p>{/if}
+        <!-- Without a link the line under Start says so already. -->
+        {#if frameReason && !running && machine.link === 'connected'}<p class="muted">Umriss abfahren: {frameReason}</p>{/if}
         {#if showList}
-          <section class="before" aria-label="Vor dem Start">
+          <section class="before" aria-label="Vor dem Start" bind:this={listEl}>
             <h3>Vor dem Start</h3>
             <ul>
               {#each openItems as it (it.id)}<li>{@render row(it)}</li>{/each}
@@ -323,13 +338,14 @@
     <div class="foot">
       {#if job.runDisplay}
         <!-- Nothing to start while the job runs; Pause and Stopp are in the status bar. -->
-      {:else if confirming && confirmation}
-        <ConfirmBox label="Start bestätigen" tone={simulated ? 'sim' : 'ok'} oncancel={() => (confirming = false)}>
+      {:else if confirm.open && confirmation}
+        <ConfirmBox label="Start bestätigen" tone={simulated ? 'sim' : 'ok'} oncancel={() => confirm.cancel()}>
           <p class="ctitle">{confirmation.title}</p>
           <p>{confirmation.note}</p>
           <ul class="values">
             {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
           </ul>
+          {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}
           {#if confirmation.open}<p class="openline">{confirmation.open}</p>{/if}
           {#if usesThc}
             {#if thc.link !== 'connected' || thc.stale || !thc.status}
@@ -341,37 +357,41 @@
             {:else if offerSet && jobTarget !== null}
               <p class="thcline warn">Job erwartet {formatVolts(jobTarget)} V, THC steht auf {formatVolts(thc.status.target)} V.</p>
               {#if !thc.editable}<p class="muted">Sollwert lässt sich gerade nicht setzen: Maschine muss stehen und der THC aus sein.</p>{/if}
-              {#if targetError}<p class="muted">Nicht gesetzt: {targetError}</p>{/if}
+              {#if confirm.error}<p class="muted">Nicht gesetzt: {confirm.error}</p>{/if}
             {:else}
               <p class="thcline">
-                THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)} V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, Einstechzeit
-                  <span class="mono">{thc.settings.pierceDelayMs} ms</span>{/if}.
+                THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)}&nbsp;V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, wartet nach dem Zünden
+                  <span class="mono">{formatSeconds(thc.settings.pierceDelayMs)}&nbsp;s</span>{/if}.
               </p>
             {/if}
           {/if}
           {#if offerSet && thcLabels}
-            <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={targetBusy || !thc.editable} onclick={setAndStart}>
-              {targetBusy ? 'Sollwert wird gesetzt …' : thcLabels.set}
+            <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={confirm.busy || !thc.editable || !canStart} onclick={setAndStart}>
+              {confirm.busy ? 'Sollwert wird gesetzt …' : thcLabels.set}
             </Button>
             <div class="pair apart">
-              <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-              <Button onclick={start}>{thcLabels.keep}</Button>
+              <Button autofocus onclick={() => confirm.cancel()}>Abbrechen</Button>
+              <Button disabled={!canStart} onclick={start}>{thcLabels.keep}</Button>
             </div>
           {:else}
             <div class="pair">
-              <Button autofocus onclick={() => (confirming = false)}>Abbrechen</Button>
-              <Button variant={simulated ? 'sim' : 'ok'} onclick={start}>{confirmation.start}</Button>
+              <Button autofocus onclick={() => confirm.cancel()}>Abbrechen</Button>
+              <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart} onclick={start}>{confirmation.start}</Button>
             </div>
           {/if}
         </ConfirmBox>
       {:else}
         <!-- How the last run ended stays in view next to Start: going on is the next step. -->
         {#if job.outcome}<RunResult outcome={job.outcome} onpick={onsimulate} />{/if}
+        {#if openLine}
+          <button type="button" class="row open" onclick={() => listEl?.scrollIntoView({ block: 'start' })}>
+            <span class="mark" aria-hidden="true">○</span><span class="lbl">{openLine} (Vor dem Start)</span><span class="chev" aria-hidden="true">›</span>
+          </button>
+        {/if}
         <SpotTarget id="start">
           <!-- With a resume point, going on is the main step; starting over is the plain button. -->
           <Button variant={job.outcome?.resume ? 'secondary' : 'ok'} size="l" disabled={!canStart} onclick={() => {
-              confirming = true;
-              targetError = null;
+              confirm.ask();
               if (thc.link === 'connected') void thc.loadSettings();
             }}>
             {job.resumedAt ? `Start ab Kontur ${job.resumedAt}` : (job.outcome?.resume?.number ?? 1) > 1 ? 'Von vorn starten' : 'Start'}

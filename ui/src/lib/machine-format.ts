@@ -85,3 +85,12 @@ export function formatMm(v: number | undefined): string {
   if (v === undefined || Number.isNaN(v)) return '–,––';
   return v.toFixed(2).replace('-', '−').replace('.', ',');
 }
+
+/**
+ * A time the THC keeps in milliseconds, in seconds with a comma like the cut data's
+ * "Einstechzeit": 500 → `0,5`, 550 → `0,55`.
+ */
+export function formatSeconds(ms: number | undefined): string {
+  if (ms === undefined || Number.isNaN(ms)) return '–';
+  return String(Math.round(ms / 10) / 100).replace('.', ',');
+}

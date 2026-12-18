@@ -12,6 +12,7 @@ import {
   homingStep,
   minutesText,
   NO_ZERO,
+  openText,
   NOT_HOMED,
   preflight,
   xyZeroAt,
@@ -30,6 +31,7 @@ const facts = (over: Partial<PreflightFacts> = {}): PreflightFacts => ({
   loadedAt: at(10, 30),
   previewSeen: false,
   framedAt: null,
+  doneAt: null,
   thc: null,
   ...over,
 });
@@ -154,6 +156,8 @@ describe('confirmText', () => {
     zero: { x: at(10, 42), y: at(10, 42) },
     loadedAt: at(10, 30),
     resumedAt: 0,
+    doneAt: null,
+    now: at(11, 0),
   };
 
   it('names the real values and the open points', () => {
@@ -181,10 +185,51 @@ describe('confirmText', () => {
     expect(c.start).toBe('Im Simulator starten');
   });
 
+  it('warns in amber when the job already ran with this zero, not after a new zero', () => {
+    const items = preflight(facts({ homed: true, zero: base.zero, doneAt: at(10, 50) }));
+    expect(confirmText({ ...base, doneAt: at(10, 50), items }).again).toBe('Dieser Job wurde mit diesem Nullpunkt schon geschnitten (vor 10 min).');
+    expect(confirmText({ ...base, doneAt: at(10, 50), now: at(10, 50) + 30_000, items }).again).toContain('(gerade eben)');
+    const zeroAfter = { x: at(10, 55), y: at(10, 55) };
+    expect(confirmText({ ...base, zero: zeroAfter, doneAt: at(10, 50), items }).again).toBeNull();
+    expect(confirmText({ ...base, items }).again).toBeNull();
+  });
+
   it('names a rest job and an unknown zero', () => {
     const c = confirmText({ ...base, resumedAt: 3, wco: null, items: [] });
     expect(c.title).toBe('Ab Kontur 3 starten?');
     expect(c.facts[2]).toBe('Nullpunkt unbekannt');
+  });
+});
+
+describe('after a run of the job', () => {
+  const zero = { x: at(10, 40), y: at(10, 40) };
+  const done = facts({ homed: true, zero, previewSeen: true, framedAt: at(10, 45) });
+
+  it('was all done before the run', () => {
+    expect(doneText(preflight(done))).toBe('4 von 4 erledigt');
+  });
+
+  it('opens zero and outline again: they belong to the run that ended', () => {
+    const items = byId({ ...done, doneAt: at(10, 50) });
+    expect(items.zero).toMatchObject({ ok: false, warn: true, state: 'schon geschnitten, prüfen', open: 'Nullpunkt schon geschnitten' });
+    expect(items.frame).toMatchObject({ ok: false, state: 'vor dem letzten Schnitt' });
+    expect(items.home!.ok).toBe(true);
+  });
+
+  it('counts a new zero and outline run after the run', () => {
+    const items = byId({ ...done, zero: { x: at(10, 55), y: at(10, 55) }, framedAt: at(10, 56), doneAt: at(10, 50) });
+    expect(items.zero!.ok).toBe(true);
+    expect(items.frame!.ok).toBe(true);
+  });
+
+  it('counts the open points for the line above Start', () => {
+    expect(openText(preflight({ ...done, doneAt: at(10, 50) }))).toBe('2 Punkte offen');
+    expect(openText(preflight({ ...done, framedAt: null }))).toBe('1 Punkt offen');
+    expect(openText(preflight(done))).toBeNull();
+  });
+
+  it('a rest job (no doneAt) keeps the zero it continues with', () => {
+    expect(doneText(preflight({ ...done, doneAt: null }))).toBe('4 von 4 erledigt');
   });
 });
 

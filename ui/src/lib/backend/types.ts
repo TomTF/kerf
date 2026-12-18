@@ -101,7 +101,11 @@ export interface SessionJobEvent {
 /** The UI's only way to the machine. Implemented by Tauri (real app) and a mock (browser preview). */
 export interface MachineBackend {
   connect(target: Target): Promise<Connected>;
-  disconnect(): Promise<void>;
+  /**
+   * Closes the connection. A job or program move is stopped with a reset; with `stop` false a
+   * file job running on the controller (SD card) is left to go on.
+   */
+  disconnect(stop: boolean): Promise<void>;
   send(line: string): Promise<void>;
   realtime(command: Realtime): Promise<void>;
   onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;

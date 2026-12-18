@@ -7,9 +7,9 @@
 //! the scrap, pierce clearance, holes before their outline, arc radii as FluidNC checks them,
 //! and the words FluidNC v4 accepts. The "Fixed bugs" section holds the cases this audit found.
 
-use kerf_cam::cam::{CamOptions, PathKind, Plan, placed, plan};
+use kerf_cam::cam::{CamOptions, PathKind, Plan, Toolpath, placed, plan};
 use kerf_cam::gcode::program;
-use kerf_cam::geom::{Contour, Vertex, end_tangent, start_tangent};
+use kerf_cam::geom::{Contour, Vertex};
 use kerf_cam::nest::{Sheet, arrange};
 use kerf_cam::table::{CutParams, builtin};
 use kerf_cam::templates::Template;
@@ -22,9 +22,18 @@ type P = (f64, f64);
 const PIERCE_CLEAR: f64 = 2.5;
 /// Rounding of the program (3 decimals) plus arc slack.
 const TOL: f64 = 0.003;
+/// How close a cut of a cleaned drawing stays to half the kerf (`OFFSET_TOL` in cam.rs).
+const CLEANED_TOL: f64 = 0.01;
 /// FluidNC (like Grbl) rejects an arc whose start and end radius differ by more than 0.005 mm
 /// and more than 0.1 % of the radius (error 33).
 const ARC_DR: f64 = 0.005;
+/// ... and in any case by more than this (mm).
+const ARC_DR_MAX: f64 = 0.5;
+/// Values written with 3 decimals are this close (mm) to what was meant.
+const HALF_DIGIT: f64 = 0.0005;
+/// The probe must stay in the Z travel: with Z0 on the sheet, the bottom of the travel is this
+/// far (mm) below it (kerf-sim: sheet at machine Z −80, travel down to −100).
+const TRAVEL_BELOW_SHEET: f64 = 20.0;
 /// Larger arc radii lose too much in FluidNC's 32-bit floats: I/J of 10 m keep about 1 µm, the
 /// arc check then hangs on rounding of the program's 3 decimals.
 const MAX_RADIUS: f64 = 1.0e4;
@@ -158,6 +167,10 @@ fn read(g: &str) -> Read {
     for (i, raw) in g.lines().enumerate() {
         let line = i + 1;
         let mut issue = |t: String| r.issues.push(format!("line {line}: {t} [{raw}]"));
+        // FluidNC takes every byte from 0x80 up as a realtime command, also in a comment.
+        if !raw.is_ascii() {
+            issue("byte beyond ASCII".into());
+        }
         let mut code = String::new();
         let mut note = String::new();
         let mut depth = 0;
@@ -340,6 +353,9 @@ fn read(g: &str) -> Read {
             if to[2] >= pos[2] || torch || feed <= 0.0 {
                 issue("probe not downwards, without feed or with the torch on".into());
             }
+            if to[2] < -TRAVEL_BELOW_SHEET {
+                issue(format!("probe target Z{} below the Z travel", to[2]));
+            }
             // It stops on the sheet; the G10 L20 that follows says where that is.
             to[2] = 0.0;
             r.probe_travel += pos[2];
@@ -377,7 +393,7 @@ fn read(g: &str) -> Read {
                     let dr = (r0 - r1).abs();
                     r.max_dr = r.max_dr.max(dr);
                     r.arcs += 1;
-                    if dr > ARC_DR && dr > 0.001 * r0 {
+                    if dr > ARC_DR && (dr > ARC_DR_MAX || dr > 0.001 * r0) {
                         issue(format!("FluidNC rejects this arc: radius {r0} vs {r1}"));
                     }
                     if r0 > MAX_RADIUS {
@@ -527,7 +543,7 @@ fn contour_points(c: &Contour, step: f64) -> Vec<P> {
     let mut out = Vec::new();
     for i in 0..n {
         let (a, b) = (c.verts[i], c.verts[(i + 1) % n]);
-        if a.b == 0.0 {
+        if a.b == 0.0 || dist((a.x, a.y), (b.x, b.y)) == 0.0 {
             let k = ((dist((a.x, a.y), (b.x, b.y)) / step).ceil() as usize).max(1);
             out.extend((0..k).map(|j| {
                 let t = j as f64 / k as f64;
@@ -553,39 +569,31 @@ fn contour_points(c: &Contour, step: f64) -> Vec<P> {
     out
 }
 
-/// Corners the kerf cannot follow: where the scrap side forms an angle below 180°, the cut
-/// stays `k / sin(α)` from the apex (α half that angle) over `k / tan(α)` along both edges.
-/// `c` runs with the scrap on its left. Returns (apex, reach, allowed distance).
-fn blind_corners(c: &Contour, k: f64) -> Vec<(P, f64, f64)> {
-    let n = c.verts.len();
-    (0..n)
-        .filter_map(|i| {
-            let a = end_tangent(c, (i + n - 1) % n);
-            let b = start_tangent(c, i);
-            let turn = (a.0 * b.1 - a.1 * b.0).atan2(a.0 * b.0 + a.1 * b.1);
-            if !turn.is_finite() || turn < 1e-6 {
-                return None;
-            }
-            let half = ((PI - turn) / 2.0).max(1e-3);
-            let v = c.verts[i];
-            Some(((v.x, v.y), k / half.tan() + 0.01, k / half.sin()))
-        })
-        .collect()
-}
-
-/// How far the cut may be from the drawn edge point `q`.
-fn allowed(q: P, corners: &[(P, f64, f64)], k: f64) -> f64 {
-    corners
-        .iter()
-        .filter(|(apex, reach, _)| dist(q, *apex) <= *reach)
-        .map(|c| c.2)
-        .fold(k, f64::max)
+/// Cavalier's offset of the drawn contour by half the kerf, as a reference for the cut: the
+/// outer piece of an outline, every piece of a hole. `None` if the offset itself does not keep
+/// half the kerf from the drawing (the planner then uses a cleaned drawing).
+fn reference(target: &Contour, outer: bool, k: f64) -> Option<Vec<Contour>> {
+    let ccw = target.with_ccw(true);
+    let mut pieces = ccw.offset(if outer { -k } else { k });
+    if outer {
+        pieces.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
+        pieces.truncate(1);
+    }
+    let true_to_drawing = pieces.iter().all(|p| {
+        p.area().abs() > 1e-3
+            && contour_points(p, 0.5)
+                .into_iter()
+                .all(|q| (contour_dist(target, q) - k).abs() <= 0.01)
+    });
+    // An outline's offset is larger than the drawing (a sliver along one edge is no offset).
+    let grows = !outer || pieces.iter().all(|p| p.area().abs() > target.area().abs());
+    (!pieces.is_empty() && true_to_drawing && grows).then_some(pieces)
 }
 
 /// Points along one segment from `a` to `b` (line or bulge arc), both ends included.
 fn open_points(a: Vertex, b: Vertex, step: f64) -> Vec<P> {
     let n = 1 + (seg_len(a, b) / step).ceil() as usize;
-    if a.b == 0.0 {
+    if a.b == 0.0 || dist((a.x, a.y), (b.x, b.y)) == 0.0 {
         return (0..=n)
             .map(|k| {
                 let t = k as f64 / n as f64;
@@ -732,22 +740,25 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             c.line
         );
         let own = &nominal[tp.part];
-        let label = format!(
-            "Kontur {}/{} – {}:",
-            n + 1,
-            plan.toolpaths.len(),
-            parts[tp.part].name
-        );
-        if !c.comment.starts_with(&label) {
+        // Names beyond ASCII are spelled out in the program (see the byte check in `read`).
+        let name = &parts[tp.part].name;
+        let label = format!("Kontur {}/{} - ", n + 1, plan.toolpaths.len());
+        if !c.comment.starts_with(&label)
+            || (name.is_ascii() && !c.comment[label.len()..].starts_with(&format!("{name}:")))
+        {
             f.push(format!("{tag}: comment '{}' names another part", c.comment));
         }
-        if (c.pierce_z - cut.pierce_height).abs() > 1e-6 {
+        if (c.pierce_z - cut.pierce_height).abs() > HALF_DIGIT {
             f.push(format!("{tag}: pierced at Z{}", c.pierce_z));
         }
-        if c.cut_z.is_none_or(|z| (z - cut.cut_height).abs() > 1e-6) {
+        if c.cut_z
+            .is_none_or(|z| (z - cut.cut_height).abs() > HALF_DIGIT)
+        {
             f.push(format!("{tag}: cut height {:?}", c.cut_z));
         }
-        if c.dwell.is_none_or(|d| (d - cut.pierce_delay).abs() > 1e-6) {
+        if c.dwell
+            .is_none_or(|d| (d - cut.pierce_delay).abs() > HALF_DIGIT)
+        {
             f.push(format!("{tag}: pierce delay {:?}", c.dwell));
         }
         let (n_in, n_body) = (tp.lead_in.len(), tp.path.verts.len());
@@ -778,8 +789,8 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
                 c.pierce, tp.pierce
             ));
         }
-        if (c.moves[0].feed - tp.feed).abs() > 1e-6
-            || body.iter().any(|m| (m.feed - tp.feed).abs() > 1e-6)
+        if (c.moves[0].feed - tp.feed).abs() > HALF_DIGIT
+            || body.iter().any(|m| (m.feed - tp.feed).abs() > HALF_DIGIT)
         {
             f.push(format!("{tag}: feed is not {}", tp.feed));
         }
@@ -813,26 +824,37 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
                 .min_by(|a, b| contour_dist(a, pts[0]).total_cmp(&contour_dist(b, pts[0])))
                 .unwrap()
         };
+        // Where cavalier's offset of the drawing is wrong, the planner offsets a cleaned drawing
+        // (µm edges and arcs removed) and promises 0.01 mm.
+        let reference = reference(target, tp.kind == PathKind::Outer, k);
+        let tol = if reference.is_some() {
+            TOL
+        } else {
+            CLEANED_TOL
+        };
         let off = pts
             .iter()
             .map(|q| (contour_dist(target, *q) - k).abs())
             .fold(0.0, f64::max);
         max_off = max_off.max(off);
-        if off > TOL {
+        if off > tol {
             f.push(format!(
                 "{tag}: contour is up to {off:.4} mm off the kerf offset"
             ));
         }
-        // Every point of the drawn edge has the cut at k (more only in corners it cannot reach).
-        let scrap_left = target.with_ccw(tp.kind != PathKind::Outer);
-        let corners = blind_corners(&scrap_left, k);
-        if let Some((q, d)) = contour_points(target, 0.5)
-            .into_iter()
-            .map(|q| (q, polyline_dist(&pts, q, true)))
-            .find(|(q, d)| *d > allowed(*q, &corners, k) + 0.01)
+        // The cut follows the reference offset all the way (also into corners and narrow
+        // places as far as the kerf gets).
+        if let Some(refs) = &reference
+            && let Some(r) = refs
+                .iter()
+                .min_by(|a, b| contour_dist(a, pts[0]).total_cmp(&contour_dist(b, pts[0])))
+            && let Some((q, d)) = contour_points(r, 0.5)
+                .into_iter()
+                .map(|q| (q, polyline_dist(&pts, q, true)))
+                .find(|(_, d)| *d > 0.01)
         {
             f.push(format!(
-                "{tag}: drawn edge at {q:?} is {d:.3} mm from the cut"
+                "{tag}: reference offset at {q:?} is {d:.3} mm from the cut"
             ));
         }
         // Body, lead-in and lead-out: never in material, kerf never on a drawn edge.
@@ -845,11 +867,12 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
                         pi + 1
                     ));
                 }
+                let tol = if pi == tp.part { tol } else { TOL };
                 if let Some((q, d)) = set
                     .iter()
                     .filter(|q| part.near(**q))
                     .map(|q| (q, part.edge(*q)))
-                    .find(|(_, d)| *d < k - TOL)
+                    .find(|(_, d)| *d < k - tol)
                 {
                     f.push(format!(
                         "{tag}: {what} kerf cuts into part {} at {q:?} ({d:.3} mm from its edge)",
@@ -872,39 +895,66 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             }
         }
     }
-    // Every contour once, holes before their outline.
+    // Every contour once, holes before their outline; a part the planner gave up on not at all.
     for (i, p) in parts.iter().enumerate() {
-        let mine: Vec<(usize, PathKind)> = plan
+        let warned = |what: &str| {
+            plan.warnings
+                .iter()
+                .filter(|w| w.starts_with(&format!("{}:", p.name)) && w.contains(what))
+                .count()
+        };
+        let mine: Vec<(usize, &Toolpath)> = plan
             .toolpaths
             .iter()
             .enumerate()
             .filter(|(_, t)| t.part == i)
-            .map(|(n, t)| (n, t.kind))
             .collect();
+        if warned("Teil wird nicht geschnitten") > 0 {
+            if !mine.is_empty() {
+                f.push(format!("part {}: cut although given up", i + 1));
+            }
+            continue;
+        }
         let outer: Vec<usize> = mine
             .iter()
-            .filter(|m| m.1 == PathKind::Outer)
+            .filter(|m| m.1.kind == PathKind::Outer)
             .map(|m| m.0)
             .collect();
         if outer.len() != 1 {
             f.push(format!("part {}: {} outlines cut", i + 1, outer.len()));
         }
-        let holes = mine.len() - outer.len();
         if outer.first().is_some_and(|o| mine.iter().any(|m| m.0 > *o)) {
             f.push(format!("part {}: a hole is cut after the outline", i + 1));
         }
-        let skipped = plan
-            .warnings
+        // Drawn holes with a cut (a hole with a narrow neck is cut in pieces).
+        let drawn = &nominal[i].shape.holes;
+        let mut cut_holes: Vec<usize> = mine
             .iter()
-            .filter(|w| {
-                w.starts_with(&format!("{}:", p.name)) && w.contains("kleiner als die Fuge")
+            .filter(|m| m.1.kind != PathKind::Outer)
+            .filter_map(|m| {
+                let v = m.1.path.verts[0];
+                (0..drawn.len()).min_by(|&a, &b| {
+                    contour_dist(&drawn[a], (v.x, v.y))
+                        .total_cmp(&contour_dist(&drawn[b], (v.x, v.y)))
+                })
             })
-            .count();
-        if holes + skipped != nominal[i].shape.holes.len() {
+            .collect();
+        let pieces = cut_holes.len();
+        cut_holes.sort_unstable();
+        cut_holes.dedup();
+        let skipped = warned("kleiner als die Fuge");
+        if cut_holes.len() + skipped != drawn.len() {
             f.push(format!(
-                "part {}: {holes} holes cut + {skipped} skipped of {}",
+                "part {}: {} holes cut + {skipped} skipped of {}",
                 i + 1,
-                nominal[i].shape.holes.len()
+                cut_holes.len(),
+                drawn.len()
+            ));
+        }
+        if pieces > cut_holes.len() && warned("Engstelle") == 0 {
+            f.push(format!(
+                "part {}: a hole cut in pieces without a warning",
+                i + 1
             ));
         }
     }
@@ -928,7 +978,7 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
             }
         }
     }
-    if read.torch_at_end || read.thc_at_end || read.end_z < o.safe_z - 1e-6 {
+    if read.torch_at_end || read.thc_at_end || read.end_z < o.safe_z - HALF_DIGIT {
         f.push(format!(
             "program ends with torch {}, THC {}, Z{}",
             read.torch_at_end, read.thc_at_end, read.end_z
@@ -1323,13 +1373,13 @@ fn every_word_is_fluidnc_and_the_program_ends_safely() {
     let head: Vec<&str> = g.lines().take(7).collect();
     assert!(head[1].starts_with("(THC-Soll:"), "{head:?}");
     assert!(head[2].starts_with(&format!(
-        "(Zündungen: {}, Schnittlänge: ",
+        "(Zuendungen: {}, Schnittlaenge: ",
         a.plan.toolpaths.len()
     )));
     assert!(head[4].contains("Baustahl 3 mm"));
     assert_eq!(head[5], "(Teile: 8, Fuge 1,4 mm)");
-    assert!(head[6].contains("Zündhöhe 3,8 mm"));
-    assert!(g.contains("(Kontur 1/27 – "));
+    assert!(head[6].contains("Zuendhoehe 3,8 mm"));
+    assert!(g.contains("(Kontur 1/27 - "));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1481,7 +1531,7 @@ fn names_cannot_break_out_of_a_comment() {
             .any(|c| c != '\n' && c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
     );
     let head: String = g.chars().take(2000).collect();
-    assert!(head.contains("(THC-Soll: ") && head.contains("(Zündungen: "));
+    assert!(head.contains("(THC-Soll: ") && head.contains("(Zuendungen: "));
     assert!(g.lines().all(|l| l.chars().count() <= 120), "names are cut");
 }
 
@@ -1537,7 +1587,7 @@ fn option_variants() {
     // 10 mm sheet: slow feed, high pierce, wide kerf.
     let a = audit(&parts, &steel(10.0), &CamOptions::default());
     a.assert_clean();
-    assert!(a.gcode.contains("G0 Z4.5 (Zündhöhe)") && a.gcode.contains("F820"));
+    assert!(a.gcode.contains("G0 Z4.5 (Zuendhoehe)") && a.gcode.contains("F820"));
 }
 
 #[test]
@@ -2036,9 +2086,8 @@ fn f32_arc_check(g: &str) -> (f32, f32) {
                 worst = (dr, r);
             }
         }
-        if w.first().is_some_and(|t| t.starts_with('G')) {
-            (x, y) = (nx, ny);
-        }
+        // Modal moves carry no G word; G10 sets no position here (it has no X/Y in Kerf's code).
+        (x, y) = (nx, ny);
     }
     worst
 }
@@ -2186,7 +2235,7 @@ fn no_room_for_a_lead_between_parts_gives_a_warning() {
     let p = plan(&parts, &steel(3.0), &CamOptions::default());
     for w in [
         "Scheibe: Anschnitt berührt ein Nachbarteil",
-        "Ring: Anschnitt von Loch 1 berührt ein Nachbarteil",
+        "Ring: Loch 1: Anschnitt berührt ein Nachbarteil",
     ] {
         assert!(
             p.warnings.iter().any(|x| x.starts_with(w)),
@@ -2257,4 +2306,245 @@ fn letter_leads_stay_off_other_letters() {
         assert!(warned.is_empty(), "{h} mm: {warned:?}");
     }
     assert!(hit.is_empty(), "leads on other letters: {hit:?}");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Minimal cases from the fuzz run: µm edges and arcs, small odd holes, short leads
+// ---------------------------------------------------------------------------------------------
+
+fn steel_kerf(t: f64, kerf: f64) -> CutParams {
+    CutParams { kerf, ..steel(t) }
+}
+
+/// A part the planner gives up on is named in a warning and not cut; anything it cuts is right.
+fn cut_right_or_warned(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
+    let a = audit(parts, cut, o);
+    a.assert_clean();
+    a
+}
+
+#[test]
+fn micro_arcs_and_edges_do_not_throw_the_offset_off() {
+    let o = CamOptions::default();
+    // A 1 µm fillet at a corner, as DXF exports leave them.
+    let tri = poly(&[
+        (0.0, 0.0, 0.0),
+        (100.0, 0.0, 0.0),
+        (100.0, 100.0, -0.9),
+        (99.998, 99.9994, 0.0),
+    ]);
+    let a = cut_right_or_warned(
+        &[at(
+            Shape {
+                outer: tri,
+                holes: vec![],
+            },
+            10.0,
+            10.0,
+            0.0,
+            "P1",
+        )],
+        &steel_kerf(3.0, 1.4),
+        &o,
+    );
+    assert_eq!(a.plan.toolpaths.len(), 1, "{:?}", a.plan.warnings);
+    // Its outline used to come out on the wrong side, far off.
+    let outer = poly(&[
+        (187.39982682866284, -93.69991341433142, 0.0),
+        (187.39982682866284, 103.4592563493898, -0.8967181692926449),
+        (187.39782682866283, 103.45867099389834, 0.0),
+        (9.38833079309478, -17.20911540310533, 0.0),
+        (9.383330793094785, -17.20911540310533, 0.0),
+        (-9.38833079309478, 103.4592563493898, 0.0),
+        (-55.41470339765041, -17.613402575335115, 0.0),
+        (-55.41500339765042, -17.613402575335115, 0.0),
+    ]);
+    let a = cut_right_or_warned(
+        &[at(
+            Shape {
+                outer,
+                holes: vec![],
+            },
+            10.0,
+            10.0,
+            0.0,
+            "P1",
+        )],
+        &steel_kerf(3.0, 1.84),
+        &o,
+    );
+    assert_eq!(a.plan.toolpaths.len(), 1, "{:?}", a.plan.warnings);
+    // A 5 µm edge in a hole.
+    let hole = poly(&[
+        (21.086402850887414, 1.154519795589657, 0.0),
+        (21.083557894411676, 1.1743164170855376, 0.0),
+        (20.764288484986015, 3.3959516890194994, 0.0),
+        (16.844884933050878, 4.066588358991794, 0.0),
+        (13.56494646995264, 3.703935609585919, 0.0),
+        (11.783121836192043, 4.414399558634136, 0.0),
+        (8.538247497542619, 1.6478107541356923, 0.3419659113291269),
+        (9.912606389327394, 0.8020030215360436, 0.0),
+        (9.907589510374132, 0.8015383990298055, 0.0),
+        (8.651249836813983, 0.5254889616707317, 0.0),
+        (8.83217860169104, 0.4402552709137165, 0.0),
+        (20.400377915368246, -5.009405116628717, 0.0),
+    ]);
+    let plate = poly(&[
+        (0.0, -20.0, 0.0),
+        (40.0, -20.0, 0.0),
+        (40.0, 20.0, 0.0),
+        (0.0, 20.0, 0.0),
+    ]);
+    let a = cut_right_or_warned(
+        &[at(
+            Shape {
+                outer: plate,
+                holes: vec![hole],
+            },
+            10.0,
+            10.0,
+            0.0,
+            "P1",
+        )],
+        &steel_kerf(3.0, 0.76),
+        &o,
+    );
+    assert_eq!(a.plan.toolpaths.len(), 2, "{:?}", a.plan.warnings);
+}
+
+/// A part whose offset cannot be made right is not cut, but its neighbours' leads still keep
+/// off it.
+#[test]
+fn a_part_given_up_on_still_blocks_leads() {
+    // A bow tie (its outline crosses itself: no offset follows it) and a disc in its upper
+    // notch, 1.9 mm from both flanks: only upwards is there room for the disc's leads.
+    let bow = poly(&[
+        (0.0, 0.0, 0.0),
+        (40.0, 40.0, 0.0),
+        (40.0, 0.0, 0.0),
+        (0.0, 40.0, 0.0),
+    ]);
+    let disc = tpl(Template::Circle { d: 16.0 });
+    let parts = [
+        at(
+            Shape {
+                outer: bow,
+                holes: vec![],
+            },
+            100.0,
+            100.0,
+            0.0,
+            "Fliege",
+        ),
+        at(disc, 112.0, 126.0, 0.0, "Scheibe"),
+    ];
+    let a = audit(&parts, &steel(3.0), &CamOptions::default());
+    assert!(
+        a.plan
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Fliege:") && w.contains("Teil wird nicht geschnitten")),
+        "{:?}",
+        a.plan.warnings
+    );
+    assert_eq!(a.plan.toolpaths.len(), 1);
+    a.assert_clean();
+}
+
+#[test]
+fn small_l_shaped_hole_is_pierced_inside() {
+    let l = poly(&[
+        (20.0, 20.0, 0.0),
+        (44.0, 20.0, 0.0),
+        (44.0, 28.0, 0.0),
+        (28.0, 28.0, 0.0),
+        (28.0, 44.0, 0.0),
+        (20.0, 44.0, 0.0),
+    ]);
+    let plate = poly(&[
+        (0.0, 0.0, 0.0),
+        (80.0, 0.0, 0.0),
+        (80.0, 80.0, 0.0),
+        (0.0, 80.0, 0.0),
+    ]);
+    let a = cut_right_or_warned(
+        &[at(
+            Shape {
+                outer: plate,
+                holes: vec![l],
+            },
+            10.0,
+            10.0,
+            0.0,
+            "P1",
+        )],
+        &steel_kerf(10.0, 1.7),
+        &CamOptions::default(),
+    );
+    assert_eq!(a.plan.toolpaths[0].kind, PathKind::SmallHole);
+}
+
+#[test]
+fn short_lead_in_keeps_the_pierce_clearance() {
+    // A lead-in of 1 mm: the outline pierces on a half arc (2 mm out), like holes do.
+    for lead_in in [0.5, 1.0, 1.5] {
+        let o = CamOptions {
+            lead_in,
+            ..Default::default()
+        };
+        cut_right_or_warned(
+            &[at(
+                tpl(Template::Ring {
+                    d: 80.0,
+                    d_in: 40.0,
+                }),
+                10.0,
+                10.0,
+                0.0,
+                "P1",
+            )],
+            &steel(3.0),
+            &o,
+        );
+    }
+}
+
+#[test]
+fn hole_with_a_neck_narrower_than_the_kerf_is_cut_in_pieces() {
+    let dumbbell = poly(&[
+        (10.0, 10.0, 0.0),
+        (30.0, 10.0, 0.0),
+        (30.0, 19.5, 0.0),
+        (40.0, 19.5, 0.0),
+        (40.0, 10.0, 0.0),
+        (60.0, 10.0, 0.0),
+        (60.0, 30.0, 0.0),
+        (40.0, 30.0, 0.0),
+        (40.0, 20.5, 0.0),
+        (30.0, 20.5, 0.0),
+        (30.0, 30.0, 0.0),
+        (10.0, 30.0, 0.0),
+    ]);
+    let plate = poly(&[
+        (0.0, 0.0, 0.0),
+        (80.0, 0.0, 0.0),
+        (80.0, 80.0, 0.0),
+        (0.0, 80.0, 0.0),
+    ]);
+    let a = cut_right_or_warned(
+        &[at(
+            Shape {
+                outer: plate,
+                holes: vec![dumbbell],
+            },
+            10.0,
+            10.0,
+            0.0,
+            "P1",
+        )],
+        &steel(3.0),
+        &CamOptions::default(),
+    );
+    assert_eq!(a.plan.toolpaths.len(), 3);
+    assert!(a.plan.warnings.iter().any(|w| w.contains("Engstelle")));
 }

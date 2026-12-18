@@ -22,6 +22,8 @@
   import { chipLabel, DEFAULT_URL, detachedEnd } from './lib/connection';
   import { takeSheet } from './lib/job/take-sheet';
   import { previewRun } from './lib/job/run-preview.svelte';
+  import { arcAlarm } from './lib/arc-alarm';
+  import { thc } from './lib/thc.svelte';
 
   const TITLES: Record<View, string> = { draw: 'Zeichnen', cut: 'Schneiden', machine: 'Maschine', library: 'Bibliothek' };
 
@@ -118,12 +120,15 @@
     if (end) job.detachedEnded(end.alarm);
   });
   const chip = $derived(chipLabel(machine));
+  /** The torch may burn while Kerf cannot reach the machine: red on every view. */
+  const arc = $derived(arcAlarm({ machineLink: machine.link, thc }));
   let menuOpen = $state(false);
 </script>
 
 <div class="app">
+  <!-- The preview opened from Schneiden belongs there (its way back is "Zur Tafel"). -->
   <NavRail
-    current={view}
+    current={view === 'machine' && simulating && simFrom === 'cut' ? 'cut' : view}
     onselect={(v) => {
       // A notice belongs to the view it came from ("Zur Tafel" from Zeichnen).
       if (v !== view) notice.dismiss();
@@ -138,6 +143,7 @@
         <LinkState text={chip.text} tone={chip.tone} />
       </button>
     </header>
+    {#if arc}<p class="arc" role="alert">{arc}</p>{/if}
     {#if menuOpen}
       <ConnectionMenu
         onclose={() => (menuOpen = false)}
@@ -161,6 +167,9 @@
     {:else if view === 'machine'}
       <MachineView
         onsimulate={() => {
+          // From Maschine the preview starts at the beginning; after a stop RunResult has put
+          // the playhead at the contour the stop hit.
+          if (!job.outcome?.resume) job.playhead = 0;
           simFrom = 'machine';
           simulating = true;
         }}
@@ -220,6 +229,14 @@
     align-items: center;
     gap: var(--space-3);
     border-bottom: 1px solid var(--border);
+  }
+  .arc {
+    margin: 0;
+    padding: var(--space-3) var(--space-6);
+    background: var(--danger);
+    color: var(--on-danger);
+    font-size: 17px;
+    font-weight: 700;
   }
   h1 {
     margin: 0;

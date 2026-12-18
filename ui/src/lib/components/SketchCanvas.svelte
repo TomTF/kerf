@@ -3,6 +3,7 @@
   import type { ImportedPart } from '../cam/types';
   import { addCon, addEnt, addPoint, bounds, distance, gapEnds, legs, middle, point, radius, sweep, type Ent, type Sketch } from '../sketch/model';
   import { sketch, type SizeTap } from '../sketch/sketch.svelte';
+  import { fitView } from '../sketch/view';
   import Button from './Button.svelte';
 
   /** `onsize`: a size label was tapped (select the entities, open their field). */
@@ -28,10 +29,7 @@
 
   /** Fits the drawing into the view (or a 200 mm area when empty). */
   export function fit() {
-    const b = bounds(sketch.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 };
-    const bw = Math.max(b.maxX - b.minX, 20);
-    const bh = Math.max(b.maxY - b.minY, 20);
-    view = { cx: (b.minX + b.maxX) / 2, cy: (b.minY + b.maxY) / 2, k: Math.min((w * 0.8) / bw, (h * 0.8) / bh) };
+    view = fitView(bounds(sketch.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h);
   }
   let fitted = false;
   $effect(() => {

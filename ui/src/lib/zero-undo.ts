@@ -23,6 +23,8 @@ export interface ZeroUndo {
   sheet: { rotation: number; stamps: JobStamps } | null;
   /** Job runs started when the zero was set; a job since voids the undo. */
   starts: number;
+  /** Connection the zero was set on; another one (a switch, a reconnect) voids the undo. */
+  session: number;
   /** Offset the controller reported once it took the zero; null until then. */
   after: Position | null;
 }
@@ -34,9 +36,10 @@ export function takeUndo(
   stamp: ZeroStamp,
   sheet: ZeroUndo['sheet'],
   starts: number,
+  session: number,
 ): ZeroUndo {
   const already = axes.every((a) => Math.abs(wpos[a]) <= SAME);
-  return { axes, before: { ...before }, already, stamp, sheet, starts, after: null };
+  return { axes, before: { ...before }, already, stamp, sheet, starts, session, after: null };
 }
 
 function same(a: Position, b: Position): boolean {
@@ -65,13 +68,16 @@ export interface UndoFacts {
   idle: boolean;
   /** Job runs started so far. */
   starts: number;
+  /** The open connection's id. */
+  session: number;
 }
 
 /**
  * Why the undo cannot be done now; null when it can. It must not set an offset from another
- * situation: after a job (which probes and moves the Z zero) or another zero.
+ * situation: after a job (which probes and moves the Z zero), another zero, or on another connection.
  */
 export function undoBlock(u: ZeroUndo, f: UndoFacts): string | null {
+  if (f.session !== u.session) return 'die Verbindung wurde inzwischen neu aufgebaut';
   if (f.starts !== u.starts) return 'inzwischen lief ein Job';
   if (!f.idle) return 'die Maschine muss stehen';
   if (!u.after || !f.wco || !same(u.after, f.wco)) return 'der Nullpunkt wurde inzwischen geändert';
@@ -83,9 +89,9 @@ export function backAtBefore(u: ZeroUndo, wco: Position | null | undefined): boo
   return !!wco && same(wco, u.before);
 }
 
-/** `X auf null gesetzt`, `X und Y auf null gesetzt`. */
+/** "X auf null gesetzt.", "X und Y auf null gesetzt." */
 export function undoText(axes: Axis[]): string {
-  return `${axisList(axes)} auf null gesetzt`;
+  return `${axisList(axes)} auf null gesetzt.`;
 }
 
 /** `X`, `X und Y`, `X, Y und Z`. */

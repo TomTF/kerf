@@ -110,6 +110,10 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
 
   lines.forEach((raw, i) => {
     const line = i + 1;
+    if (beyondAscii(raw)) {
+      problems.push({ line, text: BEYOND_ASCII });
+      return;
+    }
     const words = parseLine(raw);
     if (words === null) {
       problems.push({ line, text: 'Zeile nicht lesbar' });
@@ -404,13 +408,29 @@ export function parseLine(raw: string): Word[] | null {
   return words;
 }
 
+/** Why a line with a character beyond ASCII outside its comments cannot go out. */
+export const BEYOND_ASCII = 'Zeichen wie Umlaute außerhalb eines Kommentars; die Steuerung liest sie als Sofortbefehl';
+
+/**
+ * FluidNC reads every byte from 0x80 up as a realtime command (overrides, jog cancel, door), and
+ * a character beyond ASCII is made of such bytes. Comments are removed before sending, so only
+ * the rest of the line counts.
+ */
+export function beyondAscii(raw: string): boolean {
+  return /[^\x00-\x7f]/.test(sendableText(raw));
+}
+
+function sendableText(raw: string): string {
+  return raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').replace(/\s+/g, ' ').trim();
+}
+
 /**
  * The line as it goes to the controller: comments removed, spaces collapsed; null for lines
  * without a word (blank, comment, `%`, a bare line number) and for lines that cannot be read.
  */
 export function sendableLine(raw: string): string | null {
   if (!parseLine(raw)?.length) return null;
-  return raw.replace(/\(.*?\)/g, '').replace(/;.*$/, '').replace(/\s+/g, ' ').trim();
+  return sendableText(raw);
 }
 
 /** Lines to send to the controller (see sendableLine). */

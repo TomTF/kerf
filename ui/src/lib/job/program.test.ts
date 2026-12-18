@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { checkProgram } from './checks';
 import { PLATE_WITH_HOLE } from './fixtures';
-import { arcExtremes, arcTolerance, parseLine, positionAt, readProgram, sendableLine, sendableLines, type Vec3 } from './program';
+import { arcExtremes, arcTolerance, BEYOND_ASCII, beyondAscii, parseLine, positionAt, readProgram, sendableLine, sendableLines, type Vec3 } from './program';
 
 describe('readProgram', () => {
   const p = readProgram(PLATE_WITH_HOLE);
@@ -60,6 +60,17 @@ describe('readProgram', () => {
     expect(sendableLine('  %  ')).toBeNull();
     expect(sendableLine('N10 G0 X10 (a) Y5 ; rest')).toBe('N10 G0 X10 Y5');
     expect(sendableLine('G1\tX5  Y6')).toBe('G1 X5 Y6');
+  });
+
+  it('refuses characters beyond ASCII outside comments: the controller reads them as realtime commands', () => {
+    expect(beyondAscii('G0 X1 (Tür auf) ; Größe')).toBe(false);
+    // A no-break space goes out as a plain space.
+    expect(beyondAscii('G0\u00a0X1')).toBe(false);
+    expect(beyondAscii('G0 X1 Ü')).toBe(true);
+    // "ſ" reads as S, yet would go out as two bytes from 0x80 up.
+    expect(beyondAscii('G1 X5 ſ100')).toBe(true);
+    const p = readProgram('G90 G21\nG0 X1 Y1\nG1 X5 F100 ſ100');
+    expect(p.problems).toEqual([{ line: 3, text: BEYOND_ASCII }]);
   });
 });
 

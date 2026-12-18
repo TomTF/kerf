@@ -275,19 +275,24 @@ impl Contour {
             }
         }
         let out = drop_collinear(&v, tol);
-        let mut out = if out.len() >= 3 || out.len() == v.len() {
+        let out = if out.len() >= 3 || out.len() == v.len() {
             out
         } else {
             v
         };
-        // Shorter segments vanish in the program's 3 decimals. The neighbour that takes over
-        // the short one's length is a line if there is one, else the flatter arc: moving the end
-        // of a nearly full arc would change its radius a lot.
+        Self { verts: out }.without_short_segments(MIN_SEGMENT)
+    }
+
+    /// The same path without segments shorter than `min`. The neighbour that takes over the
+    /// short one's length is a line if there is one, else the flatter arc: moving the end of a
+    /// nearly full arc would change its radius a lot.
+    pub fn without_short_segments(&self, min: f64) -> Self {
+        let mut out = self.verts.clone();
         let mut i = 0;
         while i < out.len() && out.len() > 2 {
             let n = out.len();
             let (a, b) = (out[i], out[(i + 1) % n]);
-            if (b.x - a.x).hypot(b.y - a.y) >= MIN_SEGMENT {
+            if (b.x - a.x).hypot(b.y - a.y) >= min {
                 i += 1;
                 continue;
             }

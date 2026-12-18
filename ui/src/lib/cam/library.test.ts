@@ -66,6 +66,16 @@ describe('library round trip', () => {
     expect(r.origin.text?.id).toBe(item.id);
   });
 
+  it('starts empty from a stored null, list or number', async () => {
+    for (const raw of ['null', '5', '{"a":1}', '[null, 3]']) {
+      stored.set('kerf.library', raw);
+      stored.set('kerf.sketch', raw);
+      const r = await load();
+      expect(r.library.items).toEqual([]);
+      expect(r.sketch.s.ents).toEqual([]);
+    }
+  });
+
   it('keeps DXF parts and old entries without their input as they are', async () => {
     stored.set('kerf.library', JSON.stringify([{ name: 'Alt', template: { kind: 'custom', shape }, saved: '2026-01-01' }]));
     const m = await load();

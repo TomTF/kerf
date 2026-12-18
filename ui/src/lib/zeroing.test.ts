@@ -88,7 +88,7 @@ describe('zero with undo', () => {
     expect(fake.sent).toEqual(['G10 L20 P1 X0']);
     expect(notice.current).toBeNull(); // not taken yet
     await report({ ...OLD, x: MPOS.x });
-    expect(notice.current?.text).toBe('X auf null gesetzt');
+    expect(notice.current?.text).toBe('X auf null gesetzt.');
     expect(notice.current?.action?.label).toBe('Rückgängig');
     const stamp = { ...machine.zero };
     notice.act();
@@ -155,6 +155,39 @@ describe('zero with undo', () => {
     await answers();
     expect(fake.sent).toEqual([]);
     expect(notice.current?.text).toBe('Nicht zurückgenommen: die Maschine muss stehen.');
+  });
+
+  it('a zero still waiting when the target changes is dropped, not stamped on the new machine', async () => {
+    const { machine, notice, zeroing, report } = await fresh();
+    void zeroing.zero(['x', 'y']);
+    await answers();
+    expect(machine.offsetPending).toBe(true);
+    // Within the wait: switch to the real machine (allowed: idle, no job).
+    await vi.advanceTimersByTimeAsync(1000);
+    await machine.switchTo({ kind: 'controller', url: 'ws://192.168.0.190/' }, false);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.status).toBeNull();
+    expect(machine.zero).toEqual({ x: null, y: null, wco: null });
+    // The real machine's first report has another offset: it must not count as the zero.
+    await report({ x: 300, y: 400, z: -20 });
+    expect(machine.zeroTimes).toEqual({ x: null, y: null });
+    expect(notice.current).toBeNull();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(notice.current).toBeNull();
+  });
+
+  it('an undo offered before a reconnect is refused afterwards and sends nothing', async () => {
+    const { machine, notice, zeroing, report } = await fresh();
+    void zeroing.zero(['x']);
+    await report({ ...OLD, x: MPOS.x });
+    const action = notice.current!.action!;
+    await machine.connect({ kind: 'simulator' });
+    await report({ ...OLD, x: MPOS.x });
+    fake.sent = [];
+    action.run();
+    await answers();
+    expect(fake.sent).toEqual([]);
+    expect(notice.current?.text).toBe('Nicht zurückgenommen: die Verbindung wurde inzwischen neu aufgebaut.');
   });
 
   it('says so when the controller did not take the zero, and nothing when it had nothing to change', async () => {

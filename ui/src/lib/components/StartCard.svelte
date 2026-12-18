@@ -162,8 +162,11 @@
     min-height: 0;
     overflow-y: auto;
     display: grid;
-    place-items: center;
-    padding: var(--space-6);
+    /* Top-anchored, not centred: a line that appears (a found controller, an error) grows the
+       card downwards instead of moving its buttons up under the finger. */
+    justify-items: center;
+    align-items: start;
+    padding: max(var(--space-6), 12vh) var(--space-6) var(--space-6);
   }
   .card {
     width: min(820px, 100%);

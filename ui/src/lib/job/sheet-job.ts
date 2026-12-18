@@ -53,6 +53,11 @@ export interface JobStamps {
   framedAt: number | null;
   /** The job was started on the machine. */
   started: boolean;
+  /**
+   * When a run of this job last ended after the controller took it (ms): the sheet is cut, or
+   * partly. A zero, outline run or preview from before belong to that run, not to the next.
+   */
+  doneAt: number | null;
 }
 
 export interface LoadedJob {
@@ -70,7 +75,7 @@ export interface LoadedJob {
  * - Anything else starts fresh.
  */
 export function nextStamps(prev: LoadedJob | null, origin: JobOrigin, text: string, now: number): JobStamps {
-  const fresh: JobStamps = { loadedAt: now, previewSeen: false, framedAt: null, started: false };
+  const fresh: JobStamps = { loadedAt: now, previewSeen: false, framedAt: null, started: false, doneAt: null };
   if (!prev?.origin || prev.stamps.started) return fresh;
   if (prev.text === text && prev.origin.kind === origin.kind) return prev.stamps;
   if (prev.origin.kind === 'sheet' && origin.kind === 'sheet') return { ...fresh, loadedAt: prev.stamps.loadedAt };

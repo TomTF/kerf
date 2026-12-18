@@ -135,7 +135,7 @@
 <style>
   .tiles {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-2);
   }
   .tile {
@@ -143,8 +143,9 @@
     flex-direction: column;
     align-items: center;
     gap: var(--space-1);
-    padding: var(--space-2);
+    padding: var(--space-2) var(--space-1);
     min-height: 96px;
+    min-width: 0;
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-m);

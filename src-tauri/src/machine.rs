@@ -128,7 +128,10 @@ impl MachineState {
         target: Target,
     ) -> CmdResult<Connected> {
         let _one_at_a_time = self.connecting.lock().await;
-        close(self.replace(None)).await; // close a previous session first
+        if let Some(live) = self.take_over(&target) {
+            return Ok(live);
+        }
+        close(self.replace(None), true).await; // close a previous session first
 
         let (url, sim) = match target {
             Target::Simulator => {
@@ -181,22 +184,46 @@ impl MachineState {
         let old = self.replace(Some(Session {
             id: session,
             url: url.clone(),
+            name: name.clone(),
             conn: Arc::new(conn),
             forward,
             job: None,
             seen,
             _sim: sim,
         }));
-        close(old).await;
+        close(old, true).await;
         Ok(Connected { session, url, name })
     }
 
-    pub(crate) async fn disconnect(&self) {
-        close(self.replace(None)).await;
+    /// A connect to where the open session goes while something runs there that closing would
+    /// reset (this session's job, a file job, a program move): the session is kept and handed
+    /// back as it is. This happens when the window was reloaded mid-job and the UI connects
+    /// again; a reset then would stop the cut. Refusing instead would leave the operator without
+    /// the status and the Stop button while the torch may be on.
+    fn take_over(&self, target: &Target) -> Option<Connected> {
+        let slot = self.slot.lock().ok()?;
+        let s = slot.as_ref()?;
+        let same = match target {
+            Target::Simulator => s._sim.is_some(),
+            Target::Controller { url } => s._sim.is_none() && *url == s.url,
+        };
+        let busy = s.job_running() || s.seen().running();
+        (same && busy && s.conn.is_open()).then(|| Connected {
+            session: s.id,
+            url: s.url.clone(),
+            name: s.name.clone(),
+        })
+    }
+
+    /// Closes the session. With `stop` false a file job running on the controller goes on;
+    /// anything else that moves is stopped as always (see [`close`]).
+    pub(crate) async fn disconnect(&self, stop: bool) {
+        close(self.replace(None), stop).await;
     }
 
     /// Sends one console line and holds jobs back until it is answered.
     pub(crate) async fn send(&self, line: &str) -> CmdResult {
+        check_line(line).map_err(|e| format!("Nicht gesendet: {e}"))?;
         // While a job streams, every `ok` belongs to the job; a console line would confuse it.
         // Checked and counted under the session lock, so `job_start` cannot slip in between.
         let (conn, _sending) = self.with_session(|s| {
@@ -260,6 +287,9 @@ impl MachineState {
         if lines.is_empty() {
             return Err("Der Job ist leer".into());
         }
+        for (i, line) in lines.iter().enumerate() {
+            check_line(line).map_err(|e| format!("Job nicht gestartet: Zeile {} {e}", i + 1))?;
+        }
         self.with_session(|s| {
             if s.job_running() || s.seen().sd {
                 return Err("Es läuft schon ein Job".into());
@@ -322,32 +352,65 @@ async fn forward(
     }
 }
 
+/// A line must reach the controller as one line: a line break would split it into two
+/// commands, and other control bytes (Ctrl-X is a reset) act at once. TAB is allowed. FluidNC
+/// also reads every byte from 0x80 up as a realtime command (overrides, jog cancel, door), and
+/// a character beyond ASCII such as "ü" is made of such bytes.
+fn check_line(line: &str) -> CmdResult {
+    match line
+        .bytes()
+        .find(|&b| (b < 0x20 && b != b'\t') || b >= 0x80)
+    {
+        Some(b'\r' | b'\n') => Err("enthält einen Zeilenumbruch".into()),
+        Some(0x80..) => {
+            Err("enthält Zeichen, die die Steuerung als Sofortbefehl liest (z. B. Umlaute)".into())
+        }
+        Some(b) => Err(format!("enthält das Steuerzeichen 0x{b:02X}")),
+        None => Ok(()),
+    }
+}
+
 /// Closes a session outside the lock. A job running (this session's, or a file job the
 /// controller reports) or a program moving is reset; otherwise a jog is cancelled (harmless
 /// when none runs). The byte is given a moment to reach the controller: closing the socket
 /// alone would leave the planner cutting with the torch on, or a held jog running to the limit.
-async fn close(old: Option<Session>) {
+///
+/// With `stop` false, a file job the controller runs on its own (reported with `SD:`, not
+/// streamed or watched by this session) is left running and nothing is sent: the operator chose
+/// "Trennen, Job läuft weiter". A job of this session is reset all the same.
+async fn close(old: Option<Session>, stop: bool) {
     let Some(old) = old else { return };
-    let stop = if old.job_running() || old.seen().running() {
-        Realtime::Reset
+    let seen = old.seen();
+    let byte = if old.job_running() {
+        Some(Realtime::Reset)
+    } else if seen.sd && !stop {
+        None
+    } else if seen.running() {
+        Some(Realtime::Reset)
     } else {
-        Realtime::JogCancel
+        Some(Realtime::JogCancel)
     };
-    if old.conn.realtime(stop).is_ok() {
+    if let Some(byte) = byte
+        && old.conn.realtime(byte).is_ok()
+    {
         tokio::time::sleep(STOP_GRACE).await;
     }
     drop(old); // closes the socket and stops the simulator
 }
 
-/// Called when the app quits.
+/// Called when the app quits. Quitting always stops what runs, a file job on the controller
+/// included: unlike "Trennen, Job läuft weiter" there was no question, and a cut nobody watches
+/// any more must not go on.
 pub async fn shutdown(state: &MachineState) {
-    state.disconnect().await;
+    state.disconnect(true).await;
 }
 
 struct Session {
     id: u64,
     /// WebSocket URL; the HTTP side (SD card) is on the same host.
     url: String,
+    /// The controller's host name, handed back when the session is taken over.
+    name: Option<String>,
     conn: Arc<Connection>,
     forward: JoinHandle<()>,
     job: Option<Job>,
@@ -445,9 +508,10 @@ pub async fn machine_connect(
     state.connect(Arc::new(app), target).await
 }
 
+/// `stop` false leaves a file job on the controller running (see [`close`]).
 #[tauri::command]
-pub async fn machine_disconnect(state: State<'_, MachineState>) -> CmdResult {
-    state.disconnect().await;
+pub async fn machine_disconnect(state: State<'_, MachineState>, stop: bool) -> CmdResult {
+    state.disconnect(stop).await;
     Ok(())
 }
 

@@ -21,15 +21,17 @@ class Zeroing {
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
+    // A switch or reconnect while waiting drops the result: it says nothing about the new machine.
+    const session = machine.session;
     const st = machine.status;
     const corner = axes.includes('x') && axes.includes('y');
     const sheet = corner ? { rotation: job.rotation, stamps: $state.snapshot(job.stamps) } : null;
-    const u = st?.wco && st.wpos ? takeUndo(axes, st.wco, st.wpos, $state.snapshot(machine.zero), sheet, job.starts) : null;
+    const u = st?.wco && st.wpos ? takeUndo(axes, st.wco, st.wpos, $state.snapshot(machine.zero), sheet, job.starts, session) : null;
     if (corner) job.setRotation(0);
     const sent = machine.setOffset(zeroHere(axes));
     const wco = await machine.whenOffsetSettled();
     await sent;
-    if (!u || seq !== this.#seq) return;
+    if (!u || seq !== this.#seq || session !== machine.session) return;
     const result = zeroResult(u, wco, false);
     if (result === 'taken') this.#offer(settle(u, wco!));
     else if (result === 'refused') notice.show(`Nullpunkt ${axisList(axes)} nicht übernommen. Meldung in der Konsole prüfen.`, null, 'warn');
@@ -38,7 +40,7 @@ class Zeroing {
   /** Puts the zero before `u` back, if that still fits. Sends G10 L2 only: nothing moves. */
   async undo(u: ZeroUndo) {
     this.#offered = null;
-    const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts });
+    const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts, session: machine.session });
     if (why) {
       notice.show(`Nicht zurückgenommen: ${why}.`, null, 'warn');
       return;
@@ -47,7 +49,7 @@ class Zeroing {
     const sent = machine.restoreOffset(undoLine(u), u.stamp);
     const wco = await machine.whenOffsetSettled();
     await sent;
-    if (seq !== this.#seq) return;
+    if (seq !== this.#seq || u.session !== machine.session) return;
     if (!backAtBefore(u, wco)) notice.show('Alter Nullpunkt nicht übernommen. Nullpunkt prüfen.', null, 'warn');
     else if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
   }

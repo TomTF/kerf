@@ -47,6 +47,8 @@ export interface CamOptions {
   overburn: number;
   probeOffset: number;
   safeZ: number;
+  /** Height above the sheet the probe starts from (mm), at least 3. */
+  probeStart: number;
   plungeFeed: number;
   probeFeed: number;
 }
