@@ -1,0 +1,146 @@
+name: CNC-Plasma 1000x1500
+board: Corgi CNC Controller
+kinematics:
+  Cartesian: {}
+start:
+  must_home: false
+  deactivate_parking: false
+  check_limits: false
+stepping:
+  engine: I2S_STREAM
+  idle_ms: 250
+  pulse_us: 4
+  dir_delay_us: 1
+  disable_delay_us: 0
+spi:
+  miso_pin: gpio.19
+  mosi_pin: gpio.23
+  sck_pin: gpio.18
+sdcard:
+  cs_pin: gpio.5
+  frequency_hz: 8000000
+i2so:
+  bck_pin: gpio.22
+  data_pin: gpio.21
+  ws_pin: gpio.17
+  min_pulse_us: 2
+axes:
+  shared_stepper_disable_pin: NO_PIN
+  homing_runs: 2
+  y:
+    steps_per_mm: 13.333
+    max_rate_mm_per_min: 8000
+    acceleration_mm_per_sec2: 400
+    max_travel_mm: 1500
+    soft_limits: false
+    # Motor Driver Signals - i2so.9,10,8
+    motor0:
+      standard_stepper:
+        step_pin: i2so.10
+        direction_pin: i2so.9:low
+        disable_pin: i2so.8
+      hard_limits: false
+      # Inputs - gpio.39
+      limit_neg_pin: gpio.39
+      pulloff_mm: 3
+
+    # Motor Driver Signals - i2so.12,13,15
+    motor1:
+      standard_stepper:
+        step_pin: i2so.13
+        direction_pin: i2so.12
+        disable_pin: i2so.15
+      hard_limits: false
+      # Inputs - gpio.34
+      limit_neg_pin: gpio.34
+      pulloff_mm: 3
+
+    homing:
+      cycle: 2
+      positive_direction: false
+      mpos_mm: 0
+      feed_mm_per_min: 100
+      seek_mm_per_min: 1500
+      settle_ms: 250
+      seek_scaler: 1.1
+      feed_scaler: 1.1
+  x:
+    steps_per_mm: 13.333
+    max_rate_mm_per_min: 10000
+    acceleration_mm_per_sec2: 500
+    max_travel_mm: 1000
+    soft_limits: false
+    # Motor Driver Signals - i2so.17,18,16
+    motor0:
+      standard_stepper:
+        step_pin: i2so.18
+        direction_pin: i2so.17
+        disable_pin: i2so.16
+      hard_limits: false
+      # Inputs - gpio.36
+      limit_neg_pin: gpio.36
+      pulloff_mm: 3
+      
+    homing:
+      cycle: 2
+      positive_direction: false
+      mpos_mm: 0
+      feed_mm_per_min: 100
+      seek_mm_per_min: 1500
+      settle_ms: 250
+      seek_scaler: 1.1
+      feed_scaler: 1.1
+  z:
+    steps_per_mm: 320
+    max_rate_mm_per_min: 2500
+    acceleration_mm_per_sec2: 250
+    max_travel_mm: 100
+    soft_limits: false
+    # Motor Driver Signals - i2so.20,21,23
+    motor0:
+      standard_stepper:
+        step_pin: i2so.21
+        direction_pin: i2so.20
+        disable_pin: i2so.23
+      hard_limits: false
+    homing:
+      cycle: 1
+      positive_direction: true
+      mpos_mm: 0
+      feed_mm_per_min: 100
+      seek_mm_per_min: 1000
+      settle_ms: 250
+      seek_scaler: 1.1
+      feed_scaler: 1.1
+PlasmaSpindle:
+  tool_num: 0
+  speed_map: 0=0% 1000=100%
+  off_on_alarm: true
+  atc: ''
+  m6_macro: ''
+  s0_with_disable: false
+  disable_with_s0: false
+  arc_wait_ms: 3000
+  # Inputs - gpio.32
+  arc_ok_pin: gpio.32:low
+  # 5V Outputs - gpio.13
+  enable_pin: gpio.13
+# THC-Enable zum ESP32-THC (Postprozessor V1.0.49): M62 P0 = THC ein, M63 P0 = THC aus (Höhe halten)
+# gpio.4 = MOSFET-Ausgang (Elecrow-Original: "mist"), schaltet nach GND:
+#   THC X3.1 EN+  -> +5 V des Corgi   (NICHT 24 V: der Vorwiderstand R16 ist für 5 V ausgelegt)
+#   THC X3.2 EN-  -> MOSFET-Ausgang gpio.4
+user_outputs:
+  digital0_pin: gpio.4
+probe:
+  # Inputs - gpio.35
+  pin: gpio.35:low
+  check_mode_start: false
+  hard_stop: false
+  probe_hard_limit: false
+arc_tolerance_mm: 0.002
+junction_deviation_mm: 0.01
+verbose_errors: true
+report_inches: false
+enable_parking_override_control: false
+use_line_numbers: false
+planner_blocks: 16
