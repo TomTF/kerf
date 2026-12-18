@@ -33,7 +33,12 @@ export const backend: MachineBackend = isTauri
 // unreachable THC.
 export const thcBackend: ThcBackend = isTauri
   ? tauriThc
-  : createMockThc({ cutting: params.has('cutting') || mockRun(params)?.end === 'run', absent: params.has('nothc') });
+  : createMockThc({
+      cutting: params.has('cutting') || mockRun(params)?.end === 'run',
+      absent: params.has('nothc'),
+      // `&thc=hold`: cutting, but holding the height with the longest reason (screenshots).
+      hold: params.get('thc') === 'hold',
+    });
 
 /** `?run=7&end=stop`: see MockRun. */
 function mockRun(p: URLSearchParams): MockRun | undefined {

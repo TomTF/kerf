@@ -89,11 +89,8 @@ export const jobEn: typeof jobDe = {
 
   jobPanel: {
     seen: 'Viewed',
-    noJob: 'No job loaded yet.',
+    noJob: 'No job loaded yet – step 2 on the left',
     fromSheet: 'Load from sheet',
-    arrange: 'Arrange parts on the sheet',
-    openFile: 'Open G-code file',
-    fileHint: 'Finished programs, e.g. from Fusion (plasma post), come as a file. Before the start you can play any job in the preview.',
     otherJob: 'Other job',
     sheetChanged: 'Sheet was changed',
     sheetBefore: 'This is still the earlier version.',
@@ -104,10 +101,7 @@ export const jobEn: typeof jobDe = {
     resumedNote: 'Do not change the zero or the rotation, or the rest lands in the wrong place.',
     loadWhole: 'Load whole job',
     facts: {
-      contours: 'Contours',
       contoursOf: (n: number, total: number) => `${n} of ${total}`,
-      duration: 'Time approx.',
-      size: 'Size',
       transfer: 'Transfer',
       transferSim: 'Simulator (no Wi-Fi)',
       transferSd: 'SD card',
@@ -117,13 +111,12 @@ export const jobEn: typeof jobDe = {
       check: 'Check',
       errors: (n: number) => (n === 1 ? '1 error' : `${n} errors`),
       hints: (n: number) => (n === 1 ? '1 hint' : `${n} hints`),
-      ok: 'OK',
+      contourCount: (n: string, count: number) => `${n} ${count === 1 ? 'contour' : 'contours'}`,
+      error: 'Error',
+      hint: 'Hint',
+      checkOk: 'Check: OK',
     },
     preview: 'View preview',
-    frame: 'Trace outline',
-    frameWhy: (why: string) => `Trace outline: ${why}`,
-    before: 'Before you start',
-    openBefore: (open: string) => `${open} (before you start)`,
     confirmLabel: 'Confirm start',
     thc: {
       off: 'THC not connected. It still controls height on its own, but Kerf sees no voltage and no fault.',
@@ -151,18 +144,18 @@ export const jobEn: typeof jobDe = {
 
   preflight: {
     home: {
-      label: 'Homing',
       done: 'done',
       notYet: 'not yet since connecting',
       open: 'no homing since connecting',
     },
     zero: {
-      label: 'Zero for this sheet',
       setAt: (time: string) => `set at ${time}`,
       zMissing: 'Z zero missing',
+      zOverSheet: 'Z missing: torch over the sheet first',
       moved: 'changed since the abort',
       cut: 'already used for a cut',
-      old: 'from an earlier session',
+      old: 'from before',
+      unhomed: 'set before homing',
       unknown: 'unknown',
       check: (why: string) => `${why}, check`,
       xyAndZ: (xy: string) => `X/Y ${xy}, Z\u00a0missing`,
@@ -171,13 +164,11 @@ export const jobEn: typeof jobDe = {
       openOld: 'zero from an earlier session',
     },
     preview: {
-      label: 'Preview viewed',
       yes: 'yes',
       notYet: 'not yet',
       open: 'preview not viewed',
     },
     frame: {
-      label: 'Outline traced',
       at: (time: string) => `at ${time}`,
       beforeZero: 'before the new zero',
       beforeCut: 'before the last cut',
@@ -185,13 +176,10 @@ export const jobEn: typeof jobDe = {
       open: 'outline not traced',
     },
     thc: {
-      label: 'THC target as in the job',
       volts: (v: string) => `${v} V`,
       differs: (job: string, set: string) => `job ${job} V, THC ${set} V`,
       open: 'THC target differs',
     },
-    openCount: (n: number) => (n === 1 ? '1 check open' : `${n} checks open`),
-    doneCount: (n: number, total: number) => `${n} of ${total} done`,
     frameBlock: {
       offline: 'Not connected',
       running: 'A job is running',

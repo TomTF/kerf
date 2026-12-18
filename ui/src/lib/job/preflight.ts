@@ -68,6 +68,11 @@ export interface ZeroTimes {
 /** The zero times together with the work offset the controller reported when it took them. */
 export interface ZeroStamp extends ZeroTimes {
   wco: { x: number; y: number; z: number } | null;
+  /**
+   * Axes zeroed while the machine was not homed: their machine position was not known, so the
+   * zero means nothing after the homing (it counts as not set, see zeroNow).
+   */
+  unhomed?: ('x' | 'y' | 'z')[];
 }
 
 export const NO_ZERO: ZeroStamp = { x: null, y: null, z: null, wco: null };
@@ -79,16 +84,36 @@ const SAME_WCO = 1e-3;
  * The zero times while the controller still has the zero Kerf stamped. A zero changed elsewhere
  * (G10 or G92 typed in the console, another program) is not known to be for this sheet. With no
  * report at hand the stamp stands. X/Y and Z count apart: every probe of a job moves the Z zero.
+ * A zero set before the homing counts as not set (see ZeroStamp.unhomed, zeroUnhomed).
  */
 export function zeroNow(z: ZeroStamp, wco: { x: number; y: number; z: number } | null | undefined): ZeroTimes {
+  const kept = stillThere(z, wco);
+  const valid = (a: 'x' | 'y' | 'z') => kept[a] && !z.unhomed?.includes(a);
+  const xy = valid('x') && valid('y');
+  return { x: xy ? z.x : null, y: xy ? z.y : null, z: valid('z') ? z.z : null };
+}
+
+/** Per axis: Kerf stamped a zero and the controller still has it. */
+function stillThere(z: ZeroStamp, wco: { x: number; y: number; z: number } | null | undefined): Record<'x' | 'y' | 'z', boolean> {
   const stamped = z.wco;
-  if (!stamped) return { x: null, y: null, z: null };
-  const moved = (a: 'x' | 'y' | 'z') => !!wco && Math.abs(wco[a] - stamped[a]) > SAME_WCO;
-  const xy = moved('x') || moved('y');
-  return { x: xy ? null : z.x, y: xy ? null : z.y, z: moved('z') ? null : z.z };
+  const kept = (a: 'x' | 'y' | 'z') => !!stamped && z[a] !== null && !(!!wco && Math.abs(wco[a] - stamped[a]) > SAME_WCO);
+  const xy = kept('x') && kept('y');
+  return { x: xy, y: xy, z: kept('z') };
+}
+
+/** The X/Y zero the controller has now was set before the homing ("vor der Referenzfahrt gesetzt"). */
+export function zeroUnhomed(z: ZeroStamp, wco: { x: number; y: number; z: number } | null | undefined): boolean {
+  return stillThere(z, wco).x && !!z.unhomed?.some((a) => a === 'x' || a === 'y');
 }
 
 export type PreflightId = 'home' | 'zero' | 'preview' | 'frame' | 'thc';
+
+/**
+ * "Umriss abfahren" must be done before Start turns green and is listed as open in the start
+ * confirmation. false (the owner's decision): it is offered, marked "optional", and keeps
+ * nothing waiting. The one switch for "Ablauf" (setup.ts) and the confirmation.
+ */
+export const FRAME_REQUIRED = false;
 
 export interface PreflightFacts {
   homed: boolean;
@@ -97,6 +122,8 @@ export interface PreflightFacts {
   /** The Z work zero sits at the top of the travel: never set on a sheet (see zeroZAtTop). */
   zTop: boolean;
   zero: ZeroTimes;
+  /** The X/Y zero the controller has was set before the homing (zeroUnhomed): it counts as not set. */
+  unhomed?: boolean;
   /** When the job was loaded (see JobStamps). */
   loadedAt: number;
   previewSeen: boolean;
@@ -108,13 +135,18 @@ export interface PreflightFacts {
   doneAt: number | null;
   /** A rest job: when the run it continues ended (see RestMade); null otherwise. */
   restAfter?: number | null;
+  /**
+   * When the last run ended, of any job on this target (machine.cutAt); for a rest job only a run
+   * of the rest job itself (its doneAt), as it goes on with the zero of the run it continues. A
+   * zero set before it was used by that cut; one set since belongs to the next.
+   */
+  cutAt: number | null;
   /** Set point of the job and of the THC; null hides the line (no THC value in the job, or no THC). */
   thc: { job: number; set: number } | null;
 }
 
 export interface PreflightItem {
   id: PreflightId;
-  label: string;
   ok: boolean;
   /** State in a few words: "gesetzt 10:42", "noch nicht" … */
   state: string;
@@ -122,8 +154,6 @@ export interface PreflightItem {
   open: string;
   /** Open and worth a warning (amber): a zero from before, a THC set point that differs. */
   warn: boolean;
-  /** The control a tap rings, when not the one named by `id` (the Z zero is open alone). */
-  ring?: 'zeroZ';
 }
 
 /** Wall-clock time as `10:42`. */
@@ -137,9 +167,9 @@ export function xyZeroAt(z: ZeroTimes): number | null {
   return z.x !== null && z.y !== null ? Math.max(z.x, z.y) : null;
 }
 
-/** Both X and Y were set after the job was loaded. */
-export function zeroForJob(z: ZeroTimes, loadedAt: number): boolean {
-  return z.x !== null && z.y !== null && Math.min(z.x, z.y) >= loadedAt;
+/** Both X and Y were set, at `since` or later. */
+export function xySetSince(z: ZeroTimes, since: number): boolean {
+  return z.x !== null && z.y !== null && Math.min(z.x, z.y) >= since;
 }
 
 const volts = (v: number) => m().preflight.thc.volts(num(v, 1));
@@ -154,7 +184,7 @@ function countsFrom(loadedAt: number, doneAt: number | null): number {
  * again. A zero set since is a new place.
  */
 export function cutBefore(zero: ZeroTimes, doneAt: number | null): boolean {
-  return doneAt !== null && !zeroForJob(zero, doneAt);
+  return doneAt !== null && !xySetSince(zero, doneAt);
 }
 
 /** When and after which run a rest job was made (job.restMade). */
@@ -183,31 +213,43 @@ export function restZeroMoved(zero: ZeroTimes, restAfter: number | null | undefi
   return (zero.x !== null && zero.x > restAfter) || (zero.y !== null && zero.y > restAfter);
 }
 
+/** The zero facts of "Ablauf" and of "Vor dem Start". */
+export type ZeroFacts = Pick<PreflightFacts, 'zTop' | 'zero' | 'unhomed' | 'cutAt' | 'doneAt' | 'restAfter'>;
+
 /**
- * Z0 lies on this sheet: probed (or zeroed) after the job was loaded, or a run of this job
- * probed since, as it does before every pierce; for a rest job the run it continues. Never at the
- * top of the travel, where the safe height has no room.
+ * Z0 lies on the sheet: probed (or zeroed) after the homing and still there (a job's probe moves
+ * it, see zeroNow), or the loaded job ran, which probes before every pierce; for a rest job the
+ * run it continues. A cut of another job does not count. Never at the top of the travel, where
+ * the safe height has no room.
  */
-export function zeroZForJob(f: Pick<PreflightFacts, 'zTop' | 'zero' | 'loadedAt' | 'doneAt' | 'restAfter'>): boolean {
+export function zeroZSet(f: ZeroFacts): boolean {
   if (f.zTop) return false;
-  const probed = f.zero.z !== null && f.zero.z >= f.loadedAt;
-  const ran = (f.doneAt !== null && f.doneAt >= f.loadedAt) || (f.restAfter !== null && f.restAfter !== undefined);
-  return probed || ran;
+  return f.zero.z !== null || f.doneAt !== null || (f.restAfter !== null && f.restAfter !== undefined);
+}
+
+/**
+ * Whether X/Y and Z are set for the sheet. The rule: a zero counts when it was set after the
+ * homing and no run used it since; a change of target clears it (machine.zero). Loading a job
+ * does not undo it, so "home, zero, load the job" works. `used`: a run used the X/Y zero (amber
+ * "schon geschnitten"); `moved`: a rest job's X/Y zero was set after the run it continues.
+ */
+export function zeroState(f: ZeroFacts): { xyOk: boolean; zOk: boolean; moved: boolean; used: boolean } {
+  const moved = restZeroMoved(f.zero, f.restAfter);
+  const used = xyZeroAt(f.zero) !== null && cutBefore(f.zero, f.cutAt);
+  return { xyOk: xySetSince(f.zero, f.cutAt ?? 0) && !moved, zOk: zeroZSet(f), moved, used };
 }
 
 export function preflight(f: PreflightFacts): PreflightItem[] {
   const t = m().preflight;
   const z = t.zero;
   const since = countsFrom(f.loadedAt, f.doneAt);
-  const moved = restZeroMoved(f.zero, f.restAfter);
-  const xyOk = zeroForJob(f.zero, since) && !moved;
-  const zOk = zeroZForJob(f);
+  const { xyOk, zOk, moved, used: usedZero } = zeroState(f);
   const zeroOk = xyOk && zOk;
   const zeroAt = xyZeroAt(f.zero);
-  const usedZero = cutBefore(f.zero, f.doneAt) && zeroForJob(f.zero, f.loadedAt);
   /** Why X/Y is open, in a few words; `check` adds "prüfen" where it stands alone. */
   const xyState = (check: boolean) => {
     if (moved) return z.moved;
+    if (f.unhomed) return check ? z.check(z.unhomed) : z.unhomed;
     if (!usedZero && !f.wcoKnown) return z.unknown;
     const why = usedZero ? z.cut : z.old;
     return check ? z.check(why) : why;
@@ -219,7 +261,6 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
   const items: PreflightItem[] = [
     {
       id: 'home',
-      label: t.home.label,
       ok: f.homed,
       state: f.homed ? t.home.done : t.home.notYet,
       open: t.home.open,
@@ -227,24 +268,21 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     },
     {
       id: 'zero',
-      label: z.label,
       ok: zeroOk,
       // X/Y first: Z is probed over the sheet once the job's place on it is known.
       state:
         zeroOk && zeroAt !== null
           ? z.setAt(clockTime(zeroAt))
           : xyOk
-            ? z.zMissing
+            ? z.zOverSheet
             : zOk || !f.wcoKnown
               ? xyState(true)
               : z.xyAndZ(xyState(false)),
       open: xyOk ? z.zMissing : zOk ? xyOpen : `${xyOpen}, ${z.zMissing}`,
       warn: moved || (!zeroOk && f.wcoKnown),
-      ...(xyOk && !zOk ? { ring: 'zeroZ' as const } : {}),
     },
     {
       id: 'preview',
-      label: t.preview.label,
       ok: f.previewSeen,
       state: f.previewSeen ? t.preview.yes : t.preview.notYet,
       open: t.preview.open,
@@ -252,7 +290,6 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     },
     {
       id: 'frame',
-      label: t.frame.label,
       ok: framedOk,
       state:
         framedOk && f.framedAt !== null
@@ -270,7 +307,6 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     const ok = Math.abs(f.thc.job - f.thc.set) <= 0.05;
     items.push({
       id: 'thc',
-      label: t.thc.label,
       ok,
       state: ok ? volts(f.thc.set) : t.thc.differs(num(f.thc.job, 1), num(f.thc.set, 1)),
       open: t.thc.open,
@@ -278,17 +314,6 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     });
   }
   return items;
-}
-
-/** Above Start when the list is out of view: "4 Punkte offen"; null when none is. */
-export function openText(items: PreflightItem[]): string | null {
-  const n = items.filter((i) => !i.ok).length;
-  return n ? m().preflight.openCount(n) : null;
-}
-
-/** The folded line for the points done: "3 von 5 erledigt". */
-export function doneText(items: PreflightItem[]): string {
-  return m().preflight.doneCount(items.filter((i) => i.ok).length, items.length);
 }
 
 export interface FrameFacts {
@@ -321,7 +346,8 @@ export interface ConfirmFacts {
   /** Machine position of the work zero. */
   wco: readonly [number, number, number] | null;
   zero: ZeroTimes;
-  loadedAt: number;
+  /** See PreflightFacts. */
+  cutAt: number | null;
   /** Contour a rest job starts with (0: the whole job). */
   resumedAt: number;
   /** See PreflightFacts. */
@@ -372,8 +398,8 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
   const t = m().preflight;
   const c = t.confirm;
   const at = xyZeroAt(f.zero);
-  const zeroWhen = zeroForJob(f.zero, f.loadedAt) && at !== null ? t.zero.setAt(clockTime(at)) : c.zeroOld;
-  const open = f.items.filter((i) => !i.ok && i.id !== 'thc').map((i) => i.open);
+  const zeroWhen = xySetSince(f.zero, f.cutAt ?? 0) && at !== null ? t.zero.setAt(clockTime(at)) : c.zeroOld;
+  const open = f.items.filter((i) => !i.ok && i.id !== 'thc' && (FRAME_REQUIRED || i.id !== 'frame')).map((i) => i.open);
   return {
     title: f.simulated ? c.titleSim : f.resumedAt ? c.titleFrom(f.resumedAt) : c.title,
     note: f.simulated ? c.noteSim : c.note,

@@ -37,7 +37,7 @@ describe('result box', () => {
 });
 
 describe('job panel without a job', () => {
-  const panel = { onsimulate: () => {}, onsheet: () => {}, onthc: () => {} };
+  const panel = { onsimulate: () => {} };
 
   it('speaks English', () => {
     // The panel reads `?confirm` from the address (browser preview).
@@ -45,8 +45,9 @@ describe('job panel without a job', () => {
     locale.lang = 'en';
     const { body } = render(JobPanel, { props: panel });
     vi.unstubAllGlobals();
-    expect(body).toContain('No job loaded yet.');
-    expect(body).toContain('Open G-code file');
-    expect(body).not.toMatch(/Noch kein Job|öffnen/);
+    // Only a calm pointer to step 2: loading is in "Ablauf", not repeated here.
+    expect(body).toContain('No job loaded yet – step 2 on the left');
+    expect(body).not.toContain('<button');
+    expect(body).not.toMatch(/Noch kein Job|öffnen|Fusion/);
   });
 });

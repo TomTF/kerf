@@ -93,6 +93,11 @@ class MachineStore {
    * cleared when the target changes.
    */
   zero = $state<ZeroStamp>(NO_ZERO);
+  /**
+   * When the last run on this target ended (any job; set by the job store). A zero set before it
+   * was used by that run. Cleared with `zero` when the target changes.
+   */
+  cutAt = $state<number | null>(null);
   /** `zero` while the controller still has that offset (see zeroNow). */
   zeroTimes = $derived(zeroNow(this.zero, this.status?.wco));
   /** Axes of the zero being set, stamped once the controller shows the new offset. */
@@ -212,7 +217,11 @@ class MachineStore {
       this.link = 'connected';
       this.pending = null;
       // A zero set on another machine (or the simulator) says nothing about this one.
-      if (JSON.stringify(this.lastTarget) !== JSON.stringify(target)) this.zero = NO_ZERO;
+      // A short reconnect to the same target keeps both: FluidNC keeps G54.
+      if (JSON.stringify(this.lastTarget) !== JSON.stringify(target)) {
+        this.zero = NO_ZERO;
+        this.cutAt = null;
+      }
       this.target = target;
       this.lastTarget = target;
       if (target.kind === 'controller') this.savedUrl = target.url;
@@ -409,7 +418,10 @@ class MachineStore {
     if (!wco || !axes.length) return;
     const now = Date.now();
     const at = (a: Axis) => (axes.includes(a) ? now : this.zero[a]);
-    this.zero = { x: at('x'), y: at('y'), z: at('z'), wco: { ...wco } };
+    // Zeroed before the homing: the machine position was not known (see ZeroStamp.unhomed).
+    const kept = (this.zero.unhomed ?? []).filter((a) => !axes.includes(a));
+    const unhomed = this.homed ? kept : [...kept, ...axes];
+    this.zero = { x: at('x'), y: at('y'), z: at('z'), wco: { ...wco }, ...(unhomed.length ? { unhomed } : {}) };
   }
 
   /**

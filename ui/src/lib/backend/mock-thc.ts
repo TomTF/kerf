@@ -5,10 +5,11 @@ import { locale } from '../i18n/i18n.svelte';
 const say = (de: string, en: string) => (locale.lang === 'de' ? de : en);
 
 /**
- * Browser-preview THC: reports a cut at about the set point while `cutting`, else off.
+ * Browser-preview THC: reports a cut at about the set point while `cutting`, else off; `hold`:
+ * cutting, but holding the height because the voltage is out of range (the longest phase text).
  * The real THC simulator is in kerf-sim behind the Tauri backend.
  */
-export function createMockThc(opts: { cutting?: boolean; absent?: boolean } = {}): ThcBackend {
+export function createMockThc(opts: { cutting?: boolean; absent?: boolean; hold?: boolean } = {}): ThcBackend {
   const handlers = new Set<(ev: ThcEvent) => void>();
   let session = 0;
   let timer: ReturnType<typeof setInterval> | undefined;
@@ -16,14 +17,14 @@ export function createMockThc(opts: { cutting?: boolean; absent?: boolean } = {}
   let t = 0;
   const status = (): ThcStatus => ({
     // The device language, like the firmware and kerf-sim: for display only, Kerf goes by `code`.
-    state: opts.cutting ? say('AKTIV', 'ACTIVE') : say('AUS', 'OFF'),
-    code: opts.cutting ? 3 : 0,
-    hold: '',
+    state: opts.hold ? say('HALTEN', 'HOLD') : opts.cutting ? say('AKTIV', 'ACTIVE') : say('AUS', 'OFF'),
+    code: opts.hold ? 4 : opts.cutting ? 3 : 0,
+    hold: opts.hold ? 'SPG' : '',
     volts: opts.cutting ? Math.round((settings.targetVolts! + Math.sin(t) * 0.8) * 10) / 10 : 0,
     target: settings.targetVolts!,
     offset: opts.cutting ? 0.42 : 0,
     enable: !!opts.cutting,
-    arcOk: !!opts.cutting,
+    arcOk: !!opts.cutting && !opts.hold,
     adcOk: true,
     muxFault: false,
     lost: 0,

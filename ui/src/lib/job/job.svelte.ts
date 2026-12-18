@@ -289,6 +289,7 @@ class JobStore {
 
   /** The job taken over has ended; the loaded job's stamps and result stay as they were. */
   #adoptedEnded(ok: boolean, note: RunNote) {
+    machine.cutAt = Date.now();
     this.run = ok ? 'done' : 'failed';
     this.adopted = null;
     this.note = note;
@@ -339,7 +340,10 @@ class JobStore {
     this.endSeen = false;
     // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
     // new start from the top. A refused start cut nothing.
-    if (end !== 'refused') this.stamps = { ...this.stamps, doneAt: Date.now(), previewSeen: false };
+    if (end === 'refused') return;
+    const now = Date.now();
+    this.stamps = { ...this.stamps, doneAt: now, previewSeen: false };
+    machine.cutAt = now;
   }
 
   /**

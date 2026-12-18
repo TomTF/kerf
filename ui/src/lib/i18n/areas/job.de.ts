@@ -103,11 +103,8 @@ export const jobDe = {
   /** Maschine › Job (JobPanel). */
   jobPanel: {
     seen: 'Gesehen',
-    noJob: 'Noch kein Job geladen.',
+    noJob: 'Noch kein Job geladen – Schritt 2 links',
     fromSheet: 'Von der Tafel holen',
-    arrange: 'Teile auf der Tafel anordnen',
-    openFile: 'G-Code-Datei öffnen',
-    fileHint: 'Fertige Programme, etwa aus Fusion (Plasma-Post), kommen als Datei. Vor dem Start lässt sich jeder Job in der Vorschau abspielen.',
     otherJob: 'Anderer Job',
     sheetChanged: 'Tafel wurde geändert',
     sheetBefore: 'Hier liegt noch der Stand von vorher.',
@@ -118,10 +115,7 @@ export const jobDe = {
     resumedNote: 'Nullpunkt und Drehung nicht ändern, sonst landet der Rest an der falschen Stelle.',
     loadWhole: 'Ganzen Job laden',
     facts: {
-      contours: 'Konturen',
       contoursOf: (n: number, total: number) => `${n} von ${total}`,
-      duration: 'Dauer ca.',
-      size: 'Größe',
       transfer: 'Übertragung',
       transferSim: 'Simulator (kein WLAN)',
       transferSd: 'SD-Karte',
@@ -132,14 +126,14 @@ export const jobDe = {
       check: 'Prüfung',
       errors: (n: number) => `${n} Fehler`,
       hints: (n: number) => (n === 1 ? '1 Hinweis' : `${n} Hinweise`),
-      ok: 'in Ordnung',
+      /** The line of facts: `2 Konturen` (`n` formatted, e.g. `3 von 8`; `count` for the plural). */
+      contourCount: (n: string, count: number) => `${n} ${count === 1 ? 'Kontur' : 'Konturen'}`,
+      /** Before each finding of the check. */
+      error: 'Fehler',
+      hint: 'Hinweis',
+      checkOk: 'Prüfung: in Ordnung',
     },
     preview: 'Vorschau ansehen',
-    frame: 'Umriss abfahren',
-    frameWhy: (why: string) => `Umriss abfahren: ${why}`,
-    before: 'Vor dem Start',
-    /** The line above Start while the list is out of view: "2 Punkte offen (Vor dem Start)". */
-    openBefore: (open: string) => `${open} (Vor dem Start)`,
     confirmLabel: 'Start bestätigen',
     thc: {
       off: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.',
@@ -170,19 +164,20 @@ export const jobDe = {
   /** The list "Vor dem Start" and the start confirmation (preflight.ts). */
   preflight: {
     home: {
-      label: 'Referenzfahrt',
       done: 'erledigt',
       notYet: 'noch nicht seit dem Verbinden',
       open: 'keine Referenzfahrt seit dem Verbinden',
     },
     zero: {
-      label: 'Nullpunkt für dieses Blech',
       setAt: (time: string) => `gesetzt ${time}`,
       zMissing: 'Z-Nullpunkt fehlt',
+      /** X/Y set, Z open: the line's own "Z antasten" probes where the torch stands. */
+      zOverSheet: 'Z fehlt: Brenner übers Blech stellen',
       /** Why X/Y is open, in a few words. */
       moved: 'seit dem Abbruch geändert',
       cut: 'schon geschnitten',
       old: 'von früher',
+      unhomed: 'vor der Referenzfahrt gesetzt',
       unknown: 'unbekannt',
       check: (why: string) => `${why}, prüfen`,
       xyAndZ: (xy: string) => `X/Y ${xy}, Z fehlt`,
@@ -192,13 +187,11 @@ export const jobDe = {
       openOld: 'Nullpunkt von früher',
     },
     preview: {
-      label: 'Vorschau angesehen',
       yes: 'ja',
       notYet: 'noch nicht',
       open: 'Vorschau nicht angesehen',
     },
     frame: {
-      label: 'Umriss abgefahren',
       at: (time: string) => `um ${time}`,
       beforeZero: 'vor dem neuen Nullpunkt',
       beforeCut: 'vor dem letzten Schnitt',
@@ -206,13 +199,10 @@ export const jobDe = {
       open: 'Umriss nicht abgefahren',
     },
     thc: {
-      label: 'THC-Soll wie im Job',
       volts: (v: string) => `${v} V`,
       differs: (job: string, set: string) => `Job ${job} V, THC ${set} V`,
       open: 'THC-Soll weicht ab',
     },
-    openCount: (n: number) => (n === 1 ? '1 Punkt offen' : `${n} Punkte offen`),
-    doneCount: (n: number, total: number) => `${n} von ${total} erledigt`,
     /** Why "Umriss abfahren" is locked. */
     frameBlock: {
       offline: 'Nicht verbunden',

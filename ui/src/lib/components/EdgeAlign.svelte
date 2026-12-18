@@ -14,15 +14,18 @@
    * `active`: the flow is open; the view locks the other zero buttons meanwhile, because
    * moving the zero between the two points would spoil the measurement.
    * `onzero`: the plain "zero X/Y here", shown beside the flow's button while it is closed.
+   * `primary`: "Nullpunkt X/Y" is the step to do now (the Set up card).
    */
   let {
     ready,
     active = $bindable(false),
     onzero,
-  }: { ready: boolean; active?: boolean; onzero: () => void } = $props();
+    primary = false,
+  }: { ready: boolean; active?: boolean; onzero: () => void; primary?: boolean } = $props();
 
   // Browser preview only: `?edge=1`/`?edge=2` opens a step, `?edge=3` step 2 too close (screenshots).
-  const previewStep = Number(isTauri ? 0 : new URLSearchParams(location.search).get('edge'));
+  // No `location` when rendered in a unit test.
+  const previewStep = Number(isTauri || typeof location === 'undefined' ? 0 : new URLSearchParams(location.search).get('edge'));
   let step = $state<0 | 1 | 2>(previewStep === 1 ? 1 : previewStep >= 2 ? 2 : 0);
   let p1 = $state<[number, number] | null>(previewStep === 2 ? [180, 120] : previewStep === 3 ? [440, 230] : null);
   let error = $state<EdgeError | null>(null);
@@ -34,6 +37,11 @@
   const tooClose = $derived(step === 2 && distance < MIN_EDGE_DISTANCE);
   $effect(() => {
     active = step !== 0;
+  });
+  // Folded or gone mid-way (the start confirmation, a step that closes): the flow ends with it,
+  // so nothing stays locked by "Ausrichten läuft".
+  $effect(() => () => {
+    active = false;
   });
 
   function open() {
@@ -67,7 +75,7 @@
 
 {#if step === 0}
   <div class="pair">
-    <SpotTarget id="zero"><Button disabled={!ready} onclick={onzero}>{t.zeroXY}</Button></SpotTarget>
+    <SpotTarget id="zero"><Button variant={primary ? 'primary' : 'secondary'} disabled={!ready} onclick={onzero}>{t.zeroXY}</Button></SpotTarget>
     <Button disabled={!ready} onclick={open}>{t.align}</Button>
   </div>
   {#if job.rotation}

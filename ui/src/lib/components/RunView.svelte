@@ -165,11 +165,12 @@
     height: 100%;
     background: var(--accent);
   }
-  /* Arc voltage large on the left, set point and correction beside it. */
+  /* Arc voltage large on the left, set point and correction beside it. The left column has a
+     fixed width so that voltage and phase text (they alternate) do not push the right one. */
   .thc {
     flex: 1 1 300px;
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 11rem minmax(0, 1fr);
     align-content: start;
     gap: var(--space-2) var(--space-5);
   }
@@ -183,13 +184,16 @@
   }
   .val.main {
     grid-row: span 2;
+    min-width: 0;
+    white-space: normal;
   }
   .val.main strong {
     font-size: 34px;
     line-height: 1.1;
   }
   .val.main .phase {
-    font-size: 22px;
+    font-size: 20px;
+    line-height: 1.2;
     color: var(--text-2);
   }
   .fault {

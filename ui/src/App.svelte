@@ -57,7 +57,7 @@
   //   opened from Schneiden.
   // - `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2.
   // - `?ready` ticks off the list "Vor dem Start" (homing, zero, preview, outline); `?confirm`
-  //   opens the start confirmation (see JobPanel).
+  //   opens the start confirmation (see StartBox).
   // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
   const jobParam = isTauri ? null : params.get('job');
   function previewJob() {
@@ -66,14 +66,15 @@
     if (params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
     if (params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
   }
-  // `?ready` waits for the job and the first report with a work offset.
+  // `?ready` waits for the job and the first report with a work offset; the outline stays
+  // untraced (it is optional) unless `?framed` is given too.
   let prepared = isTauri || !params.has('ready');
   $effect(() => {
     if (prepared || job.name === null || !machine.status?.wco) return;
     prepared = true;
     machine.previewPrepared();
     job.markPreviewSeen();
-    job.stamps = { ...job.stamps, framedAt: Date.now() };
+    if (params.has('framed')) job.stamps = { ...job.stamps, framedAt: Date.now() };
   });
 
   // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
@@ -170,9 +171,9 @@
         }}
       />
     {/if}
-    <!-- `edge`: Maschine keeps the notice strip free only under its cards; the job panel at the
-         right reaches down to the status bar, and the notice line stops short of it. -->
-    <main class:edge={view === 'machine' && !simulating} style:--notice-right="{view === 'machine' && !simulating ? nav.noticeRight : 0}px">
+    <!-- `edge`: Maschine keeps the notice strip free only under its right column; "Ablauf" and
+         the jog pad reach down to the status bar, and the notice line starts at that column. -->
+    <main class:edge={view === 'machine' && !simulating} style:--notice-left="{view === 'machine' && !simulating ? nav.noticeLeft : 0}px">
     {#if view === 'machine' && simulating}
       <SimulationView
         from={simFrom}
@@ -240,8 +241,10 @@
     position: relative;
     padding-bottom: calc(var(--notice-h) - var(--space-2));
   }
+  /* Maschine: the line lines up with the right column (see MachineView). */
   main.edge {
     padding-bottom: 0;
+    --notice-inset: 0px;
   }
   header {
     min-height: 64px;

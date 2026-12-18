@@ -8,29 +8,35 @@ export const machineDe = {
     connectNow: 'Jetzt verbinden',
     /** The banner while an alarm holds the machine. */
     alarmNext: 'Erst Referenzfahrt, dann weiterarbeiten.',
-    startLock: 'Start-Sperre',
     startLockText: 'Die Maschine kennt ihre Position noch nicht: Referenzfahrt an die Endschalter, oder entsperren ohne.',
     limits: (axes: string) => `Endschalter ${axes} melden „ausgelöst“: Referenzfahrt so nicht möglich, Verdrahtung prüfen.`,
     position: 'Position',
     /** Column heads of the position card. */
     work: 'Werkstück',
     mach: 'Maschine',
-    zero: 'Null',
+    /** The per-axis zero, folded under "Von Hand". */
+    zero: 'Null setzen',
+    manual: 'Achsen einzeln nullen',
     zeroAxis: (axis: string) => `${axis} hier auf null setzen`,
     probeZ: 'Z antasten',
     probingZ: 'Z wird angetastet …',
-    probeZHint: 'Setzt Z0 hier auf das Blech',
     resumedLock: 'Fortsetzung geladen: Nullpunkt und Drehung bleiben, bis der ganze Job wieder geladen ist.',
     inputs: 'Eingänge',
     limit: (axis: string) => `Endschalter ${axis}`,
     probe: 'Höhenfühler (Schwimmer)',
     hold: 'Feed-Hold-Taster',
+    /** Short names on the folded inputs line: `X, Y aktiv`. */
+    short: { probe: 'Schwimmer', hold: 'Halt' },
     active: 'aktiv',
+    /** The folded inputs card when no input is on. */
+    noneActive: 'keiner aktiv',
     jogCard: 'Fahren',
-    machineCard: 'Maschine',
-    unlock: 'Entsperren',
+    /** Unlock without homing, beside "Referenzfahrt" while the machine is locked. */
+    unlock: 'Nur entsperren',
     home: 'Referenzfahrt',
-    testProbe: 'Antasten testen',
+    testProbe: 'Schwimmer prüfen',
+    /** Under "Schwimmer prüfen" in the inputs: a check, not a step. */
+    testSub: 'Fährt runter bis der Schwimmer schaltet und wieder hoch, setzt nichts',
     moves: 'Maschine bewegt sich',
     /** Why jogging, zeroing or "Z antasten" is locked (jog.ts). */
     block: {
@@ -42,6 +48,71 @@ export const machineDe = {
       homeFirst: 'Erst Referenzfahrt',
       resumed: 'Fortsetzung geladen',
       zBottom: 'Z steht ganz unten',
+      aligning: 'Ausrichten läuft',
+    },
+    /** The card "Ablauf" (WorkflowCard, setup.ts): every step from the homing to Start. */
+    setup: {
+      title: 'Ablauf',
+      steps: {
+        home: 'Referenzfahrt',
+        job: 'Job laden',
+        zero: 'Blechecke (X/Y)',
+        zeroZ: 'Blechoberfläche (Z)',
+        preview: 'Vorschau prüfen',
+        frame: 'Umriss abfahren',
+        thc: 'THC-Sollwert',
+      },
+      /** What the open step's button does, under its name. */
+      sub: {
+        home: 'Fährt an die Endschalter, damit die Maschine weiß, wo sie steht',
+        job: 'Eine G-Code-Datei öffnen oder Teile auf der Tafel anordnen',
+        zero: 'Brenner über die Blechecke fahren, dann „Nullpunkt X/Y“ tippen',
+        zeroZ: 'Setzt Z0 auf das Blech, mit dem Schwimmer',
+        preview: 'Im Simulator abspielen: stimmen Teile und Wege?',
+        frame: 'Fährt den Umriss in sicherer Höhe ab: passt er aufs Blech?',
+        thc: 'Der Job erwartet einen anderen Sollwert als der THC',
+      },
+      /** aria-label of a step: `Schritt 2 von 6: Job laden, offen`. */
+      stepLabel: (n: number, total: number, name: string, state: string) => `Schritt ${n} von ${total}: ${name}, ${state}`,
+      done: 'erledigt',
+      setAt: (time: string) => `gesetzt ${time}`,
+      open: 'offen',
+      next: 'jetzt dran',
+      /** An X/Y zero Kerf did not set after the homing (from before, or typed in the console). */
+      old: 'von früher – neu setzen',
+      /** An X/Y zero set while the machine was not homed. */
+      unhomed: 'vor der Referenzfahrt gesetzt – neu setzen',
+      /** "Umriss abfahren": offered, Start does not wait for it. */
+      optional: 'optional',
+      /** A zero to set again, on a folded later step (the open step says why). */
+      oldShort: 'alt',
+      /** An X/Y zero a cut used since. */
+      cut: 'schon geschnitten – neu setzen',
+      probing: 'wird angetastet …',
+      /** Preview, outline and THC without a job. */
+      needJob: 'Erst Job laden',
+      /** The preview was played. */
+      seen: 'angesehen',
+      /** Step 1 while locked with triggered limit switches. */
+      check: 'prüfen',
+      limits: (axes: string) => `Endschalter ${axes} ausgelöst – Verkabelung prüfen`,
+      showInputs: 'Eingänge zeigen',
+      /** The quiet button of a done step. */
+      again: 'Nochmal',
+      hide: 'Zuklappen',
+      /** Buttons of the steps job, preview, outline and THC. */
+      openFile: 'Datei öffnen',
+      /** To Schneiden, while the sheet has no parts. */
+      arrange: 'Teile anordnen',
+      view: 'Ansehen',
+      trace: 'Abfahren',
+      thcTab: 'Zum THC',
+      /** Under the buttons of "Job laden". */
+      fileHint: 'Fertige Programme, etwa aus Fusion (Plasma-Post), mit „Datei öffnen“ laden',
+      /** The line under Start while steps are open: `Noch offen: Umriss abfahren`. */
+      openLeft: (names: string) => `Noch offen: ${names}`,
+      /** More than two open: the list above names them. */
+      openCount: (n: number) => `Noch ${n} Schritte offen`,
     },
     jog: {
       steps: 'Schrittweite',

@@ -1,8 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
 
-  /** `sim`: actions that go to the simulator, in its own violet, never the main blue. */
-  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim';
+  /**
+   * `sim`: actions that go to the simulator, in its own violet, never the main blue.
+   * `quiet`: an expert or check action beside the main ones (per-axis "Null", "Antasten testen").
+   */
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet';
   let {
     variant = 'secondary',
     size = 'm',
@@ -89,6 +92,16 @@
   .danger {
     background: var(--danger);
     color: var(--on-danger);
+  }
+  .quiet {
+    font-weight: 600;
+    background: transparent;
+    border-color: var(--border);
+    color: var(--text-2);
+  }
+  .quiet:disabled {
+    background: transparent;
+    border-color: var(--border);
   }
   .sim {
     background: var(--sim-bg);

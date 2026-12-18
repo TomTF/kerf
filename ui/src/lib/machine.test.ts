@@ -263,6 +263,12 @@ describe('homing', () => {
   });
 });
 
+/** Homed, at rest with the work offset `wco`. */
+function homed(machine: { session: number }, wco: MachineStatus['wco']) {
+  report(machine, 'home', null, wco);
+  report(machine, 'idle', null, wco);
+}
+
 describe('work zero time', () => {
   const OLD = { x: 100, y: 50, z: -10 };
   const NEW = { x: 210, y: 80, z: -10 };
@@ -270,7 +276,7 @@ describe('work zero time', () => {
   it('is stamped once the controller shows the new offset, with that offset', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     vi.setSystemTime(new Date(2026, 11, 17, 10, 42));
     await machine.setOffset('G10 L20 P1 X0 Y0');
     expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null }); // not taken yet
@@ -290,7 +296,7 @@ describe('work zero time', () => {
   it('stamps Z after a probe sequence once its offset shows, or after the short wait', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     // The report during the probe already showed the new offset.
     report(machine, 'idle', null, { ...OLD, z: -78.5 });
     machine.offsetTaken(['z'], OLD, 1500);
@@ -308,7 +314,7 @@ describe('work zero time', () => {
   it('the same zero again is stamped after the wait', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     await machine.setOffset('G10 L20 P1 X0 Y0');
     await vi.advanceTimersByTimeAsync(6000);
     expect(machine.offsetPending).toBe(false);
@@ -318,7 +324,7 @@ describe('work zero time', () => {
   it('is not stamped when the line did not get out', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     fake.sendFails = true;
     await machine.setOffset('G10 L20 P1 X0 Y0');
     fake.sendFails = false;
@@ -330,7 +336,7 @@ describe('work zero time', () => {
   it('no longer counts once the offset changed elsewhere (console)', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     await machine.setOffset('G10 L20 P1 X0 Y0');
     report(machine, 'idle', null, NEW);
     expect(machine.zeroTimes.x).not.toBeNull();
@@ -338,18 +344,41 @@ describe('work zero time', () => {
     expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
   });
 
-  it('is kept over a reconnect to the same target and forgotten on another', async () => {
+  it('marks a zero set before the homing: it does not count, not even after the homing', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
     report(machine, 'idle', null, OLD);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, NEW);
+    expect(machine.zero).toMatchObject({ x: Date.now(), y: Date.now(), z: null, unhomed: ['x', 'y'] });
+    expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
+    homed(machine, NEW);
+    expect(machine.zeroTimes).toEqual({ x: null, y: null, z: null });
+    // Set again after the homing: it counts.
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    report(machine, 'idle', null, OLD);
+    expect(machine.zero.unhomed).toBeUndefined();
+    expect(machine.zeroTimes).toEqual({ x: Date.now(), y: Date.now(), z: null });
+  });
+
+  it('is kept over a reconnect to the same target and forgotten on another', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    homed(machine, OLD);
     await machine.setOffset('G10 L20 P1 X0 Y0');
     report(machine, 'idle', null, NEW);
     const stamp = machine.zero;
     await machine.disconnect();
     await machine.connect({ kind: 'simulator' });
     expect(machine.zero).toEqual(stamp);
+    machine.cutAt = Date.now();
+    await machine.disconnect();
+    await machine.connect({ kind: 'simulator' });
+    expect(machine.cutAt).not.toBeNull();
+    // Another target: the zero and the last run say nothing about it.
     await machine.switchTo(CONTROLLER, false);
     expect(machine.zero).toEqual({ x: null, y: null, z: null, wco: null });
+    expect(machine.cutAt).toBeNull();
   });
 });
 
@@ -360,7 +389,7 @@ describe('undo of a zero', () => {
   it('sends the old offset, holds the checks until it shows, and puts the old stamp back', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     vi.setSystemTime(new Date(2026, 11, 17, 10, 30));
     await machine.setOffset('G10 L20 P1 X0 Y0');
     report(machine, 'idle', null, { x: 101, y: 51, z: -10 });
@@ -385,7 +414,7 @@ describe('undo of a zero', () => {
   it('keeps the new zero when the undo did not get out', async () => {
     const machine = await freshMachine();
     await machine.connect({ kind: 'simulator' });
-    report(machine, 'idle', null, OLD);
+    homed(machine, OLD);
     await machine.setOffset('G10 L20 P1 X0 Y0');
     report(machine, 'idle', null, NEW);
     const stamp = { ...machine.zero };

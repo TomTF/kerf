@@ -12,10 +12,11 @@ import { axisList, backAtBefore, probedText, probeFailedText, settle, takeUndo, 
 const PROBED_WAIT_MS = 1500;
 
 /**
- * "Null", "Nullpunkt X/Y" and "Z antasten" with an undo in the notice bar. The notice comes once
- * the controller shows the new offset; a zero it did not take gets an amber notice instead.
- * "Rückgängig" checks again when tapped, and the sheet rotation follows only once the old offset
- * shows again.
+ * "Null", "Nullpunkt X/Y" and "Z antasten" with an undo. The undo comes once the controller shows
+ * the new offset: in the notice bar, or for a zero set in "Ablauf" (`inline`) on that step's done
+ * line, for as long as it is still possible (see inlineUndo). A zero the controller did not take
+ * gets an amber notice instead. "Rückgängig" checks again when tapped, and the sheet rotation
+ * follows only once the old offset shows again.
  */
 class Zeroing {
   /** "Z antasten" runs, until its new offset showed. */
@@ -24,10 +25,15 @@ class Zeroing {
   #seq = 0;
   /** The id of the notice that offers the undo. */
   #offered: number | null = null;
+  /** The undo a step of "Ablauf" offers on its done line; null when none. */
+  inline = $state.raw<ZeroUndo | null>(null);
   #listening = false;
 
-  /** Sets the work zero of `axes` here. X and Y together are a new sheet corner: the old sheet's rotation goes. */
-  async zero(axes: Axis[]) {
+  /**
+   * Sets the work zero of `axes` here. X and Y together are a new sheet corner: the old sheet's
+   * rotation goes. `inline`: set from "Ablauf", which offers the undo itself (no notice).
+   */
+  async zero(axes: Axis[], inline = false) {
     this.#listen();
     this.#withdraw();
     const seq = ++this.#seq;
@@ -43,7 +49,7 @@ class Zeroing {
     await sent;
     if (!u || seq !== this.#seq || session !== machine.session) return;
     const result = zeroResult(u, wco, false);
-    if (result === 'taken') this.#offer(settle(u, wco!));
+    if (result === 'taken') this.#offer(settle(u, wco!), inline);
     else if (result === 'refused') notice.show(m().machine.zeroing.refused(axisList(axes)), null, 'warn');
   }
 
@@ -51,7 +57,7 @@ class Zeroing {
    * "Z antasten": probes down at the current X/Y and puts Z0 on the sheet surface (see probeZero).
    * Sent as a sequence like the probe test, so Stopp ends it and the console waits.
    */
-  async probeZ(switchTravel: number) {
+  async probeZ(switchTravel: number, inline = false) {
     const st = machine.status;
     const lines = probeZero(st?.mpos, switchTravel);
     if (!lines || !st?.wco || !st.wpos || this.probing) return;
@@ -73,8 +79,8 @@ class Zeroing {
       const wco = await machine.whenOffsetSettled();
       if (seq !== this.#seq || session !== machine.session) return;
       const result = zeroResult(u, wco, false);
-      if (result === 'taken') this.#offer(settle(u, wco!), probedText());
-      else notice.show(probedText());
+      if (result === 'taken') this.#offer(settle(u, wco!), inline, probedText());
+      else if (!inline) notice.show(probedText());
     } finally {
       this.probing = false;
     }
@@ -83,6 +89,7 @@ class Zeroing {
   /** Puts the zero before `u` back, if that still fits. Sends G10 L2 only: nothing moves. */
   async undo(u: ZeroUndo) {
     this.#offered = null;
+    if (this.inline === u) this.inline = null;
     const why = undoBlock(u, { wco: machine.status?.wco, idle: this.#idle(), starts: job.starts, session: machine.session });
     if (why) {
       notice.show(m().machine.zeroing.notUndone(why), null, 'warn');
@@ -95,6 +102,19 @@ class Zeroing {
     if (seq !== this.#seq || u.session !== machine.session) return;
     if (!backAtBefore(u, wco)) notice.show(m().machine.zeroing.oldNotTaken, null, 'warn');
     else if (u.sheet) job.restoreRotation(u.sheet.rotation, u.sheet.stamps);
+  }
+
+  /**
+   * The undo on the done line of a step that set `axes`: while it can still be done, apart from
+   * the machine being at rest (its button waits then); null once a job, another zero or a
+   * reconnect voided it.
+   */
+  inlineUndo(axes: Axis[]): { run: () => void; ready: boolean } | null {
+    const u = this.inline;
+    if (!u || u.axes.join() !== axes.join()) return null;
+    const f = { wco: machine.status?.wco, idle: true, starts: job.starts, session: machine.session };
+    if (undoBlock(u, f)) return null;
+    return { run: () => void this.undo(u), ready: this.#idle() };
   }
 
   /** Connected and at rest (not jogging: the controller refuses G10 then), no job, no rest job loaded. */
@@ -116,7 +136,11 @@ class Zeroing {
     job.onJobStart(() => this.#withdraw());
   }
 
-  #offer(u: ZeroUndo, text = undoText(u.axes)) {
+  #offer(u: ZeroUndo, inline: boolean, text = undoText(u.axes)) {
+    if (inline) {
+      this.inline = u;
+      return;
+    }
     notice.show(text, undoAction(() => void this.undo(u)));
     this.#offered = notice.current?.id ?? null;
   }
@@ -124,6 +148,7 @@ class Zeroing {
   #withdraw() {
     if (this.#offered !== null) notice.dismiss(this.#offered);
     this.#offered = null;
+    this.inline = null;
   }
 }
 

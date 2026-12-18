@@ -2,8 +2,8 @@
   /**
    * The notice line above the status bar. It lies over the bottom edge of the view, in room App
    * keeps free for it, so it never covers Stopp or a view's buttons and nothing moves under the
-   * finger when it comes or goes. In Maschine it covers only the bottom of the cards' columns
-   * (`--notice-right`): the job panel with Start reaches down to the status bar.
+   * finger when it comes or goes. In Maschine it sits under the right column only
+   * (`--notice-left`): "Ablauf" with Start and the jog pad reach down to the status bar.
    */
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -25,19 +25,27 @@
 <style>
   .slot {
     position: absolute;
-    left: 0;
-    right: var(--notice-right, 0px);
+    left: var(--notice-left, 0px);
+    right: 0;
     bottom: 0;
     z-index: 8;
   }
+  /* A compact box at the left, as wide as its text needs: it lies over the free strip below the
+     cards and never over a button. */
   .notice {
     height: var(--notice-h);
+    width: fit-content;
+    max-width: min(640px, calc(100% - var(--notice-inset, var(--space-6)) - var(--space-6)));
+    margin: 0 0 0 var(--notice-inset, var(--space-6));
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
     background: var(--surface-2);
-    border-top: 1px solid var(--border-strong);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
   }
   .notice.warn {
     box-shadow: inset 4px 0 0 var(--warn);

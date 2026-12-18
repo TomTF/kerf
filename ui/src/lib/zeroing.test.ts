@@ -115,6 +115,39 @@ describe('zero with undo', () => {
     expect(notice.current).toBeNull();
   });
 
+  it('a zero from "Ablauf" offers its undo on the step, not in the notice bar, while it can be done', async () => {
+    const { machine, notice, zeroing, report } = await fresh();
+    void zeroing.zero(['x', 'y'], true);
+    await answers();
+    expect(zeroing.inlineUndo(['x', 'y'])).toBeNull(); // not taken yet
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z });
+    expect(notice.current).toBeNull();
+    const undo = zeroing.inlineUndo(['x', 'y'])!;
+    expect(undo.ready).toBe(true);
+    // Only on the step that set it.
+    expect(zeroing.inlineUndo(['z'])).toBeNull();
+    // Jogging: still offered, its button waits.
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z }, 'jog');
+    expect(zeroing.inlineUndo(['x', 'y'])!.ready).toBe(false);
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z });
+    zeroing.inlineUndo(['x', 'y'])!.run();
+    await answers();
+    expect(fake.sent.at(-1)).toBe('G10 L2 P1 X5.853 Y25.802');
+    expect(zeroing.inlineUndo(['x', 'y'])).toBeNull();
+    await report(OLD);
+    expect(machine.offsetPending).toBe(false);
+  });
+
+  it('the undo on the step goes once the offset changed elsewhere', async () => {
+    const { zeroing, report } = await fresh();
+    void zeroing.zero(['x', 'y'], true);
+    await answers();
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z });
+    expect(zeroing.inlineUndo(['x', 'y'])).not.toBeNull();
+    await report({ x: 1, y: 2, z: OLD.z }); // G92 typed in the console
+    expect(zeroing.inlineUndo(['x', 'y'])).toBeNull();
+  });
+
   it('brings the sheet rotation back only once the old offset shows', async () => {
     const { job, notice, zeroing, report } = await fresh();
     job.load('a.nc', PLATE_WITH_HOLE);
@@ -240,7 +273,7 @@ describe('Z antasten', () => {
     expect(zeroing.probing).toBe(false);
     expect(job.result).toBeNull(); // no "Fertig" that reads as a job
     expect(job.task).toBeNull();
-    expect(machine.zeroTimes.z).toBe(Date.now());
+    expect(machine.zero.z).toBe(Date.now());
     expect(notice.current?.text).toBe('Z auf Blechoberfläche gesetzt.');
     expect(notice.current?.action?.label).toBe('Rückgängig');
 

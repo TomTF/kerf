@@ -3,7 +3,6 @@ import { locale, m as messages } from '../i18n/i18n.svelte';
 import {
   clockTime,
   confirmText,
-  doneText,
   frameBlock,
   isStartupBanner,
   thcStartLabels,
@@ -13,15 +12,18 @@ import {
   homingStep,
   minutesText,
   NO_ZERO,
-  openText,
   NOT_HOMED,
   preflight,
   restTimes,
   restZeroMoved,
+  xySetSince,
   xyZeroAt,
   zeroAxes,
-  zeroForJob,
+  zeroState,
+  zeroUnhomed,
+  zeroZSet,
   type PreflightFacts,
+  type ZeroFacts,
 } from './preflight';
 
 /** Local wall-clock times on one day. */
@@ -36,6 +38,7 @@ const facts = (over: Partial<PreflightFacts> = {}): PreflightFacts => ({
   previewSeen: false,
   framedAt: null,
   doneAt: null,
+  cutAt: null,
   thc: null,
   ...over,
 });
@@ -101,10 +104,63 @@ describe('zero times', () => {
     expect(xyZeroAt({ x: at(10, 40), y: at(10, 42), z: at(10, 42) })).toBe(at(10, 42));
   });
 
-  it('belongs to the job only when both were set after loading', () => {
-    expect(zeroForJob({ x: at(10, 40), y: at(10, 42), z: at(10, 42) }, at(10, 30))).toBe(true);
-    expect(zeroForJob({ x: at(10, 20), y: at(10, 42), z: at(10, 42) }, at(10, 30))).toBe(false);
-    expect(zeroForJob(NO_ZERO, at(10, 30))).toBe(false);
+  it('counts X/Y set since a time only when both were', () => {
+    expect(xySetSince({ x: at(10, 40), y: at(10, 42), z: at(10, 42) }, at(10, 30))).toBe(true);
+    expect(xySetSince({ x: at(10, 20), y: at(10, 42), z: at(10, 42) }, at(10, 30))).toBe(false);
+    expect(xySetSince(NO_ZERO, at(10, 30))).toBe(false);
+  });
+});
+
+describe('the zero rule: set after the homing, not used by a run since', () => {
+  const wco = { x: 100, y: 50, z: -20 };
+  const z = (over: Partial<ZeroFacts> = {}): ZeroFacts => ({
+    zTop: false,
+    zero: { x: at(10, 0), y: at(10, 0), z: at(10, 1) },
+    cutAt: null,
+    doneAt: null,
+    ...over,
+  });
+
+  it('counts X/Y and Z set after the homing, before or after the job was loaded', () => {
+    expect(zeroState(z())).toEqual({ xyOk: true, zOk: true, moved: false, used: false });
+  });
+
+  it('a run since used the X/Y zero: set it again', () => {
+    expect(zeroState(z({ cutAt: at(10, 30) }))).toMatchObject({ xyOk: false, used: true });
+    // Set again after that run: it counts.
+    expect(zeroState(z({ zero: { x: at(10, 40), y: at(10, 40), z: at(10, 1) }, cutAt: at(10, 30) })).xyOk).toBe(true);
+  });
+
+  it('a zero stamped before the homing counts as not set', () => {
+    const stamp = { x: at(9, 0), y: at(9, 0), z: at(9, 0), wco, unhomed: ['x', 'y', 'z'] as ('x' | 'y' | 'z')[] };
+    expect(zeroNow(stamp, wco)).toEqual({ x: null, y: null, z: null });
+    expect(zeroUnhomed(stamp, wco)).toBe(true);
+    expect(zeroState(z({ zero: zeroNow(stamp, wco), unhomed: true }))).toMatchObject({ xyOk: false, zOk: false });
+    // Z probed again after the homing: Z counts, X/Y still not.
+    const zAgain = { ...stamp, z: at(10, 0), unhomed: ['x', 'y'] as ('x' | 'y' | 'z')[] };
+    expect(zeroNow(zAgain, wco)).toEqual({ x: null, y: null, z: at(10, 0) });
+    // The controller has another offset now (set elsewhere): not "before the homing", just from before.
+    expect(zeroUnhomed(stamp, { ...wco, x: 120 })).toBe(false);
+    expect(zeroUnhomed({ ...stamp, unhomed: undefined }, wco)).toBe(false);
+  });
+
+  it('says so in the list', () => {
+    const f = facts({ homed: true, zero: { x: null, y: null, z: null }, unhomed: true });
+    expect(byId(f).zero!.state).toBe('X/Y vor der Referenzfahrt gesetzt, Z fehlt');
+    expect(byId({ ...f, zero: { x: null, y: null, z: at(10, 40) } }).zero!.state).toBe('vor der Referenzfahrt gesetzt, prüfen');
+  });
+
+  it('counts Z after a run of the loaded job only, not after a cut of another job', () => {
+    const noZ = { x: at(10, 0), y: at(10, 0), z: null };
+    expect(zeroZSet(z({ zero: noZ }))).toBe(false);
+    // Another job cut (cutAt), this one never ran (doneAt null): Z is not known to be on this sheet.
+    expect(zeroZSet(z({ zero: noZ, cutAt: at(10, 30) }))).toBe(false);
+    // This job ran: it probed before every pierce.
+    expect(zeroZSet(z({ zero: noZ, cutAt: at(10, 30), doneAt: at(10, 30) }))).toBe(true);
+    // A rest job goes on with the Z zero of the run it continues.
+    expect(zeroZSet(z({ zero: noZ, restAfter: at(10, 30) }))).toBe(true);
+    // Never at the top of the travel.
+    expect(zeroZSet(z({ zTop: true }))).toBe(false);
   });
 });
 
@@ -126,8 +182,11 @@ describe('preflight', () => {
     expect(items.frame!.state).toBe('um 10:45');
   });
 
-  it('a zero from before the job counts as open', () => {
-    expect(byId(facts({ zero: { x: at(9, 0), y: at(9, 0), z: at(9, 0) } })).zero!.ok).toBe(false);
+  it('a zero set before loading the job counts (home, zero, load); one a cut used since does not', () => {
+    const early = { x: at(9, 0), y: at(9, 0), z: at(9, 0) };
+    expect(byId(facts({ zero: early })).zero).toMatchObject({ ok: true, state: 'gesetzt 09:00' });
+    // Another job cut with it since: that sheet is cut, the next one needs its own zero.
+    expect(byId(facts({ zero: early, cutAt: at(9, 30) })).zero).toMatchObject({ ok: false, warn: true, state: 'schon geschnitten, prüfen' });
   });
 
   it('an outline run before the latest zero is open again', () => {
@@ -158,7 +217,7 @@ describe('confirmText', () => {
     duration: 125,
     wco: [107.853, 85.802, -15.8] as const,
     zero: { x: at(10, 42), y: at(10, 42), z: at(10, 42) },
-    loadedAt: at(10, 30),
+    cutAt: null,
     resumedAt: 0,
     doneAt: null,
     now: at(11, 0),
@@ -169,13 +228,14 @@ describe('confirmText', () => {
     const c = confirmText({ ...base, items });
     expect(c.title).toBe('Job starten?');
     expect(c.facts).toEqual(['Kerf Baustahl 3 mm.nc', '7 Zündungen · ca. 2:05 min', 'Nullpunkt X 107,9 · Y 85,8, gesetzt 10:42']);
-    expect(c.open).toBe('Offen: Vorschau nicht angesehen, Umriss nicht abgefahren.');
+    // The outline is optional: an untraced one is not listed as open.
+    expect(c.open).toBe('Offen: Vorschau nicht angesehen.');
     expect(c.start).toBe('Starten');
   });
 
   it('says when the zero is from before and leaves the THC to its own lines', () => {
     const items = preflight(facts({ homed: true, previewSeen: true, framedAt: at(10, 35), thc: { job: 127, set: 120 } }));
-    const c = confirmText({ ...base, zero: { x: at(9, 0), y: at(9, 0), z: at(9, 0) }, items });
+    const c = confirmText({ ...base, zero: { x: at(9, 0), y: at(9, 0), z: at(9, 0) }, cutAt: at(9, 30), items });
     expect(c.facts[2]).toBe('Nullpunkt X 107,9 · Y 85,8, von früher');
     expect(c.open).toBe('Offen: Nullpunkt von früher, Z-Nullpunkt fehlt.');
   });
@@ -210,30 +270,24 @@ describe('after a run of the job', () => {
   const done = facts({ homed: true, zero, previewSeen: true, framedAt: at(10, 45) });
 
   it('was all done before the run', () => {
-    expect(doneText(preflight(done))).toBe('4 von 4 erledigt');
+    expect(preflight(done).every((i) => i.ok)).toBe(true);
   });
 
   it('opens zero and outline again: they belong to the run that ended', () => {
-    const items = byId({ ...done, doneAt: at(10, 50) });
+    const items = byId({ ...done, doneAt: at(10, 50), cutAt: at(10, 50) });
     expect(items.zero).toMatchObject({ ok: false, warn: true, state: 'schon geschnitten, prüfen', open: 'Nullpunkt schon geschnitten' });
     expect(items.frame).toMatchObject({ ok: false, state: 'vor dem letzten Schnitt' });
     expect(items.home!.ok).toBe(true);
   });
 
   it('counts a new zero and outline run after the run', () => {
-    const items = byId({ ...done, zero: { x: at(10, 55), y: at(10, 55), z: at(10, 55) }, framedAt: at(10, 56), doneAt: at(10, 50) });
+    const items = byId({ ...done, zero: { x: at(10, 55), y: at(10, 55), z: at(10, 55) }, framedAt: at(10, 56), doneAt: at(10, 50), cutAt: at(10, 50) });
     expect(items.zero!.ok).toBe(true);
     expect(items.frame!.ok).toBe(true);
   });
 
-  it('counts the open points for the line above Start', () => {
-    expect(openText(preflight({ ...done, doneAt: at(10, 50) }))).toBe('2 Punkte offen');
-    expect(openText(preflight({ ...done, framedAt: null }))).toBe('1 Punkt offen');
-    expect(openText(preflight(done))).toBeNull();
-  });
-
   it('a rest job (no doneAt) keeps the zero it continues with', () => {
-    expect(doneText(preflight({ ...done, doneAt: null }))).toBe('4 von 4 erledigt');
+    expect(preflight({ ...done, doneAt: null }).every((i) => i.ok)).toBe(true);
   });
 });
 
@@ -257,10 +311,6 @@ describe('preflight edges', () => {
     expect(byId(facts({ wcoKnown: false })).zero!.warn).toBe(false);
   });
 
-  it('folds the points done into one line', () => {
-    const items = preflight(facts({ homed: true, previewSeen: true, thc: { job: 127, set: 127 } }));
-    expect(doneText(items)).toBe('3 von 5 erledigt');
-  });
 });
 
 describe('zeroNow', () => {
@@ -289,33 +339,31 @@ describe('zeroNow', () => {
 describe('the Z zero in "Vor dem Start"', () => {
   const xy = { x: at(10, 42), y: at(10, 42) };
 
-  it('is open while Z was not probed for this sheet, and rings "Z antasten"', () => {
+  it('is open while Z was not probed for this sheet', () => {
     const z = byId(facts({ homed: true, zero: { ...xy, z: null } })).zero!;
-    expect(z).toMatchObject({ ok: false, state: 'Z-Nullpunkt fehlt', open: 'Z-Nullpunkt fehlt', warn: true, ring: 'zeroZ' });
-    // Probed before the job was loaded: another sheet.
-    expect(byId(facts({ zero: { ...xy, z: at(10, 0) } })).zero).toMatchObject({ ok: false, state: 'Z-Nullpunkt fehlt' });
+    expect(z).toMatchObject({ ok: false, state: 'Z fehlt: Brenner übers Blech stellen', open: 'Z-Nullpunkt fehlt', warn: true });
+    // Probed before the job was loaded: still on the sheet (loading a job moves nothing).
+    expect(byId(facts({ zero: { ...xy, z: at(10, 0) } })).zero).toMatchObject({ ok: true });
   });
 
   it('is open with Z0 at the top of the travel, even when stamped (Null up there)', () => {
-    expect(byId(facts({ zero: { ...xy, z: at(10, 43) }, zTop: true })).zero).toMatchObject({ ok: false, state: 'Z-Nullpunkt fehlt' });
+    expect(byId(facts({ zero: { ...xy, z: at(10, 43) }, zTop: true })).zero).toMatchObject({ ok: false, state: 'Z fehlt: Brenner übers Blech stellen' });
   });
 
   it('counts a probe after the load, and a run of the job since (it probes every pierce)', () => {
     expect(byId(facts({ zero: { ...xy, z: at(10, 43) } })).zero).toMatchObject({ ok: true, state: 'gesetzt 10:42' });
-    expect(byId(facts({ zero: { ...xy, z: at(10, 43) } })).zero!.ring).toBeUndefined();
     // After a run, X/Y are asked again; Z lies on the sheet the run probed.
-    const after = byId(facts({ zero: { x: at(10, 55), y: at(10, 55), z: null }, doneAt: at(10, 50) })).zero!;
+    const after = byId(facts({ zero: { x: at(10, 55), y: at(10, 55), z: null }, doneAt: at(10, 50), cutAt: at(10, 50) })).zero!;
     expect(after).toMatchObject({ ok: true });
     // A rest job goes on with the Z zero of the run it continues.
     expect(byId(facts({ zero: { ...xy, z: null }, restAfter: at(10, 50) })).zero!.ok).toBe(true);
   });
 
-  it('names both when X/Y and Z are open, and rings X/Y first', () => {
-    const z = byId(facts({ zero: { x: at(9, 0), y: at(9, 0), z: null } })).zero!;
+  it('names both when X/Y and Z are open', () => {
+    const z = byId(facts({ zero: NO_ZERO })).zero!;
     expect(z).toMatchObject({ ok: false, state: 'X/Y von früher, Z fehlt', open: 'Nullpunkt von früher, Z-Nullpunkt fehlt' });
-    expect(z.ring).toBeUndefined();
     // X/Y open alone keeps its words.
-    expect(byId(facts({ zero: { x: at(9, 0), y: at(9, 0), z: at(10, 43) } })).zero!.state).toBe('von früher, prüfen');
+    expect(byId(facts({ zero: { x: at(9, 0), y: at(9, 0), z: at(10, 43) }, cutAt: at(9, 30) })).zero!.state).toBe('schon geschnitten, prüfen');
   });
 });
 
@@ -360,7 +408,7 @@ describe('rest job', () => {
     expect(restTimes(at(10, 50), null)).toEqual({ doneAt: at(10, 50), restAfter: null });
     const zero = { x: at(10, 42), y: at(10, 42), z: at(10, 42) };
     const { doneAt, restAfter } = restTimes(at(11, 10), rest);
-    const items = preflight(facts({ homed: true, zero, doneAt, restAfter }));
+    const items = preflight(facts({ homed: true, zero, doneAt, cutAt: doneAt, restAfter }));
     expect(items.find((i) => i.id === 'zero')?.state).toBe('schon geschnitten, prüfen');
   });
 
@@ -381,7 +429,7 @@ describe('rest job', () => {
       duration: 60,
       wco: [100, 100, -15],
       zero,
-      loadedAt: at(10, 30),
+      cutAt: null,
       resumedAt: 3,
       doneAt: null,
       restAfter: at(10, 50),
@@ -407,10 +455,9 @@ describe('in English', () => {
     locale.lang = 'en';
     const zero = { x: at(10, 42), y: at(10, 42), z: at(10, 42) };
     const items = preflight(facts({ homed: true, zero, thc: { job: 127.5, set: 120 } }));
-    expect(items.map((i) => i.label)).toEqual(['Homing', 'Zero for this sheet', 'Preview viewed', 'Outline traced', 'THC target as in the job']);
+    expect(items.map((i) => i.id)).toEqual(['home', 'zero', 'preview', 'frame', 'thc']);
     expect(items.find((i) => i.id === 'thc')?.state).toBe('job 127.5 V, THC 120 V');
-    expect(openText(items)).toBe('3 checks open');
-    expect(doneText(items)).toBe('2 of 5 done');
+    expect(items.filter((i) => i.ok).map((i) => i.id)).toEqual(['home', 'zero']);
     const c = confirmText({
       simulated: false,
       name: 'part.nc',
@@ -418,7 +465,7 @@ describe('in English', () => {
       duration: 125,
       wco: [107.853, -85.802, -15.8],
       zero,
-      loadedAt: at(10, 30),
+      cutAt: null,
       resumedAt: 3,
       doneAt: null,
       now: at(11, 0),
