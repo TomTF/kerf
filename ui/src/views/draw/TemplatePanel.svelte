@@ -83,7 +83,8 @@
           {#if v}
             <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
           {/if}
-          <span>{t.name}</span>
+          <!-- A soft hyphen lets a long word break inside a narrow tile instead of touching its edges. -->
+          <span>{t.name.replace(/(blech|platte)$/, '\u00ad$1')}</span>
         </button>
       {/each}
     </div>
@@ -146,12 +147,15 @@
     padding: var(--space-2) var(--space-1);
     min-height: 96px;
     min-width: 0;
+    text-align: center;
+    hyphens: manual;
     background: var(--surface-2);
     border: 1px solid var(--border);
     border-radius: var(--radius-m);
     color: var(--text-2);
     font: inherit;
-    font-size: 14px;
+    font-size: 13px;
+    line-height: 1.25;
     cursor: pointer;
   }
   .tile.sel {
@@ -159,9 +163,10 @@
     background: var(--accent-bg);
     color: var(--text);
   }
+  /* 44 px high: a tile with a two-line name ("Knoten-blech") keeps the height of the others. */
   .tile svg {
     width: 64px;
-    height: 52px;
+    height: 44px;
   }
   .tile path {
     fill: var(--surface-3);

@@ -94,3 +94,37 @@ export function formatSeconds(ms: number | undefined): string {
   if (ms === undefined || Number.isNaN(ms)) return '–';
   return String(Math.round(ms / 10) / 100).replace('.', ',');
 }
+
+/** From here on (ms) a machine without reports counts as lost: red (as the arc line, arc-alarm.ts). */
+export const DATA_LOST_MS = 5000;
+
+/** What the status bar needs to say about the link and the machine. */
+export interface BarFacts {
+  link: 'connected' | 'connecting' | 'disconnected';
+  reconnecting: boolean;
+  /** The latest report; null while none came since connecting. */
+  state: MachineState | null;
+  /** No report for this long (ms) while connected (machine.silentMs); 0 while they come. */
+  silentMs: number;
+  /** An alarm the controller reported (text), or null. */
+  alarm: string | null;
+}
+
+/**
+ * The state at the left of the status bar. Before the first report it waits (amber, like the
+ * chip); reports that stop are amber at first and red once they count as lost.
+ */
+export function barState(f: BarFacts): { label: string; tone: Tone } {
+  if (f.reconnecting) return { label: 'Verbindung verloren', tone: 'warn' };
+  if (f.link === 'connecting') return { label: 'Verbinde …', tone: 'neutral' }; // as the chip
+  if (f.link === 'connected' && !f.state) return { label: 'Warte auf Daten …', tone: 'warn' };
+  if (f.link === 'connected' && f.silentMs > 0) return { label: 'Keine Daten von der Steuerung', tone: f.silentMs >= DATA_LOST_MS ? 'danger' : 'warn' };
+  // The start lock is normal, not a fault.
+  if (f.state?.kind === 'alarm' && !f.alarm) return { label: 'Gesperrt', tone: 'warn' };
+  return describeState(f.state ?? undefined);
+}
+
+/** The red status bar: a real fault, an alarm code or reports lost. The start lock stays calm. */
+export function barAlarmed(f: BarFacts): boolean {
+  return f.alarm !== null || (f.link === 'connected' && f.silentMs >= DATA_LOST_MS);
+}

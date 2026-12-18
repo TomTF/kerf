@@ -231,3 +231,25 @@ export function adoptedNote(via: 'sd' | 'stream', pct: number | null): string {
       : 'Kerf sendet ihn weiter, zeigt aber keinen Fortschritt.';
   return `${how} Anhalten: Stopp in der Statusleiste.`;
 }
+
+/** Why "Ab Kontur N fortsetzen" is locked after a stop or abort; null when it may be used. */
+export function resumeBlock(f: { connected: boolean; alarm: boolean }): string | null {
+  if (!f.connected) return 'Nicht verbunden';
+  if (f.alarm) return 'Erst Referenzfahrt';
+  return null;
+}
+
+/**
+ * The steps after an alarm in the result box. With "Erst Referenzfahrt" under the locked button
+ * the homing is not said a second time.
+ */
+export function alarmStepsText(block: string | null): string {
+  // Non-breaking before each dot, so a wrapped line never starts with one.
+  return block === 'Erst Referenzfahrt' ? 'Nullpunkt bleibt\u00a0· Blech nicht verschieben' : 'Referenzfahrt nötig\u00a0· Nullpunkt bleibt\u00a0· Blech nicht verschieben';
+}
+
+/** The reason line at a locked resume button; none when the stop reason above already says it. */
+export function blockLine(block: string | null, reason: string | null): string | null {
+  if (block === 'Nicht verbunden' && reason?.startsWith('Verbindung')) return null;
+  return block;
+}

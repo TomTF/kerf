@@ -22,7 +22,7 @@
     type PreflightId,
     type PreflightItem,
   } from '../job/preflight';
-  import { adoptedNote, sideRun } from '../job/run';
+  import { adoptedNote, resumeBlock, sideRun } from '../job/run';
   import { planSummary, sheetMatch, sheetSubtitle } from '../job/sheet-job';
   import { StartConfirm } from '../job/start-confirm.svelte';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
@@ -81,8 +81,12 @@
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
+  /** The result box says why going on is locked; the line under Start does not say it again. */
+  const resumeSaysWhy = $derived(
+    !!job.outcome?.resume && resumeBlock({ connected: machine.link === 'connected', alarm: machine.status?.state.kind === 'alarm' }) !== null,
+  );
   const startHint = $derived(
-    !p || job.busy
+    !p || job.busy || resumeSaysWhy
       ? ''
       : job.errors.length
         ? `${job.errors.length} Fehler – erst in der Vorschau ansehen`
@@ -153,21 +157,20 @@
   let showDone = $state(false);
   /**
    * On low screens the list sits below the fold of the job's facts. Then a line above Start
-   * counts the open points; a tap scrolls the list into view.
+   * counts the open points; a tap scrolls the list into view. Only while none of the list shows
+   * (part of it in view is the list itself), and not beside a result box: going on is the next
+   * step there, and the line would take the room the list needs.
    */
   let bodyEl: HTMLElement | undefined = $state();
   let listEl: HTMLElement | undefined = $state();
-  let listCut = $state(false);
+  let listHidden = $state(false);
   $effect(() => {
     if (!bodyEl || !listEl) return;
-    const io = new IntersectionObserver(([e]) => (listCut = (e?.intersectionRatio ?? 1) < 0.99), {
-      root: bodyEl,
-      threshold: [0, 0.25, 0.5, 0.75, 0.99, 1],
-    });
+    const io = new IntersectionObserver(([e]) => (listHidden = !(e?.isIntersecting ?? true)), { root: bodyEl, threshold: [0] });
     io.observe(listEl);
     return () => io.disconnect();
   });
-  const openLine = $derived(showList && listCut ? openText(items) : null);
+  const openLine = $derived(showList && listHidden && !job.outcome ? openText(items) : null);
   const confirmation = $derived(
     p
       ? confirmText({
@@ -244,16 +247,17 @@
   <div class="empty">
     {@render adoptedBox()}
     {#if job.result && !job.busy}<p class="muted" role="status">{job.result}</p>{/if}
-    <p>Noch kein Job geladen.</p>
+    {#if !job.busy}<p>Noch kein Job geladen.</p>{/if}
     {#if plate.parts.length}
       <div class="offer">
-        <Button variant="primary" size="l" disabled={!!takeBlock || job.busy} onclick={take}>Von der Tafel holen</Button>
+        <Button variant={job.busy ? 'secondary' : 'primary'} size="l" disabled={!!takeBlock || job.busy} onclick={take}>Von der Tafel holen</Button>
         <span class="sub">{sheetSummary}</span>
         {#if takeBlock}<span class="muted">{takeBlock}</span>{/if}
         {@render ack()}
       </div>
     {:else}
-      <Button variant="primary" size="l" onclick={onsheet}>Teile auf der Tafel anordnen</Button>
+      <!-- While a job taken over runs, loading waits: nothing here is the next step. -->
+      <Button variant={job.busy ? 'secondary' : 'primary'} size="l" disabled={job.busy} onclick={onsheet}>Teile auf der Tafel anordnen</Button>
     {/if}
     <Button disabled={job.busy} onclick={() => fileInput?.click()}><Icon name="library" size={18} />G-Code-Datei öffnen</Button>
     <p class="muted">Fertige Programme, etwa aus Fusion (Plasma-Post), kommen als Datei. Vor dem Start lässt sich jeder Job in der Vorschau abspielen.</p>
@@ -391,8 +395,8 @@
               {#if confirm.error}<p class="muted">Nicht gesetzt: {confirm.error}</p>{/if}
             {:else}
               <p class="thcline">
-                THC bereit: Soll <span class="mono">{formatVolts(thc.status.target)}&nbsp;V</span>{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, wartet nach dem Zünden
-                  <span class="mono">{formatSeconds(thc.settings.pierceDelayMs)}&nbsp;s</span>{/if}.
+                THC bereit: Soll {formatVolts(thc.status.target)}&nbsp;V{#if jobTarget !== null}{' wie im Job'}{/if}{#if thc.settings?.pierceDelayMs !== undefined}, wartet nach dem Zünden
+                  {formatSeconds(thc.settings.pierceDelayMs)}&nbsp;s{/if}.
               </p>
             {/if}
           {/if}
@@ -666,11 +670,21 @@
       min-height: 56px;
     }
   }
-  /* Up to 1024 × 768: with a result in the footer, preview and facts give way (the result names
-     the contour, the preview button shows it). */
+  /* Up to 1024 × 768: with a result in the footer, the facts give way and the picture takes only
+     the room left over, never the list's (the result names the contour, the preview button
+     shows it). Below 40 px it is left out rather than shown as a sliver. */
   @media (max-height: 780px) {
-    .body.result .preview,
+    .body.result .preview {
+      flex: 1 1 0;
+      min-height: 0;
+      container-type: size;
+    }
     .body.result .facts {
+      display: none;
+    }
+  }
+  @container (max-height: 39px) {
+    .preview > :global(*) {
       display: none;
     }
   }
@@ -742,9 +756,11 @@
     grid-template-columns: 1fr 1.5fr;
     gap: var(--space-6);
   }
+  /* Running text: the normal font, figures of equal width. */
   .thcline {
     font-size: 14px;
     color: var(--text-2);
+    font-variant-numeric: tabular-nums;
   }
   .thcline.warn {
     color: var(--warn);

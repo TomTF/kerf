@@ -43,8 +43,13 @@
       opacity: 0.25;
     }
   }
-  .lost {
+  .lost,
+  .wait {
     color: var(--warn);
+  }
+  .wait .dot {
+    background: var(--warn);
+    animation: pulse 1s ease-in-out infinite alternate;
   }
   .lost .dot {
     background: var(--warn);

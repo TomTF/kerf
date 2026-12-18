@@ -310,14 +310,17 @@
       {/if}
       <TextField label="Name" bind:value={sketchOut.name} placeholder="Skizze" />
       <NumberField label="Anzahl" value={sketchOut.count} unit="" min={1} max={200} int onchange={(v) => (sketchOut.count = v)} />
-      <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
-      {#if asking}
-        <SaveChoice question={asking} many={(result?.parts.length ?? 0) > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
-      {:else}
-        <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
-      {/if}
     </AddBar>
   </Card>
+  <!-- Stays at the bottom of the column while the cards above scroll (low screens). -->
+  <div class="foot">
+    <Button variant="primary" size="l" disabled={!result} onclick={add}>Auf die Tafel</Button>
+    {#if asking}
+      <SaveChoice question={asking} many={(result?.parts.length ?? 0) > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
+    {:else}
+      <Button disabled={!result} onclick={keep}>In Bibliothek speichern</Button>
+    {/if}
+  </div>
   </div>
 </div>
 
@@ -335,9 +338,21 @@
     flex-direction: column;
     gap: var(--space-3);
     overflow-y: auto;
+    scrollbar-width: auto;
+    scrollbar-color: var(--border-strong) transparent;
   }
   .side > :global(*) {
     flex: none;
+  }
+  .foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-top: var(--space-2);
+    background: var(--bg);
   }
   .board {
     display: flex;

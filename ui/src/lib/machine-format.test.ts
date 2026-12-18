@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { alarmText, describeState, formatMm, formatSeconds, messageText } from './machine-format';
+import { alarmText, barAlarmed, barState, describeState, formatMm, formatSeconds, messageText, type BarFacts } from './machine-format';
 
 describe('machine-format', () => {
   it('labels states with a tone', () => {
@@ -28,5 +28,30 @@ describe('formatSeconds', () => {
     expect(formatSeconds(1000)).toBe('1');
     expect(formatSeconds(0)).toBe('0');
     expect(formatSeconds(undefined)).toBe('–');
+  });
+});
+
+describe('status bar state', () => {
+  const f = (over: Partial<BarFacts> = {}): BarFacts => ({ link: 'connected', reconnecting: false, state: { kind: 'idle' }, silentMs: 0, alarm: null, ...over });
+
+  it('waits in amber for the first report, also once it is late', () => {
+    expect(barState(f({ state: null }))).toEqual({ label: 'Warte auf Daten …', tone: 'warn' });
+    expect(barState(f({ state: null, silentMs: 3000 }))).toEqual({ label: 'Warte auf Daten …', tone: 'warn' });
+    expect(barAlarmed(f({ state: null }))).toBe(false);
+  });
+
+  it('reports that stop are amber first, red once they count as lost', () => {
+    expect(barState(f({ silentMs: 2000 }))).toEqual({ label: 'Keine Daten von der Steuerung', tone: 'warn' });
+    expect(barAlarmed(f({ silentMs: 2000 }))).toBe(false);
+    expect(barState(f({ silentMs: 5000 }))).toEqual({ label: 'Keine Daten von der Steuerung', tone: 'danger' });
+    expect(barAlarmed(f({ silentMs: 5000 }))).toBe(true);
+  });
+
+  it('keeps the start lock calm and an alarm red', () => {
+    expect(barState(f({ state: { kind: 'alarm' } }))).toEqual({ label: 'Gesperrt', tone: 'warn' });
+    expect(barAlarmed(f({ state: { kind: 'alarm' }, alarm: 'Endschalter ausgelöst' }))).toBe(true);
+    expect(barState(f({ reconnecting: true, link: 'connecting' })).label).toBe('Verbindung verloren');
+    expect(barState(f({ link: 'connecting' })).label).toBe('Verbinde …');
+    expect(barState(f()).label).toBe('Bereit');
   });
 });

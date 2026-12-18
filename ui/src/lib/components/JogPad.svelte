@@ -160,6 +160,12 @@
     grid-template-rows: repeat(3, 64px);
     gap: var(--space-2);
   }
+  /* Low screens (1280 × 800 and below): still large keys, and the cards fit without scrolling. */
+  @media (max-height: 820px) {
+    .pad {
+      grid-template-rows: repeat(3, 56px);
+    }
+  }
   .key {
     border-radius: var(--radius-m);
     border: 1px solid var(--border-strong);
@@ -197,11 +203,16 @@
     color: var(--text-muted);
     text-align: center;
   }
-  /* Low screens (1280 × 720): the pad keeps glove size but gets tighter, and the standing hint
-     gives way; a reason why the keys are off still shows. */
+  /* Low screens (1280 × 720): keys still large enough for gloves (52 px) but tighter, so both
+     cards of the column fit beside the job panel; the standing hint gives way, a reason why the
+     keys are off still shows. */
   @media (max-height: 760px) {
+    .jog {
+      gap: var(--space-2);
+    }
     .pad {
-      grid-template-rows: repeat(3, 56px);
+      grid-template-rows: repeat(3, 52px);
+      gap: 6px;
     }
     .hint.static {
       display: none;

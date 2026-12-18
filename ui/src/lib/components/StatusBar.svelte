@@ -5,29 +5,18 @@
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
   import { notice } from '../notice.svelte';
-  import { describeState, formatMm } from '../machine-format';
+  import { barAlarmed, barState, formatMm } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
 
   const st = $derived(machine.status);
-  const state = $derived(
-    machine.reconnect
-      ? { label: 'Verbindung verloren', tone: 'warn' as const }
-      : machine.link === 'connecting'
-      ? { label: 'Verbinde …', tone: 'neutral' as const } // same as the chip, not "Nicht verbunden"
-      : machine.stale
-      ? { label: 'Keine Daten von der Steuerung', tone: 'danger' as const }
-      : machine.link === 'connected' && !st
-      ? { label: 'Warte auf Stand …', tone: 'neutral' as const } // connected, first report not in yet
-      : st?.state.kind === 'alarm' && !machine.alarm
-        ? { label: 'Gesperrt', tone: 'warn' as const } // start lock: normal, not a fault
-        : describeState(st?.state),
-  );
+  const bar = $derived({ link: machine.link, reconnecting: machine.reconnect !== null, state: st?.state ?? null, silentMs: machine.silentMs, alarm: machine.alarm });
+  const state = $derived(barState(bar));
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
   const connected = $derived(machine.link === 'connected');
-  // Red bar only for real faults: an alarm code or lost data. The start lock stays calm.
-  const alarmed = $derived(machine.alarm !== null || machine.stale);
+  // Red bar only for real faults: an alarm code or reports lost. The start lock stays calm.
+  const alarmed = $derived(barAlarmed(bar));
   /** Every state reads "Simulator · …" there, so the simulator is never taken for the machine. */
   const simulated = $derived(machine.targetKind === 'simulator');
 

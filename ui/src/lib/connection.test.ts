@@ -118,6 +118,12 @@ describe('header chip', () => {
     expect(chipLabel({ ...base, link: 'connected', target: { kind: 'controller', url: 'ws://192.168.0.190/' } }).text).toBe('192.168.0.190');
   });
 
+  it('waits in amber for the first report, not green', () => {
+    const target = { kind: 'controller', url: 'ws://192.168.0.190/' } as const;
+    expect(chipLabel({ ...base, link: 'connected', target, status: null })).toEqual({ text: 'Warte auf Daten …', tone: 'wait' });
+    expect(chipLabel({ ...base, link: 'connected', target, status: {} }).tone).toBe('ok');
+  });
+
   it('says where it connects to and when the link is lost', () => {
     expect(chipLabel({ ...base, link: 'connecting', pending: { kind: 'controller', url: 'ws://192.168.0.190/' } }).text).toBe('Verbinde mit 192.168.0.190 …');
     expect(chipLabel({ ...base, link: 'connecting', pending: { kind: 'simulator' } }).text).toBe('Verbinde mit dem Simulator …');
@@ -419,13 +425,15 @@ describe('network search', () => {
 
 describe('menu job note', () => {
   it('says the job on the controller once', () => {
-    // Detached SD job, menu open: the line under the state says it, not the reason below.
+    // Detached SD job, menu open: the line under the state says it runs, the reason below why
+    // switching waits.
+    expect(DETACHED_BLOCK).toBe('Wechseln geht erst, wenn der Job auf der Steuerung fertig ist.');
     expect(menuJobNote({ detached: true, adopted: null, asking: false, block: DETACHED_BLOCK })).toEqual({
-      head: 'Auf der Maschine läuft noch ein Job von der SD-Karte.',
-      foot: null,
+      head: 'Auf der Steuerung läuft noch ein Job von der SD-Karte.',
+      foot: DETACHED_BLOCK,
     });
-    // The disconnect question is open: it says it alone.
-    expect(menuJobNote({ detached: true, adopted: 'sd', asking: true, block: DETACHED_BLOCK })).toEqual({ head: null, foot: null });
+    // The disconnect question is open: it says that the job runs.
+    expect(menuJobNote({ detached: true, adopted: 'sd', asking: true, block: DETACHED_BLOCK })).toEqual({ head: null, foot: DETACHED_BLOCK });
     expect(menuJobNote({ detached: true, adopted: 'stream', asking: false, block: null }).head).toBe('Ein Job läuft (von vorher).');
     // Other reasons stay.
     expect(menuJobNote({ detached: false, adopted: null, asking: false, block: 'Die Maschine fährt gerade. Wechseln geht erst, wenn sie steht.' })).toEqual({

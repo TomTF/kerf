@@ -117,15 +117,21 @@ export interface LinkView {
   pending: Target | null;
   /** Controller name from FluidNC, if it gave one. */
   name: string | null;
+  /** The latest report; null while none came since connecting (undefined: not known here). */
+  status?: object | null;
 }
 
-export type ChipTone = 'off' | 'busy' | 'sim' | 'ok' | 'lost';
+export type ChipTone = 'off' | 'busy' | 'wait' | 'sim' | 'ok' | 'lost';
+
+/** Connected, but the first report has not come yet. */
+export const WAIT_FOR_DATA = 'Warte auf Daten …';
 
 /** Text and tone of the header chip. The simulator gets its own tone, so it is never taken for the machine. */
 export function chipLabel(v: LinkView): { text: string; tone: ChipTone } {
   if (v.reconnect) return { text: `Verbindung verloren · Versuch ${v.reconnect.attempt}`, tone: 'lost' };
   if (v.link === 'connecting') return { text: v.pending ? `Verbinde mit ${place(v.pending)} …` : 'Verbinde …', tone: 'busy' };
   if (v.link === 'connected' && v.target) {
+    if (v.status === null) return { text: WAIT_FOR_DATA, tone: 'wait' };
     return v.target.kind === 'simulator'
       ? { text: 'Simulator · schneidet nicht', tone: 'sim' }
       : { text: machineLabel(v.target.url, v.name), tone: 'ok' };
@@ -177,7 +183,7 @@ export function switchBlock(jobBusy: boolean, state: MachineState['kind'] | unde
 }
 
 /** An SD job that went on without Kerf: anything but its own controller is held back. */
-export const DETACHED_BLOCK = 'Auf der Steuerung läuft noch ein Job';
+export const DETACHED_BLOCK = 'Wechseln geht erst, wenn der Job auf der Steuerung fertig ist.';
 
 /** What decides whether a connect may start. */
 export interface ConnectContext {
@@ -379,16 +385,16 @@ export function menuActions(c: ConnectContext & { savedUrl: string; failure: Tar
 
 /**
  * The connection menu's lines about a job on the controller, so that each thing is said once:
- * the line under the state, the reason under the held-back choices. While the disconnect
- * question is open it says it; the other two keep quiet.
+ * the line under the state says that it runs, the reason under the held-back choices why they
+ * wait. While the disconnect question is open it says that the job runs; the line keeps quiet.
  */
 export function menuJobNote(f: { detached: boolean; adopted: 'stream' | 'sd' | null; asking: boolean; block: string | null }): {
   head: string | null;
   foot: string | null;
 } {
-  const foot = f.block === DETACHED_BLOCK && (f.detached || f.asking) ? null : f.block;
+  const foot = f.block;
   if (!f.detached || f.asking) return { head: null, foot };
-  return { head: f.adopted === 'stream' ? 'Ein Job läuft (von vorher).' : 'Auf der Maschine läuft noch ein Job von der SD-Karte.', foot };
+  return { head: f.adopted === 'stream' ? 'Ein Job läuft (von vorher).' : 'Auf der Steuerung läuft noch ein Job von der SD-Karte.', foot };
 }
 
 /** What a menu choice does; a held-back choice does nothing. Returns whether it ran. */

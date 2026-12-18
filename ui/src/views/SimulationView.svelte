@@ -21,7 +21,8 @@
   let highlight = $state<number | null>(null);
 
   const p = $derived(job.program);
-  const t = $derived(job.playhead);
+  // Never past the end (a shorter program after a turn): the time and the Z marker stay on the chart.
+  const t = $derived(p ? Math.min(job.playhead, p.duration) : job.playhead);
   const head = $derived(p ? headAt(p, t) : null);
   const move = $derived(p ? moveAt(p, t) : undefined);
   const contour = $derived(p?.contours.findLast((c) => c.t0 <= t + 1e-9));

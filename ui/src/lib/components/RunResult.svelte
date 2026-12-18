@@ -1,7 +1,8 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import { job } from '../job/job.svelte';
-  import type { Outcome } from '../job/run';
+  import { alarmStepsText, blockLine, resumeBlock, type Outcome } from '../job/run';
+  import { machine } from '../machine.svelte';
   import { ring } from '../spot.svelte';
 
   /**
@@ -12,6 +13,8 @@
   let { outcome, onpick }: { outcome: Outcome; onpick: () => void } = $props();
 
   let error = $state<string | null>(null);
+  /** Going on needs the machine: connected and out of the alarm. */
+  const block = $derived(resumeBlock({ connected: machine.link === 'connected', alarm: machine.status?.state.kind === 'alarm' }));
 
   function resume() {
     if (!outcome.resume) return;
@@ -29,14 +32,17 @@
 
 <div class="result {outcome.kind}" role="status">
   <strong>{outcome.title}</strong>
-  {#if outcome.reason}<span class="reason">{outcome.reason}</span>{/if}
+  <!-- An alarm is a fault: red, as the status bar. The banner above leaves it to this box. -->
+  {#if outcome.reason}<span class="reason" class:alarm={outcome.alarmSteps && machine.alarm === outcome.reason}>{outcome.reason}</span>{/if}
+  <!-- Right above the locked button: why it waits, in the line of the steps after an alarm. -->
   {#if outcome.alarmSteps}
-    <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
-    <p class="steps">Referenzfahrt nötig&nbsp;· Nullpunkt bleibt&nbsp;· Blech nicht verschieben</p>
+    <p class="steps">{#if outcome.resume && block}<span class="why">{block}</span>&nbsp;·{' '}{/if}{alarmStepsText(outcome.resume ? block : null)}</p>
+  {:else if outcome.resume && blockLine(block, outcome.reason)}
+    <span class="why">{blockLine(block, outcome.reason)}</span>
   {/if}
   {#if outcome.resume}
     <div class="pair">
-      <Button variant="primary" onclick={resume}>Ab Kontur {outcome.resume.number} fortsetzen</Button>
+      <Button variant="primary" disabled={block !== null} onclick={resume}>Ab Kontur {outcome.resume.number} fortsetzen</Button>
       <Button onclick={pick}>Andere Kontur wählen</Button>
     </div>
   {/if}
@@ -66,6 +72,14 @@
   .reason {
     color: var(--text-2);
     line-height: 1.4;
+  }
+  .reason.alarm {
+    color: var(--danger);
+    font-weight: 600;
+  }
+  .why {
+    color: var(--warn);
+    font-weight: 600;
   }
   /* A resume that could not be loaded ("Job läuft noch") is no fault of the machine. */
   .reason.err {

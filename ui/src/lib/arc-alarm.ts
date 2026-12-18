@@ -8,6 +8,7 @@
  */
 import type { ThcStatus } from './backend/types';
 import type { Link } from './connection';
+import { DATA_LOST_MS } from './machine-format';
 
 export interface ArcFacts {
   machineLink: Link;
@@ -33,8 +34,8 @@ export const ARC_GAP = 'Steuerung antwortet nicht – Lichtbogen an';
 
 /** A gap in the machine's reports this long (ms) is worth a word: WLAN gaps of 1–2 s are normal. */
 export const GAP_WARN_MS = 3000;
-/** From here on a silent machine counts as lost: the red line. */
-export const GAP_LOST_MS = 5000;
+/** From here on a silent machine counts as lost: the red line (as the status bar). */
+export const GAP_LOST_MS = DATA_LOST_MS;
 
 /** The line to show, or null. */
 export function arcAlarm(f: ArcFacts): ArcAlarm | null {

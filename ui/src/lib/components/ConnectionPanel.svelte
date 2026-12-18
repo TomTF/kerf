@@ -126,7 +126,8 @@
       </details>
     {/if}
   {:else if machine.error}<p class="error" role="alert">{machine.error}</p>{/if}
-  {#if connected && machine.sd !== 'unknown'}
+  <!-- The simulator has no SD card and no WLAN: nothing to say about either. -->
+  {#if connected && machine.targetKind === 'controller' && machine.sd !== 'unknown'}
     <p class="hint">
       {machine.sd === 'ready'
         ? 'Jobs laufen von der SD-Karte: ein WLAN-Aussetzer unterbricht den Schnitt nicht.'

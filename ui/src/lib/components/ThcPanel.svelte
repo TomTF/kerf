@@ -78,10 +78,10 @@
         {/if}
         <span class="phase">{thc.stale ? 'Keine Daten vom THC' : st ? thcPhase(st) : '…'}</span>
       </div>
+      <!-- Whether the arc stands, the big line above says (volts or "kein Lichtbogen"). -->
       <dl>
         <div><dt>Soll</dt><dd class="mono">{formatVolts(st?.target)} V</dd></div>
         <div><dt>Korrektur</dt><dd>{formatOffset(st?.offset)}</dd></div>
-        <div><dt>Lichtbogen</dt><dd>{st ? (st.arcOk ? 'steht' : 'aus') : '–'}</dd></div>
         <div><dt>Freigabe</dt><dd>{st ? (st.enable ? 'an' : 'aus') : '–'}</dd></div>
         {#if !simulated}<div><dt>WLAN</dt><dd>{st ? signalText(st.rssi) : '–'}</dd></div>{/if}
       </dl>

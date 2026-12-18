@@ -71,7 +71,7 @@
     {#if detachedOn && !connecting}
       {@const back = detachedOn}
       <div class="fail" role="status">
-        <strong>Auf der Maschine läuft noch ein Job von der SD-Karte</strong>
+        <strong>Auf der Steuerung läuft noch ein Job von der SD-Karte</strong>
         <p class="muted">Kerf sieht ihn erst wieder nach dem Verbinden. Anhalten nur an der Maschine.</p>
         <div class="row">
           <Button variant="primary" onclick={() => connect(back)}>Wieder verbinden</Button>

@@ -48,7 +48,8 @@
   // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
   const jobParam = isTauri ? null : params.get('job');
   function previewJob() {
-    if (params.has('sim')) job.playhead = Number(params.get('sim')) || 0;
+    // Never past the end: the time would read "0:13 / 0:11" and the marker leave the chart.
+    if (params.has('sim')) job.playhead = Math.min(Number(params.get('sim')) || 0, job.program?.duration ?? 0);
     if (params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
     if (params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
   }
@@ -153,7 +154,9 @@
         }}
       />
     {/if}
-    <main>
+    <!-- `edge`: Maschine keeps the notice strip free only under its cards; the job panel at the
+         right reaches down to the status bar, and the notice line stops short of it. -->
+    <main class:edge={view === 'machine' && !simulating} style:--notice-right="{view === 'machine' && !simulating ? nav.noticeRight : 0}px">
     {#if view === 'machine' && simulating}
       <SimulationView
         from={simFrom}
@@ -220,6 +223,9 @@
   main {
     position: relative;
     padding-bottom: calc(var(--notice-h) - var(--space-2));
+  }
+  main.edge {
+    padding-bottom: 0;
   }
   header {
     min-height: 64px;

@@ -203,13 +203,14 @@
     <Card title="Material">
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
-          <span><strong>{cut.material} {n(cut.thickness)} mm</strong> <span class="nowrap">· {cut.torch}</span></span>
-          <span class="mono">{n(cut.feed)} mm/min · {n(cut.volts)} V · Fuge {n(cut.kerf)}</span>
+          <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
+          <span><strong>{cut.material} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {cut.torch}</span>
+          <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· Fuge&nbsp;{n(cut.kerf)}</span>
           <span class="change">Ändern</span>
         </button>
       {:else if cut && adjusting}
         <!-- While adjusting, only the chosen entry and its values: the choice above would push them out of view. -->
-        <p class="entry"><strong>{cut.material} {n(cut.thickness)} mm</strong> · {cut.torch}</p>
+        <p class="entry"><strong>{cut.material} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {cut.torch}</p>
         <div class="fields">
           <NumberField label="Vorschub" unit="mm/min" value={cut.feed} {...fieldRange('feed', cut)} onchange={(v) => setCut('feed', v)} />
           <NumberField label="Sollspannung" unit="V" value={cut.volts} {...fieldRange('volts', cut)} onchange={(v) => setCut('volts', v)} />
@@ -554,9 +555,6 @@
     color: var(--text);
     font-size: 14px;
     font-weight: 600;
-  }
-  .nowrap {
-    white-space: nowrap;
   }
   dl {
     margin: 0;

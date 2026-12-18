@@ -3,6 +3,9 @@ import { PLATE_WITH_HOLE } from './fixtures';
 import { readProgram } from './program';
 import {
   adoptedNote,
+  alarmStepsText,
+  blockLine,
+  resumeBlock,
   barText,
   contourText,
   endWord,
@@ -314,5 +317,24 @@ describe('a job taken over after a reload', () => {
     expect(adoptedNote('sd', 41.6)).toBe('Von der SD-Karte, 42 % der Datei gelesen. Anhalten: Stopp in der Statusleiste.');
     expect(adoptedNote('sd', null)).toBe('Von der SD-Karte. Anhalten: Stopp in der Statusleiste.');
     expect(adoptedNote('stream', null)).toBe('Kerf sendet ihn weiter, zeigt aber keinen Fortschritt. Anhalten: Stopp in der Statusleiste.');
+  });
+});
+
+describe('resume after a stop', () => {
+  it('is locked without a link or in an alarm, and says why once', () => {
+    expect(resumeBlock({ connected: false, alarm: false })).toBe('Nicht verbunden');
+    expect(resumeBlock({ connected: true, alarm: true })).toBe('Erst Referenzfahrt');
+    expect(resumeBlock({ connected: true, alarm: false })).toBeNull();
+    expect(alarmStepsText('Erst Referenzfahrt')).toBe('Nullpunkt bleibt\u00a0· Blech nicht verschieben');
+    expect(alarmStepsText(null)).toBe('Referenzfahrt nötig\u00a0· Nullpunkt bleibt\u00a0· Blech nicht verschieben');
+  });
+});
+
+describe('reason at a locked resume button', () => {
+  it('is said once: not again below "Verbindung getrennt"', () => {
+    expect(blockLine('Nicht verbunden', 'Verbindung getrennt')).toBeNull();
+    expect(blockLine('Nicht verbunden', 'Gestoppt')).toBe('Nicht verbunden');
+    expect(blockLine('Erst Referenzfahrt', 'Endschalter ausgelöst')).toBe('Erst Referenzfahrt');
+    expect(blockLine(null, 'Verbindung getrennt')).toBeNull();
   });
 });

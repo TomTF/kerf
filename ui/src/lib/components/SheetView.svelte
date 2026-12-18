@@ -4,6 +4,7 @@
    * Parts can be tapped (select) and dragged (move); toolpaths are drawn on top when given.
    */
   import { contourBox, shapePath, svgPath, type Box } from '../cam/layout';
+  import { placeLabels } from '../cam/labels';
   import type { Shape, Sheet, Toolpath } from '../cam/types';
 
   let {
@@ -86,16 +87,8 @@
 
   const shift = (id: number) => (drag?.id === id ? `translate(${drag.dx} ${drag.dy})` : undefined);
 
-  /** Cut order numbers; one that would sit on top of an earlier one is left out. */
-  const order = $derived.by(() => {
-    const out: { n: number; x: number; y: number }[] = [];
-    paths?.forEach((t, i) => {
-      const [x, y] = t.pierce;
-      if (out.some((o) => Math.abs(o.x - x) < font * 2.2 && Math.abs(o.y - y) < font * 1.1)) return;
-      out.push({ n: i + 1, x, y });
-    });
-    return out;
-  });
+  /** Cut order numbers, moved aside where they would cover each other (screen axes, Y down). */
+  const order = $derived(paths ? placeLabels(paths.map((t) => [t.pierce[0], sheet.h - t.pierce[1]] as const), font) : []);
 
   /** Hit area at least 48 px on screen, centred on the part. */
   function hit(b: Box) {
@@ -165,7 +158,7 @@
   </g>
   {#if paths && !drag}
     {#each order as o (o.n)}
-      <text class="num" x={o.x + font / 3} y={sheet.h - o.y - font / 3} font-size={font} stroke-width={3 / scale}>{o.n}</text>
+      <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
     {/each}
   {/if}
   <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>Nullpunkt</text>

@@ -69,7 +69,21 @@
   });
 
   /** Height of the banners above the cards: the sticky job panel (narrow screens) leaves room for them. */
-  let bannersHeight = $state(0);
+  /** Height of the grid below all banners (also the app's arc line): the narrow layout sizes the job panel by it. */
+  let gridHeight = $state(0);
+
+  /**
+   * The job panel reaches down to the status bar; the notice line covers only the columns left
+   * of it (see NoticeBar), whose bottom keeps the strip free.
+   */
+  let sideEl: HTMLElement | undefined = $state();
+  let sideWidth = $state(0);
+  $effect(() => {
+    void sideWidth; // measured again when the panel changes its width (window, run display)
+    const main = sideEl?.closest('main');
+    nav.noticeRight = sideEl && main ? Math.max(0, Math.round(main.getBoundingClientRect().right - sideEl.getBoundingClientRect().left)) : 0;
+    return () => (nav.noticeRight = 0);
+  });
 
   /** The sheet-edge flow is open: other zero buttons stay locked. */
   let aligning = $state(false);
@@ -88,6 +102,13 @@
   const limitsActive = $derived(
     [st?.pins.limitX && 'X', st?.pins.limitY && 'Y', st?.pins.limitZ && 'Z'].filter(Boolean).join(', '),
   );
+  /**
+   * The result box of the job the alarm stopped says the same (alarm, "Erst Referenzfahrt" at its
+   * locked button): then it says it alone, and the job panel keeps the room. The red status bar stays.
+   */
+  const alarmInResult = $derived(
+    tab === 'job' && machine.alarm !== null && !!job.outcome?.resume && job.outcome.reason === machine.alarm && !limitsActive,
+  );
   const axes = $derived(
     (['x', 'y', 'z'] as const).map((a) => ({ id: a as Axis, name: a.toUpperCase(), work: st?.wpos?.[a], mach: st?.mpos?.[a] })),
   );
@@ -103,7 +124,7 @@
 {#if startCard}
   <StartCard {ondraw} onaddress={askAddress} />
 {:else}
-<div class="banners" bind:clientHeight={bannersHeight}>
+<div class="banners">
 {#if machine.reconnect}
   <!-- One compact line, so the job panel below stays in view. -->
   <div class="banner loss" role="status">
@@ -114,11 +135,11 @@
     </span>
   </div>
 {/if}
-{#if machine.alarm || locked}
+{#if (machine.alarm || locked) && !alarmInResult}
   <div class="banner" class:severe={machine.alarm} role={machine.alarm ? 'alert' : 'status'}>
     {#if machine.alarm}
       <strong>{machine.alarm}</strong>
-      <span>Erst Referenzfahrt oder entsperren, dann weiterarbeiten.</span>
+      <span>Erst Referenzfahrt, dann weiterarbeiten.</span>
     {:else}
       <strong>Start-Sperre</strong>
       <span>Die Maschine kennt ihre Position noch nicht: Referenzfahrt an die Endschalter, oder entsperren ohne.</span>
@@ -129,7 +150,7 @@
   </div>
 {/if}
 </div>
-<div class="grid" class:running={job.runDisplay} style:--banners="{bannersHeight}px">
+<div class="grid" class:running={job.runDisplay} bind:clientHeight={gridHeight} style:--grid-h="{gridHeight}px">
   {#if job.runDisplay}
     <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
     <div class="runarea"><RunView /></div>
@@ -179,7 +200,7 @@
   {/if}
 
   <!-- `short`: the job tab shrinks to name and facts while the job runs (see JobPanel). -->
-  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label="Job, THC, Konsole und Verbindung">
+  <section class="side" class:short={job.runDisplay && tab === 'job'} aria-label="Job, THC, Konsole und Verbindung" bind:this={sideEl} bind:clientWidth={sideWidth}>
     <div class="tabs" role="tablist">
       {#each TABS as t (t.id)}
         <button type="button" role="tab" aria-selected={tab === t.id} class:sel={tab === t.id} onclick={() => (tab = t.id)}>{t.label}</button>
@@ -201,16 +222,20 @@
 {/if}
 
 <style>
+  /* The strip at the bottom the notice line may cover (see App.svelte main, NoticeBar). */
   .grid {
+    --strip: calc(var(--notice-h) - var(--space-2));
     flex: 1;
-    padding: var(--space-5) var(--space-6);
+    padding: var(--space-5) var(--space-6) calc(var(--space-5) + var(--strip));
     display: grid;
     grid-template-columns: minmax(300px, 0.95fr) minmax(290px, 0.9fr) minmax(360px, 1.25fr);
     grid-template-rows: minmax(0, 1fr);
     align-items: start;
     gap: var(--space-5);
     min-height: 0;
-    overflow-y: auto; /* a banner may push the cards below the bottom bar */
+    /* Each column scrolls on its own when banners take room: the job panel keeps its full
+       height, so its Start button never slides below the status bar. */
+    overflow: hidden;
   }
   /* Wide screens: the job panel takes the extra room, the number cards stay compact. */
   @media (min-width: 1600px) {
@@ -226,7 +251,7 @@
     }
     .grid {
       padding-top: var(--space-3);
-      padding-bottom: var(--space-3);
+      padding-bottom: calc(var(--space-3) + var(--strip));
       row-gap: var(--space-3);
     }
     .col {
@@ -240,8 +265,10 @@
     column-gap: var(--space-3);
     row-gap: var(--space-2);
   }
+  /* Reaches down into the strip: the notice line stops short of the panel. */
   .side {
     align-self: stretch;
+    margin-bottom: calc(-1 * var(--strip));
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -279,16 +306,17 @@
     display: flex;
     flex-direction: column;
   }
-  /* A flex column, so the banners' margins count in its measured height. */
+  /* A flex column, so the banners keep their margins. */
   .banners {
     flex-shrink: 0;
     display: flex;
     flex-direction: column;
   }
   /* Calm by default (start lock is a normal state); red only for a real alarm. */
+  /* Compact: every line here is a line less for the job panel on low screens. */
   .banner {
-    margin: var(--space-4) var(--space-6) 0;
-    padding: var(--space-3) var(--space-4);
+    margin: var(--space-3) var(--space-6) 0;
+    padding: var(--space-2) var(--space-4);
     border-radius: var(--radius-m);
     background: var(--surface);
     border: 1px solid var(--border-strong);
@@ -342,6 +370,12 @@
     flex-direction: column;
     gap: var(--space-4);
     min-width: 0;
+    max-height: 100%;
+    overflow-y: auto;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .col > :global(*) {
+    flex: none;
   }
   .name {
     font-family: var(--font-display);
@@ -442,9 +476,10 @@
   /* Narrow screens: the cards in one column (inputs last), the panel beside them. */
   @media (max-width: 1180px) {
     .grid {
+      overflow-y: auto; /* the cards scroll as one column, the job panel stays */
       grid-template-columns: minmax(280px, 1fr) minmax(340px, 1.2fr);
       grid-template-rows: none;
-      padding: var(--space-4) var(--space-5);
+      padding: var(--space-4) var(--space-5) calc(var(--space-4) + var(--strip));
       gap: var(--space-4);
     }
     .col {
@@ -456,15 +491,16 @@
     .col:first-child > :global(:nth-child(2)) {
       order: 1;
     }
-    /* Stays in view while the cards scroll; the height is the screen minus title, status bar and
-       the strip kept free for the notice line (see App.svelte main). */
+    /* Stays in view while the cards scroll; the height is the grid's below all banners, less
+       its padding at the top and bottom (the strip excepted). The notice line stops short of it. */
     .side {
       grid-column: 2;
       grid-row: 1 / span 4;
       align-self: start;
       position: sticky;
       top: 0;
-      height: calc(100dvh - 174px - var(--notice-h) + var(--space-2) - var(--banners, 0px));
+      margin-bottom: 0;
+      height: calc(var(--grid-h) - 2 * var(--space-4));
     }
     /* The run display needs the room more than the job panel beside it. */
     .grid.running {
@@ -476,7 +512,7 @@
     .runarea {
       grid-column: 1;
       grid-row: 1;
-      height: calc(100dvh - 174px - var(--notice-h) + var(--space-2) - var(--banners, 0px));
+      height: calc(var(--grid-h) - 2 * var(--space-4) - var(--strip));
     }
   }
 </style>
