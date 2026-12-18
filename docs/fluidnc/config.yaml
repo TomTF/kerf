@@ -125,10 +125,10 @@ PlasmaSpindle:
   arc_ok_pin: gpio.32:low
   # 5V Outputs - gpio.13
   enable_pin: gpio.13
-# THC-Enable zum ESP32-THC (Postprozessor V1.0.49): M62 P0 = THC ein, M63 P0 = THC aus (Höhe halten)
-# gpio.4 = MOSFET-Ausgang (Elecrow-Original: "mist"), schaltet nach GND:
-#   THC X3.1 EN+  -> +5 V des Corgi   (NICHT 24 V: der Vorwiderstand R16 ist für 5 V ausgelegt)
-#   THC X3.2 EN-  -> MOSFET-Ausgang gpio.4
+# THC enable to the ESP32 THC (post processor V1.0.49): M62 P0 = THC on, M63 P0 = THC off (hold height)
+# gpio.4 = MOSFET output (Elecrow original: "mist"), switches to GND:
+#   THC X3.1 EN+  -> +5 V of the Corgi   (NOT 24 V: series resistor R16 is sized for 5 V)
+#   THC X3.2 EN-  -> MOSFET output gpio.4
 user_outputs:
   digital0_pin: gpio.4
 probe:

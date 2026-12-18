@@ -393,7 +393,7 @@
         const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
         out.push({ key: c.id, x: sx(m.x) + ox, y: sy(m.y) + oy, text, kind: 'size', tap: { ids: [e.id], field } });
       } else {
-        // Small signs beside the line: ↔ waagrecht, ↕ senkrecht, = gleich, ∥ parallel, ⊥ rechtwinklig, ⌒ berührend.
+        // Small signs beside the line: ↔ horizontal, ↕ vertical, = equal, ∥ parallel, ⊥ perpendicular, ⌒ tangent.
         // U+FE0E: draw the arrows as text, not as coloured emoji.
         const sym = { horizontal: '↔\uFE0E', vertical: '↕\uFE0E', equal: '=', parallel: '∥', perpendicular: '⊥', tangent: '⌒' }[c.kind];
         mark(c.e, sym);

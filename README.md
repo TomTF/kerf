@@ -2,270 +2,270 @@
 
 # Kerf
 
-*English summary: Kerf is a desktop app (Tauri 2, Rust, Svelte 5) for a self-built CNC plasma table. It draws simple parts or imports DXF, lays them out on the sheet, writes the G-code and runs the machine: a FluidNC controller (Elecrow Corgi board), a Hypertherm Powermax 45 SYNC and a self-built ESP32 torch height control. The UI is in German; a built-in simulator lets you try everything without a machine.*
+Kerf is CAD, CAM and control panel in one desktop app (Tauri 2, Rust, Svelte 5) for a self-built CNC plasma table. You draw a part or open a DXF file, lay the parts out on the sheet, check the job in the preview and cut it, all from the same touch laptop. The machine behind it: FluidNC on the Elecrow Corgi, a Hypertherm Powermax 45 SYNC and a self-built torch height control (THC) with an ESP32. A built-in simulator lets you try everything without a machine.
 
-Kerf ist CAD, CAM und Bedienpanel in einer App für einen selbst gebauten CNC-Plasmatisch. Man zeichnet ein Teil oder öffnet eine DXF-Datei, legt die Teile auf die Tafel, prüft den Job in der Vorschau und schneidet ihn, alles vom selben Touch-Laptop aus. Die Maschine dahinter: FluidNC auf dem Elecrow Corgi, eine Hypertherm Powermax 45 SYNC und eine eigene Höhenregelung (THC) mit ESP32.
+> **Language:** the user interface is currently German only. This README quotes German labels where you see them on screen, with the English meaning, e.g. „Z antasten“ (probe Z).
 
-![Schneiden: acht Teile auf der Tafel, mit Zündpunkten und Schnittreihenfolge](docs/screenshots/schneiden-tafel.png)
+![Cut view: eight parts on the sheet, with pierce points and cut order](docs/screenshots/schneiden-tafel.png)
 
-> **Stand:** Kerf ist gegen den eingebauten Simulator und die Steuerung ohne Mechanik getestet, noch nicht an einer fertig aufgebauten Maschine. Details unter [Stand](#stand).
+> **Status:** Kerf has been tested against the built-in simulator and the controller without mechanics, not yet on a fully built machine. Details under [Status](#status).
 
-## Inhalt
+## Contents
 
-- [Bilder](#bilder)
-- [Was Kerf kann](#was-kerf-kann)
+- [Screenshots](#screenshots)
+- [What Kerf does](#what-kerf-does)
 - [Hardware](#hardware)
 - [Simulator](#simulator)
-- [Bauen und entwickeln](#bauen-und-entwickeln)
-- [Stand](#stand)
-- [Sicherheit](#sicherheit)
-- [Lizenz](#lizenz)
+- [Building and development](#building-and-development)
+- [Status](#status)
+- [Safety](#safety)
+- [License](#license)
 
-## Bilder
+## Screenshots
 
 | | |
 |---|---|
-| ![Zeichnen: Skizze mit Maßen und Bedingungen](docs/screenshots/zeichnen-skizze.png) | ![Vorschau: der fertige G-Code wird abgespielt, mit Höhenverlauf und Zeitleiste](docs/screenshots/vorschau.png) |
-| **Zeichnen:** freie Skizze mit Maßen, Winkel und Bedingungen | **Vorschau:** das Programm, das die Maschine bekommt, wird abgespielt |
-| ![Maschine: Position, Jog-Pad, Job geladen, Liste „Vor dem Start“ erledigt](docs/screenshots/maschine-bereit.png) | ![Maschine: Laufanzeige mit Kontur 7 von 27, Lichtbogenspannung und Vorschub](docs/screenshots/maschine-job-laeuft.png) |
-| **Maschine:** Nullpunkt gesetzt, Z angetastet, Job bereit | **Laufender Job:** Kontur, Restzeit, Lichtbogenspannung, Vorschub ±10 % |
+| ![Draw: sketch with dimensions and constraints](docs/screenshots/zeichnen-skizze.png) | ![Preview: the finished G-code is played back, with height profile and timeline](docs/screenshots/vorschau.png) |
+| **Draw:** free sketch with dimensions, angle and constraints | **Preview:** plays back the program the machine will get |
+| ![Machine: position, jog pad, job loaded, "before start" checklist done](docs/screenshots/maschine-bereit.png) | ![Machine: run display with contour 7 of 27, arc voltage and feed rate](docs/screenshots/maschine-job-laeuft.png) |
+| **Machine:** origin set, Z probed, job ready | **Running job:** contour, time left, arc voltage, feed ±10 % |
 
-Alle Bilder sind im Simulator aufgenommen (1280 × 800).
+All screenshots were taken in the simulator (1280 × 800).
 
-## Was Kerf kann
+## What Kerf does
 
-Die App hat vier Bereiche in der linken Leiste: **Zeichnen**, **Schneiden**, **Maschine** und **Bibliothek**. Die Statusleiste unten ist immer sichtbar, mit Zustand, Position, THC-Werten sowie **Pause** und **Stopp**. Die Bedienung ist für Touch auf 12–14 Zoll ausgelegt (Schaltflächen mindestens 48 px), mit dunklem Thema.
+The app has four areas in the left rail: „Zeichnen“ (**Draw**), „Schneiden“ (**Cut**), „Maschine“ (**Machine**) and „Bibliothek“ (**Library**). The status bar at the bottom is always visible, with state, position, THC values and „Pause“ (**Pause**) and „Stopp“ (**Stop**). The UI is built for touch on 12–14 inch screens (buttons at least 48 px), with a dark theme.
 
-### Zeichnen
+### Draw
 
-- **Vorlagen:** Rechteck mit Eckenradius, Ronde, Ring, Flansch mit Lochkreis, Lochplatte, Langloch, Knotenblech, Winkel. Maße antippen, Ziffernblock, das Teil aktualisiert sich sofort.
-- **Skizze:** Linienzug, Rechteck, Kreis, Bogen durch drei Punkte. Fangen an vorhandenen Punkten und am Raster. Maße (Länge, Durchmesser, Radius, Winkel, Abstand) und Bedingungen (waagrecht, senkrecht, gleich, parallel, rechtwinklig, berührend). Gelöst wird mit einem eigenen kleinen Löser in TypeScript (Gauß-Newton mit Levenberg-Marquardt-Dämpfung), ohne fremden Code. Nicht festgelegte Elemente sind gestrichelt, „Noch n Maße offen“ zeigt, was fehlt. Rückgängig und Wiederholen.
-- **Text:** Systemschriften oder eine eigene TTF/OTF-Datei. Als einzelne Buchstaben oder als Schild (Platte mit ausgeschnittenem Text, Innenformen wie bei „A“ oder „O“ über Stege gehalten). Warnt bei zu engen Buchstaben, zu kleinen Innenformen und zu schmalen Stegen.
-- **DXF-Import:** Linien, Kreise, Bögen, Polylinien mit Bögen, Splines und Ellipsen. Die Einheit kommt aus `$INSUNITS`, Lücken bis 0,1 mm werden geschlossen, Löcher werden erkannt. Offene Konturen und nicht gelesene Elemente (Text, Bemaßung) werden gemeldet. Teile aus Onshape kommen vorerst als DXF-Export.
-- **Bibliothek:** Teile aus Vorlage, Skizze, Text und DXF unter einem Namen speichern, mit Anzahl auf die Tafel legen. Teile aus Vorlage, Skizze und Text lassen sich später weiter bearbeiten.
+- **Templates** („Vorlagen“): rectangle with corner radius, disc, ring, flange with bolt circle, perforated plate, slot, gusset plate, angle bracket. Tap a dimension, use the number pad, the part updates right away.
+- **Sketch** („Skizze“): polyline, rectangle, circle, arc through three points. Snapping to existing points and to the grid. Dimensions (length, diameter, radius, angle, distance) and constraints (horizontal, vertical, equal, parallel, perpendicular, tangent). Solved by a small solver of its own in TypeScript (Gauss-Newton with Levenberg-Marquardt damping), no third-party code. Elements that are not fully defined are dashed; „Noch n Maße offen“ (n dimensions still open) shows what is missing. Undo and redo.
+- **Text:** system fonts or your own TTF/OTF file. As single letters or as a sign (plate with the text cut out, inner shapes as in "A" or "O" held by bridges). Warns about letters too close together, inner shapes too small and bridges too narrow.
+- **DXF import:** lines, circles, arcs, polylines with arcs, splines and ellipses. The unit comes from `$INSUNITS`, gaps up to 0.1 mm are closed, holes are detected. Open contours and entities that were not read (text, dimensions) are reported. Parts from Onshape come in as DXF export for now.
+- **Library:** save parts from templates, sketches, text and DXF under a name, and place them on the sheet with a quantity. Parts from templates, sketches and text can be edited again later.
 
-### Schneiden
+### Cut
 
-- **Tafel:** Größe einstellbar, Teile ziehen und drehen, gleiche Teile als eine Zeile mit ×n. **Anordnen** legt die Teile automatisch in Reihen mit Abstand und Rand. Das ist einfaches Reihen-Packen, kein Nesting freier Formen; von Hand nachschieben geht immer.
-- **Schnitttabelle** für die Powermax 45 SYNC, Hand- und Maschinenbrenner, Baustahl, Edelstahl und Alu: Vorschub, Zündhöhe, Einstechzeit, Schnitthöhe, Fugenbreite, Soll-Spannung. Das sind **Richtwerte**, und die App sagt das auch. Die Werte lassen sich je Material und Dicke anpassen und als „nach Probeschnitt geprüft“ markieren.
-- **Fugenkorrektur** in der App, echte Bögen bleiben Bögen (kein G41/G42). Außenkonturen im Uhrzeigersinn, Löcher gegen.
-- **Anschnitt und Auslauf** als Viertelbogen zur Abfallseite, nur an Außenecken oder auf Kanten, nie an Innenecken. Anschnitte meiden Nachbarteile.
-- **Kleine Löcher** (unter 2,5 × Blechdicke): Anschnitt aus der Mitte, weniger Vorschub, THC aus, Overburn.
-- **Reihenfolge:** Löcher vor der Außenkontur, verschachtelte Teile von innen nach außen, kurze Wege (nächster Nachbar, nachgebessert mit 2-opt und Or-opt) und kein Eilgang über schon geschnittene Teile.
-- Liegen Teile zu eng, entsteht kein Job, und die App sagt, warum. Unter der Tafel stehen Zündungen, Schnittlänge und Zeit.
+- **Sheet:** size adjustable, drag and rotate parts, identical parts as one row with ×n. „Anordnen“ (**Arrange**) places the parts automatically in rows with spacing and margin. This is simple row packing, not nesting of free shapes; you can always push parts around by hand.
+- **Cut table** for the Powermax 45 SYNC, hand torch and machine torch, mild steel, stainless steel and aluminium: feed rate, pierce height, pierce delay, cut height, kerf width, target voltage. These are **starting values**, and the app says so. The values can be adjusted per material and thickness and marked as „Nach Probeschnitt geprüft“ (checked after a test cut).
+- **Kerf compensation** in the app; true arcs stay arcs (no G41/G42). Outer contours clockwise, holes counterclockwise.
+- **Lead-in and lead-out** as a quarter arc toward the scrap side, only at outer corners or on edges, never at inner corners. Lead-ins avoid neighbouring parts.
+- **Small holes** (under 2.5 × sheet thickness): lead-in from the centre, lower feed rate, THC off, overburn.
+- **Order:** holes before the outer contour, nested parts from the inside out, short travel (nearest neighbour, improved with 2-opt and Or-opt) and no rapid over parts that are already cut.
+- If parts are too close together, no job is created, and the app says why. Below the sheet: number of pierces, cut length and time.
 
-### G-Code
+### G-code
 
-Kerf schreibt den Ablauf des Fusion-360-Plasma-Posts V1.0.49, auf den Steuerung und THC abgestimmt sind. Je Kontur:
+Kerf writes the sequence of the Fusion 360 plasma post V1.0.49, which the controller and the THC are set up for. Per contour:
 
 ```
-G0 X.. Y..          zum Einstich
-G38.2 Z.. F..       Blech antasten (Schwimmerkopf)
-G10 L20 P1 Z-1.5    Z0 = Blechoberfläche (Schaltweg abgezogen)
-G0 X.. Y.. Z..      Zündhöhe, X/Y neu gesetzt
-M3 S1000            Brenner ein (FluidNC wartet auf Arc-OK)
-G4 P..              Einstechen
-G1 Z.. F..          auf Schnitthöhe
-...                 Anschnitt
-M62 P0              THC ein
-G1/G2/G3 ...        Kontur
-M63 P0              THC aus, Höhe halten
-...                 Auslauf
-M5                  Brenner aus
-G0 Z15              sichere Höhe
+G0 X.. Y..          to the pierce point
+G38.2 Z.. F..       probe the sheet (floating head)
+G10 L20 P1 Z-1.5    Z0 = sheet surface (switch travel subtracted)
+G0 X.. Y.. Z..      pierce height, X/Y set again
+M3 S1000            torch on (FluidNC waits for arc OK)
+G4 P..              pierce
+G1 Z.. F..          down to cut height
+...                 lead-in
+M62 P0              THC on
+G1/G2/G3 ...        contour
+M63 P0              THC off, hold height
+...                 lead-out
+M5                  torch off
+G0 Z15              safe height
 ```
 
-- Vor **jeder** Zündung wird angetastet. Die Antastung sucht nur bis kurz unter das Blech, damit das Ziel im Z-Verfahrweg bleibt.
-- Nach dem Antasten werden X und Y neu gesetzt: FluidNC legt die Position dort auf das Schrittraster, und der nächste Bogen würde sonst mit `error:33` abgelehnt.
-- Bögen werden als G2/G3 mit I/J geschrieben. Fast gerade oder winzige Bögen werden zu Linien, weil sie die Bogenprüfung von FluidNC (32-Bit-Gleitkomma) nicht bestehen würden.
-- Der Kopf ist lesbar: Material, Dicke, Strom, Brenner, Fuge, Schnittwerte, Antastung, Anschnitt, wo der Nullpunkt liegt, Zahl der Zündungen, Schnittlänge und Zeit. Jede Kontur hat einen Kommentar wie `(Kontur 3/27 - Flansch DN80: Bohrung 2, D14)`.
-- **Nur ASCII.** FluidNC liest jedes Byte ab 0x80 als Sofortbefehl, auch in einem Kommentar. Umlaute werden umschrieben (`Zuendhoehe`), Steuerzeichen entfernt.
-- Die **Zeitschätzung** rechnet jede Bewegung als Trapez mit den Beschleunigungen und Eilganggeschwindigkeiten der Config und der Eckgeschwindigkeit nach Junction Deviation, dazu die Einstechzeiten. Der G-Code-Kopf und die Anzeige nutzen dieselbe Rechnung.
-- G-Code aus Fusion (Plasma-Post) lässt sich ebenso öffnen, prüfen und schneiden.
+- Kerf probes before **every** pierce. The probe only searches to just below the sheet, so the target stays within Z travel.
+- After probing, X and Y are set again: FluidNC snaps the position to the step grid there, and the next arc would otherwise be rejected with `error:33`.
+- Arcs are written as G2/G3 with I/J. Nearly straight or tiny arcs become lines, because they would fail the FluidNC arc check (32-bit floating point).
+- The header is readable: material, thickness, current, torch, kerf, cut values, probing, lead-in, where the origin is, number of pierces, cut length and time. Each contour has a comment such as `(Kontur 3/27 - Flansch DN80: Bohrung 2, D14)` (contour 3/27 - flange DN80: hole 2, D14).
+- **ASCII only.** FluidNC reads every byte from 0x80 up as a realtime command, even inside a comment. Umlauts are spelled out (`Zuendhoehe`), control characters removed.
+- The **time estimate** treats every move as a trapezoid with the accelerations and rapid rates from the config and the corner speed from junction deviation, plus the pierce delays. The G-code header and the display use the same calculation.
+- G-code from Fusion (plasma post) can be opened, checked and cut the same way.
 
-Wie das abgesichert ist:
+How this is tested:
 
-- **G-Code-Audit** (`crates/kerf-cam/tests/gcode_audit.rs`): Ein eigener Leser baut aus dem Programmtext jeden Schnitt nach und vergleicht ihn mit der Zeichnung: Versatz um die halbe Fuge, Richtung, Anschnitte nur im Abfall, Abstand der Einstiche, Löcher vor ihrer Kontur, Bogenradien so, wie FluidNC sie prüft, und nur Wörter, die FluidNC v4 kennt. Ein Lauf mit Zufallsteilen (Fuzzing) hat Grenzfälle gefunden; die kleinsten davon stehen dort als feste Tests.
-- **Durch den Simulator** (`crates/kerf-sim/tests/kerf_cam_programs.rs`): Kerfs Programme laufen Zeile für Zeile durch die simulierte Steuerung, mit Bogenprüfung und mit Soft-Limits. Jede Zeile muss angenommen werden, am Ende steht die Maschine still und der Brenner ist aus.
-- Die Planung prüft den Fugenversatz selbst nach. Geht er nicht auf, wird das Teil nicht geschnitten, und die App warnt.
+- **G-code audit** (`crates/kerf-cam/tests/gcode_audit.rs`): a separate parser rebuilds every cut from the program text and compares it with the drawing: offset by half the kerf, direction, lead-ins only in scrap, distance between pierce points, holes before their contour, arc radii checked the way FluidNC checks them, and only words that FluidNC v4 knows. A run with random parts (fuzzing) found edge cases; the smallest of them are kept there as fixed tests.
+- **Through the simulator** (`crates/kerf-sim/tests/kerf_cam_programs.rs`): Kerf's programs run line by line through the simulated controller, with arc check and with soft limits. Every line must be accepted; at the end the machine is idle and the torch is off.
+- The planner checks the kerf offset itself. If it does not work out, the part is not cut, and the app warns.
 
-### Vorschau
+### Preview
 
-Vor jeder echten Fahrt lässt sich der fertige G-Code abspielen, eigene Jobs wie Fusion-Dateien: Brennerkopf, Eilgänge, Zündpunkte, Z-Verlauf, THC an/aus, Tempo 1–50×, Zeitleiste mit Zündmarken. Automatische Prüfungen:
+Before every real run you can play back the finished G-code, your own jobs as well as Fusion files: torch head, rapids, pierce points, Z profile, THC on/off, speed 1–50×, timeline with pierce marks. Automatic checks:
 
-- alle Bahnen im Verfahrweg (mit dem aktuellen Nullpunkt), Z-Nullpunkt plausibel,
-- vor jeder Zündung angetastet, THC aus vor `M5`, am Ende Brenner aus,
-- Innenkonturen vor Außenkonturen (Hinweis),
-- kein Eilgang über geschnittene Teile (Hinweis).
+- all paths within travel (with the current origin), Z origin plausible,
+- probed before every pierce, THC off before `M5`, torch off at the end,
+- inner contours before outer contours (hint),
+- no rapid over cut parts (hint).
 
-Fehler sperren den Start und führen dorthin, wo sie sich beheben lassen: an die Maschine (Nullpunkt, Z antasten) oder zurück zur Tafel.
+Errors block the start and take you to where they can be fixed: to the machine (origin, probe Z) or back to the sheet.
 
-### Maschine
+### Machine
 
-- **Verbinden** mit der Steuerung über WLAN (WebSocket), Suche nach Geräten im Netz, oder mit dem Simulator. Verbinden bewegt nie die Maschine und sendet kein `$X`, keinen Reset und keinen Feed-Hold.
-- **Referenzfahrt**, **Entsperren**, Anzeige der Eingänge (Endschalter X/Y/Z, Schwimmer, Feed-Hold-Taster).
-- **Jog-Pad:** Tippen = ein Schritt (0,1 / 1 / 10 / 100 mm), Halten = Dauerfahrt, Loslassen = Jog-Cancel. Dauerfahrten zielen höchstens auf das Ende des Verfahrwegs, damit ein verlorenes „Loslassen“ nicht darüber hinaus fährt.
-- **Nullpunkt** je Achse oder „Nullpunkt X/Y“ an der Blechecke, jeweils mit „Rückgängig“ (setzt den alten Versatz mit `G10 L2` zurück, ohne Bewegung).
-- **Blech ausrichten:** zwei Punkte an der Blechkante anfahren (mindestens 50 mm auseinander, höchstens 15° schief). Die Drehung wird in den G-Code eingerechnet.
-- **Z antasten** setzt Z0 auf das Blech; **Antasten testen** prüft den Schwimmer.
-- **Umriss abfahren:** das Rechteck des Jobs auf sicherer Höhe abfahren, Brenner aus.
-- **Vor dem Start:** Liste mit Referenzfahrt, Nullpunkt für dieses Blech, Vorschau angesehen, Umriss abgefahren, THC-Soll wie im Job. Sie informiert nur; die Start-Rückfrage nennt die offenen Punkte und die echten Werte. Weicht der THC-Sollwert vom Job ab, bietet sie „Auf … V setzen und starten“ an. Wurde derselbe Job mit demselben Nullpunkt schon geschnitten, warnt sie.
-- **Übertragung:** Hat die Steuerung eine lesbare SD-Karte, lädt Kerf den Job hoch (alte Datei löschen, Größe nach dem Upload prüfen) und startet ihn dort. Ein WLAN-Aussetzer bricht den Schnitt dann nicht ab. Ohne SD-Karte streamt Kerf Zeile für Zeile über den WebSocket, jede Zeile wartet auf ihr `ok`. Das ist die Notlösung: Reißt dabei die Verbindung ab, endet der Job.
-- **Laufanzeige:** Kontur n von m, Restzeit, Lichtbogenspannung, THC-Korrektur, Vorschub-Override in 10-%-Schritten, Fortschritt auch in der Statusleiste.
-- **Fortsetzen ab Kontur n:** Nach Stopp oder Abbruch (zum Beispiel Bogenabriss) erzeugt Kerf einen Rest-Job ab dieser Kontur, mit Anheben, Anfahren, Modalzustand und vollem Antast- und Zündablauf. Bei SD-Jobs nimmt Kerf im Zweifel eine Kontur früher. Programme mit `G91` lassen sich so nicht fortsetzen.
-- **THC-Reiter:** Lichtbogenspannung, Zustand, Korrektur, Störungen. Soll-Spannung und Wartezeit nach dem Zünden lassen sich ändern, aber nur, wenn der THC aus ist und kein Job läuft. Der THC verbindet sich zusammen mit der Maschine.
-- **Konsole** für Sonderfälle: `$`-Befehle und G-Code direkt, mit Verlauf, Befehlsauswahl und einer Erklärung jeder Zeile auf Deutsch. `M3` (Brenner ein) steht bewusst nicht in der Auswahl. Während eines Jobs zeigt die Konsole nur an.
+- **Connect** („Verbinden“) to the controller over Wi-Fi (WebSocket), with a search for devices on the network, or to the simulator. Connecting never moves the machine and sends no `$X`, no reset and no feed hold.
+- **Homing** („Referenzfahrt“), **Unlock** („Entsperren“), display of the inputs (limit switches X/Y/Z, float, feed hold button).
+- **Jog pad:** tap = one step (0.1 / 1 / 10 / 100 mm), hold = continuous jog, release = jog cancel. Continuous jogs target at most the end of travel, so a lost "release" does not drive past it.
+- **Origin** per axis („Null“, zero) or „Nullpunkt X/Y“ (origin X/Y) at the sheet corner, each with „Rückgängig“ (undo), which restores the old offset with `G10 L2`, without moving.
+- **Align sheet** („Blech ausrichten“): jog to two points on the sheet edge (at least 50 mm apart, at most 15° skew). The rotation is applied in the G-code.
+- **Probe Z** („Z antasten“) sets Z0 on the sheet; **test probe** („Antasten testen“) checks the float.
+- **Trace outline** („Umriss abfahren“): runs the job's bounding rectangle at safe height, torch off.
+- **Before start** („Vor dem Start“): checklist with homing, origin for this sheet, preview viewed, outline traced, THC target same as in the job. It only informs; the start confirmation names the open items and the actual values. If the THC target differs from the job, it offers „Auf … V setzen und starten“ (set to … V and start). If the same job has already been cut with the same origin, it warns.
+- **Transfer:** if the controller has a readable SD card, Kerf uploads the job (deletes the old file, checks the size after upload) and starts it there. A Wi-Fi dropout then does not stop the cut. Without an SD card, Kerf streams line by line over the WebSocket, each line waits for its `ok`. That is the fallback: if the connection drops, the job ends.
+- **Run display:** contour n of m, time left, arc voltage, THC correction, feed override in 10 % steps, progress also in the status bar.
+- **Resume from contour n:** after a stop or abort (for example arc loss), Kerf creates a remaining job from this contour, with lift, approach, modal state and the full probe and pierce sequence. For SD jobs, Kerf starts one contour earlier when in doubt. Programs with `G91` cannot be resumed this way.
+- **THC tab:** arc voltage, state, correction, faults. Target voltage and the delay after piercing can be changed, but only while the THC is off and no job is running. The THC connects together with the machine.
+- **Console** („Konsole“) for special cases: `$` commands and G-code directly, with history, a command picker and an explanation of each line in German. `M3` (torch on) is left out of the picker on purpose. While a job runs, the console is display only.
 
-### Verhalten bei Fehlern
+### Behaviour on errors
 
-- **Stopp** sendet den Reset (Ctrl-X) an FluidNC. Die Steuerung hält an, und die `PlasmaSpindle` schaltet den Brenner bei jedem Alarm ab (`off_on_alarm: true`). **Pause** ist ein Feed-Hold, **Weiter** der Cycle-Start.
-- Ein gestreamter Job endet bei `error:N`, bei verlorenen Meldungen oder bei Abbruch mit einem Reset und nicht mit einem Feed-Hold, damit der Brenner nicht weiterbrennt.
-- **Verbindung verloren:** Kerf verbindet sich neu (nach 1, 2, 4, 8, 15 s) und übernimmt einen laufenden SD-Job; danach meldet es, ob die Datei bis zum Ende gelesen wurde. Trennen während eines SD-Jobs fragt nach: „Job anhalten und trennen“ oder „Trennen, Job läuft weiter“. „Angehalten“ meldet Kerf nur, wenn der Reset wirklich hinausging.
-- Neuladen des Fensters (F5, Strg+R) ist in der App gesperrt, damit ein laufender Job nicht aus dem Blick gerät.
-- **Lichtbogen-Alarm:** Meldet der THC einen Lichtbogen (oder meldete er ihn zuletzt), während die Maschine nicht erreichbar ist (Verbindung weg oder 5 s keine Meldung), zeigt jede Ansicht einen roten Balken „THC meldet Lichtbogen – Not-Aus an der Maschine drücken“. Kürzere Lücken von 3–5 s sind nur gelb, die kommen im WLAN beim Schneiden vor.
+- **Stop** sends the reset (Ctrl-X) to FluidNC. The controller halts, and the `PlasmaSpindle` switches the torch off on every alarm (`off_on_alarm: true`). **Pause** is a feed hold, „Weiter“ (**Resume**) is cycle start.
+- A streamed job ends on `error:N`, on lost messages or on abort with a reset, not with a feed hold, so the torch does not keep burning.
+- **Connection lost:** Kerf reconnects (after 1, 2, 4, 8, 15 s) and takes over a running SD job; afterwards it reports whether the file was read to the end. Disconnecting during an SD job asks: „Job anhalten und trennen“ (stop job and disconnect) or „Trennen, Job läuft weiter“ (disconnect, job keeps running). Kerf only reports "stopped" if the reset really went out.
+- Reloading the window (F5, Ctrl+R) is blocked in the app, so a running job does not drop out of sight.
+- **Arc alarm:** if the THC reports an arc (or reported one last) while the machine cannot be reached (connection gone or no message for 5 s), every view shows a red bar „THC meldet Lichtbogen – Not-Aus an der Maschine drücken“ (THC reports arc – press the E-stop on the machine). Shorter gaps of 3–5 s are only yellow; they happen on Wi-Fi while cutting.
 
-![Verbindung verloren, während der THC noch Lichtbogen meldet](docs/screenshots/verbindung-verloren-lichtbogen.png)
+![Connection lost while the THC still reports an arc](docs/screenshots/verbindung-verloren-lichtbogen.png)
 
 ## Hardware
 
-Kerf ist für genau diese Maschine geschrieben. Wer eine andere baut, muss die Werte unten anpassen, in der FluidNC-Config **und** im Code.
+Kerf is written for exactly this machine. If you build a different one, you have to adapt the values below, in the FluidNC config **and** in the code.
 
-| Teil | Was |
+| Part | What |
 |---|---|
-| Steuerung | Elecrow Corgi (ESP32) mit FluidNC v4.0.3, im WLAN |
-| Plasma | Hypertherm Powermax 45 SYNC, Handbrenner in einer Halterung, Maschinenbrenner geplant |
-| Höhenregelung | eigener THC mit ESP32, eigenes Repo: [TomTF/thc](https://github.com/TomTF/thc) |
-| Höhenfühler | Schwimmerkopf mit Schalter am Probe-Eingang |
-| Bedienung | Windows-Touch-Laptop, 1280 × 800 (geht auch mit 1024 × 768 und 1920 × 1080) |
+| Controller | Elecrow Corgi (ESP32) with FluidNC v4.0.3, on Wi-Fi |
+| Plasma | Hypertherm Powermax 45 SYNC, hand torch in a holder, machine torch planned |
+| Height control | self-built THC with ESP32, separate repo: [TomTF/thc](https://github.com/TomTF/thc) |
+| Height sensing | floating head with a switch on the probe input |
+| Operation | Windows touch laptop, 1280 × 800 (also works with 1024 × 768 and 1920 × 1080) |
 
-### FluidNC-Config
+### FluidNC config
 
-Die Config der Maschine liegt als Vorlage in [`docs/fluidnc/config.yaml`](docs/fluidnc/config.yaml). WLAN-Zugang und IP stehen nicht darin; die stellt man in FluidNC wie üblich über die `$Sta/...`-Einstellungen ein. Was Kerf davon erwartet:
+The machine's config is in [`docs/fluidnc/config.yaml`](docs/fluidnc/config.yaml) as a template. Wi-Fi credentials and IP are not in it; set those in FluidNC as usual with the `$Sta/...` settings. What Kerf expects from it:
 
-| Punkt | Wert in der Vorlage | Wofür Kerf es braucht |
+| Item | Value in the template | What Kerf needs it for |
 |---|---|---|
-| Achsen | X 1000 mm, Y 1500 mm (zwei Motoren mit je eigenem Endschalter), Z 100 mm | Verfahrweg-Prüfung, Jog-Grenzen, Vorschau. Maschinen-Z läuft von −100 bis 0, Z referenziert oben |
-| Schritte | X/Y 13,333 Schritte/mm, Z 320 Schritte/mm | Nach dem Antasten liegt die Position auf diesem Raster (0,075 mm); Prüfung und Simulator rechnen damit |
-| Geschwindigkeit | max. X 10000, Y 8000, Z 2500 mm/min | Obergrenze für den Vorschub, Eilgang in der Zeitschätzung (Kerf rechnet XY mit 8000) |
-| Beschleunigung | X 500, Y 400, Z 250 mm/s², `junction_deviation_mm: 0.01` | Zeitschätzung (Kerf rechnet XY mit 400) |
-| Soft-Limits | `soft_limits: false` | In der Vorlage noch aus, solange nicht alle Endschalter verbaut sind. Kerfs Programme halten den Verfahrweg ein und laufen im Simulator auch mit Soft-Limits |
-| Probe | `probe: pin: gpio.35:low` | `G38.2` vor jeder Zündung, Schaltweg des Schwimmers 1,5 mm (`G10 L20 P1 Z-1.5`) |
-| Plasma | `PlasmaSpindle` mit `arc_ok_pin`, `arc_wait_ms: 3000`, `off_on_alarm: true` | `M3 S1000` wartet auf Arc-OK; bei jedem Alarm geht der Brenner aus |
-| THC ein/aus | `user_outputs: digital0_pin: gpio.4` | `M62 P0` = THC regelt, `M63 P0` = THC hält die Höhe |
-| Bögen | `arc_tolerance_mm: 0.002` | Kerf schreibt Bögen so, dass sie die Bogenprüfung bestehen |
-| Feed-Hold-Taster | noch nicht in der Vorlage | Kerf zeigt den Eingang an, sobald er belegt ist (`control: feed_hold_pin`) |
+| Axes | X 1000 mm, Y 1500 mm (two motors, each with its own limit switch), Z 100 mm | Travel check, jog limits, preview. Machine Z runs from −100 to 0, Z homes at the top |
+| Steps | X/Y 13.333 steps/mm, Z 320 steps/mm | After probing, the position lies on this grid (0.075 mm); checks and simulator calculate with it |
+| Speed | max. X 10000, Y 8000, Z 2500 mm/min | Upper limit for the feed rate, rapid rate in the time estimate (Kerf uses 8000 for XY) |
+| Acceleration | X 500, Y 400, Z 250 mm/s², `junction_deviation_mm: 0.01` | Time estimate (Kerf uses 400 for XY) |
+| Soft limits | `soft_limits: false` | Still off in the template while not all limit switches are fitted. Kerf's programs stay within travel and also run with soft limits in the simulator |
+| Probe | `probe: pin: gpio.35:low` | `G38.2` before every pierce, float switch travel 1.5 mm (`G10 L20 P1 Z-1.5`) |
+| Plasma | `PlasmaSpindle` with `arc_ok_pin`, `arc_wait_ms: 3000`, `off_on_alarm: true` | `M3 S1000` waits for arc OK; the torch goes off on every alarm |
+| THC on/off | `user_outputs: digital0_pin: gpio.4` | `M62 P0` = THC regulates, `M63 P0` = THC holds the height |
+| Arcs | `arc_tolerance_mm: 0.002` | Kerf writes arcs so they pass the arc check |
+| Feed hold button | not in the template yet | Kerf shows the input as soon as it is assigned (`control: feed_hold_pin`) |
 
-Verbindung zur Steuerung:
+Connection to the controller:
 
-- WebSocket `ws://<IP der Steuerung>/` (Port 80, Pfad `/`) mit dem Subprotokoll `webui-v3`, wie die FluidNC-WebUI v3. FluidNC sendet die Sitzungs-ID als Text und die Grbl-Ausgabe als Binärnachrichten.
-- HTTP `GET /command?plain=<Befehl>` für einzelne Befehle und `POST /upload` für den Upload auf die SD-Karte.
-- Der THC hat eine eigene WebSocket-Verbindung, standardmäßig `ws://thc-plasma.local:81/`.
+- WebSocket `ws://<controller IP>/` (port 80, path `/`) with the subprotocol `webui-v3`, like the FluidNC WebUI v3. FluidNC sends the session ID as text and the Grbl output as binary messages.
+- HTTP `GET /command?plain=<command>` for single commands and `POST /upload` for the upload to the SD card.
+- The THC has its own WebSocket connection, by default `ws://thc-plasma.local:81/`.
 
-### Wo der Code die Config spiegelt
+### Where the code mirrors the config
 
-Ändert sich die Maschine, müssen diese Stellen mitgehen:
+If the machine changes, these places have to change with it:
 
-- [`ui/src/lib/machine-limits.ts`](ui/src/lib/machine-limits.ts): Verfahrweg, höchste Geschwindigkeiten, Beschleunigung, Junction Deviation.
-- [`crates/kerf-cam/src/cam.rs`](crates/kerf-cam/src/cam.rs): `RAPID_RATE_XY`, `RAPID_RATE_Z`, `ACCEL_XY`, `ACCEL_Z`, `JUNCTION_DEVIATION` für die Zeitschätzung im G-Code.
-- [`crates/kerf-sim/src/machine.rs`](crates/kerf-sim/src/machine.rs): Verfahrweg (`MIN`, `MAX`) und `STEPS_PER_MM` des Simulators.
-- [`ui/src/lib/job/checks.ts`](ui/src/lib/job/checks.ts): Schrittraster nach dem Antasten (13,333 Schritte/mm).
-- [`crates/kerf-cam/src/table.rs`](crates/kerf-cam/src/table.rs): Schnitttabelle, falls ein anderes Plasma verwendet wird.
+- [`ui/src/lib/machine-limits.ts`](ui/src/lib/machine-limits.ts): travel, maximum speeds, acceleration, junction deviation.
+- [`crates/kerf-cam/src/cam.rs`](crates/kerf-cam/src/cam.rs): `RAPID_RATE_XY`, `RAPID_RATE_Z`, `ACCEL_XY`, `ACCEL_Z`, `JUNCTION_DEVIATION` for the time estimate in the G-code.
+- [`crates/kerf-sim/src/machine.rs`](crates/kerf-sim/src/machine.rs): travel (`MIN`, `MAX`) and `STEPS_PER_MM` of the simulator.
+- [`ui/src/lib/job/checks.ts`](ui/src/lib/job/checks.ts): step grid after probing (13.333 steps/mm).
+- [`crates/kerf-cam/src/table.rs`](crates/kerf-cam/src/table.rs): cut table, if a different plasma cutter is used.
 
 ### THC
 
-Der THC ist ein eigenes Gerät mit ESP32, das die Lichtbogenspannung misst und die Z-Achse nachregelt. Er regelt selbständig, auch ohne WLAN; Kerf setzt nur den Sollwert und zeigt die Livewerte. Schaltpläne, Firmware und Aufbau stehen im Repo [TomTF/thc](https://github.com/TomTF/thc). Kerf läuft auch ohne THC, die Höhe kommt dann nur aus der Antastung vor jeder Kontur.
+The THC is a separate device with an ESP32 that measures the arc voltage and corrects the Z axis. It regulates on its own, even without Wi-Fi; Kerf only sets the target value and shows the live values. Schematics, firmware and build are in the repo [TomTF/thc](https://github.com/TomTF/thc). Kerf also runs without a THC; the height then comes only from probing before each contour.
 
 ## Simulator
 
-Um Kerf auszuprobieren, braucht man keine Maschine. Der Simulator (`crates/kerf-sim`) ist eingebaut: Auf der Startkarte oder im Verbindungsmenü „Simulator“ wählen. Er spricht dieselben Schnittstellen wie die Steuerung (WebSocket `webui-v3`, `/command`, `/upload`) und verhält sich wie FluidNC v4, soweit Kerf sich darauf verlässt:
+You don't need a machine to try Kerf. The simulator (`crates/kerf-sim`) is built in: choose „Simulator“ on the start card or in the connection menu. It speaks the same interfaces as the controller (WebSocket `webui-v3`, `/command`, `/upload`) and behaves like FluidNC v4 as far as Kerf relies on it:
 
-- Er startet im Alarm, `$X` entsperrt, `$H` referenziert, Jog und Programme laufen mit ihrem Vorschub, `!`, `~` und Ctrl-X wirken.
-- Er lehnt ab, was FluidNC ablehnt: unbekannte Codes, zwei Codes einer Modalgruppe, fehlerhafte Bögen (Bogenprüfung wie in Grbl), mit Soft-Limits Ziele außerhalb des Verfahrwegs, Antasten ohne Kontakt.
-- Er hält Antworten wie FluidNC bei `G4`, beim Warten auf Arc-OK nach `M3` und beim Antasten, und er legt die Position nach dem Antasten auf das Schrittraster.
-- Er hat eine simulierte SD-Karte und einen simulierten THC auf `/thc`, der an Brenner, THC-Freigabe und Z gekoppelt ist.
+- It starts in alarm, `$X` unlocks, `$H` homes, jogs and programs run at their feed rate, `!`, `~` and Ctrl-X work.
+- It rejects what FluidNC rejects: unknown codes, two codes from one modal group, faulty arcs (arc check as in Grbl), with soft limits targets outside travel, probing without contact.
+- It holds back responses like FluidNC does on `G4`, while waiting for arc OK after `M3` and while probing, and it snaps the position to the step grid after probing.
+- It has a simulated SD card and a simulated THC on `/thc`, which is coupled to torch, THC enable and Z.
 
-Nicht nachgebildet sind Beschleunigung, G18/G19-Bögen und G28/G30/G92. Der Simulator lässt sich auch allein starten (`npm run sim`, dann `ws://127.0.0.1:8081/`). Solange er verbunden ist, steht oben „Simulator · schneidet nicht“.
+Not modelled: acceleration, G18/G19 arcs and G28/G30/G92. The simulator can also be started on its own (`npm run sim`, then `ws://127.0.0.1:8081/`). While it is connected, the top bar shows „Simulator · schneidet nicht“ (simulator, does not cut).
 
-## Bauen und entwickeln
+## Building and development
 
-Voraussetzungen:
+Requirements:
 
-- Rust (stable). `rust-toolchain.toml` holt `clippy`, `rustfmt` und das Ziel `wasm32-unknown-unknown`.
-- `wasm-bindgen-cli` in der Version, die `crates/kerf-wasm` verwendet: `cargo install wasm-bindgen-cli --version 0.2.130`
+- Rust (stable). `rust-toolchain.toml` pulls in `clippy`, `rustfmt` and the target `wasm32-unknown-unknown`.
+- `wasm-bindgen-cli` in the version that `crates/kerf-wasm` uses: `cargo install wasm-bindgen-cli --version 0.2.130`
 - Node 24
-- Die Voraussetzungen von Tauri 2 für das eigene System (unter Windows WebView2 und die MSVC-Build-Tools), siehe [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites/).
+- The Tauri 2 prerequisites for your system (on Windows WebView2 and the MSVC build tools), see [v2.tauri.app/start/prerequisites](https://v2.tauri.app/start/prerequisites/).
 
-Kerf wird unter Windows entwickelt und benutzt. Andere Systeme sind nicht getestet.
+Kerf is developed and used on Windows. Other systems are not tested.
 
-Alle Befehle laufen im Wurzelordner des Repos, auch `vite` und `vitest`: Die `vite.config.ts` liegt dort und zeigt auf `ui/`. In `ui/` aufgerufen schlägt `vite build` fehl.
+All commands run in the repo root, including `vite` and `vitest`: `vite.config.ts` lives there and points to `ui/`. Run from `ui/`, `vite build` fails.
 
 ```powershell
 npm install
-npm run build:wasm       # CAM-Kern (kerf-cam) als WebAssembly nach ui/src/lib/wasm/pkg
-npm run tauri dev        # App mit Oberfläche; „Simulator“ startet den eingebauten Simulator
-npm run dev:ui           # nur Oberfläche im Browser, mit Platzhalter-Daten (?connect, ?view=draw)
-npm run sim              # Simulator allein auf ws://127.0.0.1:8081/
-npm run tauri build      # fertige App bauen
+npm run build:wasm       # CAM core (kerf-cam) as WebAssembly to ui/src/lib/wasm/pkg
+npm run tauri dev        # app with UI; "Simulator" starts the built-in simulator
+npm run dev:ui           # UI only in the browser, with placeholder data (?connect, ?view=draw)
+npm run sim              # simulator alone on ws://127.0.0.1:8081/
+npm run tauri build      # build the release app
 ```
 
-`dev:ui`, `build:ui`, `check` und `test` bauen das WebAssembly vorher selbst. Nach Änderungen an `kerf-cam` oder `kerf-wasm` muss `npm run build:wasm` neu laufen, bevor man `vite` oder `vitest` direkt aufruft.
+`dev:ui`, `build:ui`, `check` and `test` build the WebAssembly first on their own. After changes to `kerf-cam` or `kerf-wasm`, run `npm run build:wasm` again before calling `vite` or `vitest` directly.
 
-Prüfungen, besser nacheinander als parallel:
+Checks, better one after another than in parallel:
 
 ```powershell
 cargo test --workspace
 cargo clippy --workspace --all-targets
 npm run check                   # svelte-check
-npm test                        # vitest, alle Tests unter ui/src
-npx vitest run ui/src/lib/job   # nur ein Teil
+npm test                        # vitest, all tests under ui/src
+npx vitest run ui/src/lib/job   # only one part
 ```
 
-### Aufbau
+### Layout
 
-| Ordner | Inhalt |
+| Folder | Contents |
 |---|---|
-| `crates/kerf-fluidnc` | FluidNC-Protokoll: Statusmeldungen, Meldungen, WebSocket-Verbindung, Job-Streaming, HTTP-Befehle, SD-Upload, Gerätesuche |
-| `crates/kerf-sim` | FluidNC-Simulator mit SD-Karte und THC-Simulator, verhält sich wie der Corgi |
-| `crates/kerf-thc` | Verbindung zum THC: Protokoll und Client |
-| `crates/kerf-cam` | CAM-Kern: Geometrie, Vorlagen, Text, DXF-Import, Schnitttabelle, Fugenkorrektur, Anschnitte, Reihenfolge, Anordnen, G-Code, Zeitschätzung |
-| `crates/kerf-wasm` | `kerf-cam` als WebAssembly für die Oberfläche (JSON rein und raus) |
-| `src-tauri` | Tauri-App: Befehle zwischen Oberfläche und Rust-Kern, Maschinen- und THC-Sitzung, Systemschriften |
-| `ui/src/views` | die Ansichten Zeichnen, Schneiden, Maschine, Vorschau, Bibliothek |
-| `ui/src/lib` | Logik der Oberfläche (Job, Vorschau, Prüfungen, Skizzen-Löser, Verbindung, THC) und Komponenten; Design-Tokens in `ui/src/lib/theme/tokens.css` |
-| `assets` | App-Symbol |
-| `docs` | Bilder für dieses README und die FluidNC-Config als Vorlage |
+| `crates/kerf-fluidnc` | FluidNC protocol: status reports, messages, WebSocket connection, job streaming, HTTP commands, SD upload, device search |
+| `crates/kerf-sim` | FluidNC simulator with SD card and THC simulator, behaves like the Corgi |
+| `crates/kerf-thc` | Connection to the THC: protocol and client |
+| `crates/kerf-cam` | CAM core: geometry, templates, text, DXF import, cut table, kerf compensation, lead-ins, order, arranging, G-code, time estimate |
+| `crates/kerf-wasm` | `kerf-cam` as WebAssembly for the UI (JSON in and out) |
+| `src-tauri` | Tauri app: commands between UI and Rust core, machine and THC session, system fonts |
+| `ui/src/views` | the views Draw, Cut, Machine, Preview, Library |
+| `ui/src/lib` | UI logic (job, preview, checks, sketch solver, connection, THC) and components; design tokens in `ui/src/lib/theme/tokens.css` |
+| `assets` | app icon |
+| `docs` | images for this README and the FluidNC config as a template |
 
-## Stand
+## Status
 
-Kerf ist gegen den eingebauten Simulator getestet und an der Corgi-Steuerung ohne angeschlossene Mechanik (Verbindung, Status, Befehle, nur lesend). **An einer fertig aufgebauten Maschine wurde noch nichts geschnitten.** Die Schnitttabelle enthält Richtwerte, die noch nicht mit dem Handbuch und mit Probeschnitten abgeglichen sind.
+Kerf has been tested against the built-in simulator and on the Corgi controller without mechanics attached (connection, status, commands, read only). **Nothing has been cut on a fully built machine yet.** The cut table holds starting values that have not yet been checked against the manual and test cuts.
 
-Nur im Simulator geprüft, an der echten Steuerung noch offen:
+Checked only in the simulator, still open on the real controller:
 
-- Upload auf die SD-Karte und `$SD/Delete` am echten FluidNC,
-- einige Annahmen über FluidNC (Antworten bei `G4`, `M3` und `G38.2`, Position nach dem Antasten),
-- der WLAN-Teil der THC-Firmware läuft bisher nur im Test auf dem PC, noch nicht auf dem ESP32.
+- upload to the SD card and `$SD/Delete` on real FluidNC,
+- some assumptions about FluidNC (responses on `G4`, `M3` and `G38.2`, position after probing),
+- the Wi-Fi part of the THC firmware has so far only run in a test on the PC, not yet on the ESP32.
 
-Noch nicht drin:
+Not in yet:
 
-- Onshape-Anbindung (bis dahin DXF-Export aus Onshape),
-- SVG-Import,
-- Startpunkt des Anschnitts per Finger verschieben,
-- Restbleche speichern und wiederverwenden,
-- eigene Einträge in der Schnitttabelle (vorhandene Werte lassen sich ändern),
-- in der Skizze: Fangen an Linienmitten, Spiegeln und Muster,
-- Bibliothek als Datei im Datenordner (heute im Speicher der Oberfläche),
-- helles Thema, Linux und Android-Tablet.
+- Onshape integration (until then DXF export from Onshape),
+- SVG import,
+- moving the lead-in start point by finger,
+- saving and reusing remnant sheets,
+- your own entries in the cut table (existing values can be changed),
+- in the sketch: snapping to line midpoints, mirroring and patterns,
+- library as a file in the data folder (today in the UI's storage),
+- light theme, Linux and Android tablet.
 
-## Sicherheit
+## Safety
 
-Plasmaschneiden ist gefährlich. Die Stromquelle arbeitet mit hoher Spannung, die Zündung erzeugt Hochfrequenz, die Elektronik in der Nähe stören kann, und beim Schneiden entstehen Funken, glühende Teile, Rauch und UV-Licht. Brandgefahr besteht auch nach dem Schnitt.
+Plasma cutting is dangerous. The power source works with high voltage, the arc start produces high frequency that can disturb nearby electronics, and cutting produces sparks, glowing parts, fumes and UV light. There is a fire risk even after the cut.
 
-- Die Maschine braucht einen **NOT-AUS, der nicht von Software abhängt** und Stromquelle und Antriebe hart abschaltet. Kerf ersetzt ihn nicht. Pause und Stopp in der App hängen am WLAN.
-- Kerf ist ein Hobbyprojekt, nicht an einer fertigen Maschine erprobt und ohne jede Zertifizierung. Prüfe jeden Job in der Vorschau und fahre den Umriss ab, bevor du zündest.
-- Halte dich an die Sicherheitshinweise von Hypertherm und an die Regeln für elektrische Anlagen.
+- The machine needs an **E-stop that does not depend on software** and hard-disconnects the power source and the drives. Kerf does not replace it. Pause and Stop in the app depend on Wi-Fi.
+- Kerf is a hobby project, not proven on a finished machine and without any certification. Check every job in the preview and trace the outline before you fire the torch.
+- Follow Hypertherm's safety instructions and the rules for electrical installations.
 
-Benutzung auf eigene Gefahr.
+Use at your own risk.
 
-## Lizenz
+## License
 
-MIT, siehe [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).
