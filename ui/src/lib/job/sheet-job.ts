@@ -73,7 +73,8 @@ export interface LoadedJob {
 
 /**
  * Stamps for a job that is loaded over `prev`.
- * - Once the job was started, the next one is for a new plate: everything starts fresh.
+ * - Once the job was started, the next one is for a new plate: everything starts fresh, but the
+ *   same program keeps its preview (it belongs to the job, not to the plate).
  * - The same program again keeps everything.
  * - A newer state of the same sheet keeps the load time: it is still the same plate on the
  *   table, so its zero still counts. Preview and outline start over.
@@ -81,8 +82,10 @@ export interface LoadedJob {
  */
 export function nextStamps(prev: LoadedJob | null, origin: JobOrigin, text: string, now: number): JobStamps {
   const fresh: JobStamps = { loadedAt: now, previewSeen: false, framedAt: null, started: false, doneAt: null };
-  if (!prev?.origin || prev.stamps.started) return fresh;
-  if (prev.text === text && prev.origin.kind === origin.kind) return prev.stamps;
+  if (!prev?.origin) return fresh;
+  const same = prev.text === text && prev.origin.kind === origin.kind;
+  if (prev.stamps.started) return same ? { ...fresh, previewSeen: prev.stamps.previewSeen } : fresh;
+  if (same) return prev.stamps;
   if (prev.origin.kind === 'sheet' && origin.kind === 'sheet') return { ...fresh, loadedAt: prev.stamps.loadedAt };
   return fresh;
 }
@@ -102,7 +105,7 @@ export function planSummary(gcode: string): PlanSummary {
   return { pierces: p.contours.length, length: fixed(length / 1000, 2), duration: p.duration };
 }
 
-/** "Baustahl 3 mm · 8 Teile · ca. 2:05 min", under "Von der Tafel holen". */
+/** "Baustahl 3 mm · 8 Teile · ca. 2:05 min", under "Aus Schneiden holen". */
 export function sheetSubtitle(material: string, thickness: number, parts: number, summary: PlanSummary | null): string {
   const t = m().sheetJob;
   return [t.material(material, num(thickness, 3)), t.parts(parts), summary ? t.time(minutesText(summary.duration)) : '']

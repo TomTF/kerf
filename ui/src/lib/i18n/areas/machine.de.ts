@@ -83,8 +83,6 @@ export const machineDe = {
     /** Short names on the folded inputs line: `X, Y aktiv`. */
     short: { probe: 'Schwimmer', hold: 'Halt' },
     active: 'aktiv',
-    /** The folded inputs card when no input is on. */
-    noneActive: 'keiner aktiv',
     jogCard: 'Fahren',
     /** Unlock without homing, beside "Referenzfahrt" while the machine is locked. */
     unlock: 'Nur entsperren',
@@ -108,49 +106,49 @@ export const machineDe = {
       /** The same while a rest job is loaded without an interruption (from the preview). */
       restLoaded: 'Ecke gesperrt, solange der Restjob geladen ist. „Ganzen Job laden“ gibt sie frei.',
     },
-    /** The card "Ablauf" (WorkflowCard, setup.ts): every step from the homing to Start. */
+    /** The phase Einrichten (WorkflowCard, setup.ts): four steps from the homing to Start. */
     setup: {
-      title: 'Ablauf',
+      title: 'Einrichten',
+      /** Beside the title: `2 von 4 erledigt`. */
+      count: (done: number, total: number) => `${done} von ${total} erledigt`,
       steps: {
         home: 'Referenzfahrt',
-        job: 'Job laden',
-        zero: 'Blechecke (X/Y)',
-        zeroZ: 'Blechoberfläche (Z)',
-        preview: 'Vorschau prüfen',
-        frame: 'Umriss abfahren',
-        thc: 'THC-Sollwert',
+        job: 'Job',
+        sheet: 'Blech',
+        thc: 'Schneidspannung',
+      },
+      /** The points of the step "Blech". */
+      parts: {
+        corner: 'Ecke links vorne',
+        surface: 'Oberfläche antasten',
+        outline: 'Umriss abfahren',
       },
       /** What the open step's button does, under its name. */
       sub: {
         home: 'Fährt an die Endschalter, damit die Maschine weiß, wo sie steht',
-        job: 'Eine G-Code-Datei öffnen oder Teile auf der Tafel anordnen',
-        zero: 'Brenner über die Blechecke fahren, dann „Nullpunkt X/Y“ tippen',
-        zeroZ: 'Setzt Z0 auf das Blech, mit dem Schwimmer',
+        /** Before a homing: what to look at first. */
+        homeFirst: 'Tisch frei? Brenner oben? Dann an die Endschalter fahren, damit die Maschine weiß, wo sie steht.',
+        job: 'Eine G-Code-Datei öffnen oder Teile in Schneiden anordnen',
         preview: 'Im Simulator abspielen: stimmen Teile und Wege?',
-        frame: 'Fährt den Umriss in sicherer Höhe ab: passt er aufs Blech?',
-        thc: 'Der Job erwartet einen anderen Sollwert als der THC',
+        surface: 'tippt aufs Blech, damit die Höhe stimmt',
       },
-      /** aria-label of a step: `Schritt 2 von 6: Job laden, offen`. */
+      /** aria-label of a step: `Schritt 2 von 4: Job, offen`. */
       stepLabel: (n: number, total: number, name: string, state: string) => `Schritt ${n} von ${total}: ${name}, ${state}`,
       done: 'erledigt',
+      doneAt: (time: string) => `erledigt ${time}`,
       setAt: (time: string) => `gesetzt ${time}`,
+      cornerAt: (time: string) => `Ecke ${time}`,
       open: 'offen',
       next: 'jetzt dran',
       /** An X/Y zero Kerf did not set after the homing (from before, or typed in the console). */
       old: 'von früher – neu setzen',
       /** An X/Y zero set while the machine was not homed. */
       unhomed: 'vor der Referenzfahrt gesetzt – neu setzen',
-      /** "Umriss abfahren": offered, Start does not wait for it. */
-      optional: 'optional',
-      /** A zero to set again, on a folded later step (the open step says why). */
-      oldShort: 'alt',
       /** An X/Y zero a cut used since. */
       cut: 'schon geschnitten – neu setzen',
       probing: 'wird angetastet …',
-      /** Preview, outline and THC without a job. */
-      needJob: 'Erst Job laden',
-      /** The preview was played. */
-      seen: 'angesehen',
+      /** A later step while the job is not done yet. */
+      needJob: 'erst Job',
       /** Step 1 while locked with triggered limit switches. */
       check: 'prüfen',
       limits: (axes: string) => `Endschalter ${axes} ausgelöst – Verkabelung prüfen`,
@@ -158,19 +156,73 @@ export const machineDe = {
       /** The quiet button of a done step. */
       again: 'Nochmal',
       hide: 'Zuklappen',
-      /** Buttons of the steps job, preview, outline and THC. */
+      /** The job step. */
       openFile: 'Datei öffnen',
-      /** To Schneiden, while the sheet has no parts. */
+      /** To Schneiden, while the sheet there has no parts. */
       arrange: 'Teile anordnen',
+      /** Another job, beside the loaded one. */
+      other: 'Anderer',
+      viewPreview: 'Vorschau ansehen',
+      previewOpen: 'Vorschau ansehen',
+      previewSeen: 'Vorschau ✓',
       view: 'Ansehen',
-      trace: 'Abfahren',
-      thcTab: 'Zum THC',
-      /** Under the buttons of "Job laden". */
+      /** Under the buttons of the job step. */
       fileHint: 'Fertige Programme, etwa aus Fusion (Plasma-Post), mit „Datei öffnen“ laden',
-      /** The line under Start while steps are open: `Noch offen: Umriss abfahren`. */
-      openLeft: (names: string) => `Noch offen: ${names}`,
-      /** More than two open: the list above names them. */
-      openCount: (n: number) => `Noch ${n} Schritte offen`,
+      /** The job step while pierces lack a probe (amber: Kerf can add it). */
+      unprobed: (n: number) => (n === 1 ? '1 Zündung ohne Antasten' : `${n} Zündungen ohne Antasten`),
+      /** The box of a file that ignites without probing (M4): the finding and its fix together. */
+      probeBox: {
+        title: 'Kann nicht starten:',
+        what: 'zündet ohne Antasten',
+        text: (n: number) =>
+          `Der Brenner würde ${n === 1 ? 'einmal' : `${n}-mal`} zünden, ohne die Blechhöhe zu messen. Kerf setzt das Antasten davor, deine Datei bleibt, wie sie ist.`,
+        fix: 'Antasten einfügen',
+        or: 'Oder die Zeichnung als DXF speichern und in Zeichnen öffnen.',
+        added: (n: number, mm: string) =>
+          `Antasten vor ${n === 1 ? '1 Zündung' : `${n} Zündungen`} eingefügt, es sucht bis ${mm} mm unter dem Nullpunkt. Die Datei selbst ist unverändert.`,
+      },
+      /** The sheet step: how to find the corner, in three parts (the middle one bold). */
+      how: { a: 'Brenner über die ', b: 'Ecke links vorne', c: ' fahren.' },
+      tilted: 'Liegt das Blech schief?',
+      alignLink: 'Ausrichten ›',
+      align: 'Ausrichten',
+      cornerHere: 'Ecke hier',
+      probe: 'Antasten',
+      trace: 'Abfahren',
+      straight: 'liegt gerade',
+      turned: (deg: string) => `gedreht ${deg}°`,
+      /** A point that comes after the one to do now. */
+      later: 'danach',
+      optionalOutline: 'wahlweise, Brenner aus',
+      recommended: 'empfohlen bei schiefem Blech',
+      /** The corner or surface puts the job outside the travel (the note says where). */
+      travel: 'passt nicht in den Verfahrweg',
+      /** A line of the job cannot be turned with the sheet (the note says which). */
+      turnFails: 'Job lässt sich nicht drehen',
+      /** The sheet picture, read out. */
+      picture: 'Blech mit Job, Ecke links vorne markiert',
+      pictureZero: 'Ecke links vorne = Nullpunkt',
+      pictureZeroShort: 'Nullpunkt',
+      /** The step "Schneidspannung" (rule 4: plain words, the effect in one line). */
+      thcNow: (v: string) => `THC ${v} V`,
+      thcSame: (v: string) => `${v} V wie im Job`,
+      thcSet: (v: string) => `Auf ${v} V`,
+      thcWhy: (v: string) => `Job will ${v} V. Damit hält der THC die Höhe.`,
+      /** The job uses the THC, the THC is away: cut without it only after asking. */
+      thcOff: 'THC nicht verbunden',
+      thcWithout: 'ohne Verbindung zum THC',
+      withoutThc: 'Ohne Verbindung schneiden',
+      withoutAsk:
+        'Kerf sieht den THC nicht. Ist er eingeschaltet, regelt er mit seinem letzten Sollwert, sonst gar nicht: dann folgt der Brenner dem Blech nicht. Trotzdem schneiden?',
+      withoutYes: 'Trotzdem schneiden',
+      /** The squeezed done steps (Design-Konzept 4a "Platz"): `Referenzfahrt, Job ✓`. */
+      doneList: (names: string) => `${names} ✓`,
+      showDone: 'Öffnen',
+      laterList: (names: string) => `Danach: ${names}`,
+      /** Start locked: the file must be fixed first. */
+      fileBad: 'Datei hat einen Fehler',
+      /** Start locked: no work offset reported yet. */
+      noWco: 'Nullpunkt noch unbekannt',
     },
     jog: {
       steps: 'Schrittweite',
@@ -197,25 +249,27 @@ export const machineDe = {
         changed: 'der Nullpunkt wurde inzwischen geändert',
       },
     },
-    /** "Blech ausrichten": zero X/Y on the corner, the rotation from a second point on the edge. */
+    /** "Ausrichten" (EdgeAlign): the corner is point 1, a second point on the front edge gives the rotation. */
     edge: {
-      zeroXY: 'Nullpunkt X/Y',
-      align: 'Blech ausrichten',
-      rotated: 'Gedreht',
-      ccw: 'gegen Uhrzeigersinn',
-      cw: 'im Uhrzeigersinn',
-      clearLabel: 'Drehung löschen',
-      clear: 'Löschen',
-      flow: 'Blechkante ausrichten',
-      step: (n: number) => `Blechkante · Schritt ${n} von 2`,
+      flow: 'Blech ausrichten',
+      step: (n: number) => `Ausrichten · Schritt ${n} von 2`,
       step1: (fine: string) =>
-        `Brenner genau auf die Blechecke unten links fahren (zum Schluss mit ${fine} mm). Punkt 1 wird zum Nullpunkt X/Y.`,
+        `Brenner genau auf die Ecke links vorne fahren (zum Schluss mit ${fine} mm). Punkt 1 wird die Ecke.`,
       step2: (min: number) =>
-        `Entlang der unteren Kante nach rechts, bis der Brenner wieder genau auf der Kante steht. Mindestens ${min} mm, besser 300 mm.`,
+        `Entlang der Vorderkante nach rechts, bis der Brenner wieder genau auf der Kante steht. Mindestens ${min} mm, besser 300 mm.`,
       distance: 'Abstand zu Punkt 1:',
       tooClose: 'noch zu nah',
+      still: 'Erst stillstehen: die Maschine fährt noch.',
       point1: 'Punkt 1 setzen',
       point2: 'Punkt 2 setzen',
+      /** More than usual (M6): a question, not a refusal. */
+      ask: (deg: string, ccw: boolean) => `Blech liegt ${deg}° schief, ${ccw ? 'gegen den' : 'im'} Uhrzeigersinn gedreht.`,
+      /** Labels in its picture. */
+      p1: 'Punkt 1 = Ecke',
+      p2: 'Punkt 2',
+      askMore: 'Mehr als üblich: Liegen beide Punkte an der Vorderkante?',
+      accept: 'Übernehmen',
+      again: 'Neu messen',
     },
     /** machine.error when the backend reports the link closed. */
     lost: (why: string) => `Verbindung getrennt: ${why}`,
@@ -232,7 +286,7 @@ export const machineDe = {
     arcVolts: 'Lichtbogenspannung',
     noArc: 'kein Lichtbogen',
     noData: 'Keine Daten vom THC',
-    target: 'Soll',
+    target: 'Schneidspannung',
     offset: 'Korrektur',
     enable: 'Freigabe',
     on: 'an',
@@ -245,7 +299,7 @@ export const machineDe = {
     lockJob: 'Gesperrt, Job läuft',
     unreadable: (why: string) => `Einstellungen nicht lesbar: ${why}`,
     reload: 'Neu lesen',
-    targetVolts: 'Soll-Spannung',
+    targetVolts: 'Schneidspannung',
     /** aria-labels of − and +, e.g. "0,5 V weniger". */
     less: (step: string, unit: string) => `${step} ${unit} weniger`,
     more: (step: string, unit: string) => `${step} ${unit} mehr`,
@@ -360,8 +414,8 @@ export const machineDe = {
     line: (n: number) => `(Zeile ${n})`,
     next: 'Nächster Schritt',
     onToMachine: 'Weiter zur Maschine',
-    toZeroXY: 'Zur Maschine, Nullpunkt X/Y setzen',
-    toZeroZ: 'Zur Maschine, Z antasten',
+    toZeroXY: 'Zur Maschine, Ecke links vorne setzen',
+    toZeroZ: 'Zur Maschine, Oberfläche antasten',
     backToSheet: 'Zurück zur Tafel',
     playLabel: 'Vorschau abspielen',
     pauseLabel: 'Vorschau anhalten',
@@ -377,6 +431,8 @@ export const machineDe = {
   /** Part names of the sample sheet (`?demo`) and the test job's file name (`?job`), browser preview only. */
   demoParts: {
     testJob: 'Testplatte_50x50.nc',
+    /** `?job=noprobe`: a finished file that ignites without probing. */
+    noProbeJob: 'fusion-halter.nc',
     basePlate: 'Fußplatte',
     flange: 'Flansch DN80',
     gusset: 'Knotenblech',

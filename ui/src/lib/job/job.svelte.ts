@@ -154,7 +154,7 @@ class JobStore {
   fullProgram = $derived<Program | null>(
     this.full ? readProgram(rotateProgram(this.full.text, this.rotation).text, { wco: this.wco ?? undefined }) : null,
   );
-  #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line, fix: 'zero' })));
+  #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line, fix: 'zero', turn: true })));
   /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
   findings = $derived(
     [...this.#rotationFindings, ...(this.checks?.findings ?? [])].map((f) => (f.line ? { ...f, line: this.fileLine(f.line) || undefined } : f)),
@@ -235,6 +235,11 @@ class JobStore {
     this.origin = origin;
     this.#loadWhole(name, text);
     return true;
+  }
+
+  /** The job turned a lot on the sheet (an unusual angle): the preview is to be watched again. */
+  unseePreview() {
+    if (this.stamps.previewSeen) this.stamps = { ...this.stamps, previewSeen: false };
   }
 
   /** The playhead reached the end of the preview once. */
@@ -363,11 +368,12 @@ class JobStore {
     this.note = note;
     this.#lastJob = { end, line: this.currentLine, note };
     this.endSeen = false;
-    // The sheet is cut (or partly): the list asks for zero, preview and outline again before a
-    // new start from the top. A refused start cut nothing: an interruption from before stays.
+    // The sheet is cut (or partly): the list asks for the corner and the outline again before a
+    // new start from the top. The preview belongs to the job and stays seen: a new sheet does not
+    // change the job. A refused start cut nothing: an interruption from before stays.
     if (end === 'refused') return this.#save(this.stopPoint);
     const now = Date.now();
-    this.stamps = { ...this.stamps, doneAt: now, previewSeen: false };
+    this.stamps = { ...this.stamps, doneAt: now };
     machine.cutAt = now;
     this.#setStop(this.#stopAfter(end, note, now));
   }
@@ -488,21 +494,25 @@ class JobStore {
     this.#rotationLock = why;
   }
 
-  /** A new angle turns the program: a preview or outline run of the old one no longer counts. */
+  /**
+   * A new angle turns the program on the sheet: an outline run of the old one no longer counts. The
+   * preview stays seen: it belongs to the job, the angle to the sheet (the travel check of the
+   * sheet runs again by itself).
+   */
   setRotation(deg: number) {
     if (this.busy || deg === this.rotation || this.#rotationLock()) return;
     this.rotation = deg;
-    this.stamps = { ...this.stamps, previewSeen: false, framedAt: null };
+    this.stamps = { ...this.stamps, framedAt: null };
   }
 
   /**
-   * Undo of a new sheet corner: the old angle, and with it the preview and outline run that were
-   * done for it, as long as the same job is loaded.
+   * Undo of a new sheet corner: the old angle, and with it the outline run that was done for it,
+   * as long as the same job is loaded.
    */
   restoreRotation(deg: number, before: JobStamps) {
     if (this.busy) return;
     this.setRotation(deg);
-    if (this.stamps.loadedAt === before.loadedAt) this.stamps = { ...this.stamps, previewSeen: before.previewSeen, framedAt: before.framedAt };
+    if (this.stamps.loadedAt === before.loadedAt) this.stamps = { ...this.stamps, framedAt: before.framedAt };
   }
 
   clear() {

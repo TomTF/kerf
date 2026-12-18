@@ -118,10 +118,11 @@
     background: var(--danger);
     color: var(--on-danger);
   }
+  /* Framed like the mockups' quiet buttons, so it never reads as plain text. */
   .quiet {
     font-weight: 600;
     background: transparent;
-    border-color: var(--border);
+    border-color: var(--border-strong);
     color: var(--text-2);
   }
   .quiet:disabled {
@@ -149,7 +150,7 @@
     justify-content: flex-start;
     padding: 0 var(--space-5);
     background: var(--surface-2);
-    border-color: var(--border-strong);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
     color: var(--text);
     font-weight: 600;
   }
@@ -174,6 +175,7 @@
     font-weight: 600;
   }
   .open .why {
+    font-size: 15px;
     color: var(--accent);
   }
   /* The reason reads clearer than the dimmed label: it says what to do. */

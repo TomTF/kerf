@@ -1,8 +1,5 @@
 import { m } from '../i18n/i18n.svelte';
-import { formatVolts } from '../thc-format';
-
-/** Within this (V), the set point the THC reports back is the one sent. */
-const SAME_VOLTS = 0.05;
+import { formatVolts, sameVolts } from '../thc-format';
 
 /** What "Sollwert setzen und starten" needs from the THC and the job. */
 export interface SetThenStart {
@@ -77,7 +74,7 @@ export class StartConfirm {
     if (token !== this.#token || !this.open) return;
     this.busy = false;
     const read = o.readBack();
-    if (!error && (read === undefined || Math.abs(read - o.target) > SAME_VOLTS)) error = m().jobPanel.thc.readBack(formatVolts(read));
+    if (!error && (read === undefined || !sameVolts(read, o.target))) error = m().jobPanel.thc.readBack(formatVolts(read));
     if (error) {
       this.error = error;
       return;

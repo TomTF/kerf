@@ -28,12 +28,15 @@
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
   type Tab = 'flow' | 'job' | 'thc' | 'inputs' | 'console' | 'conn';
-  /** Wide screens: the side panel is the right column; "Ablauf" and the inputs have their own. */
-  const SIDE_TABS: Tab[] = ['job', 'thc', 'console', 'conn'];
+  /**
+   * Wide screens (M1): the side panel is the right column, "Einrichten" has its own; the inputs are
+   * a tab, so they never push the steps down.
+   */
+  const SIDE_TABS: Tab[] = ['job', 'thc', 'inputs', 'console'];
   /**
    * Narrow screens (1024 × 768, M5): the side panel is the left column, "Ablauf" (or the phase
-   * card) first; position and jog pad stay beside it. "Verbindung" shows only when asked for (the
-   * chip menu in the header).
+   * card) first; position and jog pad stay beside it. On both, "Verbindung" shows only when asked
+   * for (the chip menu in the header, or no connection yet).
    */
   const SPLIT_TABS: Tab[] = ['flow', 'job', 'thc', 'inputs', 'console'];
   const NARROW = '(max-width: 1180px)';
@@ -93,7 +96,10 @@
 
   /** Narrow and no run display: the side panel with "Ablauf" at the left, position and jog pad at the right. */
   const split = $derived(narrow && !job.runDisplay);
-  const tabs = $derived<Tab[]>(split ? (tab === 'conn' ? [...SPLIT_TABS, 'conn'] : SPLIT_TABS) : SIDE_TABS);
+  const tabs = $derived.by<Tab[]>(() => {
+    const base = split ? SPLIT_TABS : SIDE_TABS;
+    return tab === 'conn' ? [...base, 'conn'] : base;
+  });
   /** The tab shown: one the layout has no room for (e.g. "Ablauf" on a wide screen) falls back. */
   const shown = $derived<Tab>(tabs.includes(tab) ? tab : split ? 'flow' : 'job');
 
@@ -129,9 +135,9 @@
   $effect(() => {
     if (isInterrupted && untrack(() => narrow)) tab = 'flow';
   });
-  // Step 1 shows the inputs for triggered limit switches: on a narrow screen they are a tab.
+  // Step 1 shows the inputs for triggered limit switches: they are a tab.
   $effect(() => {
-    if (!split || !setup.inputsOpen) return;
+    if (!setup.inputsOpen) return;
     tab = 'inputs';
     setup.inputsOpen = false;
   });
@@ -169,7 +175,7 @@
     { id: 'probe', label: t.probe, short: t.short.probe, on: st?.pins.probe },
     { id: 'hold', label: t.hold, short: t.short.hold, on: st?.pins.hold },
   ]);
-  /** The folded line: `X, Y aktiv`. */
+  /** Inputs that are on: a dot on their tab. */
   const activeInputs = $derived(inputs.filter((i) => i.on).map((i) => i.short));
 </script>
 
@@ -197,14 +203,15 @@
   </div>
 {/if}
 </div>
-<!-- The phase card ("Ablauf", or "Unterbrochen"), the inputs, position and jog pad: placed by
-     the layout, in columns of their own (wide) or as tabs beside position and jog (narrow). -->
+<!-- The phase card ("Einrichten", or "Unterbrochen"), position and jog pad: placed by the layout,
+     in columns of their own (wide) or the phase card as a tab beside position and jog (narrow).
+     The inputs are a tab on both. -->
 {#snippet phaseCard()}
   {#if interrupted}
     <!-- Unterbrochen: where the job stopped and the way on, nothing of the set-up beside it. -->
     <InterruptedCard i={interrupted} {onsimulate} />
   {:else}
-    <WorkflowCard setup={setup.current} tight={bannered} {onsimulate} {onsheet} onthc={() => (tab = 'thc')} />
+    <WorkflowCard setup={setup.current} tight={bannered} head={!split} {onsimulate} {onsheet} />
   {/if}
 {/snippet}
 {#snippet inputList()}
@@ -258,24 +265,8 @@
     <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
     <div class="runarea"><RunView /></div>
   {:else if !split}
-    <div class="col" class:fill={!!interrupted}>
-      {@render phaseCard()}
-      {#if !interrupted}
-        <!-- Folded: the line names any input that is on (step 1 opens it for triggered limit switches). -->
-        <SpotTarget id="inputs">
-          <Card>
-            <details class="fold" bind:open={setup.inputsOpen}>
-              <summary>
-                <span class="title">{t.inputs}</span>
-                <span class="sum" class:on={activeInputs.length > 0}>{activeInputs.length ? `${activeInputs.join(', ')} ${t.active}` : t.noneActive}</span>
-                <span class="chev" aria-hidden="true"></span>
-              </summary>
-              {@render inputList()}
-            </details>
-          </Card>
-        </SpotTarget>
-      {/if}
-    </div>
+    <!-- The phase card reaches down to the status bar: Start or the way on sits at the bottom. -->
+    <div class="col fill">{@render phaseCard()}</div>
     <div class="col">{@render positionAndJog()}</div>
   {/if}
 
@@ -546,15 +537,12 @@
   .col > :global(*) {
     flex: none;
   }
-  /* "Ablauf" gives way on low screens (its steps scroll inside, Start stays); the inputs below it stay. */
-  .col > :global(.workflow) {
-    flex: 0 1 auto;
-    min-height: 300px;
-  }
-  /* "Unterbrochen" reaches down to the status bar: the way on sits at the bottom. */
+  /* The phase card reaches down to the status bar: Start or the way on sits at the bottom; its
+     steps scroll inside on a low screen. */
   .col.fill {
     align-self: stretch;
   }
+  .col > :global(.workflow),
   .col > :global(.interrupted) {
     flex: 1 1 auto;
   }
@@ -612,55 +600,6 @@
     grid-column: 1 / span 2;
     align-self: stretch;
     min-height: 0;
-  }
-  /* The folded inputs: the line reads like a card title, with what is on beside it. */
-  /* One line: the card is only as high as its touch target. */
-  .col > :global(.spot:has(.fold)) > :global(.card) {
-    padding-block: var(--space-1);
-  }
-  .fold summary {
-    min-height: var(--touch);
-    margin: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    cursor: pointer;
-    list-style: none;
-  }
-  .fold summary::-webkit-details-marker {
-    display: none;
-  }
-  .fold .title {
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--text-muted);
-  }
-  .fold .sum {
-    flex: 1;
-    min-width: 0;
-    font-size: 14px;
-    color: var(--text-muted);
-    text-align: right;
-  }
-  .fold .sum.on {
-    color: var(--warn);
-    font-weight: 600;
-  }
-  .fold .chev::after {
-    content: '▾';
-    color: var(--text-muted);
-    font-size: 18px;
-  }
-  .fold[open] .chev::after {
-    content: '▴';
-  }
-  /* Compact and capped, so "Ablauf" above keeps its room ("Ablauf" also closes it at its next step). */
-  .fold[open] .inputs {
-    margin-top: var(--space-2);
-    max-height: 40vh;
-    overflow-y: auto;
   }
   .inputs {
     list-style: none;
@@ -729,14 +668,14 @@
   .panel > :global(.spot:has(.inputs)) {
     overflow-y: auto;
   }
-  .grid.split .inputs {
+  .panel .inputs {
     gap: var(--space-2);
     font-size: 15px;
   }
-  .grid.split .inputs li {
+  .panel .inputs li {
     min-height: 36px;
   }
-  /* Active inputs: a dot on the tab, the inputs are folded away there. */
+  /* Active inputs: a dot on their tab. */
   .tabs .dot {
     display: inline-block;
     width: 8px;

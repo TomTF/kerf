@@ -43,8 +43,10 @@ export const de = {
   /** Status bar at the bottom of every view. */
   status: {
     simTag: 'Simulator ·',
-    thcReady: 'bereit',
-    setPoint: 'Soll',
+    /** `THC · Schneidspannung soll 127,0 V` (rule 4: plain words, also here). */
+    setPoint: 'Schneidspannung soll',
+    /** The same on a narrow status bar: `Schneidspannung 127 V`. */
+    setShort: 'Schneidspannung',
     thcOff: 'THC nicht verbunden',
     resume: 'Weiter',
     pause: 'Pause',

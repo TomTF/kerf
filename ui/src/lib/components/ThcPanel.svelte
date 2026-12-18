@@ -192,9 +192,10 @@
     text-transform: uppercase;
     color: var(--text-muted);
   }
+  /* The volts column has a fixed width: the values beside it stay put when the arc comes or goes. */
   .live {
     display: grid;
-    grid-template-columns: auto 1fr;
+    grid-template-columns: 170px minmax(0, 1fr);
     gap: var(--space-5);
     align-items: start;
   }
@@ -230,8 +231,9 @@
   }
   dl div {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
-    gap: var(--space-3);
+    gap: 0 var(--space-3);
   }
   dt {
     color: var(--text-muted);

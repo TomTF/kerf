@@ -282,6 +282,14 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.beginPath();
     ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 3.5, 0, Math.PI * 2);
     ctx.fill();
+    // A pierce without a probe before it: an amber ring (Design-Konzept M4), not on the machine.
+    if (!ct.probed && !run) {
+      ctx.strokeStyle = c.highlight;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
   ctx.globalAlpha = 1;
 

@@ -5,6 +5,7 @@
 import type { MachineState } from '../backend/types';
 import { fixed, minus, num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
+import { sameVolts } from '../thc-format';
 import type { Axis } from '../jog';
 
 /** Homing seen since connecting. */
@@ -329,7 +330,7 @@ export function preflight(f: PreflightFacts): PreflightItem[] {
     },
   ];
   if (f.thc) {
-    const ok = Math.abs(f.thc.job - f.thc.set) <= 0.05;
+    const ok = sameVolts(f.thc.job, f.thc.set);
     items.push({
       id: 'thc',
       ok,

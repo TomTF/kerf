@@ -3,6 +3,7 @@
   import JobPreview from '../lib/components/JobPreview.svelte';
   import { headAt, moveAt } from '../lib/job/draw';
   import { job } from '../lib/job/job.svelte';
+  import { listFindings } from '../lib/job/checks';
   import { minutesText } from '../lib/job/preflight';
   import { errorLine, previewNext, reachedEnd, resumeOffer, watchHint, watchStep } from '../lib/job/preview';
   import type { Program } from '../lib/job/program';
@@ -220,8 +221,8 @@
               </li>
             {/each}
           </ul>
-          {#each job.findings as f, i (i)}
-            <button type="button" class="finding {f.level}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
+          {#each listFindings(job.findings) as f, i (i)}
+            <button type="button" class="finding {f.tone === 'bad' ? 'error' : 'hint'}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
               {f.text}{#if f.line}{' '}<span class="line">{tx.line(f.line)}</span>{/if}
             </button>
           {/each}

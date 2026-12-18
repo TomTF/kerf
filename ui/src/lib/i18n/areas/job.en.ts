@@ -90,7 +90,7 @@ export const jobEn: typeof jobDe = {
   jobPanel: {
     seen: 'Viewed',
     noJob: 'No job loaded yet – step 2 on the left',
-    fromSheet: 'Load from sheet',
+    fromSheet: 'Take from Cut',
     otherJob: 'Other job',
     sheetChanged: 'Sheet was changed',
     sheetBefore: 'This is still the earlier version.',
@@ -132,13 +132,10 @@ export const jobEn: typeof jobDe = {
     },
     start: 'Start',
     startFrom: (n: number) => `Start from contour ${n}`,
+    /** Why Start is locked while the machine takes the new zero. */
     hint: {
-      errors: (n: number) => `${n === 1 ? '1 error' : `${n} errors`} – look at the preview first`,
-      offline: 'Not connected',
-      notReady: 'Machine not ready (unlock or home)',
       zeroPending: 'Applying the new zero …',
     },
-    noWco: 'Machine work zero not known yet.',
   },
 
   preflight: {
@@ -216,6 +213,7 @@ export const jobEn: typeof jobDe = {
   checks: {
     noMoves: 'The job has no moves.',
     notProbed: (n: number) => `Contour ${n}: pierce without probing first.`,
+    unprobedAll: (n: number) => `${n === 1 ? '1 pierce' : `${n} pierces`} without probing. “Add probing” in the Job step puts it in front.`,
     thcOnAtTorchOff: (n: number) => `Contour ${n}: THC still on when the torch goes off.`,
     torchOnAtEnd: 'The torch is still on at the end of the job (M5 missing).',
     arcAfterProbe: 'Arc move (G2/G3) right after the probe without X/Y: the controller may reject it (error:33). Set X/Y again after the probe in the post processor.',
@@ -263,8 +261,19 @@ export const jobEn: typeof jobDe = {
     },
     edge: {
       tooClose: (d: string, min: number) => `Points too close together (${d} mm, at least ${min} mm)`,
+      notRight: 'Point 2 must lie to the right of point 1, on the front edge.',
       tooSteep: (deg: string, max: number) =>
-        `Edge is ${deg}° off; more than ${max}° is probably a bad measurement (point 2 along the bottom edge, right of point 1)`,
+        `The edge is ${deg}° off; more than ${max}° is probably a wrong measurement (point 2 along the front edge, right of point 1).`,
+    },
+    probe: {
+      comment: 'Kerf: probe sheet',
+      refused: {
+        relative: 'The file moves relative (G91) where it pierces: Kerf cannot add probing there.',
+        inch: 'The file works in inches (G20): Kerf cannot add probing.',
+        unknown: 'Before a pierce it is not known where the torch is: Kerf cannot add probing.',
+        arc: 'An arc mode is still active before a pierce: Kerf cannot add probing.',
+        feed: 'The file cuts before it sets a feed (F): Kerf cannot add probing.',
+      },
     },
   },
 

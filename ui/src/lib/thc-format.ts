@@ -2,6 +2,13 @@ import type { ThcStatus } from './backend/types';
 import { fixed } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
 
+/** Set points within this (V) are the same: the job's and the THC's, or one sent and read back. */
+const SAME_VOLTS = 0.05;
+
+export function sameVolts(a: number, b: number): boolean {
+  return Math.abs(a - b) <= SAME_VOLTS;
+}
+
 /** One decimal: `127,5` (`127.5` in English). */
 export function formatVolts(v: number | undefined): string {
   if (v === undefined || Number.isNaN(v)) return '–';

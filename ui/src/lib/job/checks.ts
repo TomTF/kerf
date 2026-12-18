@@ -35,6 +35,10 @@ export interface Finding {
   contour?: number;
   /** Set for errors. */
   fix?: Fix;
+  /** A line that cannot be turned with the sheet (fixed by measuring the corner straight again). */
+  turn?: true;
+  /** A pierce without a probe before it ("Antasten einfügen" fixes it). */
+  unprobed?: true;
 }
 
 export interface CheckResult {
@@ -61,7 +65,7 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
 
   // 2. Every pierce probed first, THC off before torch off, torch off at the end.
   for (const c of p.contours) {
-    if (!c.probed) findings.push({ level: 'error', text: t.notProbed(c.index + 1), line: c.firstLine, contour: c.index, fix: 'sheet' });
+    if (!c.probed) findings.push({ level: 'error', text: t.notProbed(c.index + 1), line: c.firstLine, contour: c.index, fix: 'sheet', unprobed: true });
   }
   for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: t.thcOnAtTorchOff(c + 1), contour: c, fix: 'sheet' });
   if (p.torchOnAtEnd) findings.push({ level: 'error', text: t.torchOnAtEnd, fix: 'sheet' });
@@ -252,4 +256,29 @@ function segmentCrossesBox(a: Vec3, b: Vec3, box: Box): boolean {
 /** One decimal at most, real minus sign: `−12,5`. */
 function fmt(v: number): string {
   return minus(num(v, 1));
+}
+
+export interface ListedFinding {
+  text: string;
+  line?: number;
+  contour?: number;
+  /** Red for a fault, amber for a hint or what Kerf can fix itself. */
+  tone: 'bad' | 'warn';
+}
+
+/**
+ * The findings as a list shows them (Design-Konzept M4): the pierces without probing as one amber
+ * line at the first of them (Kerf can add the probes), the rest as they are.
+ */
+export function listFindings(findings: Finding[]): ListedFinding[] {
+  const unprobed = findings.filter((f) => f.unprobed);
+  const out: ListedFinding[] = [];
+  for (const f of findings) {
+    if (f.unprobed) {
+      if (f === unprobed[0]) out.push({ text: m().checks.unprobedAll(unprobed.length), line: f.line, contour: f.contour, tone: 'warn' });
+      continue;
+    }
+    out.push({ text: f.text, line: f.line, contour: f.contour, tone: f.level === 'error' ? 'bad' : 'warn' });
+  }
+  return out;
 }

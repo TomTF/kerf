@@ -38,3 +38,33 @@ G0 Z15
 G0 X0 Y0
 %
 `;
+
+/**
+ * A finished file from a CAM program that ignites without probing (Design-Konzept M4): two L-shaped
+ * brackets of 110 × 80 mm with five holes each, 12 pierces, inner contours first. Torch at Z3.8 to
+ * pierce, Z1.5 to cut, no G38.2 anywhere.
+ */
+export const FILE_WITHOUT_PROBE = withoutProbe();
+
+function withoutProbe(): string {
+  const out = ['%', '(fusion-halter)', 'G90 G21', 'G0 Z15'];
+  const pierce = (x: number, y: number) => out.push(`G0 X${x} Y${y}`, 'G0 Z3.8', 'M3 S1000', 'G4 P0.5', 'G1 Z1.5 F500');
+  const off = () => out.push('M5', 'G0 Z15');
+  for (const dx of [0, 130]) {
+    for (const [hx, hy] of [[20, 20], [55, 20], [90, 20], [20, 60], [10, 45]] as const) {
+      const x = 10 + dx + hx;
+      const y = 10 + hy;
+      pierce(x + 4, y);
+      out.push(`G2 X${x + 4} Y${y} I-4 J0 F2900`);
+      off();
+    }
+    // The L: 110 wide at the bottom, 40 wide and 80 high on the left.
+    const x0 = 10 + dx;
+    // Starts and ends at the right foot, so the rapid on does not cross the part.
+    pierce(x0 + 110, 10);
+    out.push(`G1 X${x0 + 110} Y40 F2900`, `G1 X${x0 + 40}`, `G1 Y90`, `G1 X${x0}`, `G1 Y10`, `G1 X${x0 + 110}`);
+    off();
+  }
+  out.push('G0 X0 Y0', 'M30', '%');
+  return `${out.join('\n')}\n`;
+}

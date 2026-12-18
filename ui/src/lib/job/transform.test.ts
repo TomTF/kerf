@@ -96,20 +96,40 @@ describe('rotateProgram', () => {
 });
 
 describe('edgeAngle', () => {
-  it('measures the edge and rejects poor points', () => {
-    expect(edgeAngle([100, 100], [400, 100 + 300 * Math.tan(Math.PI / 90)]).deg).toBeCloseTo(2, 6);
+  it('measures the edge and rejects points too close together', () => {
+    expect(edgeAngle([100, 100], [400, 100 + 300 * Math.tan(Math.PI / 90)])).toMatchObject({ deg: expect.closeTo(2, 6), error: null, unusual: false });
     const close = edgeAngle([100, 100], [120.04, 100]).error!;
     expect(close).toEqual({ kind: 'close', mm: expect.closeTo(20.04, 6) });
     expect(edgeErrorText(close)).toBe('Punkte zu nah beieinander (20 mm, mindestens 50 mm)');
-    const steep = edgeAngle([100, 100], [100, 400]).error!;
-    expect(edgeErrorText(steep)).toMatch(/^Kante steht 90° schräg/);
+  });
+
+  it('takes an edge between 15° and 45°, but marks it as unusual (asked before it is taken), both ways', () => {
+    const steep = edgeAngle([100, 100], [200, 128]);
+    expect(steep).toMatchObject({ deg: expect.closeTo(15.64, 2), error: null, unusual: true });
+    expect(edgeAngle([100, 100], [200, 72])).toMatchObject({ deg: expect.closeTo(-15.64, 2), error: null, unusual: true });
+    expect(edgeAngle([100, 100], [400, 100 - 300 * Math.tan((14 * Math.PI) / 180)]).unusual).toBe(false);
+    expect(edgeAngle([100, 100], [200, 199]).error).toBeNull();
+  });
+
+  it('refuses an edge steeper than 45° or point 2 not right of point 1: almost always a wrong point', () => {
+    const up = edgeAngle([100, 100], [100, 400]).error!;
+    expect(up).toEqual({ kind: 'right' });
+    expect(edgeErrorText(up)).toBe('Punkt 2 muss rechts von Punkt 1 liegen, an der Vorderkante.');
+    // Point 2 left of point 1 (about 180°): refused, not taken as a half turn.
+    expect(edgeAngle([400, 100], [100, 110]).error).toEqual({ kind: 'right' });
+    const steep = edgeAngle([100, 100], [200, 250]).error!;
+    expect(steep).toEqual({ kind: 'steep', deg: expect.closeTo(56.31, 2) });
+    expect(edgeErrorText(steep)).toBe(
+      'Kante steht 56,3° schräg; mehr als 45° ist vermutlich falsch gemessen (Punkt 2 entlang der Vorderkante, rechts von Punkt 1).',
+    );
+    expect(edgeErrorText(edgeAngle([100, 100], [200, -50]).error!)).toContain('56,3°');
   });
 
   it('keeps the refusal as a fact, so its text follows the language', () => {
-    const steep = edgeAngle([100, 100], [200, 128]).error!;
+    const close = edgeAngle([100, 100], [130, 100]).error!;
     locale.lang = 'en';
     try {
-      expect(edgeErrorText(steep)).toMatch(/^Edge is 15\.6° off; more than 15° /);
+      expect(edgeErrorText(close)).toBe('Points too close together (30 mm, at least 50 mm)');
     } finally {
       locale.lang = 'de';
     }

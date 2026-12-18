@@ -1,8 +1,13 @@
+import { isTauri } from './backend';
 import { plate } from './cam/plate.svelte';
 import { m } from './i18n/i18n.svelte';
+import { addProbes, probeFrom, probeRefusalText, probeTo } from './job/add-probes';
 import { zeroZAtTop } from './job/checks';
 import { job } from './job/job.svelte';
 import { frameBlock, preflight, restTimes, zeroState, zeroUnhomed, type ZeroFacts } from './job/preflight';
+import { readProgram } from './job/program';
+import { edgeAngle, type EdgeError } from './job/transform';
+import { num } from './i18n/format';
 import { jogBlock, probeTest, probeZero } from './jog';
 import { machine } from './machine.svelte';
 import { notice } from './notice.svelte';
@@ -13,13 +18,60 @@ import { jobThcTarget } from './thc-format';
 import { zeroing } from './zeroing.svelte';
 
 /**
- * The live state of the card "Ablauf" and of the start confirmation: the list "Vor dem Start"
+ * "Ausrichten" (Design-Konzept M6): point 1 on the front left corner becomes the corner, point 2
+ * further right on the front edge gives the angle. An angle steeper than usual is asked about
+ * (`ask`) before it is taken.
+ */
+export type Align =
+  | { step: 1 }
+  | { step: 2; p1: [number, number]; error: EdgeError | null }
+  | { step: 'ask'; p1: [number, number]; p2: [number, number]; deg: number };
+
+/**
+ * Browser preview only: `?edge=1`/`?edge=2` opens a step of "Ausrichten", `?edge=3` step 2 with
+ * point 2 too close, `?edge=tilt` the question after a sheet measured 22.4° off (screenshots).
+ */
+function previewAlign(): Align | null {
+  if (isTauri || typeof location === 'undefined') return null;
+  const edge = new URLSearchParams(location.search).get('edge');
+  if (edge === '1') return { step: 1 };
+  if (edge === '2') return { step: 2, p1: [180, 120], error: null };
+  if (edge === '3') return { step: 2, p1: [440, 230], error: null };
+  if (edge === 'tilt') return { step: 'ask', p1: [180, 120], p2: [180 + 400 * Math.cos(0.391), 120 + 400 * Math.sin(0.391)], deg: 22.4 };
+  return null;
+}
+
+/**
+ * The live state of the phase Einrichten and of the start confirmation: the list "Vor dem Start"
  * (preflight) and the steps made from it (setupSteps), and the actions of the steps.
  */
 class SetupState {
-  /** The sheet-edge flow is open: other zero buttons stay locked. */
-  aligning = $state(false);
-  /** The inputs card is open (step 1 opens it for triggered limit switches). */
+  /**
+   * The edge flow and the machine it was opened on (session and homing). A disconnect, a reconnect
+   * or a new homing closes it: its points say nothing about that machine. The preview's (key null)
+   * stays.
+   */
+  #align = $state<{ a: Align; key: string | null } | null>(((a) => (a ? { a, key: null } : null))(previewAlign()));
+  #key() {
+    return `${machine.session}:${machine.homedAt ?? ''}`;
+  }
+  /** The edge flow ("Ausrichten"); null while closed. Other zero buttons stay locked while it is open. */
+  get align(): Align | null {
+    const o = this.#align;
+    if (!o) return null;
+    if (o.key !== null && (machine.link !== 'connected' || o.key !== this.#key())) return null;
+    return o.a;
+  }
+  set align(a: Align | null) {
+    this.#align = a ? { a, key: this.#key() } : null;
+  }
+  /** The edge flow is open. */
+  get aligning() {
+    return this.align !== null;
+  }
+  /** "Ohne Verbindung schneiden" for this job (its text) while the THC is away; null when not chosen. */
+  #without = $state<string | null>(null);
+  /** The inputs should show (step 1 asks for them for triggered limit switches): the view opens their tab. */
   inputsOpen = $state(false);
   /** Why jogging and zeroing are locked now; null when they can run. */
   jog = $derived(jogBlock({ connected: machine.link === 'connected', stale: machine.stale, run: job.run, state: machine.status?.state.kind }));
@@ -52,10 +104,35 @@ class SetupState {
       offsetPending: machine.offsetPending,
     });
   });
-  /** Set point of the job and of the THC, when both are known (the THC line of the list). */
-  thcFacts = $derived.by(() => {
-    const target = jobThcTarget(job.text);
-    return target !== null && thc.link === 'connected' && !thc.stale && thc.status ? { job: target, set: thc.status.target } : null;
+  /** The job's set point, when it names one (Kerf's own jobs). */
+  #jobVolts = $derived(job.name === null ? null : jobThcTarget(job.text));
+  /** The THC reports: its set point counts. */
+  #thcSet = $derived(thc.link === 'connected' && !thc.stale && thc.status ? thc.status.target : null);
+  /** Set point of the job and of the THC, when both are known (preflight, start confirmation). */
+  thcFacts = $derived(this.#jobVolts !== null && this.#thcSet !== null ? { job: this.#jobVolts, set: this.#thcSet } : null);
+  /**
+   * The step "Schneidspannung": with a THC connected, or a job that uses one (it switches it on or
+   * names a set point); null otherwise.
+   */
+  thcStep = $derived.by(() => {
+    const uses = this.#jobVolts !== null || !!job.program?.moves.some((mv) => mv.thc);
+    if (this.#thcSet === null && !uses) return null;
+    return {
+      job: this.#jobVolts,
+      set: this.#thcSet,
+      lock: thc.editable ? null : m().thcPanel.onlyWhenOff,
+      without: this.#without !== null && this.#without === job.text,
+    };
+  });
+  /** Pierces of the loaded job with no probe before them, as the check counts them. */
+  unprobed = $derived(job.errors.filter((f) => f.unprobed).length);
+  /**
+   * The job's extent on the sheet before the rotation turns it (the sheet picture turns both);
+   * null without a job.
+   */
+  jobBounds = $derived.by(() => {
+    if (job.name === null) return null;
+    return job.rotation ? readProgram(job.text).bounds : (job.program?.bounds ?? null);
   });
   /** "Vor dem Start" of the loaded job; null without one. */
   items = $derived(
@@ -71,31 +148,47 @@ class SetupState {
         })
       : null,
   );
-  current = $derived(
-    setupSteps({
-      connected: machine.link === 'connected',
-      busy: job.busy,
-      jog: this.jog,
-      alarm: machine.status?.state.kind === 'alarm',
-      limits: this.limits,
-      homed: machine.homed,
-      wcoKnown: job.wco !== null,
-      ...zeroState(this.zeroFacts),
-      zero: machine.zeroTimes,
-      unhomed: !!this.zeroFacts.unhomed,
-      zeroLock: phase.zeroLock,
-      aligning: this.aligning,
-      probing: zeroing.probing,
-      noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
-      noRoomTest: !probeTest(machine.status?.mpos),
-    }, {
-      name: job.program ? (job.name ?? '') : null,
-      items: this.items,
-      errors: job.errors.length,
-      hints: job.hints.length,
-      frame: this.frame,
-    }),
-  );
+  /** Errors of the file itself (another file fixes them); the travel errors belong to the sheet. */
+  fileErrors = $derived(job.errors.filter((f) => (f.fix ?? 'sheet') === 'sheet').length);
+  current = $derived.by(() => {
+    const travel = (fix: 'zero' | 'zeroZ') => job.errors.find((f) => f.fix === fix && !f.turn)?.text ?? null;
+    const turn = job.errors.find((f) => f.turn);
+    return setupSteps(
+      {
+        connected: machine.link === 'connected',
+        busy: job.busy,
+        jog: this.jog,
+        alarm: machine.status?.state.kind === 'alarm',
+        limits: this.limits,
+        homed: machine.homed,
+        homedAt: machine.homedAt,
+        wcoKnown: job.wco !== null,
+        ...zeroState(this.zeroFacts),
+        zero: machine.zeroTimes,
+        unhomed: !!this.zeroFacts.unhomed,
+        zeroLock: phase.zeroLock,
+        aligning: this.aligning,
+        tilt: this.align?.step === 'ask' ? this.align.deg : null,
+        rotation: job.rotation,
+        probing: zeroing.probing,
+        noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
+        noRoomTest: !probeTest(machine.status?.mpos),
+      },
+      {
+        name: job.program ? (job.name ?? '') : null,
+        items: this.items,
+        // Each pierce without a probe is one error of the check: the step counts them apart.
+        errors: Math.max(0, this.fileErrors - this.unprobed),
+        unprobed: this.unprobed,
+        hints: job.hints.length,
+        travelXY: travel('zero'),
+        travelZ: travel('zeroZ'),
+        turn: turn ? (turn.line ? `${turn.text} (${m().sim.line(turn.line)})` : turn.text) : null,
+        frame: this.frame,
+        thc: this.thcStep,
+      },
+    );
+  });
 
   home() {
     void machine.send('$H');
@@ -106,17 +199,118 @@ class SetupState {
     void machine.send('$X');
   }
 
-  /** "Z antasten" at the current X/Y; its undo stays on the step's done line (no notice). */
+  /** "Oberfläche antasten" at the current X/Y; its undo stays on the point's line (no notice). */
   probeZ() {
     void zeroing.probeZ(plate.options.probeOffset, true);
   }
 
-  /** "Nullpunkt X/Y" here; its undo stays on the step's done line (no notice). */
+  /** "Ecke hier": the front left corner is the X/Y zero; its undo stays on the point's line (no notice). */
   zeroXY() {
     void zeroing.zero(['x', 'y'], true);
   }
 
-  /** Opens a G-code file as the job ("Datei öffnen", "Anderer Job"). */
+  /** "Auf 127 V": the THC takes the job's set point; a refusal says why. */
+  async setThc() {
+    const target = this.thcFacts?.job;
+    if (target === undefined) return;
+    const why = await thc.set({ targetVolts: target });
+    if (why) notice.show(why, null, 'warn');
+  }
+
+  /** "Ohne Verbindung schneiden" (asked first): this job runs without Kerf's link to the THC. */
+  cutWithoutThc() {
+    this.#without = job.text;
+  }
+
+  /**
+   * "Antasten einfügen": the loaded file with a probe before every pierce that has none, as the
+   * job (the file itself stays as it is). The probe is the one Kerf's own jobs do, with the
+   * heights and feed of Schneiden; it searches as deep as the file's own probe, else 20 mm (the
+   * sheet thickness of Schneiden says nothing about this file), and the notice says how deep.
+   */
+  addProbes() {
+    const o = plate.options;
+    const depth = probeTo(job.text);
+    const r = addProbes(job.text, { from: probeFrom(o), to: depth.to, feed: o.probeFeed, offset: o.probeOffset });
+    if (typeof r === 'string') {
+      notice.show(probeRefusalText(r), null, 'warn');
+      return;
+    }
+    if (!r.count) return;
+    if (!job.load(job.name ?? '', r.text, job.origin ?? { kind: 'file' })) {
+      const t = m().jobRun.refuse;
+      notice.show(job.stopPoint ? t.interrupted : t.stillRunning, null, 'warn');
+      return;
+    }
+    notice.show(m().machine.setup.probeBox.added(r.count, num(-depth.to)));
+  }
+
+  /** "Ausrichten": opens the edge flow at point 1. */
+  alignOpen() {
+    this.align = { step: 1 };
+  }
+
+  alignCancel() {
+    this.align = null;
+  }
+
+  /** Where the torch is (machine X/Y); null without a report. */
+  #here(): [number, number] | null {
+    const p = machine.status?.mpos;
+    return p ? [p.x, p.y] : null;
+  }
+
+  /** At rest and free to take a zero (not jogging: the controller refuses G10 then). */
+  #still(): boolean {
+    return this.jog === null && machine.status?.state.kind === 'idle' && !machine.offsetPending;
+  }
+
+  /** Point 1 and 2 of "Ausrichten" wait for a machine that stands still: why not yet, or null. */
+  get alignWait(): string | null {
+    return this.#still() ? null : m().machine.edge.still;
+  }
+
+  /**
+   * Point 1: the corner becomes the X/Y zero; the rotation turns the job around it. Step 2 comes
+   * only once the controller shows the new zero: a refused one leaves the flow at point 1.
+   */
+  async alignPoint1() {
+    // An interrupted job keeps its corner and angle (zero() refuses then, and says why).
+    const here = this.#here();
+    if (this.align?.step !== 1 || !here || !this.#still()) return;
+    const taken = await zeroing.zero(['x', 'y'], true);
+    if (taken && this.align?.step === 1) this.align = { step: 2, p1: here, error: null };
+  }
+
+  /** Point 2: the angle of the front edge; one steeper than usual is asked about first. */
+  alignPoint2() {
+    const a = this.align;
+    const here = this.#here();
+    if (a?.step !== 2 || !here || !this.#still() || zeroing.refused()) return;
+    const r = edgeAngle(a.p1, here);
+    if (r.error) this.align = { ...a, error: r.error };
+    else if (r.unusual) this.align = { step: 'ask', p1: a.p1, p2: here, deg: r.deg };
+    else this.#take(r.deg, false);
+  }
+
+  /** "Übernehmen": both points lie on the front edge, the steep angle stands. */
+  alignAccept() {
+    if (this.align?.step === 'ask') this.#take(this.align.deg, true);
+  }
+
+  /** "Neu messen": back to point 1. */
+  alignAgain() {
+    this.align = { step: 1 };
+  }
+
+  /** The angle is taken. An unusual one wants the preview seen again: the job turned a lot. */
+  #take(deg: number, unusual: boolean) {
+    if (zeroing.refused()) return;
+    job.setRotation(deg);
+    if (unusual) job.unseePreview();
+    this.align = null;
+  }
+
   /** Loads the picked file; a refusal says why instead of doing nothing. */
   async #loadFile(file: File) {
     if (await job.loadFile(file)) return;
@@ -124,6 +318,7 @@ class SetupState {
     notice.show(job.stopPoint ? t.interrupted : t.stillRunning, null, 'warn');
   }
 
+  /** Opens a G-code file as the job ("Datei öffnen", "Anderer"). */
   pickFile() {
     const input = document.createElement('input');
     input.type = 'file';

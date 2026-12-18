@@ -1,126 +1,77 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import SpotTarget from './SpotTarget.svelte';
-  import { isTauri } from '../backend';
-  import { job } from '../job/job.svelte';
-  import { edgeAngle, edgeErrorText, MIN_EDGE_DISTANCE, type EdgeError } from '../job/transform';
-  import { zeroHere } from '../jog';
+  import SheetPicture from './SheetPicture.svelte';
+  import { plate } from '../cam/plate.svelte';
+  import { edgeErrorText, MIN_EDGE_DISTANCE } from '../job/transform';
   import { machine } from '../machine.svelte';
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
-  import { phase } from '../phase-state.svelte';
-  import { zeroing } from '../zeroing.svelte';
+  import { setup } from '../setup-state.svelte';
 
   /**
-   * `ready`: jogging and zeroing are allowed (machine idle, connected, no job).
-   * `active`: the flow is open; the view locks the other zero buttons meanwhile, because
-   * moving the zero between the two points would spoil the measurement.
-   * `onzero`: the plain "zero X/Y here", shown beside the flow's button while it is closed.
-   * `primary`: "Nullpunkt X/Y" is the step to do now (the Set up card).
+   * "Ausrichten" (Design-Konzept M6), inside the step "Blech" while setup.align is open: point 1 on
+   * the front left corner, point 2 further right on the front edge. An edge steeper than usual is
+   * a question in the same box ("Übernehmen" / "Neu messen"), never a refusal.
+   * `ready`: jogging and zeroing are allowed (machine idle, connected, no job). `picture`: the
+   * question shows the sheet with both points and the angle (where no picture stands beside it).
    */
-  let {
-    ready,
-    active = $bindable(false),
-    onzero,
-    primary = false,
-  }: { ready: boolean; active?: boolean; onzero: () => void; primary?: boolean } = $props();
+  let { ready, picture = false }: { ready: boolean; picture?: boolean } = $props();
 
-  // Browser preview only: `?edge=1`/`?edge=2` opens a step, `?edge=3` step 2 too close (screenshots).
-  // No `location` when rendered in a unit test.
-  const previewStep = Number(isTauri || typeof location === 'undefined' ? 0 : new URLSearchParams(location.search).get('edge'));
-  let step = $state<0 | 1 | 2>(previewStep === 1 ? 1 : previewStep >= 2 ? 2 : 0);
-  let p1 = $state<[number, number] | null>(previewStep === 2 ? [180, 120] : previewStep === 3 ? [440, 230] : null);
-  let error = $state<EdgeError | null>(null);
-
+  const a = $derived(setup.align);
   const here = $derived<[number, number] | null>(machine.status?.mpos ? [machine.status.mpos.x, machine.status.mpos.y] : null);
-  const distance = $derived(p1 && here ? Math.hypot(here[0] - p1[0], here[1] - p1[1]) : 0);
-  const deg = (v: number) => num(Math.abs(v), 2);
+  const distance = $derived(a && a.step === 2 && here ? Math.hypot(here[0] - a.p1[0], here[1] - a.p1[1]) : 0);
   const t = $derived(m().machine.edge);
-  const tooClose = $derived(step === 2 && distance < MIN_EDGE_DISTANCE);
-  $effect(() => {
-    active = step !== 0;
-  });
-  // Folded or gone mid-way (the start confirmation, a step that closes): the flow ends with it,
-  // so nothing stays locked by "Ausrichten läuft".
-  $effect(() => () => {
-    active = false;
-  });
-
-  function open() {
-    error = null;
-    p1 = null;
-    step = 1;
-  }
-
-  function takeFirst() {
-    // An interrupted job keeps its corner and angle (the machine store refuses the zero anyway).
-    if (!here || zeroing.refused()) return;
-    p1 = here;
-    error = null;
-    // The corner becomes the X/Y zero; the rotation turns the job around it. Until point 2 is
-    // taken, the old sheet's rotation no longer applies.
-    job.setRotation(0);
-    machine.setOffset(zeroHere(['x', 'y']));
-    step = 2;
-  }
-
-  function takeSecond() {
-    if (!here || !p1 || zeroing.refused()) return;
-    const r = edgeAngle(p1, here);
-    if (r.error) {
-      error = r.error;
-      return;
-    }
-    job.setRotation(r.deg);
-    step = 0;
-  }
+  const tooClose = $derived(a?.step === 2 && distance < MIN_EDGE_DISTANCE);
+  /** Jogging or an offset under way: the points wait, and say so. */
+  const wait = $derived(ready ? setup.alignWait : null);
 </script>
 
-{#if step === 0}
-  <div class="pair">
-    <SpotTarget id="zero"><Button variant={primary ? 'primary' : 'secondary'} disabled={!ready} onclick={onzero}>{t.zeroXY}</Button></SpotTarget>
-    <Button disabled={!ready} onclick={open}>{t.align}</Button>
-  </div>
-  {#if job.rotation}
-    <div class="rot">
-      <span>{t.rotated} <strong>{deg(job.rotation)}°</strong> {job.rotation > 0 ? t.ccw : t.cw}</span>
-      <Button disabled={job.busy || !!phase.zeroLock} label={t.clearLabel} onclick={() => job.setRotation(0)}>{t.clear}</Button>
+{#if a?.step === 'ask'}
+  <!-- More than usual: asked in the same box, with both ways on. -->
+  <div class="flow ask" role="group" aria-label={t.flow}>
+    <div class="askrow">
+      {#if picture}
+        <SheetPicture
+          sheet={plate.sheet}
+          job={setup.jobBounds}
+          rotation={a.deg}
+          point2={Math.hypot(a.p2[0] - a.p1[0], a.p2[1] - a.p1[1])}
+          width={140}
+          height={104}
+        />
+      {/if}
+      <p><strong>{t.ask(num(Math.abs(a.deg), 1), a.deg > 0)}</strong> <span class="more">{t.askMore}</span></p>
     </div>
-  {/if}
-{:else}
+    <div class="pair even">
+      <Button variant="primary" disabled={!ready} onclick={() => setup.alignAccept()}>{t.accept}</Button>
+      <Button onclick={() => setup.alignAgain()}>{t.again}</Button>
+    </div>
+  </div>
+{:else if a}
   <div class="flow" role="group" aria-label={t.flow}>
-    <span class="title">{t.step(step)}</span>
-    {#if step === 1}
+    <span class="title">{t.step(a.step)}</span>
+    {#if a.step === 1}
       <p>{t.step1(num(0.1))}</p>
     {:else}
       <p>{t.step2(MIN_EDGE_DISTANCE)}</p>
       <p class="dist">
         {t.distance} <span class="mono">{Math.round(distance)} mm</span>{#if tooClose}<span class="note">&nbsp;· {t.tooClose}</span>{/if}
       </p>
+      {#if a.error}<p class="err">{edgeErrorText(a.error)}</p>{/if}
     {/if}
-    {#if error}<p class="err">{edgeErrorText(error)}</p>{/if}
+    {#if wait}<p class="note">{wait}</p>{/if}
     <div class="pair">
-      <Button onclick={() => (step = 0)}>{m().common.cancel}</Button>
-      {#if step === 1}
-        <Button variant="primary" disabled={!ready || !here} onclick={takeFirst}>{t.point1}</Button>
+      <Button onclick={() => setup.alignCancel()}>{m().common.cancel}</Button>
+      {#if a.step === 1}
+        <Button variant="primary" disabled={!ready || !here || !!wait} onclick={() => void setup.alignPoint1()}>{t.point1}</Button>
       {:else}
-        <Button variant="primary" disabled={!ready || !here || machine.offsetPending || tooClose} onclick={takeSecond}>{t.point2}</Button>
+        <Button variant="primary" disabled={!ready || !here || !!wait || tooClose} onclick={() => setup.alignPoint2()}>{t.point2}</Button>
       {/if}
     </div>
   </div>
 {/if}
 
 <style>
-  .rot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-    padding: 4px 4px 4px 12px;
-    border-radius: var(--radius-s);
-    background: var(--chip);
-    font-size: 13px;
-  }
   .flow {
     display: flex;
     flex-direction: column;
@@ -128,6 +79,15 @@
     padding: var(--space-3);
     border: 1px solid var(--accent);
     border-radius: var(--radius-m);
+  }
+  /* The question: amber, a finding that waits for an answer. */
+  .flow.ask {
+    border-color: var(--warn);
+  }
+  .askrow {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-3);
   }
   .title {
     font-size: 13px;
@@ -141,6 +101,7 @@
     font-size: 14px;
     line-height: 1.45;
   }
+  .more,
   .dist {
     color: var(--text-2);
   }
@@ -150,16 +111,16 @@
   .note {
     color: var(--text-muted);
   }
+  .pair {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-2);
+  }
+  .pair.even {
+    grid-template-columns: 1fr 1fr;
+  }
   .pair :global(button) {
     padding-inline: 10px;
     white-space: nowrap;
-  }
-  .flow .pair {
-    grid-template-columns: auto 1fr;
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-2);
   }
 </style>

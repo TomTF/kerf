@@ -455,11 +455,12 @@ class MachineStore {
    * Browser preview only (`?ready`, screenshots): as if homed and the zero just set at the
    * reported offset.
    */
-  previewPrepared() {
+  previewPrepared(axes: ('x' | 'y' | 'z')[] = ['x', 'y', 'z']) {
     if (isTauri || !this.status?.wco) return;
     this.#setHoming({ homed: true, running: false, sent: false });
     const now = Date.now();
-    this.zero = { x: now, y: now, z: now, wco: { ...this.status.wco } };
+    const at = (a: 'x' | 'y' | 'z') => (axes.includes(a) ? now : null);
+    this.zero = { x: at('x'), y: at('y'), z: at('z'), wco: { ...this.status.wco } };
   }
 
   async realtime(command: Realtime) {

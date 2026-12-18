@@ -227,7 +227,7 @@ describe('stamps', () => {
 });
 
 describe('stamps and rotation', () => {
-  it('a new angle undoes preview and outline run; the same angle keeps them', async () => {
+  it('a new angle undoes the outline run, never the preview (it belongs to the job)', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
     report(machine.session);
@@ -239,10 +239,7 @@ describe('stamps and rotation', () => {
     job.setRotation(0);
     expect(job.stamps).toMatchObject({ previewSeen: true, framedAt: Date.now() });
     job.setRotation(1.5);
-    expect(job.stamps).toMatchObject({ previewSeen: false, framedAt: null });
-    job.markPreviewSeen();
-    job.setRotation(0); // "Drehung löschen"
-    expect(job.stamps.previewSeen).toBe(false);
+    expect(job.stamps).toMatchObject({ previewSeen: true, framedAt: null });
   });
 });
 
@@ -262,7 +259,7 @@ describe('start', () => {
     expect(fake.started).toHaveLength(1);
   });
 
-  it('stamps the end of a run that cut, and opens the preview again; a refused start cut nothing', async () => {
+  it('stamps the end of a run that cut and keeps the preview seen (a new sheet); a refused start cut nothing', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
     report(machine.session);
@@ -275,7 +272,7 @@ describe('start', () => {
     await job.start();
     vi.setSystemTime(new Date(2026, 11, 17, 10, 50));
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'cancelled' } } });
-    expect(job.stamps).toMatchObject({ doneAt: Date.now(), previewSeen: false });
+    expect(job.stamps).toMatchObject({ doneAt: Date.now(), previewSeen: true });
     // A resume still works after the stop.
     expect(job.resumeFrom(1)).toBeNull();
     expect(job.resumedAt).toBe(2);
@@ -710,26 +707,26 @@ describe('the last job run', () => {
 });
 
 describe('restoreRotation', () => {
-  it('brings back the angle and what was done for it, for the same job only', async () => {
+  it('brings back the angle and the outline run done for it, for the same job only', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
     report(machine.session);
     job.load('a.nc', PLATE_WITH_HOLE);
     job.setRotation(1.5);
-    job.markPreviewSeen();
+    job.stamps = { ...job.stamps, framedAt: Date.now() };
     const before = { ...job.stamps };
     job.setRotation(0);
-    expect(job.stamps.previewSeen).toBe(false);
+    expect(job.stamps.framedAt).toBeNull();
     job.restoreRotation(1.5, before);
     expect(job.rotation).toBe(1.5);
-    expect(job.stamps.previewSeen).toBe(true);
+    expect(job.stamps.framedAt).toBe(before.framedAt);
 
     job.setRotation(0);
     vi.setSystemTime(new Date(2026, 11, 17, 10, 40));
     job.load('b.nc', PLATE_WITH_HOLE.replace('X50 Y50', 'X50 Y60'));
     job.restoreRotation(1.5, before);
     expect(job.rotation).toBe(1.5);
-    expect(job.stamps.previewSeen).toBe(false);
+    expect(job.stamps.framedAt).toBeNull();
   });
 });
 

@@ -2,7 +2,8 @@
   import { untrack } from 'svelte';
   import Button from './Button.svelte';
   import Card from './Card.svelte';
-  import EdgeAlign from './EdgeAlign.svelte';
+  import ConfirmBox from './ConfirmBox.svelte';
+  import SheetStep from './SheetStep.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import StartBox from './StartBox.svelte';
   import { plate } from '../cam/plate.svelte';
@@ -10,35 +11,40 @@
   import { machine } from '../machine.svelte';
   import { planSummary, sheetSubtitle } from '../job/sheet-job';
   import { sheetPlan, sheetReason, takeSheet } from '../job/take-sheet';
+  import { num } from '../i18n/format';
   import { dataName, m } from '../i18n/i18n.svelte';
   import { nextStep, type Setup, type SetupStep, type StepId } from '../setup';
   import { setup as live } from '../setup-state.svelte';
   import { ring, spot } from '../spot.svelte';
-  import { zeroing } from '../zeroing.svelte';
 
   /**
-   * "Ablauf": every step from the homing to Start, in one numbered list (setupSteps). Only the step
-   * to do now is open, with what it does and the one accent button; a done step is one line with
-   * "Nochmal" (the job: "Anderer Job"), a later one a line with its state. Start sits below the list
-   * and stays in view: the steps scroll above it. A later step in red or amber sits right above
-   * Start, so a low screen never hides it.
+   * "Einrichten" (Design-Konzept M1, M4, M5, M6): four numbered steps from the homing to Start.
+   * Only the step to do now is open, with what it does and the one accent button; a done step is
+   * one line with "Nochmal" (the job: "Anderer"), a later one a line with its state. The cut
+   * voltage is always one line with its button ("Auf 127 V") and what it does. Start sits at the
+   * bottom and stays in view: the steps scroll above it. A later step in red or amber sits right
+   * above Start, so a low screen never hides it.
+   * When the steps do not fit, the done steps before the open one fold into one line
+   * ("Referenzfahrt, Job ✓ · Öffnen", Design-Konzept 4a "Platz"), then what the steps do gives way
+   * (the cut voltage keeps it while it is the step to do now), then the steps waiting after the
+   * open one fold into one line too ("Danach: Schneidspannung ›"): nothing is cut off.
    * `setup` comes from setupSteps (the view passes the live state). `tight`: a banner takes room
-   * above. `onsimulate` opens the preview, `onsheet` Schneiden, `onthc` the THC tab.
-   * `start`: false leaves Start out (render tests).
+   * above. `head`: false leaves the title out (the tab "Ablauf" names it). `onsimulate` opens the
+   * preview, `onsheet` Schneiden. `start`: false leaves Start out (render tests).
    */
   let {
     setup,
     tight = false,
+    head = true,
     onsimulate = () => {},
     onsheet = () => {},
-    onthc = () => {},
     start = true,
   }: {
     setup: Setup;
     tight?: boolean;
+    head?: boolean;
     onsimulate?: () => void;
     onsheet?: () => void;
-    onthc?: () => void;
     start?: boolean;
   } = $props();
 
@@ -47,29 +53,46 @@
   const next = $derived(nextStep(setup));
   let confirming = $state(false);
 
-  /**
-   * Steps the operator opened besides the next one; they fold again when the next step changes.
-   * The inputs close then too: the new step needs the room.
-   */
+  /** Steps the operator opened besides the next one; they fold again when the next step changes. */
   let opened = $state<StepId[]>([]);
+  /** "Anderer": the job step shows the ways to load another job. */
+  let choosing = $state(false);
+  /** "Ohne Verbindung schneiden" asks first. */
+  let askWithout = $state(false);
+  /**
+   * How much gives way so the steps fit (see the comment above): 0 nothing, 1 the done steps fold,
+   * 2 what the steps do goes too, 3 the waiting steps fold. `unfold`, `unfoldLater`: the operator
+   * opened the folded line.
+   */
+  let squeeze = $state(0);
+  let unfold = $state(false);
+  let unfoldLater = $state(false);
+  /** The list's height when it last had to give way: more room tries again. */
+  let squeezedAt = 0;
   let lastNext: StepId | null | undefined;
   $effect(() => {
     const id = next?.id ?? null;
     if (lastNext !== undefined && id !== lastNext) {
       opened = [];
-      live.inputsOpen = false;
+      unfold = false;
+      unfoldLater = false;
+      squeeze = 0;
     }
     lastNext = id;
   });
-  // A place pointed to a folded step (the preview's next step, a ring): open it once, so its
-  // button shows. Only a new ring opens it: a step folded again stays folded. An optional step
-  // has its button on its line.
+  // Another job loaded: the choice is made.
+  $effect(() => {
+    void job.program;
+    choosing = false;
+  });
+  // A place pointed to a point of the sheet (the preview's next step, a ring): open the step once,
+  // so its button shows. Only a new ring opens it: a step folded again stays folded.
   $effect(() => {
     const id = spot.id;
-    if (id !== 'home' && id !== 'zero' && id !== 'zeroZ' && id !== 'frame') return;
+    const step: StepId | null = id === 'home' ? 'home' : id === 'zero' || id === 'zeroZ' || id === 'frame' ? 'sheet' : null;
+    if (!step) return;
     untrack(() => {
-      const st = setup.steps.find((s) => s.id === id);
-      if (st && !(st.optional && !st.done) && id !== next?.id && !opened.includes(id)) opened = [...opened, id];
+      if (step !== next?.id && !opened.includes(step)) opened = [...opened, step];
     });
   });
   /** The list scrolls inside on a low screen: the step to do now is kept in view there. */
@@ -87,24 +110,76 @@
     void opened.length;
     keepNext();
   });
-  // The list gets lower (the inputs open below, a banner above): the step stays in view.
+  /** The list is higher than its room (it scrolls): only then the shade at its edges. */
+  let overflows = $state(false);
+  /** Measured after each change of the steps: gives way one more level while the list overflows. */
+  function fit() {
+    if (!list) return;
+    const over = list.scrollHeight > list.clientHeight + 1;
+    overflows = over;
+    if (squeeze < 3 && over) {
+      squeeze += 1;
+      squeezedAt = list.clientHeight;
+    } else if (squeeze > 0 && list.clientHeight > squeezedAt + 40) squeeze = 0;
+  }
+  $effect(() => {
+    void setup;
+    void squeeze;
+    void unfold;
+    void unfoldLater;
+    void opened.length;
+    void choosing;
+    fit();
+  });
+  // The list gets lower (a banner above) or higher: the step stays in view, and it fits again.
   $effect(() => {
     if (!list) return;
-    const ro = new ResizeObserver(() => keepNext());
+    const ro = new ResizeObserver(() => {
+      fit();
+      keepNext();
+    });
     ro.observe(list);
     return () => ro.disconnect();
   });
-  const isOpen = (id: StepId) => id === next?.id || opened.includes(id);
+
+  /** Start in its open look was tapped: to the first open step, its button ringed where it has one. */
+  function toOpen() {
+    const id = next?.id;
+    if (!id) return;
+    keepNext();
+    if (id === 'home') ring('home');
+    else if (id === 'sheet') {
+      const now = setup.sheet.parts.find((p) => p.now);
+      if (now?.id === 'corner') ring('zero');
+      else if (now?.id === 'surface') ring('zeroZ');
+    }
+  }
+
+  const isOpen = (id: StepId) => id !== 'thc' && (id === next?.id || opened.includes(id));
+  /** The done steps before the open one, folded into one line while there is no room. */
+  const folded$ = $derived.by(() => {
+    if (squeeze === 0 || unfold || !next) return [];
+    const at = setup.steps.indexOf(next);
+    const before = setup.steps.slice(0, at);
+    return before.length > 1 && before.every((st) => st.done && !opened.includes(st.id)) ? before.map((st) => st.id) : [];
+  });
   /**
    * Folded later steps in red or amber sit above Start instead of in the list, with the folded
-   * steps after them, so the numbers stay in order.
+   * steps after them, so the numbers stay in order. The cut voltage has its own line anyway.
    */
-  const flagged = (st: SetupStep) => !st.done && !isOpen(st.id) && (st.bad || st.warn);
+  const flagged = (st: SetupStep) => st.id !== 'thc' && !st.done && !isOpen(st.id) && (st.bad || st.warn);
   const firstFlag = $derived(setup.steps.findIndex((st) => flagged(st)));
   const isPinned = (st: SetupStep, i: number) => firstFlag >= 0 && i >= firstFlag && !st.done && !isOpen(st.id);
   const pinned = $derived(setup.steps.map((st, i) => ({ st, n: i + 1, i })).filter(({ st, i }) => isPinned(st, i)));
-  /** The undo of a zero set here, on its done line while it can still be done. */
-  const undoOf = (id: StepId) => (id === 'zero' ? zeroing.inlineUndo(['x', 'y']) : id === 'zeroZ' ? zeroing.inlineUndo(['z']) : null);
+  /** The steps waiting after the open one, folded into one line while there is still no room. */
+  const later$ = $derived.by(() => {
+    if (squeeze < 3 || unfoldLater || !next) return [];
+    const at = setup.steps.indexOf(next);
+    return setup.steps
+      .map((st, i) => ({ st, i }))
+      .filter(({ st, i }) => i > at && !st.done && !isOpen(st.id) && !isPinned(st, i))
+      .map(({ st }) => st.id);
+  });
   const toggle = (id: StepId) => (opened = opened.includes(id) ? opened.filter((o) => o !== id) : [...opened, id]);
 
   function showInputs() {
@@ -121,69 +196,160 @@
   function take() {
     if (takeSheet()) onsimulate();
   }
+  /** "Anderer" on the done job line: the step opens with the ways to load another. */
+  function other() {
+    choosing = true;
+    if (next?.id !== 'job' && !opened.includes('job')) opened = [...opened, 'job'];
+  }
+  /** The first error of the file itself, for the job step (the preview shows where it is). */
+  const firstError = $derived(job.errors.find((f) => (f.fix ?? 'sheet') === 'sheet' && !f.unprobed)?.text ?? null);
+  const volts = (v: number) => num(v, 1);
 </script>
 
-<!-- A later step, folded: number, name and state (red or amber when so); an optional one has its own quiet button. -->
+<!-- A later step, folded: number, name and state (red or amber when so). -->
 {#snippet folded(step: SetupStep, n: number)}
-  {@const label = t.stepLabel(n, setup.steps.length, t.steps[step.id], step.state)}
-  {#if step.optional}
-    <!-- Offered, never waited for ("Umriss abfahren"). -->
-    <li class="step line optional" aria-label={label}>
-      <span class="badge" aria-hidden="true">{n}</span>
-      <span class="two">
-        <span class="name">{t.steps[step.id]}</span>
-        <span class="state">{step.state}</span>
-      </span>
-      <SpotTarget id="frame">
-        <Button variant="quiet" disabled={!!step.reason} onclick={() => job.frame()}><span class="moves-dot"></span>{t.trace}</Button>
-      </SpotTarget>
-    </li>
+  <li class="step line later" aria-label={t.stepLabel(n, setup.steps.length, t.steps[step.id], step.state)}>
+    <span class="badge" aria-hidden="true">{n}</span>
+    <span class="name">{t.steps[step.id]}</span>
+    <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
+  </li>
+{/snippet}
+
+<!--
+  The cut voltage: one line, its button and what it does, also while a step before it is open.
+  Without the THC a job that uses it asks before it cuts without the link (a THC that is on keeps its last set point).
+-->
+{#snippet thcLine(step: SetupStep, n: number)}
+  {@const v = setup.thc}
+  <li class="step line thc" class:done={step.done} class:next={step.next} aria-label={t.stepLabel(n, setup.steps.length, t.steps.thc, step.state)}>
+    <span class="badge" aria-hidden="true">{step.done ? '✓' : n}</span>
+    <span class="two">
+      <span class="name">{t.steps.thc}</span>
+      <span class="state" class:warn={step.warn}>{step.state}</span>
+    </span>
+    {#if v?.offerSet && v.job !== null}
+      <Button variant={step.primary ? 'primary' : 'secondary'} disabled={!!step.reason} onclick={() => void live.setThc()}>{t.thcSet(volts(v.job))}</Button>
+      {#if step.reason || squeeze < 2 || step.next}<span class="why">{step.reason ?? t.thcWhy(volts(v.job))}</span>{/if}
+    {:else if v?.offerWithout && !askWithout}
+      <Button variant="quiet" onclick={() => (askWithout = true)}>{t.withoutThc}</Button>
+    {/if}
+    {#if v?.offerWithout && askWithout}
+      <div class="ask">
+        <ConfirmBox label={t.withoutThc} oncancel={() => (askWithout = false)}>
+          <p>{t.withoutAsk}</p>
+          <div class="pair even">
+            <Button autofocus onclick={() => (askWithout = false)}>{m().common.cancel}</Button>
+            <Button
+              variant="warn"
+              onclick={() => {
+                askWithout = false;
+                live.cutWithoutThc();
+              }}>{t.withoutYes}</Button
+            >
+          </div>
+        </ConfirmBox>
+      </div>
+    {/if}
+  </li>
+{/snippet}
+
+<!-- The job step's body: the ways to load one, or the loaded job with its check and preview. -->
+{#snippet jobBody(step: SetupStep, variant: 'primary' | 'secondary')}
+  {#if setup.job.name === null || choosing}
+    <p class="sub">{plate.parts.length ? sheetSummary : t.sub.job}</p>
+    <!-- From the sheet in Schneiden when it has parts, else a file; the other way beside it. -->
+    <div class="pair">
+      {#if plate.parts.length}
+        <Button {variant} disabled={!!takeBlock || !!step.reason} onclick={take}>{m().jobPanel.fromSheet}</Button>
+        <Button variant="quiet" disabled={!!step.reason} onclick={() => live.pickFile()}>{t.openFile}</Button>
+      {:else}
+        <Button {variant} disabled={!!step.reason} onclick={() => live.pickFile()}>{t.openFile}</Button>
+        <Button variant="quiet" disabled={!!step.reason} onclick={onsheet}>{t.arrange}</Button>
+      {/if}
+    </div>
+    {#if takeBlock && plate.parts.length}<p class="why">{takeBlock}</p>{/if}
+    <p class="why">{t.fileHint}</p>
+    {#if plate.needsAck}
+      <div class="ack">
+        <span>{plate.warnText}</span>
+        <Button variant="quiet" onclick={() => plate.ackWarnings()}>{m().jobPanel.seen}</Button>
+      </div>
+    {/if}
   {:else}
-    <!-- It opens when it is next. -->
-    <li class="step line later" aria-label={label}>
-      <span class="badge" aria-hidden="true">{n}</span>
-      <span class="name">{t.steps[step.id]}</span>
-      <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.brief}</span>
-    </li>
+    <div class="jobrow">
+      <strong class="jobname" title={setup.job.name}>{setup.job.name}</strong>
+      <Button variant="quiet" disabled={!!step.reason} onclick={() => (choosing = true)}>{t.other}</Button>
+    </div>
+    {#if setup.job.unprobed}
+      <!-- The finding and its fix in one box (rule 3). -->
+      <div class="box" role="group" aria-label={t.probeBox.what}>
+        <p class="boxhead"><span class="warn-t">{t.probeBox.title}</span> {t.probeBox.what}</p>
+        <p class="boxtext">{t.probeBox.text(setup.job.unprobed)}</p>
+        <Button variant="primary" disabled={!!step.reason} onclick={() => live.addProbes()}>{t.probeBox.fix}</Button>
+        <p class="boxor">{t.probeBox.or}</p>
+      </div>
+    {:else if step.bad && firstError}
+      <!-- Another error of the file: the preview shows where it is. -->
+      <p class="err">{firstError}</p>
+      <Button {variant} onclick={onsimulate}>{t.view}</Button>
+    {:else}
+      <p class="sub">{t.sub.preview}</p>
+      <Button {variant} disabled={!!step.reason} onclick={onsimulate}>{t.viewPreview}</Button>
+    {/if}
   {/if}
 {/snippet}
 
-{#snippet legend()}
-  <span class="legend"><span class="moves-dot"></span>{mt.moves}</span>
+{#snippet count()}
+  <span class="count">{t.count(setup.done, setup.steps.length)}</span>
 {/snippet}
 
-<div class="workflow" class:tight>
-  <Card title={t.title} aside={legend}>
+<div class="workflow" class:tight class:squeeze2={squeeze >= 2}>
+  <Card title={head ? t.title : undefined} aside={head ? count : undefined}>
     {#if !confirming}
-      <ol class="steps" bind:this={list}>
+      <ol class="steps" class:overflows bind:this={list}>
         {#each setup.steps as step, i (step.id)}
           {@const label = t.stepLabel(i + 1, setup.steps.length, t.steps[step.id], step.state)}
           {@const variant = step.primary ? 'primary' : 'secondary'}
-          {#if isOpen(step.id)}
+          {#if folded$.includes(step.id)}
+            {#if step.id === folded$[0]}
+              <!-- No room: the done steps before the open one in one line (Design-Konzept 4a "Platz"). -->
+              <li class="step line done" aria-label={folded$.map((id) => t.steps[id]).join(', ')}>
+                <span class="badge" aria-hidden="true">✓</span>
+                <span class="name fold">{t.doneList(folded$.map((id) => t.steps[id]).join(', '))}</span>
+                <Button variant="quiet" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
+              </li>
+            {/if}
+          {:else if later$.includes(step.id)}
+            {#if step.id === later$[0]}
+              <!-- Still no room: the steps waiting after the open one in one line, a tap shows them. -->
+              <li class="step line laterfold">
+                <span class="badge" aria-hidden="true">{i + 1}</span>
+                <Button variant="quiet" onclick={() => (unfoldLater = true)}>{t.laterList(later$.map((id) => t.steps[id]).join(', '))} ›</Button>
+              </li>
+            {/if}
+          {:else if step.id === 'thc'}
+            {@render thcLine(step, i + 1)}
+          {:else if isOpen(step.id)}
             <li class="step" class:done={step.done} class:next={step.next} aria-label={label}>
               <span class="badge" aria-hidden="true">{step.done ? '✓' : i + 1}</span>
               <div class="head">
                 <span class="name">{t.steps[step.id]}</span>
-                <span class="state" class:warn={step.warn} class:bad={step.bad} class:busy={step.busy}>{step.state}</span>
+                <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
                 {#if !step.next}
                   <Button variant="quiet" onclick={() => toggle(step.id)}>{t.hide}</Button>
                 {/if}
               </div>
-              {#if step.note}
-                <p class="note">{step.note}</p>
-              {:else if step.id === 'home' && setup.unlock !== 'hidden' && machine.alarm === null}
-                <!-- Locked after power-on: what the start lock means, in place of a banner (an alarm has its own). -->
-                <p class="lock">{mt.startLockText}</p>
-              {:else if step.id === 'job' && plate.parts.length}
-                <p class="sub">{sheetSummary}</p>
-              {:else}
-                <p class="sub">{t.sub[step.id]}</p>
-              {/if}
-              <div class="acts">
+              <div class="body" class:full={step.id !== 'home'}>
                 {#if step.id === 'home'}
                   {#if step.note}
+                    <p class="note">{step.note}</p>
                     <!-- The wiring comes first: showing the inputs is the step to do now. -->
                     <div class="showinputs"><Button variant="primary" onclick={showInputs}>{t.showInputs}</Button></div>
+                  {:else if setup.unlock !== 'hidden' && machine.alarm === null}
+                    <!-- Locked after power-on: what the start lock means, in place of a banner (an alarm has its own). -->
+                    <p class="lock">{mt.startLockText}</p>
+                  {:else}
+                    <p class="sub">{step.done ? t.sub.home : t.sub.homeFirst}</p>
                   {/if}
                   <div class="pair" class:solo={setup.unlock === 'hidden'}>
                     <SpotTarget id="home">
@@ -196,60 +362,22 @@
                     {/if}
                   </div>
                 {:else if step.id === 'job'}
-                  <!-- From the sheet in Schneiden when it has parts, else a file; the other way beside it. -->
-                  <div class="pair">
-                    {#if plate.parts.length}
-                      <Button {variant} disabled={!!takeBlock || !!step.reason} onclick={take}>{m().jobPanel.fromSheet}</Button>
-                      <Button variant="quiet" disabled={!!step.reason} onclick={() => live.pickFile()}>{t.openFile}</Button>
-                    {:else}
-                      <Button {variant} disabled={!!step.reason} onclick={() => live.pickFile()}>{t.openFile}</Button>
-                      <Button variant="quiet" disabled={!!step.reason} onclick={onsheet}>{t.arrange}</Button>
-                    {/if}
-                  </div>
-                  {#if takeBlock && plate.parts.length}<p class="why">{takeBlock}</p>{/if}
-                  <p class="why">{t.fileHint}</p>
-                  {#if plate.needsAck}
-                    <div class="ack">
-                      <span>{plate.warnText}</span>
-                      <Button variant="quiet" onclick={() => plate.ackWarnings()}>{m().jobPanel.seen}</Button>
-                    </div>
-                  {/if}
-                {:else if step.id === 'zero'}
-                  <EdgeAlign ready={!step.reason} primary={step.primary} bind:active={live.aligning} onzero={() => live.zeroXY()} />
-                {:else if step.id === 'zeroZ'}
-                  <SpotTarget id="zeroZ">
-                    <Button {variant} disabled={!!step.reason || step.busy} onclick={() => live.probeZ()}>
-                      <span class="moves-dot"></span>{mt.probeZ}
-                    </Button>
-                  </SpotTarget>
-                {:else if step.id === 'preview'}
-                  <Button {variant} disabled={!!step.reason} onclick={onsimulate}>{t.view}</Button>
-                {:else if step.id === 'frame'}
-                  <SpotTarget id="frame">
-                    <Button variant={step.optional ? 'quiet' : variant} disabled={!!step.reason} onclick={() => job.frame()}
-                      ><span class="moves-dot"></span>{t.trace}</Button
-                    >
-                  </SpotTarget>
+                  {@render jobBody(step, variant)}
                 {:else}
-                  <Button {variant} onclick={onthc}>{t.thcTab}</Button>
+                  <SheetStep sheet={setup.sheet} />
                 {/if}
               </div>
             </li>
           {:else if step.done}
-            {@const undo = undoOf(step.id)}
-            <!-- Done: one line, its quiet button at the end; a zero set here offers its undo while it can. -->
+            <!-- Done: one line, its quiet button at the end. -->
             <li class="step line" class:done={step.done} aria-label={label}>
               <span class="badge" aria-hidden="true">✓</span>
               <span class="two">
                 <span class="name">{t.steps[step.id]}</span>
-                <span class="state" class:warn={step.warn}
-                  >{step.state}{#if undo}&nbsp;·&nbsp;<button type="button" class="undo" disabled={!undo.ready} onclick={undo.run}
-                      >{m().common.undo}</button
-                    >{/if}</span
-                >
+                <span class="state" class:warn={step.warn}>{step.state}</span>
               </span>
               {#if step.id === 'job'}
-                <Button variant="quiet" disabled={!!step.reason} onclick={() => live.pickFile()}>{m().jobPanel.otherJob}</Button>
+                <Button variant="quiet" disabled={!!step.reason} onclick={other}>{t.other}</Button>
               {:else}
                 <Button variant="quiet" onclick={() => toggle(step.id)}>{t.again}</Button>
               {/if}
@@ -270,28 +398,25 @@
             {/each}
           </ol>
         {/if}
-        {#if start}<StartBox bind:confirming />{/if}
+        {#if start}<StartBox bind:confirming onopen={toOpen} />{/if}
       </div>
     {/if}
   </Card>
 </div>
 
 <style>
-  /* Fills its column: the steps scroll inside when a low screen has no room, Start stays. */
+  /* Fills its column: the steps scroll inside when a low screen has no room, Start stays at the bottom. */
   .workflow {
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
   .workflow > :global(.card) {
-    flex: 0 1 auto;
+    flex: 1 1 auto;
     min-height: 0;
     gap: var(--space-2);
   }
-  .legend {
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
+  .count {
     font-size: 13px;
     color: var(--text-muted);
   }
@@ -304,7 +429,9 @@
     min-height: 0;
     overflow-y: auto;
     scrollbar-color: var(--border-strong) transparent;
-    /* A shade at the edge where more steps lie out of view (it scrolls away at the end). */
+  }
+  /* A shade at the edge where more steps lie out of view (it scrolls away at the end). */
+  .steps.overflows {
     background:
       linear-gradient(var(--surface) 30%, transparent) top / 100% 24px no-repeat local,
       linear-gradient(transparent, var(--surface) 70%) bottom / 100% 24px no-repeat local,
@@ -323,6 +450,17 @@
   .steps > .step:first-child {
     border-top: none;
   }
+  /* The step to do now: framed, as in the mockups. */
+  .step.next:not(.line) {
+    margin: var(--space-1) 0;
+    padding: var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+  }
+  .step.next:not(.line) + .step {
+    border-top: none;
+  }
   /* A folded step: one line; a done one has its quiet button (48 px) at the end. */
   .step.line {
     grid-template-columns: 28px minmax(0, 1fr) auto;
@@ -330,11 +468,50 @@
     min-height: var(--touch);
     padding: 0;
   }
+  /* The folded waiting steps: their names on a quiet button that shows them. */
+  .step.line.laterfold {
+    grid-template-columns: 28px minmax(0, 1fr);
+  }
+  .laterfold :global(.btn) {
+    justify-self: start;
+    max-width: 100%;
+  }
+  /* A done step may take two lines for its state (a long job name), never "…". */
+  .line .two .state {
+    white-space: normal;
+    overflow: visible;
+  }
   /* A later step has no button: a short line, name and state side by side. */
   .step.line.later {
     grid-template-columns: 28px auto minmax(0, 1fr);
     column-gap: var(--space-3);
     min-height: 34px;
+  }
+  /* The cut voltage: what it does under its line. */
+  .step.line.thc {
+    row-gap: 0;
+    padding: var(--space-1) 0;
+  }
+  .thc .why,
+  .thc .ask {
+    grid-column: 2 / -1;
+  }
+  .thc .ask {
+    padding-bottom: var(--space-2);
+  }
+  .pair.even {
+    grid-template-columns: 1fr 1fr;
+  }
+  /* The folded done steps: their names in one line, "Öffnen" at the end. */
+  .name.fold {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-2);
+  }
+  /* No room even folded: what the steps do gives way (the open step's buttons say it). */
+  .squeeze2 .body > .sub,
+  .squeeze2 .body > .why {
+    display: none;
   }
   /* A done step: name over its state, so a time is never cut off by the button. */
   .two {
@@ -347,43 +524,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* The buttons of the lines are plain text, dimmed, so the list stays calm; they keep their 48 px. */
-  .line :global(.btn.quiet) {
-    border-color: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-  }
-  /* The optional step's own button: quiet, but readable as an action. */
-  .optional :global(.btn.quiet:not(:disabled)) {
-    color: var(--text-2);
-  }
-  .optional .name {
-    color: var(--text-2);
-    font-weight: 500;
-  }
-  /* "Rückgängig" in the state line of a done zero: a quiet word, its touch area larger than the text. */
-  .undo {
-    position: relative;
-    padding: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    font-weight: 600;
-    color: var(--text-2);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .undo::after {
-    content: '';
-    position: absolute;
-    inset: -14px -10px;
-  }
-  .undo:disabled {
-    color: var(--text-muted);
-    text-decoration: none;
-    cursor: default;
-  }
   .step.line .state {
     text-align: left;
   }
@@ -392,7 +532,7 @@
     font-weight: 500;
   }
   .badge {
-    grid-row: 1 / span 3;
+    grid-row: 1 / span 2;
     width: 28px;
     height: 28px;
     border-radius: 50%;
@@ -447,9 +587,8 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .state.busy,
-  .next .state {
-    color: var(--text);
+  .next .head .state {
+    color: var(--accent);
     font-weight: 600;
   }
   /* After the rule above: amber and red stay when it is the next step, too. */
@@ -460,6 +599,17 @@
   .step .state.bad {
     color: var(--danger);
     font-weight: 600;
+  }
+  /* The body under the head; the job and the sheet take the whole width. */
+  .body {
+    grid-column: 2;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+  .body.full {
+    grid-column: 1 / -1;
   }
   .sub,
   .lock {
@@ -475,9 +625,14 @@
     line-height: 1.3;
     color: var(--warn);
   }
+  .err {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--danger);
+  }
   .showinputs {
     display: grid;
-    margin-bottom: var(--space-2);
   }
   .ack {
     display: flex;
@@ -487,16 +642,14 @@
     line-height: 1.3;
     color: var(--warn);
   }
-  .ack {
-    margin-top: var(--space-2);
-  }
   .ack span {
     flex: 1;
     min-width: 0;
   }
   .why {
-    margin: var(--space-1) 0 0;
+    margin: 0;
     font-size: 13px;
+    line-height: 1.3;
     color: var(--text-muted);
   }
   .ack :global(button),
@@ -506,10 +659,6 @@
     padding-inline: 12px;
     white-space: nowrap;
   }
-  .acts {
-    grid-column: 2;
-    margin-top: var(--space-2);
-  }
   .pair {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -518,19 +667,63 @@
   .pair.solo {
     grid-template-columns: 1fr;
   }
-  .acts :global(button) {
+  .body :global(button) {
     padding-inline: 10px;
     white-space: nowrap;
   }
-  .acts > :global(.btn),
-  .acts > :global(.spot) {
+  .body > :global(.btn),
+  .body > :global(.spot) {
     width: 100%;
   }
-  /* Start and the red or amber later steps: never scroll away. */
+  /* The loaded job: its name, "Anderer" at the end. */
+  .jobrow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  .jobname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* A finding with its fix (rule 3): amber frame, the fix as the one accent button. */
+  .box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-m);
+  }
+  .box p {
+    margin: 0;
+  }
+  .boxhead {
+    font-weight: 600;
+  }
+  .warn-t {
+    color: var(--warn);
+  }
+  .boxtext {
+    font-size: 14px;
+    line-height: 1.4;
+    color: var(--text-2);
+  }
+  .box :global(.btn) {
+    width: 100%;
+  }
+  .boxor {
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+  /* Start and the red or amber later steps: never scroll away, at the bottom of the card. */
   .start {
     flex: none;
-    padding-top: var(--space-1);
-    border-top: 1px solid var(--border);
+    margin-top: auto;
+    padding-top: var(--space-2);
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
@@ -545,17 +738,20 @@
   }
   /* Low screens, or a banner above: closer, so the card fits beside the jog pad. */
   @media (max-height: 780px) {
-    .acts {
+    .body {
       margin-top: var(--space-1);
+    }
+    .step.next:not(.line) {
+      padding: var(--space-2) var(--space-3);
     }
   }
   /* Low screens: the open step says what it does by its name and button alone. */
   @media (max-height: 760px) {
-    .step .sub {
+    .body > .sub {
       display: none;
     }
   }
-  .tight .acts {
+  .tight .body {
     margin-top: var(--space-1);
   }
 </style>

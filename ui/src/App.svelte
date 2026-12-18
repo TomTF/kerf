@@ -4,7 +4,7 @@
   import NoticeBar from './lib/components/NoticeBar.svelte';
   import { notice } from './lib/notice.svelte';
   import { backend, isTauri } from './lib/backend';
-  import { PLATE_WITH_HOLE } from './lib/job/fixtures';
+  import { FILE_WITHOUT_PROBE, PLATE_WITH_HOLE } from './lib/job/fixtures';
   import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
   import MachineView from './views/MachineView.svelte';
@@ -24,6 +24,7 @@
   import { previewRun } from './lib/job/run-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
   import { thc } from './lib/thc.svelte';
+  import { setup } from './lib/setup-state.svelte';
   import { locale, m, type Lang } from './lib/i18n/i18n.svelte';
 
   const VIEWS: View[] = ['draw', 'cut', 'machine', 'library'];
@@ -52,12 +53,21 @@
   else if (params.has('start')) void machine.startup(params.get('start') === 'sim' ? { kind: 'simulator' } : { kind: 'controller', url: DEFAULT_URL });
   // Screenshots of a loaded job:
   // - `?job` loads a test job from a file; `?job=sheet` takes the sheet (with `?demo` on an empty
-  //   one), `?job=stale` too, but as if the sheet changed since.
+  //   one), `?job=stale` too, but as if the sheet changed since; `?job=noprobe` a file that
+  //   ignites without probing (M4, "Antasten einfügen").
   // - `?sim` (or `?sim=12.5`, the playhead in s) also opens the preview; with `?from=cut` as if
   //   opened from Schneiden.
   // - `?rot=2.5` turns the sheet, `?resume=1` loads the rest job from contour 2.
-  // - `?ready` ticks off the list "Vor dem Start" (homing, zero, preview, outline); `?confirm`
-  //   opens the start confirmation (see StartBox).
+  // - `?ready` ticks off the list "Vor dem Start" (homing, corner, surface, preview; the outline
+  //   with `&framed`); `?confirm` opens the start confirmation (see StartBox). Steps of
+  //   "Einrichten": `?ready=home` only the homing; `?ready=corner` homing and preview, the corner
+  //   open (M1); `?ready=surface` the corner set too, the surface open (M5); `?ready=all` as
+  //   `?ready`, and the THC takes the job's cut voltage (Start ready).
+  // - `?edge=1|2|3` a step of "Ausrichten", `?edge=tilt` its question after 22.4° (M6).
+  // Phase Einrichten against the mockups (add `&lang=en` for English):
+  //   M1 `?connect&job=sheet&demo&ready=corner`, M5 the same with `ready=surface` at 1024 × 768,
+  //   M6 `?connect&job=sheet&demo&ready=surface&edge=tilt`, M4 `?connect&job=noprobe&ready=home`,
+  //   Start ready `?connect&job=sheet&demo&ready=all`.
   // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
   // - `?interrupted`: the phase "Unterbrochen" after Stopp in contour 7 of the demo sheet (as
   //   `?job=sheet&demo&ready&run=7&end=stop`); `?interrupted=alarm` after a limit switch alarm
@@ -76,13 +86,21 @@
   }
   // `?ready` waits for the job and the first report with a work offset; the outline stays
   // untraced (it is optional) unless `?framed` is given too.
-  let prepared = isTauri || !(params.has('ready') || interrupted);
+  const ready = params.get('ready');
+  let prepared = isTauri || !(ready !== null || interrupted);
   $effect(() => {
     if (prepared || job.name === null || !machine.status?.wco) return;
     prepared = true;
-    machine.previewPrepared();
-    job.markPreviewSeen();
+    machine.previewPrepared(ready === 'home' || ready === 'corner' ? [] : ready === 'surface' ? ['x', 'y'] : ['x', 'y', 'z']);
+    if (ready !== 'home') job.markPreviewSeen();
     if (params.has('framed')) job.stamps = { ...job.stamps, framedAt: Date.now() };
+  });
+  // `?ready=all`: the THC takes the job's cut voltage once it reports.
+  let thcPrepared = isTauri || ready !== 'all';
+  $effect(() => {
+    if (thcPrepared || !setup.thcFacts || !thc.editable) return;
+    thcPrepared = true;
+    void setup.setThc();
   });
 
   // `?draw=sketch|text|dxf` opens that part of "Zeichnen"; with `?demo` an empty sketch gets a sample (screenshots).
@@ -90,7 +108,10 @@
   if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'dxf')) draw.mode = drawMode;
   if (!isTauri && drawMode === 'sketch' && params.has('demo') && sketch.s.ents.length === 0) sketch.change(sampleSketch, true);
 
-  if (!isTauri && jobParam !== 'sheet' && jobParam !== 'stale' && (params.has('job') || params.has('sim'))) {
+  if (!isTauri && jobParam === 'noprobe') {
+    job.load(m().demoParts.noProbeJob, FILE_WITHOUT_PROBE);
+    previewJob();
+  } else if (!isTauri && jobParam !== 'sheet' && jobParam !== 'stale' && (params.has('job') || params.has('sim'))) {
     job.load(m().demoParts.testJob, PLATE_WITH_HOLE);
     previewJob();
   }

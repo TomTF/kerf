@@ -13,8 +13,13 @@ import { parseLine, type Program, type Vec3 } from './program';
 
 /** Safe height for the first move of a rest job (mm above work zero), as for framing. */
 const REST_Z = 15;
-/** Largest sheet rotation accepted from the edge measurement (degrees). */
-export const MAX_ROTATION_DEG = 15;
+/**
+ * Sheet rotations beyond this (degrees) are unusual: the edge measurement asks whether both points
+ * lie on the front edge before it is taken (Design-Konzept M6).
+ */
+export const USUAL_ROTATION_DEG = 15;
+/** Beyond this (degrees) the measurement is refused: that is almost always a wrong point. */
+export const MAX_ROTATION_DEG = 45;
 /** Shortest distance between the two edge points (mm); closer points give a poor angle. */
 export const MIN_EDGE_DISTANCE = 50;
 
@@ -191,24 +196,33 @@ export function rotateProgram(text: string, deg: number): Rotated {
   return { text: out.join('\n'), problems };
 }
 
-/** Why an edge measurement is refused: points too `close` (distance in mm), or the edge too `steep`. */
-export type EdgeError = { kind: 'close'; mm: number } | { kind: 'steep'; deg: number };
+/**
+ * Why an edge measurement is refused: the two points are too `close` (distance in mm), point 2 is
+ * not to the `right` of point 1, or the edge is `steep`er than MAX_ROTATION_DEG.
+ */
+export type EdgeError = { kind: 'close'; mm: number } | { kind: 'right' } | { kind: 'steep'; deg: number };
 
-/** Angle (degrees) of the edge from point 1 to point 2, both in machine X/Y. */
-export function edgeAngle(p1: [number, number], p2: [number, number]): { deg: number; error: EdgeError | null } {
+/**
+ * Angle (degrees, counter-clockwise) of the edge from point 1 to point 2, both in machine X/Y.
+ * `unusual`: steeper than USUAL_ROTATION_DEG, so the operator is asked before it is taken.
+ */
+export function edgeAngle(p1: [number, number], p2: [number, number]): { deg: number; error: EdgeError | null; unusual: boolean } {
   const dx = p2[0] - p1[0];
   const dy = p2[1] - p1[1];
   const d = Math.hypot(dx, dy);
-  if (d < MIN_EDGE_DISTANCE) return { deg: 0, error: { kind: 'close', mm: d } };
+  if (d < MIN_EDGE_DISTANCE) return { deg: 0, error: { kind: 'close', mm: d }, unusual: false };
+  if (dx <= 0) return { deg: 0, error: { kind: 'right' }, unusual: false };
   const deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (Math.abs(deg) > MAX_ROTATION_DEG) return { deg, error: { kind: 'steep', deg } };
-  return { deg, error: null };
+  if (Math.abs(deg) > MAX_ROTATION_DEG) return { deg, error: { kind: 'steep', deg }, unusual: false };
+  return { deg, error: null, unusual: Math.abs(deg) > USUAL_ROTATION_DEG };
 }
 
 /** The refusal as the operator reads it, in the current language. */
 export function edgeErrorText(e: EdgeError): string {
   const t = m().jobProgram.edge;
-  return e.kind === 'close' ? t.tooClose(num(e.mm, 1), MIN_EDGE_DISTANCE) : t.tooSteep(num(e.deg, 1), MAX_ROTATION_DEG);
+  if (e.kind === 'close') return t.tooClose(num(e.mm, 1), MIN_EDGE_DISTANCE);
+  if (e.kind === 'right') return t.notRight;
+  return t.tooSteep(num(Math.abs(e.deg), 1), MAX_ROTATION_DEG);
 }
 
 function fmt(v: number): string {

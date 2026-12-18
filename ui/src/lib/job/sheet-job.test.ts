@@ -68,9 +68,9 @@ describe('nextStamps', () => {
     expect(nextStamps(loaded(), { kind: 'sheet', key: 'new' }, 'G0 X2', 5000)).toEqual({ ...fresh, loadedAt: 1000 });
   });
 
-  it('starts fresh after the job was started: the next one is a new plate', () => {
+  it('starts fresh after the job was started: the next one is a new plate; the same job keeps its preview', () => {
     const started = loaded({ stamps: { ...done, started: true } });
-    expect(nextStamps(started, SHEET, 'G0 X1', 5000)).toEqual(fresh);
+    expect(nextStamps(started, SHEET, 'G0 X1', 5000)).toEqual({ ...fresh, previewSeen: done.previewSeen });
     expect(nextStamps(started, SHEET, 'G0 X2', 5000)).toEqual(fresh);
   });
 

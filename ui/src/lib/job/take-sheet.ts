@@ -1,5 +1,5 @@
 /**
- * "Prüfen und an die Maschine" / "Von der Tafel holen": the sheet from Schneiden becomes the job.
+ * "Prüfen und an die Maschine" / "Aus Schneiden holen": the sheet from Schneiden becomes the job.
  * Shared by Schneiden and the job tab, so both load the same thing in the same way.
  */
 import { plate } from '../cam/plate.svelte';

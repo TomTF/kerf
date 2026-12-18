@@ -10,6 +10,7 @@
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
+  import { num } from '../i18n/format';
 
   const st = $derived(machine.status);
   /** A job interrupted: "Unterbrochen" (amber), or "Alarm" (red) while the controller is in alarm; never "Bereit". */
@@ -68,8 +69,11 @@
     {/if}
     {#if thc.link === 'connected' && thc.status && !thc.stale}
       <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
-        THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code === 0 && !thc.status.enable}{m().status.thcReady}{:else}{thcPhase(thc.status)}{/if}
-        <span class="soll">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
+        <!-- Ready says nothing beside the set point: `THC · Schneidspannung soll 127,0 V`. -->
+        THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code !== 0 || thc.status.enable}{thcPhase(thc.status)}{/if}
+        <span class="soll long">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
+        <!-- Narrow screens: the same in fewer letters (rule 4 keeps the plain word). -->
+        <span class="soll short">· {m().status.setShort} {num(thc.status.target, 0)} V</span>
       </span>
     {:else if machine.link === 'connected'}
       <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
@@ -224,10 +228,36 @@
   .neutral {
     color: var(--text-muted);
   }
-  /* Narrow screens: the simulator's set point says nothing about a real cut; it gives way to the tag. */
+  .soll.short {
+    display: none;
+  }
+  /* Narrow screens: the short set point, and the coordinates a little closer, so all fits one row. */
   @media (max-width: 1180px) {
-    footer.sim .soll {
+    .soll.long {
       display: none;
+    }
+    .soll.short {
+      display: inline;
+    }
+    footer {
+      padding-left: var(--space-4);
+      padding-right: var(--space-4);
+    }
+    .info {
+      column-gap: var(--space-3);
+    }
+    .thc,
+    .pos {
+      padding-left: var(--space-3);
+    }
+    .pos .num {
+      min-width: 0;
+    }
+    .state {
+      font-size: 16px;
+    }
+    .actions :global(.btn.l) {
+      min-width: 104px;
     }
   }
   /* The simulator's dot is violet, so "Bereit" there never looks like the real machine's green. */

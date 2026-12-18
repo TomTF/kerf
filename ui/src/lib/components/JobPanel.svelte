@@ -4,6 +4,7 @@
   import JobPreview from './JobPreview.svelte';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
+  import { listFindings } from '../job/checks';
   import { minutesText } from '../job/preflight';
   import { adoptedNote, sideRun } from '../job/run';
   import { sheetMatch } from '../job/sheet-job';
@@ -141,12 +142,12 @@
     <p class="facts mono">{factLine}</p>
     {#if job.rotation}<p class="muted">{t.facts.rotated}: {rotationText(job.rotation)}</p>{/if}
 
-    <!-- What the check found, with its words: errors red, hints amber. -->
+    <!-- What the check found, with its words: faults red, hints and what Kerf fixes itself amber. -->
     {#if job.findings.length}
       <ul class="findings" aria-label={t.facts.check}>
-        {#each job.findings as f, i (i)}
-          <li class:bad={f.level === 'error'} class:warn={f.level === 'hint'}>
-            <span class="lvl">{f.level === 'error' ? t.facts.error : t.facts.hint}</span>
+        {#each listFindings(job.findings) as f, i (i)}
+          <li class:bad={f.tone === 'bad'} class:warn={f.tone === 'warn'}>
+            <span class="lvl">{f.tone === 'bad' ? t.facts.error : t.facts.hint}</span>
             <span>{f.text}{#if f.line}{' '}<span class="line">{m().sim.line(f.line)}</span>{/if}</span>
           </li>
         {/each}

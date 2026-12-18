@@ -1,4 +1,4 @@
-// The card "Ablauf" rendered as HTML (svelte/server) in both languages, for a few states of its steps.
+// The card "Einrichten" rendered as HTML (svelte/server) in both languages, for a few states of its steps.
 // Start (StartBox) needs the browser; `start: false` leaves it out, its rules are in setup.test.ts.
 import { afterEach, describe, expect, it } from 'vitest';
 import { render } from 'svelte/server';
@@ -14,6 +14,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   alarm: false,
   limits: '',
   homed: false,
+  homedAt: null,
   wcoKnown: false,
   xyOk: false,
   zOk: false,
@@ -22,6 +23,8 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   unhomed: false,
   zeroLock: null,
   aligning: false,
+  tilt: null,
+  rotation: 0,
   probing: false,
   noRoomProbe: false,
   noRoomTest: false,
@@ -29,6 +32,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
 });
 
 const job = (over: Partial<JobFacts> = {}, previewSeen = false): JobFacts => ({
+  ...NO_JOB,
   name: 'Testplatte.nc',
   items: preflight({
     homed: true,
@@ -42,129 +46,147 @@ const job = (over: Partial<JobFacts> = {}, previewSeen = false): JobFacts => ({
     cutAt: null,
     thc: null,
   }),
-  errors: 0,
-  hints: 0,
-  frame: null,
   ...over,
 });
+/** The preview seen. */
+const seen = (over: Partial<JobFacts> = {}) => job(over, true);
 
 const html = (over: Partial<SetupFacts> = {}, j: JobFacts = NO_JOB) =>
   render(WorkflowCard, { props: { setup: setupSteps(facts(over), j), start: false } }).body;
 /** Accent buttons (variant primary) in the markup. */
 const accents = (body: string) => body.match(/class="btn primary/g)?.length ?? 0;
+const ticks = (body: string) => body.match(/aria-hidden="true">✓</g)?.length ?? 0;
+const homed = { homed: true };
+const corner = { homed: true, xyOk: true, zero: { x: 1, y: 1, z: null } };
 const set = { homed: true, xyOk: true, zOk: true, zero: { x: 1, y: 1, z: 1 } };
+const thc = { thc: { job: 127, set: 120, lock: null, without: false } };
 
 afterEach(() => {
   locale.lang = 'de';
 });
 
-describe('Ablauf card', () => {
-  it('speaks German: the six steps in order; only the next one is open', () => {
+describe('card Einrichten', () => {
+  it('speaks German: four steps at most, only the next one open, the first time with what to look at', () => {
     const body = html();
-    expect(body).toContain('Ablauf');
-    expect(body).toContain('Schritt 1 von 6: Referenzfahrt, jetzt dran');
-    expect(body).toContain('Schritt 2 von 6: Job laden, offen');
-    expect(body).toContain('Schritt 3 von 6: Blechecke (X/Y), offen');
-    expect(body).toContain('Schritt 4 von 6: Blechoberfläche (Z), Erst Referenzfahrt');
-    expect(body).toContain('Schritt 5 von 6: Vorschau prüfen, Erst Job laden');
-    expect(body).toContain('Schritt 6 von 6: Umriss abfahren, Erst Job laden');
-    expect(body).toContain('Fährt an die Endschalter, damit die Maschine weiß, wo sie steht');
-    // The later steps are one line each, without what they do.
-    expect(body).not.toContain('Brenner über die Blechecke fahren');
+    expect(body).toContain('Einrichten');
+    expect(body).toContain('0 von 3 erledigt');
+    expect(body).toContain('Schritt 1 von 3: Referenzfahrt, jetzt dran');
+    expect(body).toContain('Schritt 2 von 3: Job, offen');
+    expect(body).toContain('Schritt 3 von 3: Blech, erst Job');
+    expect(body).toContain('Tisch frei? Brenner oben?');
+    expect(body).not.toContain('Ecke hier');
     // The float switch test is in the inputs.
     expect(body).not.toContain('Schwimmer prüfen');
   });
 
-  it('opens "Job laden" once homed, the homing folded with "Nochmal"', () => {
-    const body = html({ homed: true });
-    // The line says what its two buttons do; the hint for finished programs below them.
-    expect(body).toContain('Eine G-Code-Datei öffnen oder Teile auf der Tafel anordnen');
+  it('opens the job once homed, the homing folded with "Nochmal"', () => {
+    const body = html(homed);
+    expect(body).toContain('Eine G-Code-Datei öffnen oder Teile in Schneiden anordnen');
     expect(body).toContain('>Datei öffnen<');
     expect(body).toContain('>Teile anordnen<');
     expect(body).toContain('Fertige Programme, etwa aus Fusion (Plasma-Post)');
     expect(body).toContain('>Nochmal<');
-    expect(body).not.toContain('Fährt an die Endschalter');
+    expect(body).not.toContain('Tisch frei?');
   });
 
-  it('shows the loaded job by name, with "Anderer Job", and opens X/Y', () => {
-    const body = html({ homed: true }, job());
+  it('shows the loaded job by name with "Anderer", and the preview to look at', () => {
+    const body = html(homed, job());
     expect(body).toContain('Testplatte.nc');
-    expect(body).toContain('Anderer Job');
-    expect(body).toContain('Brenner über die Blechecke fahren, dann „Nullpunkt X/Y“ tippen');
-    expect(body).toContain('Nullpunkt X/Y');
-    expect(body).toContain('Blech ausrichten');
+    expect(body).toContain('>Anderer<');
+    expect(body).toContain('Schritt 2 von 3: Job, Vorschau ansehen');
+    expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Vorschau ansehen</);
   });
 
-  it('shows errors of the check in red on "Vorschau prüfen"', () => {
-    const body = html(set, job({ errors: 1 }));
-    expect(body).toMatch(/class="state[^"]*bad[^"]*">1 Fehler</);
-    expect(body).toContain('Ansehen');
+  it('a file that ignites without probing: the finding and "Antasten einfügen" in one amber box', () => {
+    const body = html(homed, seen({ unprobed: 12 }));
+    expect(body).toContain('Kann nicht starten:');
+    expect(body).toContain('zündet ohne Antasten');
+    expect(body).toContain('Der Brenner würde 12-mal zünden');
+    expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Antasten einfügen</);
+    expect(body).toContain('als DXF speichern');
+    // Amber like the box, not red: Kerf can fix it.
+    expect(body).toMatch(/class="state[^"]*warn[^"]*">12 Zündungen ohne Antasten</);
+    expect(body).not.toMatch(/class="state[^"]*bad/);
+    expect(accents(body)).toBe(1);
   });
 
-  it('keeps a later step in red or amber right above Start, out of the scrolling list', () => {
-    // X/Y is next; the preview's error waits below the list, above Start.
-    const body = html({ homed: true }, job({ errors: 1 }));
-    const pinned = body.slice(body.indexOf('class="pinned'));
-    expect(pinned).toMatch(/>5<\/span>.*Vorschau prüfen.*class="state[^"]*bad[^"]*">1 Fehler</s);
-    expect(body.slice(0, body.indexOf('class="pinned'))).not.toContain('1 Fehler');
-    // The steps after it go with it, so the numbers stay in order.
-    expect(pinned).toMatch(/1 Fehler<.*>6<\/span>.*Umriss abfahren/s);
-    expect(body.slice(0, body.indexOf('class="pinned'))).not.toContain('Umriss abfahren');
-    // An X/Y zero from before, folded: amber, in a word.
-    expect(html({ wcoKnown: true })).toMatch(/class="pinned.*Blechecke \(X\/Y\).*class="state[^"]*warn[^"]*">alt</s);
-    // Nothing red or amber: no such line.
+  it('the sheet: picture, how to find the corner, "Ausrichten", and its points', () => {
+    const body = html(homed, seen());
+    expect(body).toContain('Schritt 3 von 3: Blech, jetzt dran');
+    expect(body).toContain('aria-label="Blech mit Job, Ecke links vorne markiert"');
+    expect(body).toMatch(/Brenner über die <strong[^>]*>Ecke links vorne<\/strong> fahren\./);
+    expect(body).toContain('Liegt das Blech schief?');
+    expect(body).toContain('Ausrichten ›');
+    expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Ecke hier</);
+    expect(body).toContain('Oberfläche antasten');
+    expect(body).toContain('Umriss abfahren');
+    expect(body).toContain('wahlweise, Brenner aus');
+    // The outline is offered once the corner is set.
+    expect(body).not.toContain('Abfahren<');
+    expect(accents(body)).toBe(1);
+  });
+
+  it('with the corner set: the surface is next, the outline offered quietly', () => {
+    const body = html(corner, seen());
+    expect(body).toContain('liegt gerade');
+    expect(body).toMatch(/class="btn primary[^"]*"[^>]*><span class="moves-dot[^"]*"><\/span>Antasten</);
+    expect(body).toMatch(/class="btn quiet[^"]*"[^>]*><span class="moves-dot[^"]*"><\/span>Abfahren</);
+    expect(body).toContain('>Ausrichten<');
+    // Home, job and the corner ticked.
+    expect(ticks(body)).toBe(3);
+    expect(accents(body)).toBe(1);
+  });
+
+  it('recommends the outline when the sheet lies turned', () => {
+    expect(html({ ...corner, rotation: 22.4 }, seen())).toMatch(/class="state[^"]*rec[^"]*">\s· empfohlen bei schiefem Blech</);
+  });
+
+  it('says when the job does not fit the travel from the corner', () => {
+    const body = html(corner, seen({ travelXY: 'Job ragt 20 mm rechts über den Verfahrweg' }));
+    expect(body).toContain('passt nicht in den Verfahrweg');
+    expect(body).toContain('Job ragt 20 mm rechts über den Verfahrweg');
+  });
+
+  it('the cut voltage: its button and what it does, also while an earlier step is open', () => {
+    const open = html({}, seen(thc));
+    expect(open).toContain('Schneidspannung');
+    expect(open).toContain('THC 120 V');
+    expect(open).toMatch(/class="btn secondary[^"]*"[^>]*>(<!---->)?Auf 127 V</);
+    expect(open).toContain('Job will 127 V. Damit hält der THC die Höhe.');
+    expect(accents(open)).toBe(1);
+    // Its turn: the accent.
+    const next = html(set, seen(thc));
+    expect(next).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Auf 127 V</);
+    expect(accents(next)).toBe(1);
+    // The same set point: one line, no button.
+    const same = html(set, seen({ thc: { ...thc.thc, set: 127 } }));
+    expect(same).toContain('127 V wie im Job');
+    expect(same).not.toContain('Auf 127 V');
+  });
+
+  it('keeps a later step in red right above Start, out of the scrolling list', () => {
+    // The homing is next; the job's error waits below the list, above Start, the sheet after it.
+    const body = html({}, job({ errors: 1 }));
+    const at = body.indexOf('class="pinned');
+    expect(at).toBeGreaterThan(0);
+    expect(body.slice(at)).toMatch(/>2<\/span>.*Job.*class="state[^"]*bad[^"]*">1 Fehler<.*>3<\/span>.*Blech/s);
+    // A corner from before is not flagged on the folded step: the corner says it once it is open.
+    expect(html({ homed: true, wcoKnown: true }, job())).not.toContain('class="pinned');
     expect(html()).not.toContain('class="pinned');
   });
 
-  it('keeps X/Y open while the sheet edge is aligned, after point 1 stamped the zero', () => {
-    const body = html({ homed: true, xyOk: true, zero: { x: 1, y: 1, z: null }, aligning: true }, job());
-    expect(body).toContain('Schritt 3 von 6: Blechecke (X/Y), jetzt dran');
-    expect(body).toContain('Blech ausrichten');
-    // Home and job ticked, X/Y not.
-    expect(body.match(/aria-hidden="true">✓</g)?.length).toBe(2);
-    // Z waits for the second point.
-    expect(body).toContain('Schritt 4 von 6: Blechoberfläche (Z), Ausrichten läuft');
+  it('a job that uses the THC while it is away offers to cut without it, and asks first', () => {
+    const body = html(set, seen({ thc: { job: 127, set: null, lock: null, without: false } }));
+    expect(body).toMatch(/class="state[^"]*warn[^"]*">THC nicht verbunden</);
+    expect(body).toMatch(/class="btn quiet[^"]*"[^>]*>(<!---->)?Ohne Verbindung schneiden</);
+    expect(body).not.toContain('Auf 127 V');
   });
 
-  it('says a zero set before the homing must be set again', () => {
-    const body = html({ homed: true, wcoKnown: true, unhomed: true }, job());
-    expect(body).toContain('Schritt 3 von 6: Blechecke (X/Y), vor der Referenzfahrt gesetzt – neu setzen');
-  });
-
-  it('speaks English', () => {
-    locale.lang = 'en';
-    const body = html({ homed: true, xyOk: true }, job());
-    expect(body).toContain('Workflow');
-    expect(body).toContain('Step 1 of 6: Home machine, done');
-    expect(body).toContain('Step 2 of 6: Load job, Testplatte.nc');
-    expect(body).toContain('Step 3 of 6: Sheet corner (X/Y), done');
-    expect(body).toContain('Step 4 of 6: Sheet surface (Z), next');
-    expect(body).toContain('Sets Z0 on the sheet with the float switch');
-    expect(body).toContain('Probe Z');
-    expect(body).toContain('>Again<');
-    expect(body).toContain('Other job');
-    expect(body).not.toMatch(/Referenzfahrt|Blechecke|Schwimmer|Nochmal|Ablauf/);
-  });
-
-  it('has exactly one accent button, on the step to do now; none when all are done', () => {
-    expect(accents(html())).toBe(1);
-    expect(accents(html({ homed: true }))).toBe(1);
-    expect(accents(html({ homed: true }, job()))).toBe(1);
-    expect(accents(html({ homed: true, xyOk: true }, job()))).toBe(1);
-    expect(accents(html(set, job()))).toBe(1);
-    expect(accents(html({ connected: false, jog: 'Nicht verbunden' }))).toBe(0);
-    // Preview seen, outline traced: Start (StartBox) takes the accent.
-    const done = job({}, true);
-    done.items = done.items!.map((i) => ({ ...i, ok: true }));
-    expect(accents(html(set, done))).toBe(0);
-  });
-
-  it('offers the outline run as optional, with a quiet button and no accent', () => {
-    // Preview seen, outline not traced: nothing left to wait for, Start (StartBox) takes the accent.
-    const body = html(set, job({}, true));
-    expect(body).toContain('Schritt 6 von 6: Umriss abfahren, optional');
-    expect(body).toMatch(/class="step line optional.*class="btn quiet[^"]*"[^>]*><span class="moves-dot[^"]*"><\/span>Abfahren</s);
+  it('has no accent when every step is done (Start takes it), and counts them', () => {
+    const body = html(set, seen());
     expect(accents(body)).toBe(0);
+    expect(body).toContain('3 von 3 erledigt');
+    expect(accents(html({ connected: false, jog: 'Nicht verbunden' }))).toBe(0);
   });
 
   it('shows "Nur entsperren" only while the machine is locked', () => {
@@ -179,8 +201,18 @@ describe('Ablauf card', () => {
     expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Eingänge zeigen</);
   });
 
-  it('ticks off what is done', () => {
-    const body = html({ homed: true, xyOk: true, zero: { x: 1, y: 1, z: null } }, job());
-    expect(body.match(/aria-hidden="true">✓</g)?.length).toBe(3);
+  it('speaks English', () => {
+    locale.lang = 'en';
+    const body = html(corner, seen(thc));
+    expect(body).toContain('Set up');
+    expect(body).toContain('2 of 4 done');
+    expect(body).toContain('Step 1 of 4: Home machine, done');
+    expect(body).toContain('Step 3 of 4: Sheet, next');
+    expect(body).toContain('Front left corner');
+    expect(body).toContain('Probe surface');
+    expect(body).toContain('>Other<');
+    expect(body).toContain('Set 127 V');
+    expect(body).toContain('The job wants 127 V. That way the THC holds the height.');
+    expect(body).not.toMatch(/Referenzfahrt|Blech|Schneidspannung|Nochmal|Einrichten/);
   });
 });

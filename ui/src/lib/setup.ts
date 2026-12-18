@@ -1,16 +1,28 @@
 /**
- * The card "Ablauf": every step from the homing to Start, in one list. Which step is done, which
- * is next, which is locked and why. Homing and zero count as "Vor dem Start" counts them
- * (zeroState): a zero counts when it was set after the homing and no run used it since; a change
- * of target clears it. Preview, outline and THC come from the same list (preflight), so the card
- * and the start confirmation never disagree.
+ * The phase Einrichten (Design-Konzept section 3): four steps from the homing to Start, which is
+ * done, which is next, which is locked and why.
+ * 1. Referenzfahrt: done after the homing, until an alarm or a new connection.
+ * 2. Job: loaded, the file without errors, the preview seen. It belongs to the job, not to the
+ *    sheet: a new sheet keeps the preview.
+ * 3. Blech: the front left corner and the surface set after the homing and not used by a cut yet,
+ *    every part inside the travel. The travel check belongs here and runs by itself once the
+ *    corner is set. Tracing the outline is offered, never waited for (FRAME_REQUIRED).
+ * 4. Schneidspannung: with a THC connected, or a job that uses one. Done when the THC has the
+ *    job's set point (or the job names none), or when the operator chose to cut without height
+ *    control while the THC is away.
+ * Zeros count as "Vor dem Start" counts them (zeroState); preview and outline come from the same
+ * list (preflight), so the steps and the start confirmation never disagree.
  */
 import { m } from './i18n/i18n.svelte';
+import { num } from './i18n/format';
 import { probeZeroBlock } from './jog';
 import { clockTime, FRAME_REQUIRED, xyZeroAt, type PreflightItem, type ZeroTimes } from './job/preflight';
+import { nextButton, type NextButton } from './next-state';
+import { sameVolts } from './thc-format';
 
-/** The steps in their order. home, zero, zeroZ and frame are also SpotTarget ids. */
-export type StepId = 'home' | 'job' | 'zero' | 'zeroZ' | 'preview' | 'frame' | 'thc';
+export type StepId = 'home' | 'job' | 'sheet' | 'thc';
+/** The points of the step "Blech", in their order. */
+export type SheetPartId = 'corner' | 'surface' | 'outline';
 
 export { FRAME_REQUIRED };
 
@@ -25,6 +37,8 @@ export interface SetupFacts {
   /** Limit switches that report "triggered", e.g. `X, Y`; empty when none. */
   limits: string;
   homed: boolean;
+  /** When the homing ended (ms); null when not homed. */
+  homedAt: number | null;
   /** The controller reports a work offset: an X/Y zero Kerf did not set after the homing is one from before. */
   wcoKnown: boolean;
   /** As "Vor dem Start" counts them (zeroState); `used`: a run used the X/Y zero. */
@@ -36,29 +50,65 @@ export interface SetupFacts {
   unhomed: boolean;
   /** Why the work zero may not change (phase.zeroLock: an interrupted job or its rest job); null when it may. */
   zeroLock: string | null;
-  /** The sheet-edge flow is open: X/Y is not done until its second point is taken. */
+  /** The sheet-edge flow is open: the corner is not done until its answer is in. */
   aligning: boolean;
-  /** "Z antasten" runs. */
+  /** The edge measured steeper than usual and waits for "Übernehmen" (degrees); null otherwise. */
+  tilt: number | null;
+  /** Sheet rotation now (degrees). */
+  rotation: number;
+  /** "Oberfläche antasten" runs. */
   probing: boolean;
-  /** No room below Z for "Z antasten" (probeZero), or for the probe test (probeTest). */
+  /** No room below Z for the probe (probeZero), or for the probe test (probeTest). */
   noRoomProbe: boolean;
   noRoomTest: boolean;
 }
 
-/** The job and its points of "Vor dem Start". */
+/** The cut voltage: the job's and the THC's set point. */
+export interface ThcFacts {
+  /** The job's set point (its line `THC-Soll`); null when it names none or no job is loaded. */
+  job: number | null;
+  /** The THC's set point; null while the THC is not connected. */
+  set: number | null;
+  /** Why the THC takes no set point now; null when it does. */
+  lock: string | null;
+  /** The operator chose to cut while Kerf has no link to the THC. */
+  without: boolean;
+}
+
+/** The job and what its check found. */
 export interface JobFacts {
   /** The loaded job's name; null without a job. */
   name: string | null;
   /** The list "Vor dem Start" of the loaded job (preflight); null without a job. */
   items: PreflightItem[] | null;
-  /** Errors and hints of the job's check (job.errors, job.hints). */
+  /** Errors of the file itself apart from missing probes: another file fixes them. */
   errors: number;
+  /** Pierces with no probe before them ("Antasten einfügen" fixes them, see add-probes). */
+  unprobed: number;
   hints: number;
+  /** What the travel check says about the corner (X/Y) and the surface (Z); null when fine. */
+  travelXY: string | null;
+  travelZ: string | null;
+  /** A line of the job that cannot be turned with the sheet; null when all can. */
+  turn: string | null;
   /** Why "Umriss abfahren" is locked (frameBlock); null when it can run. */
   frame: string | null;
+  /** The step "Schneidspannung"; null without one (no THC connected, and the job uses none). */
+  thc: ThcFacts | null;
 }
 
-export const NO_JOB: JobFacts = { name: null, items: null, errors: 0, hints: 0, frame: null };
+export const NO_JOB: JobFacts = {
+  name: null,
+  items: null,
+  errors: 0,
+  unprobed: 0,
+  hints: 0,
+  travelXY: null,
+  travelZ: null,
+  turn: null,
+  frame: null,
+  thc: null,
+};
 
 export interface SetupStep {
   id: StepId;
@@ -67,38 +117,72 @@ export interface SetupStep {
   reason: string | null;
   /** The step to do now (the first one not done), also when locked: it is the open one. */
   next: boolean;
-  /** Next and free to run: its button is the one accent button. */
+  /** Next and free to run: its button is the one accent button (the sheet's sits on its point to do now). */
   primary: boolean;
-  /** The state in a few words: "erledigt", "gesetzt 10:42", "jetzt dran", the lock reason. */
+  /** The state in a few words: "erledigt 12:05", "jetzt dran", the lock reason. */
   state: string;
-  /** The state on a folded later line: amber zeros say only "alt" there (the open step says why). */
-  brief: string;
-  /** Amber: a zero from before, set before the homing or already cut; hints of the check; triggered limit switches. */
+  /** Amber: hints of the check, pierces without probing, triggered limit switches, no THC. */
   warn: boolean;
-  /** Red: the job's check found errors. */
+  /** Red: the file has errors. */
   bad: boolean;
-  /** Its action runs ("Z antasten"): the button waits, the state says so. */
-  busy: boolean;
-  /**
-   * Offered, never waited for ("Umriss abfahren", see FRAME_REQUIRED): never next, never the
-   * accent; its line has its own quiet button.
-   */
-  optional: boolean;
   /** A fault to fix first, in amber in place of what the step does (triggered limit switches). */
   note: string | null;
 }
 
+export interface SheetPart {
+  id: SheetPartId;
+  done: boolean;
+  /** Set, also while the step still waits for it (the corner while the edge flow asks). */
+  set: boolean;
+  /** The point to do now: its button shows (the accent when the step is next). */
+  now: boolean;
+  primary: boolean;
+  reason: string | null;
+  /** Its state beside the name: "12:17 · liegt gerade", "danach", why it is amber. */
+  state: string;
+  warn: boolean;
+  /** Its action runs ("Oberfläche antasten"). */
+  busy: boolean;
+  /** Offered, never waited for ("Umriss abfahren"). */
+  optional: boolean;
+  /** Offered and worth doing: the sheet lies turned. */
+  recommended: boolean;
+}
+
+export interface SheetStep {
+  parts: SheetPart[];
+  /** In full, why the corner or surface is not done (travel, a line that cannot turn); null when fine. */
+  note: string | null;
+}
+
+/** The cut voltage line: its values, and which of its buttons it offers. */
+export interface ThcStep extends ThcFacts {
+  /** "Auf 127 V": the THC is there and has another set point than the job. */
+  offerSet: boolean;
+  /** "Ohne Verbindung schneiden": the job uses the THC, Kerf has no link to it. */
+  offerWithout: boolean;
+}
+
 export interface Setup {
   steps: SetupStep[];
+  /** The loaded job's name (null: none), and how often it ignites without probing. */
+  job: { name: string | null; unprobed: number };
+  sheet: SheetStep;
+  thc: ThcStep | null;
   /** "Nur entsperren": hidden unless locked; then whether it can be tapped. */
   unlock: 'hidden' | 'on' | 'off';
   /** Why "Schwimmer prüfen" is locked; null when it can run. */
   test: string | null;
-  /** Every step is done: Start is the accent. */
+  /** Every step is done. */
   ready: boolean;
-  /** Names of the steps still open, for the line under Start. */
+  /** Names of the steps still open. */
   open: string[];
+  /** Steps done, for "2 von 4 erledigt". */
+  done: number;
 }
+
+/** Volts as the step names them: `127`, `127,5`. */
+const volts = (v: number) => num(v, 1);
 
 interface Base {
   id: StepId;
@@ -106,96 +190,254 @@ interface Base {
   reason: string | null;
   warn?: boolean;
   bad?: boolean;
-  busy?: boolean;
   note?: string | null;
-  /** The state once done, and while open (when not next, locked or amber). */
-  done$?: string;
-  open$?: string;
+  done$: string;
+  /** Its state while open (unless locked). */
+  open$?: string | null;
+  /** Its state while a step before it is open. */
+  wait$?: string | null;
 }
 
-/**
- * Homing, job, X/Y, Z, preview, outline, THC: the order "Vor dem Start" counts in, with the job
- * after the homing (a zero counts from connecting, so loading before or after zeroing works).
- * The first step not done is next; it is primary unless it is locked or has a fault to fix first.
- */
 export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
   const t = m().machine;
   const s = t.setup;
   const offline = !f.connected ? t.block.notConnected : f.busy ? t.block.job : null;
-  // Locked by an alarm: step 1 offers both ways out (homing, or unlocking only).
   const jog = f.alarm && f.jog !== null ? t.block.homeFirst : f.jog;
-  const zeroReason = jog ?? f.zeroLock;
-  const probeReason =
-    probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, zeroLock: f.zeroLock }) ?? (f.aligning ? t.block.aligning : null);
-  // Homing cannot pass a switch that already reports "triggered": the wiring comes first.
+
+  // 1. Homing. A switch that reports "triggered" stops it: the wiring comes first.
   const limitNote = f.alarm && f.limits ? s.limits(f.limits) : null;
-  const item = (id: PreflightItem['id']) => j.items?.find((i) => i.id === id) ?? null;
-  const needJob = j.name === null ? s.needJob : null;
-  const preview = item('preview');
-  const frame = item('frame');
-  const thc = item('thc');
-  const facts = m().jobPanel.facts;
-  const checked = j.errors ? facts.errors(j.errors) : j.hints ? facts.hints(j.hints) : null;
-  const at = (ms: number | null) => (ms !== null ? s.setAt(clockTime(ms)) : s.done);
-  // A zero there, but from before, set before the homing or already cut: set it again (amber, as in the list).
-  const zeroOld = !f.xyOk && (f.used || f.wcoKnown || f.unhomed);
-  const zeroWhy = f.unhomed ? s.unhomed : f.used ? s.cut : s.old;
+
+  // 2. Job: loaded, the file fine, the preview seen. Missing probes are amber: Kerf can add them.
+  const loaded = j.name !== null;
+  const fileBad = j.errors > 0 || j.unprobed > 0;
+  const seen = !!j.items?.find((i) => i.id === 'preview')?.ok;
+  const jobDone = loaded && !fileBad && seen;
+  const hints = j.hints ? m().jobPanel.facts.hints(j.hints) : null;
+  const jobState = !loaded
+    ? null
+    : j.errors
+      ? m().jobPanel.facts.errors(j.errors)
+      : j.unprobed
+        ? s.unprobed(j.unprobed)
+        : jobDone
+          ? [j.name, s.previewSeen, hints].filter(Boolean).join(' · ')
+          : (hints ?? s.previewOpen);
+
+  // 3. Sheet: the corner, then the surface; the outline is offered.
+  const sheet = sheetStep(f, j, jog);
+  const [corner, surface] = sheet.parts as [SheetPart, SheetPart, SheetPart];
+  const cornerAt = xyZeroAt(f.zero);
+
+  const waitJob = jobDone ? null : s.needJob;
   const base: Base[] = [
-    { id: 'home', done: f.homed, reason: offline, warn: !!limitNote, note: limitNote, done$: s.done },
-    { id: 'job', done: j.name !== null, reason: f.busy ? t.block.job : null, done$: j.name ?? '' },
-    // The sheet-edge flow stamps X/Y at its first point: the step stays open for the second.
-    { id: 'zero', done: f.xyOk && !f.aligning, reason: zeroReason, warn: zeroOld && !f.aligning, done$: at(xyZeroAt(f.zero)), open$: zeroOld ? zeroWhy : undefined },
-    { id: 'zeroZ', done: f.zOk, reason: f.probing ? null : probeReason, busy: f.probing, done$: at(f.zero.z) },
     {
-      id: 'preview',
-      // Errors keep it open: the preview shows where they are.
-      done: !!preview?.ok && !j.errors,
-      reason: needJob,
-      warn: !j.errors && j.hints > 0,
-      bad: j.errors > 0,
-      done$: checked ? `${s.seen} · ${checked}` : s.seen,
-      open$: checked ?? undefined,
+      id: 'home',
+      done: f.homed,
+      reason: offline,
+      warn: !!limitNote,
+      note: limitNote,
+      done$: f.homedAt !== null ? s.doneAt(clockTime(f.homedAt)) : s.done,
     },
-    // Traced before the last zero or cut: it says so in place of "offen".
-    { id: 'frame', done: !!frame?.ok, reason: needJob ?? j.frame, done$: frame?.state, open$: frame && frame.state !== m().preflight.frame.notYet ? frame.state : undefined },
+    {
+      id: 'job',
+      done: jobDone,
+      reason: f.busy ? t.block.job : null,
+      warn: loaded && j.errors === 0 && (j.unprobed > 0 || j.hints > 0),
+      bad: j.errors > 0,
+      done$: jobState ?? '',
+      open$: jobState,
+    },
+    {
+      id: 'sheet',
+      done: corner.done && surface.done,
+      // Its points say why they are locked or amber; the step itself only waits for its turn.
+      reason: null,
+      done$: cornerAt !== null ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}` : s.done,
+      wait$: waitJob,
+    },
   ];
-  // Only when the job has a THC set point and a THC is connected (see preflight).
-  if (thc) base.push({ id: 'thc', done: thc.ok, reason: null, warn: thc.warn, done$: thc.state, open$: thc.state });
-  const required = (b: Base) => FRAME_REQUIRED || b.id !== 'frame';
-  const next = base.find((st) => !st.done && required(st));
-  const steps = base.map((b): SetupStep => {
+
+  // 4. Cut voltage.
+  const v = j.thc;
+  let thc: ThcStep | null = null;
+  if (v) {
+    const linked = v.set !== null;
+    const differs = linked && v.job !== null && !sameVolts(v.job, v.set!);
+    thc = { ...v, offerSet: differs, offerWithout: !linked && !v.without };
+    base.push({
+      id: 'thc',
+      done: jobDone && (linked ? !differs : v.without),
+      reason: differs ? v.lock : null,
+      warn: !linked && !v.without,
+      done$: !linked ? s.thcWithout : v.job !== null ? s.thcSame(volts(v.job)) : s.thcNow(volts(v.set!)),
+      open$: !linked ? (v.without ? s.thcWithout : s.thcOff) : s.thcNow(volts(v.set!)),
+      wait$: waitJob,
+    });
+  }
+
+  const next = base.find((st) => !st.done);
+  const nextIndex = next ? base.indexOf(next) : base.length;
+  const steps = base.map((b, i): SetupStep => {
     const note = b.note ?? null;
     // A lock says its reason: no amber then.
     const warn = !!b.warn && (b.reason === null || !!note);
-    const busy = !!b.busy;
     const bad = !!b.bad;
     const isNext = b === next;
-    const primary = isNext && b.reason === null && !busy && !note;
-    const optional = !required(b);
+    // The sheet's accent sits on its point to do now (below), not on the step.
+    const primary = isNext && b.reason === null && !note && b.id !== 'sheet';
+    const waiting = i > nextIndex && b.wait$ ? b.wait$ : null;
     const state = b.done
-      ? (b.done$ ?? s.done)
-      : optional
-        ? (b.reason ?? s.optional)
-        : busy
-        ? s.probing
-        : note
-          ? s.check
-          : bad || warn
-            ? (b.open$ ?? s.open)
-            : (b.reason ?? b.open$ ?? (primary ? s.next : s.open));
-    const brief = !b.done && !isNext && warn && b.id === 'zero' ? s.oldShort : state;
-    return { id: b.id, done: b.done, reason: b.reason, next: isNext, primary, state, brief, warn, bad, busy, note, optional };
+      ? b.done$
+      : note
+        ? s.check
+        : bad || warn
+          ? (b.open$ ?? s.open)
+          : (b.reason ?? waiting ?? b.open$ ?? (isNext ? s.next : s.open));
+    return { id: b.id, done: b.done, reason: b.reason, next: isNext, primary, state, warn, bad, note };
   });
+  const sheetNext = next?.id === 'sheet';
+  sheet.parts = sheet.parts.map((p) => ({ ...p, primary: sheetNext && p.now && p.reason === null && !p.busy }));
   return {
     steps,
+    job: { name: j.name, unprobed: j.unprobed },
+    sheet,
+    thc,
     unlock: !f.alarm ? 'hidden' : offline ? 'off' : 'on',
     test: jog ?? (f.noRoomTest ? t.block.zBottom : null),
     ready: !next,
-    open: base.filter((b) => !b.done && required(b)).map((b) => s.steps[b.id]),
+    open: base.filter((b) => !b.done).map((b) => s.steps[b.id]),
+    done: base.filter((b) => b.done).length,
   };
 }
 
-/** The step that is done next, or null when all are done. */
+/** "liegt gerade", "gedreht 22,4°". */
+function turnText(deg: number): string {
+  const s = m().machine.setup;
+  return Math.abs(deg) < 1e-9 ? s.straight : s.turned(num(Math.abs(deg), 1));
+}
+
+/** The points of the step "Blech": corner, surface, outline. */
+function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
+  const t = m().machine;
+  const s = t.setup;
+  const zeroReason = jog ?? f.zeroLock;
+  const probeReason =
+    probeZeroBlock({ jog, homed: f.homed, noRoom: f.noRoomProbe, zeroLock: f.zeroLock }) ?? (f.aligning ? t.block.aligning : null);
+
+  // The corner: set after the homing and not cut with, the edge flow answered, the job inside the
+  // travel and every line of it turned with the sheet.
+  const cornerSet = f.xyOk;
+  const travelXY = cornerSet ? j.travelXY : null;
+  const turn = cornerSet ? j.turn : null;
+  const cornerDone = cornerSet && !f.aligning && !travelXY && !turn;
+  // A zero there, but from before, set before the homing or already cut: set it again (amber).
+  const old = !cornerSet && !f.aligning && (f.used || f.wcoKnown || f.unhomed);
+  const cornerAt = xyZeroAt(f.zero);
+  const cornerState = turn
+    ? s.turnFails
+    : travelXY
+      ? s.travel
+      : cornerSet && cornerAt !== null
+        ? f.aligning
+          ? clockTime(cornerAt)
+          : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
+        : old
+          ? f.unhomed
+            ? s.unhomed
+            : f.used
+              ? s.cut
+              : s.old
+          : '';
+
+  // The surface: probed after the homing, inside the travel.
+  const travelZ = f.zOk ? j.travelZ : null;
+  const surfaceDone = f.zOk && !travelZ;
+  const outline = j.items?.find((i) => i.id === 'frame') ?? null;
+  const recommended = f.rotation !== 0 || f.tilt !== null;
+  const now: SheetPartId | null = !cornerDone ? 'corner' : !surfaceDone ? 'surface' : null;
+  const notYet = m().preflight.frame.notYet;
+  const surfaceState = f.probing
+    ? s.probing
+    : travelZ
+      ? s.travel
+      : surfaceDone
+        ? f.zero.z !== null
+          ? s.setAt(clockTime(f.zero.z))
+          : s.done
+        : now === 'surface'
+          ? ''
+          : s.later;
+  // Traced before the last corner or cut: it says so in place of "wahlweise".
+  const outlineState = outline?.ok
+    ? outline.state
+    : outline && outline.state !== notYet
+      ? outline.state
+      : recommended
+        ? s.recommended
+        : s.optionalOutline;
+
+  const part = (p: Pick<SheetPart, 'id' | 'done' | 'set' | 'reason' | 'state'> & Partial<SheetPart>): SheetPart => ({
+    now: now === p.id,
+    primary: false,
+    warn: false,
+    busy: false,
+    optional: false,
+    recommended: false,
+    ...p,
+  });
+  const parts = [
+    part({
+      id: 'corner',
+      done: cornerDone,
+      set: cornerSet,
+      reason: zeroReason,
+      state: cornerState,
+      warn: (old && zeroReason === null) || !!travelXY || !!turn,
+    }),
+    part({
+      id: 'surface',
+      done: surfaceDone,
+      set: f.zOk,
+      reason: f.probing ? null : probeReason,
+      state: surfaceState,
+      warn: !!travelZ,
+      busy: f.probing,
+    }),
+    part({
+      id: 'outline',
+      done: !!outline?.ok,
+      set: !!outline?.ok,
+      reason: j.name === null ? s.needJob : j.frame,
+      state: outlineState,
+      optional: !FRAME_REQUIRED,
+      recommended,
+    }),
+  ];
+  return { parts, note: turn ?? travelXY ?? travelZ };
+}
+
+/** The step to do now, or null when all are done. */
 export function nextStep(s: Setup): SetupStep | null {
   return s.steps.find((st) => st.next) ?? null;
+}
+
+export interface StartFacts {
+  /** Why the machine takes no job now (offline, busy, not at rest …); null when it does. */
+  machine: string | null;
+  /** Not connected: no step can be done either. */
+  offline: boolean;
+  /** The file has errors only another file or "Antasten einfügen" fixes. */
+  fileBad: boolean;
+  /** Steps still open. */
+  open: number;
+}
+
+/**
+ * Start in its three looks (rule 1): locked while the file has an error or no machine is there;
+ * open ("noch 2 Schritte ›", it leads to the first open step) while steps are open; once every
+ * step is done, ready (green), or locked with the machine's reason.
+ */
+export function startButton(f: StartFacts): NextButton {
+  const lock = f.fileBad ? m().machine.setup.fileBad : f.offline || f.open === 0 ? f.machine : null;
+  return nextButton({ lock, open: f.open });
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { thc } from '../thc.svelte';
-  import { formatVolts, jobThcTarget, thcFaults, thcPhase } from '../thc-format';
+  import { formatVolts, jobThcTarget, sameVolts, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
   import RunResult from './RunResult.svelte';
@@ -12,16 +12,22 @@
   import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
   import { m } from '../i18n/i18n.svelte';
+  import { startButton } from '../setup';
   import { setup } from '../setup-state.svelte';
 
   /**
-   * Start at the end of "Ablauf", its confirmation, and how the last run ended. Start is green
-   * only once every step is done; before that it is a quiet button (thin border, muted text) with
-   * the open steps under it (it stays possible: the confirmation lists them). `confirming` is bound: the card hides its
-   * steps while the confirmation is open. `button`: false shows only the confirmation, opened by
-   * `ask` (the card "Unterbrochen" has its own button for going on).
+   * Start at the end of "Einrichten", its confirmation, and how the last run ended. Start has the
+   * three looks of rule 1 (startButton): green once every step is done; open ("noch 2 Schritte ›")
+   * while steps are open, a tap leads there (`onopen`); locked with the reason while the file has
+   * an error or the machine cannot take the job. `confirming` is bound: the card hides its steps
+   * while the confirmation is open. `button`: false shows only the confirmation, opened by `ask`
+   * (the card "Unterbrochen" has its own button for going on).
    */
-  let { confirming = $bindable(false), button = true }: { confirming?: boolean; button?: boolean } = $props();
+  let {
+    confirming = $bindable(false),
+    button = true,
+    onopen = () => {},
+  }: { confirming?: boolean; button?: boolean; onopen?: () => void } = $props();
 
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
   const confirm = new StartConfirm(!isTauri && new URLSearchParams(location.search).has('confirm'));
@@ -49,7 +55,7 @@
   const thcFaultList = $derived(thc.status && !thc.stale ? thcFaults(thc.status) : []);
   /** Set point the job was made for (Kerf jobs only). */
   const jobTarget = $derived(jobThcTarget(job.text));
-  const targetDiffers = $derived(jobTarget !== null && !!thc.status && Math.abs(thc.status.target - jobTarget) > 0.05);
+  const targetDiffers = $derived(jobTarget !== null && !!thc.status && !sameVolts(thc.status.target, jobTarget));
   /** The THC is fine apart from its set point: offer to set the job's one before the start. */
   const offerSet = $derived(
     usesThc &&
@@ -76,29 +82,25 @@
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
-  /** The open steps by name, or how many when more than two (the list above names them). */
-  const openLine = $derived.by(() => {
-    const open = setup.current.open;
-    const s = m().machine.setup;
-    return open.length > 2 ? s.openCount(open.length) : open.length ? s.openLeft(open.join(', ')) : '';
+  /** Why the machine cannot take the job now, in a few words; null when it can. */
+  const machineWhy = $derived.by(() => {
+    const b = m().machine.block;
+    if (job.busy) return job.task ?? b.job;
+    if (machine.link !== 'connected') return b.notConnected;
+    if (!idle) return b.notReady;
+    if (machine.offsetPending) return t.hint.zeroPending;
+    if (!job.wco) return m().machine.setup.noWco;
+    if (job.errors.length) return t.facts.errors(job.errors.length);
+    return null;
   });
-  /** Why Start is locked; else what is still open. One line. */
-  const startHint = $derived(
-    job.busy
-      ? ''
-      : !p
-        ? openLine
-        : job.errors.length
-          ? t.hint.errors(job.errors.length)
-          : machine.link !== 'connected'
-            ? t.hint.offline
-            : !idle
-              ? t.hint.notReady
-              : machine.offsetPending
-                ? t.hint.zeroPending
-                : !job.wco
-                  ? t.noWco
-                  : openLine,
+  /** Start in its three looks (rule 1). */
+  const look = $derived(
+    startButton({
+      machine: machineWhy,
+      offline: machine.link !== 'connected',
+      fileBad: setup.fileErrors > 0,
+      open: setup.current.open.length,
+    }),
   );
   const confirmation = $derived(
     p
@@ -132,10 +134,10 @@
     if (thc.link === 'connected') void thc.loadSettings();
   }
   /** Every step done and nothing in the way: the one green button. */
-  const green = $derived(setup.current.ready && canStart);
+  const green = $derived(look.state === 'ready' && canStart);
 </script>
 
-<div class="startbox" class:quiet={!green}>
+<div class="startbox">
   {#if confirm.open && confirmation}
     <ConfirmBox label={t.confirmLabel} tone={simulated ? 'sim' : 'ok'} oncancel={() => confirm.cancel()}>
       <p class="ctitle">{confirmation.title}</p>
@@ -180,11 +182,17 @@
     <!-- How the last run ended stays in view next to Start. -->
     {#if job.outcome && !job.busy}<RunResult outcome={job.outcome} />{/if}
     <SpotTarget id="start">
-      <Button variant={green ? 'ok' : 'secondary'} size="l" disabled={!canStart} onclick={ask}>
+      <Button
+        variant={green ? 'ok' : 'secondary'}
+        size="l"
+        state={look.state}
+        why={look.why}
+        disabled={look.state === 'ready' && !canStart}
+        onclick={look.state === 'open' ? onopen : ask}
+      >
         {job.resumedAt ? t.startFrom(job.resumedAt) : t.start}
       </Button>
     </SpotTarget>
-    {#if startHint}<p class="hint">{startHint}</p>{/if}
   {/if}
 </div>
 
@@ -197,22 +205,6 @@
   .startbox > :global(.spot),
   .startbox :global(.btn.l) {
     width: 100%;
-  }
-  /* Until every step is done, Start reads as secondary: thin border, muted text. */
-  .quiet > :global(.spot > .btn.l.secondary:not(:disabled)) {
-    background: transparent;
-    border-color: var(--border-strong);
-    color: var(--text-muted);
-    font-weight: 600;
-  }
-  .hint {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.35;
-    color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .muted {
     margin: 0;

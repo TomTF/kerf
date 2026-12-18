@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale } from './i18n/i18n.svelte';
 import { NO_ZERO, preflight, type PreflightFacts } from './job/preflight';
-import { NO_JOB, nextStep, setupSteps, type JobFacts, type SetupFacts } from './setup';
+import { NO_JOB, nextStep, setupSteps, startButton, type JobFacts, type SetupFacts, type ThcFacts } from './setup';
 
 /** Local wall-clock times on one day. */
 const at = (h: number, m: number) => new Date(2026, 11, 17, h, m).getTime();
@@ -13,6 +13,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   alarm: false,
   limits: '',
   homed: false,
+  homedAt: null,
   wcoKnown: false,
   xyOk: false,
   zOk: false,
@@ -21,6 +22,8 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   unhomed: false,
   zeroLock: null,
   aligning: false,
+  tilt: null,
+  rotation: 0,
   probing: false,
   noRoomProbe: false,
   noRoomTest: false,
@@ -29,7 +32,7 @@ const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
 
 const list = (over: Partial<PreflightFacts> = {}) =>
   preflight({
-    homed: false,
+    homed: true,
     wcoKnown: true,
     zTop: false,
     zero: NO_ZERO,
@@ -44,202 +47,200 @@ const list = (over: Partial<PreflightFacts> = {}) =>
 
 /** A loaded job named a.nc with its list. */
 const loaded = (over: Partial<JobFacts> = {}, items: Partial<PreflightFacts> = {}): JobFacts => ({
+  ...NO_JOB,
   name: 'a.nc',
   items: list(items),
-  errors: 0,
-  hints: 0,
-  frame: null,
   ...over,
 });
+/** A loaded job whose preview was seen. */
+const seen = (over: Partial<JobFacts> = {}, items: Partial<PreflightFacts> = {}) => loaded(over, { previewSeen: true, ...items });
 
 const byId = (f: SetupFacts, j: JobFacts = NO_JOB) => Object.fromEntries(setupSteps(f, j).steps.map((s) => [s.id, s]));
-const primaries = (f: SetupFacts, j: JobFacts = NO_JOB) => setupSteps(f, j).steps.filter((s) => s.primary).map((s) => s.id);
+const primaries = (f: SetupFacts, j: JobFacts = NO_JOB) => {
+  const s = setupSteps(f, j);
+  return [...s.steps.filter((st) => st.primary).map((st) => st.id), ...s.sheet.parts.filter((p) => p.primary).map((p) => p.id)];
+};
+const parts = (f: SetupFacts, j: JobFacts = NO_JOB) => Object.fromEntries(setupSteps(f, j).sheet.parts.map((p) => [p.id, p]));
 const zero = { x: at(10, 42), y: at(10, 42), z: at(10, 43) };
-/** Everything set at the machine. */
-const set = facts({ homed: true, xyOk: true, zOk: true, zero });
+/** The cut voltage: the job's and the THC's set point (null: the THC is away). */
+const thcAt = (job: number | null, set: number | null, over: Partial<ThcFacts> = {}): ThcFacts => ({ job, set, lock: null, without: false, ...over });
+const homed = { homed: true, homedAt: at(10, 20) };
+/** Homed, corner and surface set. */
+const set = facts({ ...homed, xyOk: true, zOk: true, zero });
 
 afterEach(() => {
   locale.lang = 'de';
 });
 
-describe('setupSteps: the order', () => {
-  it('lists homing, job, X/Y, Z, preview, outline (THC only with a THC line)', () => {
-    expect(setupSteps(facts()).steps.map((s) => s.id)).toEqual(['home', 'job', 'zero', 'zeroZ', 'preview', 'frame']);
-    const thc = loaded({}, { thc: { job: 120, set: 110 } });
-    expect(setupSteps(facts(), thc).steps.map((s) => s.id)).toEqual(['home', 'job', 'zero', 'zeroZ', 'preview', 'frame', 'thc']);
+describe('setupSteps: the four steps', () => {
+  it('lists Referenzfahrt, Job, Blech; Schneidspannung only when the job names one', () => {
+    expect(setupSteps(facts()).steps.map((s) => s.id)).toEqual(['home', 'job', 'sheet']);
+    expect(setupSteps(facts(), seen({ thc: thcAt(127, 120) })).steps.map((s) => s.id)).toEqual(['home', 'job', 'sheet', 'thc']);
   });
 
-  it('goes one step after the other: the first open step is the one primary', () => {
+  it('goes one step after the other: the first open step carries the one accent', () => {
     expect(primaries(facts())).toEqual(['home']);
-    expect(byId(facts()).home).toMatchObject({ done: false, next: true, reason: null, state: 'jetzt dran' });
-    expect(byId(facts()).zero).toMatchObject({ done: false, next: false, state: 'offen' });
-    // Homed, no job: loading the job is next, the zero waits its turn.
-    expect(primaries(facts({ homed: true }))).toEqual(['job']);
-    expect(byId(facts({ homed: true })).zero!.primary).toBe(false);
-    expect(primaries(facts({ homed: true }), loaded())).toEqual(['zero']);
-    expect(primaries(facts({ homed: true, xyOk: true }), loaded())).toEqual(['zeroZ']);
-    expect(primaries(set, loaded({}, { homed: true, zero }))).toEqual(['preview']);
-    // The outline is optional: after the preview the accent goes straight to Start.
-    expect(primaries(set, loaded({}, { homed: true, zero, previewSeen: true }))).toEqual([]);
+    expect(byId(facts()).home).toMatchObject({ next: true, state: 'jetzt dran' });
+    expect(byId(facts()).job).toMatchObject({ next: false, state: 'offen' });
+    // The sheet waits for the job.
+    expect(byId(facts()).sheet!.state).toBe('erst Job');
+    expect(primaries(facts(homed))).toEqual(['job']);
+    expect(primaries(facts(homed), loaded())).toEqual(['job']);
+    // Preview seen: the sheet is next, its corner carries the accent.
+    expect(primaries(facts(homed), seen())).toEqual(['corner']);
+    expect(primaries(facts({ ...homed, xyOk: true, zero }), seen())).toEqual(['surface']);
+    expect(primaries(set, seen())).toEqual([]);
   });
 
-  it('is ready once every step is done, and names the open ones otherwise', () => {
-    const done = loaded({}, { homed: true, zero, previewSeen: true, framedAt: at(10, 50) });
-    const all = setupSteps(set, done);
-    expect(all.ready).toBe(true);
-    expect(all.open).toEqual([]);
-    expect(nextStep(all)).toBeNull();
-    expect(all.steps.some((s) => s.primary)).toBe(false);
-    // Not traced: still ready, the outline is optional.
-    const untraced = setupSteps(set, loaded({}, { homed: true, zero, previewSeen: true }));
-    expect(untraced.ready).toBe(true);
-    expect(untraced.open).toEqual([]);
-    expect(untraced.steps.find((s) => s.id === 'frame')).toMatchObject({ done: false, next: false, primary: false, optional: true, state: 'optional' });
-    const open = setupSteps(set, loaded({}, { homed: true, zero }));
-    expect(open.ready).toBe(false);
-    expect(open.open).toEqual(['Vorschau prüfen']);
+  it('counts the steps done and names the open ones; ready once all are done', () => {
+    const open = setupSteps(facts(homed), loaded());
+    expect(open).toMatchObject({ ready: false, done: 1, open: ['Job', 'Blech'] });
+    expect(nextStep(open)!.id).toBe('job');
+    const done = setupSteps(set, seen());
+    expect(done).toMatchObject({ ready: true, done: 3, open: [] });
+    expect(nextStep(done)).toBeNull();
   });
 
-  it('zeroing before loading counts (home, zero, then the job)', () => {
-    const s = setupSteps(set);
-    expect(nextStep(s)!.id).toBe('job');
-    expect(s.steps.find((x) => x.id === 'zero')).toMatchObject({ done: true, state: 'gesetzt 10:42' });
+  it('says when the homing was done', () => {
+    expect(byId(facts(homed)).home!.state).toBe('erledigt 10:20');
+    expect(byId(facts({ homed: true })).home!.state).toBe('erledigt');
   });
 });
 
-describe('setupSteps: the job and its points', () => {
-  it('shows the job name once loaded; preview, outline wait for a job', () => {
-    expect(byId(set, loaded()).job).toMatchObject({ done: true, state: 'a.nc' });
-    expect(byId(set).preview).toMatchObject({ done: false, reason: 'Erst Job laden', state: 'Erst Job laden' });
-    expect(byId(set).frame!.reason).toBe('Erst Job laden');
-    expect(byId(facts({ busy: true })).job!.reason).toBe('Ein Job läuft');
+describe('setupSteps: the job', () => {
+  it('asks for the preview, then names the job with it seen', () => {
+    expect(byId(facts(homed), loaded()).job).toMatchObject({ done: false, state: 'Vorschau ansehen' });
+    expect(byId(facts(homed), seen()).job).toMatchObject({ done: true, state: 'a.nc · Vorschau ✓' });
+    expect(byId(facts(homed), seen({ hints: 2 })).job).toMatchObject({ done: true, warn: true, state: 'a.nc · Vorschau ✓ · 2 Hinweise' });
   });
 
-  it('keeps the preview open and red while the check finds errors', () => {
-    const p = byId(set, loaded({ errors: 1 }, { homed: true, zero, previewSeen: true })).preview!;
-    expect(p).toMatchObject({ done: false, bad: true, primary: true, state: '1 Fehler' });
+  it('pierces without probing are amber (Kerf can add the probes) and keep the step open; errors are red', () => {
+    const s = byId(facts(homed), seen({ unprobed: 12 }));
+    expect(s.job).toMatchObject({ done: false, bad: false, warn: true, next: true, state: '12 Zündungen ohne Antasten' });
+    expect(s.sheet!.state).toBe('erst Job');
+    expect(byId(facts(homed), seen({ errors: 2 })).job).toMatchObject({ bad: true, state: '2 Fehler' });
+    expect(byId(facts(homed), seen({ errors: 2, unprobed: 3 })).job).toMatchObject({ bad: true, warn: false, state: '2 Fehler' });
+  });
+});
+
+describe('setupSteps: the sheet', () => {
+  it('corner, then surface; the outline is offered, recommended when the sheet lies turned', () => {
+    const p = parts(facts(homed), seen());
+    expect(p.corner).toMatchObject({ now: true, done: false, state: '' });
+    expect(p.surface).toMatchObject({ now: false, state: 'danach' });
+    expect(p.outline).toMatchObject({ optional: true, recommended: false, state: 'wahlweise, Brenner aus' });
+    const after = parts(facts({ ...homed, xyOk: true, zero }), seen());
+    expect(after.corner).toMatchObject({ done: true, set: true, state: '10:42 · liegt gerade' });
+    expect(after.surface).toMatchObject({ now: true, state: '' });
+    const turned = parts(facts({ ...homed, xyOk: true, zero, rotation: 22.4 }), seen());
+    expect(turned.corner!.state).toBe('10:42 · gedreht 22,4°');
+    expect(turned.outline).toMatchObject({ recommended: true, state: 'empfohlen bei schiefem Blech' });
   });
 
-  it('marks hints in amber, also once the preview was seen', () => {
-    expect(byId(set, loaded({ hints: 2 }, { homed: true, zero })).preview).toMatchObject({ warn: true, state: '2 Hinweise' });
-    expect(byId(set, loaded({ hints: 1 }, { homed: true, zero, previewSeen: true })).preview).toMatchObject({
-      done: true,
-      state: 'angesehen · 1 Hinweis',
-    });
+  it('is done with corner and surface, and says where the corner is', () => {
+    expect(byId(set, seen()).sheet).toMatchObject({ done: true, state: 'Ecke 10:42 · liegt gerade' });
+    expect(parts(set, seen()).surface!.state).toBe('gesetzt 10:43');
   });
 
-  it('offers the outline run as optional, says why it is locked, and when it was traced', () => {
-    const j = loaded({ frame: 'Maschine nicht bereit' }, { homed: true, zero, previewSeen: true });
-    expect(byId(set, j).frame).toMatchObject({ next: false, primary: false, reason: 'Maschine nicht bereit', state: 'Maschine nicht bereit' });
-    // Traced before the zero: no longer done, but still only offered.
-    expect(byId(set, loaded({}, { homed: true, zero, previewSeen: true, framedAt: at(10, 40) })).frame).toMatchObject({
-      done: false,
+  it('keeps the corner open while "Ausrichten" runs, also once point 1 set the zero', () => {
+    const mid = parts(facts({ ...homed, xyOk: true, zero, aligning: true }), seen());
+    expect(mid.corner).toMatchObject({ done: false, set: true, now: true, state: '10:42' });
+    expect(mid.surface!.reason).toBe('Ausrichten läuft');
+  });
+
+  it('marks a corner from before, set before the homing, or one a cut used, in amber', () => {
+    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner).toMatchObject({ warn: true, state: 'von früher – neu setzen' });
+    expect(parts(facts({ ...homed, wcoKnown: true, unhomed: true }), seen()).corner!.state).toBe('vor der Referenzfahrt gesetzt – neu setzen');
+    expect(parts(facts({ ...homed, used: true }), seen()).corner!.state).toBe('schon geschnitten – neu setzen');
+    // The step itself only says its turn: the corner says why, once (folded: "erst Job").
+    expect(byId(facts({ ...homed, wcoKnown: true }), loaded()).sheet).toMatchObject({ warn: false, state: 'erst Job' });
+    expect(byId(facts({ ...homed, wcoKnown: true }), seen()).sheet).toMatchObject({ warn: false, state: 'jetzt dran' });
+  });
+
+  it('checks the travel once the corner is set: the corner stays open, the note says where', () => {
+    const j = seen({ travelXY: 'Job ragt 20 mm rechts über den Verfahrweg' });
+    const s = setupSteps(facts({ ...homed, xyOk: true, zero }), j);
+    expect(s.sheet.parts[0]).toMatchObject({ done: false, warn: true, state: 'passt nicht in den Verfahrweg' });
+    expect(s.sheet.note).toBe('Job ragt 20 mm rechts über den Verfahrweg');
+    expect(s.steps.find((st) => st.id === 'sheet')).toMatchObject({ warn: false, state: 'jetzt dran' });
+    // Not before the corner is set.
+    expect(setupSteps(facts(homed), j).sheet.note).toBeNull();
+  });
+
+  it('a line that cannot be turned with the sheet has its own words, not the travel ones', () => {
+    const j = seen({ turn: 'X/Y in Maschinen- oder Nullpunktbefehl; gedreht nicht möglich (Zeile 4)' });
+    const s = setupSteps(facts({ ...homed, xyOk: true, zero, rotation: 3 }), j);
+    expect(s.sheet.parts[0]).toMatchObject({ done: false, warn: true, state: 'Job lässt sich nicht drehen' });
+    expect(s.sheet.note).toBe('X/Y in Maschinen- oder Nullpunktbefehl; gedreht nicht möglich (Zeile 4)');
+  });
+
+  it('locks its points with the reason: homing first, while probing, without a connection', () => {
+    expect(parts(facts({ xyOk: true })).surface!.reason).toBe('Erst Referenzfahrt');
+    expect(parts(facts({ ...homed, noRoomProbe: true })).surface!.reason).toBe('Z steht ganz unten');
+    expect(parts(facts({ ...homed, xyOk: true, zero, probing: true }), seen()).surface).toMatchObject({
+      busy: true,
+      reason: null,
       primary: false,
-      state: 'optional',
+      state: 'wird angetastet …',
     });
-    expect(byId(set, loaded({}, { homed: true, zero, previewSeen: true, framedAt: at(10, 50) })).frame).toMatchObject({ done: true, state: 'um 10:50' });
-  });
-
-  it('has a THC step when the set point differs, in amber', () => {
-    const j = loaded({}, { homed: true, zero, previewSeen: true, framedAt: at(10, 50), thc: { job: 120, set: 110 } });
-    expect(byId(set, j).thc).toMatchObject({ done: false, warn: true, primary: true, state: 'Job 120 V, THC 110 V' });
-    expect(setupSteps(set, j).ready).toBe(false);
+    const off = parts(facts({ connected: false, jog: 'Nicht verbunden' }));
+    expect(off.corner!.reason).toBe('Nicht verbunden');
+    expect(parts(facts({ ...homed, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' }), seen()).corner!.reason).toBe(
+      'Ecke gesperrt, bis der Job beendet ist',
+    );
+    expect(parts(facts(homed)).outline!.reason).toBe('erst Job');
   });
 });
 
-describe('setupSteps: homing and zero', () => {
-  it('points to the homing while an alarm locks the machine, beside "Nur entsperren"', () => {
-    const s = byId(facts({ alarm: true, jog: 'Erst entsperren oder Referenzfahrt' }));
-    expect(s.home).toMatchObject({ reason: null, primary: true, note: null });
-    expect(s.zero!.reason).toBe('Erst Referenzfahrt');
-    expect(s.zeroZ!.reason).toBe('Erst Referenzfahrt');
+describe('setupSteps: the cut voltage', () => {
+  it('names the THC value while it differs, offers "Auf 127 V", and is done when it matches', () => {
+    const differs = setupSteps(set, seen({ thc: thcAt(127, 120) }));
+    expect(differs.steps.find((s) => s.id === 'thc')).toMatchObject({ done: false, next: true, primary: true, state: 'THC 120 V' });
+    expect(differs.thc).toMatchObject({ job: 127, set: 120, offerSet: true, offerWithout: false });
+    expect(differs.ready).toBe(false);
+    // Before its turn it says the same (the button is there anyway).
+    expect(byId(facts(homed), seen({ thc: thcAt(127, 120) })).thc!.state).toBe('THC 120 V');
+    const same = setupSteps(set, seen({ thc: thcAt(127, 127.02) }));
+    expect(same.steps.find((s) => s.id === 'thc')).toMatchObject({ done: true, state: '127 V wie im Job' });
+    expect(same.thc!.offerSet).toBe(false);
   });
 
+  it('waits for the job, and a job that names no set point takes the THC as it is', () => {
+    expect(byId(facts(homed), loaded({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: false, state: 'erst Job' });
+    expect(setupSteps(facts(homed), loaded({ thc: thcAt(null, 120) })).done).toBe(1);
+    expect(byId(set, seen({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: true, state: 'THC 120 V' });
+  });
+
+  it('says why it cannot be set', () => {
+    const s = byId(set, seen({ thc: thcAt(127, 120, { lock: 'Nur bei ausgeschaltetem THC' }) }));
+    expect(s.thc).toMatchObject({ reason: 'Nur bei ausgeschaltetem THC', primary: false, state: 'Nur bei ausgeschaltetem THC' });
+  });
+
+  it('a job that uses the THC while it is away: open and amber, until the operator cuts without it', () => {
+    const away = setupSteps(set, seen({ thc: thcAt(127, null) }));
+    expect(away.steps.find((s) => s.id === 'thc')).toMatchObject({ done: false, warn: true, next: true, state: 'THC nicht verbunden' });
+    expect(away.thc).toMatchObject({ offerSet: false, offerWithout: true });
+    // Start is not green behind its back.
+    expect(away.ready).toBe(false);
+    const without = setupSteps(set, seen({ thc: thcAt(127, null, { without: true }) }));
+    expect(without.steps.find((s) => s.id === 'thc')).toMatchObject({ done: true, warn: false, state: 'ohne Verbindung zum THC' });
+    expect(without.thc!.offerWithout).toBe(false);
+    expect(without.ready).toBe(true);
+  });
+});
+
+describe('setupSteps: homing and locks', () => {
   it('with triggered limit switches: no accent on Home, the wiring first, in amber', () => {
     const f = facts({ alarm: true, limits: 'X, Y', jog: 'Erst entsperren oder Referenzfahrt' });
-    expect(byId(f).home).toMatchObject({
-      primary: false,
-      next: true,
-      warn: true,
-      state: 'prüfen',
-      note: 'Endschalter X, Y ausgelöst – Verkabelung prüfen',
-    });
+    expect(byId(f).home).toMatchObject({ primary: false, next: true, warn: true, state: 'prüfen', note: 'Endschalter X, Y ausgelöst – Verkabelung prüfen' });
     expect(primaries(f)).toEqual([]);
-    // A switch seen during homing (not locked) is no fault.
     expect(byId(facts({ limits: 'X' })).home!.note).toBeNull();
   });
 
-  it('says when a zero was set, and "erledigt" for the homing', () => {
-    const s = byId(facts({ homed: true, xyOk: true, zOk: true, zero: { x: at(10, 42), y: at(10, 41), z: at(10, 44) } }));
-    expect(s.home!.state).toBe('erledigt');
-    expect(s.zero!.state).toBe('gesetzt 10:42');
-    expect(s.zeroZ!.state).toBe('gesetzt 10:44');
-    // Z counted by a run of this job (no stamp of its own): done without a time.
-    expect(byId(facts({ zOk: true })).zeroZ!.state).toBe('erledigt');
-  });
-
-  it('marks a zero from before, or one a cut used, in amber, to be set again', () => {
-    expect(byId(facts({ homed: true, wcoKnown: true }), loaded()).zero).toMatchObject({
-      done: false,
-      warn: true,
-      primary: true,
-      state: 'von früher – neu setzen',
-      brief: 'von früher – neu setzen',
-    });
-    const used = facts({ homed: true, wcoKnown: true, used: true, zero: { x: at(9, 0), y: at(9, 0), z: null } });
-    expect(byId(used, loaded()).zero).toMatchObject({ warn: true, state: 'schon geschnitten – neu setzen' });
-    // Also amber while it is not the next step yet; folded, it says only "alt".
-    expect(byId(facts({ wcoKnown: true })).zero).toMatchObject({ warn: true, state: 'von früher – neu setzen', brief: 'alt' });
-    // Locked, the step says why, not in amber.
-    expect(byId(facts({ wcoKnown: true, jog: 'Ein Job läuft' })).zero).toMatchObject({ warn: false, state: 'Ein Job läuft' });
-  });
-
-  it('a zero set before the homing is not set: it says so, in amber', () => {
-    // Unlock, zero, home, load: the zero from before the homing does not count.
-    const f = facts({ homed: true, wcoKnown: true, unhomed: true, zOk: true });
-    const s = setupSteps(f, loaded({}, { homed: true, previewSeen: true, framedAt: at(10, 50) }));
-    expect(s.steps.find((st) => st.id === 'zero')).toMatchObject({ done: false, next: true, warn: true, state: 'vor der Referenzfahrt gesetzt – neu setzen' });
-    expect(s.ready).toBe(false);
-  });
-
-  it('keeps X/Y open while the sheet edge is aligned, also once point 1 stamped the zero', () => {
-    // Point 1 is taken: X/Y is stamped (xyOk), point 2 is still to come.
-    const mid = setupSteps(facts({ homed: true, xyOk: true, zero, aligning: true }), loaded());
-    expect(mid.steps.find((st) => st.id === 'zero')).toMatchObject({ done: false, next: true });
-    expect(nextStep(mid)!.id).toBe('zero');
-    // Point 2 taken: the flow ends, X/Y is done and Z is next.
-    const after = setupSteps(facts({ homed: true, xyOk: true, zero }), loaded());
-    expect(after.steps.find((st) => st.id === 'zero')!.done).toBe(true);
-    expect(nextStep(after)!.id).toBe('zeroZ');
-  });
-
-  it('locks every step without a connection, and then has no primary', () => {
-    const s = byId(facts({ connected: false, jog: 'Nicht verbunden' }));
-    expect(s.home).toMatchObject({ reason: 'Nicht verbunden', state: 'Nicht verbunden', primary: false });
-    expect(s.zero!.reason).toBe('Nicht verbunden');
-    expect(s.zeroZ!.reason).toBe('Nicht verbunden');
-    expect(primaries(facts({ connected: false, jog: 'Nicht verbunden' }))).toEqual([]);
-  });
-
-  it('locks Z antasten until homed, and while the sheet edge is aligned', () => {
-    expect(byId(facts({ xyOk: true })).zeroZ!.reason).toBe('Erst Referenzfahrt');
-    expect(byId(facts({ homed: true, aligning: true })).zeroZ!.reason).toBe('Ausrichten läuft');
-    expect(byId(facts({ homed: true, noRoomProbe: true })).zeroZ!.reason).toBe('Z steht ganz unten');
-    // Homing itself is never locked by the alarm: it is the way out.
-    expect(byId(facts({ alarm: true, jog: 'Erst entsperren oder Referenzfahrt' })).home!.reason).toBeNull();
-  });
-
-  it('keeps zeroing locked while the phase locks the corner, homing free', () => {
-    const s = byId(facts({ homed: true, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' }), loaded());
-    expect(s.zero!.reason).toBe('Ecke gesperrt, bis der Job beendet ist');
-    expect(s.zeroZ!.reason).toBe('Ecke gesperrt, bis der Job beendet ist');
-    // The next step is locked: no primary anywhere.
-    expect(primaries(facts({ homed: true, zeroLock: 'Ecke gesperrt, bis der Job beendet ist' }), loaded())).toEqual([]);
-  });
-
-  it('says that Z is being probed, and holds the button meanwhile', () => {
-    const z = byId(facts({ homed: true, xyOk: true, probing: true }), loaded()).zeroZ!;
-    expect(z).toMatchObject({ busy: true, reason: null, primary: false, state: 'wird angetastet …' });
+  it('locks the homing without a connection', () => {
+    const f = facts({ connected: false, jog: 'Nicht verbunden' });
+    expect(byId(f).home).toMatchObject({ reason: 'Nicht verbunden', state: 'Nicht verbunden', primary: false });
+    expect(primaries(f)).toEqual([]);
   });
 
   it('offers "Nur entsperren" only while locked, and the float switch test with its own locks', () => {
@@ -252,18 +253,40 @@ describe('setupSteps: homing and zero', () => {
   });
 });
 
-describe('setupSteps in English', () => {
+describe('startButton', () => {
+  const go = { machine: null, offline: false, fileBad: false, open: 0 };
+
+  it('is green when every step is done and the machine takes the job', () => {
+    expect(startButton(go)).toEqual({ state: 'ready', why: null });
+  });
+
+  it('is open with the steps left, and leads there', () => {
+    expect(startButton({ ...go, open: 2 })).toEqual({ state: 'open', why: 'noch 2 Schritte ›' });
+    expect(startButton({ ...go, open: 1 })).toEqual({ state: 'open', why: 'noch 1 Schritt ›' });
+    // The machine's reason waits while steps are open: the steps come first.
+    expect(startButton({ ...go, open: 2, machine: 'Maschine ist nicht bereit' }).state).toBe('open');
+  });
+
+  it('is locked with the reason: a bad file, no connection, or the machine at the end', () => {
+    expect(startButton({ ...go, open: 2, fileBad: true })).toEqual({ state: 'locked', why: 'Datei hat einen Fehler' });
+    expect(startButton({ ...go, open: 3, offline: true, machine: 'Nicht verbunden' })).toEqual({ state: 'locked', why: 'Nicht verbunden' });
+    expect(startButton({ ...go, machine: 'Ein Job läuft' })).toEqual({ state: 'locked', why: 'Ein Job läuft' });
+  });
+});
+
+describe('in English', () => {
   it('speaks English', () => {
     locale.lang = 'en';
-    const s = byId(facts({ homed: true, wcoKnown: true }), loaded({ errors: 2 }));
-    expect(s.home!.state).toBe('done');
-    expect(s.job!.state).toBe('a.nc');
-    expect(s.zero!.state).toBe('from before – set again');
-    expect(s.zeroZ!.state).toBe('open');
-    expect(s.preview!.state).toBe('2 errors');
-    expect(byId(facts()).preview!.reason).toBe('Load a job first');
-    expect(byId(facts({ alarm: true, limits: 'X', jog: 'x' })).home!.note).toBe('Limit switch X triggered – check wiring');
-    expect(setupSteps(set, loaded({}, { homed: true, zero })).open).toEqual(['Check preview']);
-    expect(byId(set, loaded({}, { homed: true, zero, previewSeen: true })).frame!.state).toBe('optional');
+    const s = byId(facts({ ...homed, wcoKnown: true }), seen({ thc: thcAt(127, 120) }));
+    expect(s.home!.state).toBe('done 10:20');
+    expect(s.job!.state).toBe('a.nc · preview ✓');
+    expect(s.thc!.state).toBe('THC 120 V');
+    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner!.state).toBe('from before – set again');
+    expect(byId(facts(homed), seen({ unprobed: 3 })).job!.state).toBe('3 pierces without probing');
+    expect(byId(set, seen({ thc: thcAt(127, null) })).thc!.state).toBe('THC not connected');
+    expect(byId(facts()).sheet!.state).toBe('job first');
+    expect(parts(facts({ ...homed, xyOk: true, zero, rotation: -22.4 }), seen()).corner!.state).toBe('10:42 · turned 22.4°');
+    expect(startButton({ machine: null, offline: false, fileBad: true, open: 1 }).why).toBe('File has an error');
+    expect(startButton({ machine: null, offline: false, fileBad: false, open: 2 }).why).toBe('2 steps left ›');
   });
 });

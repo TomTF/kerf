@@ -60,8 +60,8 @@ export const en: Messages = {
 
   status: {
     simTag: 'Simulator ·',
-    thcReady: 'ready',
-    setPoint: 'target',
+    setPoint: 'cut voltage target',
+    setShort: 'cut voltage',
     thcOff: 'THC not connected',
     resume: 'Resume',
     pause: 'Pause',

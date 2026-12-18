@@ -153,8 +153,10 @@ describe('zero with undo', () => {
     job.load('a.nc', PLATE_WITH_HOLE);
     job.setRotation(1.5);
     void zeroing.zero(['x', 'y']);
-    expect(job.rotation).toBe(0);
+    // The old angle goes only once the controller shows the new corner.
+    expect(job.rotation).toBe(1.5);
     await report({ x: MPOS.x, y: MPOS.y, z: OLD.z });
+    expect(job.rotation).toBe(0);
     notice.act();
     await answers();
     await answers();
@@ -236,6 +238,22 @@ describe('zero with undo', () => {
     await answers();
     expect(fake.sent).toEqual([]);
     expect(notice.current?.text).toBe('Nicht zurückgenommen: die Verbindung wurde inzwischen neu aufgebaut.');
+  });
+
+  it('a corner the controller did not take keeps the sheet rotation; the same corner again too', async () => {
+    const { job, zeroing, report } = await fresh();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    job.setRotation(1.5);
+    const refused = zeroing.zero(['x', 'y']);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await refused).toBe(false);
+    expect(job.rotation).toBe(1.5);
+
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z }); // the torch stands on the corner already
+    const same = zeroing.zero(['x', 'y'], true);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await same).toBe(true);
+    expect(job.rotation).toBe(1.5);
   });
 
   it('says so when the controller did not take the zero, and nothing when it had nothing to change', async () => {

@@ -105,7 +105,7 @@ export const jobDe = {
   jobPanel: {
     seen: 'Gesehen',
     noJob: 'Noch kein Job geladen – Schritt 2 links',
-    fromSheet: 'Von der Tafel holen',
+    fromSheet: 'Aus Schneiden holen',
     otherJob: 'Anderer Job',
     sheetChanged: 'Tafel wurde geändert',
     sheetBefore: 'Hier liegt noch der Stand von vorher.',
@@ -151,14 +151,10 @@ export const jobDe = {
     },
     start: 'Start',
     startFrom: (n: number) => `Start ab Kontur ${n}`,
-    /** The line under Start. */
+    /** Why Start is locked while the machine takes the new zero. */
     hint: {
-      errors: (n: number) => `${n} Fehler – erst in der Vorschau ansehen`,
-      offline: 'Nicht verbunden',
-      notReady: 'Maschine nicht bereit (entsperren oder Referenzfahrt)',
       zeroPending: 'Neuer Nullpunkt wird übernommen …',
     },
-    noWco: 'Werkstück-Nullpunkt der Maschine noch unbekannt.',
   },
 
   /** The list "Vor dem Start" and the start confirmation (preflight.ts). */
@@ -243,6 +239,8 @@ export const jobDe = {
   checks: {
     noMoves: 'Der Job enthält keine Bewegungen.',
     notProbed: (n: number) => `Kontur ${n}: Zündung ohne vorheriges Antasten.`,
+    /** All of them in one line (listFindings): Kerf can add the probes. */
+    unprobedAll: (n: number) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} ohne Antasten. „Antasten einfügen“ im Schritt Job setzt es davor.`,
     thcOnAtTorchOff: (n: number) => `Kontur ${n}: THC ist beim Abschalten des Brenners noch an.`,
     torchOnAtEnd: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).',
     arcAfterProbe: 'Bogen direkt nach dem Antasten ohne X/Y: Steuerung kann ihn ablehnen (error:33). Im Postprozessor nach dem Antasten X/Y neu setzen.',
@@ -295,8 +293,20 @@ export const jobDe = {
     /** The sheet edge measurement. */
     edge: {
       tooClose: (d: string, min: number) => `Punkte zu nah beieinander (${d} mm, mindestens ${min} mm)`,
+      notRight: 'Punkt 2 muss rechts von Punkt 1 liegen, an der Vorderkante.',
       tooSteep: (deg: string, max: number) =>
-        `Kante steht ${deg}° schräg; mehr als ${max}° ist vermutlich falsch gemessen (Punkt 2 entlang der unteren Kante, rechts von Punkt 1)`,
+        `Kante steht ${deg}° schräg; mehr als ${max}° ist vermutlich falsch gemessen (Punkt 2 entlang der Vorderkante, rechts von Punkt 1).`,
+    },
+    /** "Antasten einfügen" (add-probes.ts). The comment goes into the G-code: ASCII only. */
+    probe: {
+      comment: 'Kerf: Blech antasten',
+      refused: {
+        relative: 'Die Datei fährt relativ (G91), wo sie zündet: Antasten kann Kerf dort nicht einfügen.',
+        inch: 'Die Datei rechnet in Zoll (G20): Antasten kann Kerf nicht einfügen.',
+        unknown: 'Vor einer Zündung steht nicht fest, wo der Brenner ist: Antasten kann Kerf nicht einfügen.',
+        arc: 'Vor einer Zündung ist noch ein Bogen aktiv: Antasten kann Kerf nicht einfügen.',
+        feed: 'Die Datei schneidet, bevor sie einen Vorschub (F) nennt: Antasten kann Kerf nicht einfügen.',
+      },
     },
   },
 
