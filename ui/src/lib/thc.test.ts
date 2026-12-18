@@ -252,3 +252,25 @@ describe('the last report', () => {
     expect(thc.last?.arcOk).toBe(false);
   });
 });
+
+describe('forgetting the torch state', () => {
+  it('not on the Idle of a pierce dwell, nor while a job runs; after a while at rest without a job', async () => {
+    const { machine, thc } = await connected();
+    thcReport({ arcOk: true, enable: true, code: 3, state: 'AKTIV' });
+    const t = Date.now();
+    const seen = (kind: 'idle' | 'run', dt: number, busy = false) => {
+      machineReport(machine.session, kind);
+      thc.machineSeen(machine.status, true, busy, t + dt);
+    };
+    seen('idle', 0); // one Idle: a dwell or the arc wait
+    seen('run', 200);
+    expect(thc.last?.arcOk).toBe(true);
+    for (const dt of [400, 1000, 2000, 3000]) seen('idle', dt, true); // a job runs
+    expect(thc.last?.arcOk).toBe(true);
+    seen('idle', 3200);
+    seen('idle', 4000);
+    expect(thc.last?.arcOk).toBe(true);
+    seen('idle', 4800);
+    expect(thc.last).toBeNull();
+  });
+});

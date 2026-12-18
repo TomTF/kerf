@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { disconnectFlow, disconnectWarning, type DisconnectChoice } from '../connection';
+  import { choiceLocked, disconnectFlow, disconnectWarning, WAIT_FOR_STATUS_MS, type DisconnectChoice } from '../connection';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
   import { notice } from '../notice.svelte';
@@ -8,14 +8,24 @@
 
   /**
    * "Trennen" (or "Nicht mehr versuchen"). While a job runs it asks first: disconnecting stops a
-   * job Kerf sends; a detached SD job may go on without Kerf watching, or be stopped. Until a
-   * report of this session is in, the choices stay locked: without it the backend cannot tell
-   * what runs, and the question would change under the finger.
+   * job Kerf sends; a detached SD job may go on without Kerf watching, or be stopped. Right
+   * after a connect, with no report in yet, the stop choice waits up to 1 s for one (or until the
+   * machine counts as stale), so the question does not change under the finger. `asking`: the
+   * question is open (the menu then leaves out what the question already says).
    */
-  let { label, ondone }: { label: string; ondone?: () => void } = $props();
+  let { label, ondone, asking = $bindable(false) }: { label: string; ondone?: () => void; asking?: boolean } = $props();
 
-  let asking = $state(false);
-  const warning = $derived(disconnectWarning({ run: job.run, link: machine.link, adopted: job.adopted, status: machine.status }));
+  /** The question has been open for WAIT_FOR_STATUS_MS. */
+  let waitedLong = $state(false);
+  $effect(() => {
+    waitedLong = false;
+    if (!asking) return;
+    const t = setTimeout(() => (waitedLong = true), WAIT_FOR_STATUS_MS);
+    return () => clearTimeout(t);
+  });
+  const warning = $derived(
+    disconnectWarning({ run: job.run, link: machine.link, adopted: job.adopted, status: machine.status, waited: waitedLong || machine.stale }),
+  );
 
   function disconnect(c: DisconnectChoice | null) {
     asking = false;
@@ -39,7 +49,7 @@
     <div class={warning.choices.length > 1 ? 'stack' : 'pair'}>
       {#if warning.choices.length === 1}<Button autofocus onclick={() => (asking = false)}>Abbrechen</Button>{/if}
       {#each warning.choices as c (c.label)}
-        <Button variant={c.stop ? 'danger' : 'secondary'} disabled={warning.waiting !== null} onclick={() => disconnect(c)}>{c.label}</Button>
+        <Button variant={c.stop ? 'danger' : 'secondary'} disabled={choiceLocked(warning, c)} onclick={() => disconnect(c)}>{c.label}</Button>
       {/each}
       {#if warning.choices.length > 1}<Button autofocus onclick={() => (asking = false)}>Abbrechen</Button>{/if}
     </div>

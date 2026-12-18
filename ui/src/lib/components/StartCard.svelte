@@ -86,8 +86,8 @@
           <strong>Verbinde mit {machine.pending ? place(machine.pending) : '…'} …</strong>
           <p>Kerf liest dabei nur den Zustand. Nichts bewegt sich.</p>
         </div>
-        <!-- Back to a detached SD job: cancelling must not stop it when the connection comes late. -->
-        <Button onclick={() => machine.disconnect(job.run !== 'detached')}>Abbrechen</Button>
+        <!-- Cancelling a connect never stops a file job there (see machine.disconnect). -->
+        <Button onclick={() => machine.disconnect(false)}>Abbrechen</Button>
       </div>
     {:else if failure}
       <div class="fail" role="alert">

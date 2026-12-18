@@ -1,7 +1,9 @@
+import { untrack } from 'svelte';
 import { thcBackend } from './backend';
-import type { ThcSettings, ThcStatus, ThcTarget } from './backend/types';
+import type { MachineStatus, ThcSettings, ThcStatus, ThcTarget } from './backend/types';
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
+import { RestWatch } from './rest-watch';
 
 export const DEFAULT_THC_URL = 'ws://thc-plasma.local:81/';
 const URL_KEY = 'kerf.thcUrl';
@@ -95,7 +97,20 @@ class ThcStore {
 
   /** The machine was seen at rest or was reset: a torch that was on last is off now. */
   forgetArc() {
-    if (this.last) this.last = null;
+    this.last = null;
+  }
+
+  #rest = new RestWatch();
+
+  /**
+   * A machine report (`fresh`: connected and not stale). With no job and several reports at rest
+   * in a row, a torch that was on last is off. One Idle says nothing: FluidNC reports Idle during
+   * every pierce dwell and while M3 waits for the arc.
+   */
+  machineSeen(status: MachineStatus | null, fresh: boolean, jobBusy: boolean, at = Date.now()) {
+    if (!status) return;
+    const k = status.state.kind;
+    if (this.#rest.see(status, fresh && !jobBusy && (k === 'idle' || k === 'alarm'), at)) this.forgetArc();
   }
 
   retryNow() {
@@ -223,8 +238,10 @@ $effect.root(() => {
     thc.follow(kind);
   });
   $effect(() => {
-    // A machine reporting at rest has the torch off, whatever the THC said last.
-    const k = machine.status?.state.kind;
-    if (machine.link === 'connected' && !machine.stale && (k === 'idle' || k === 'alarm')) thc.forgetArc();
+    // A machine at rest for a while, with no job, has the torch off, whatever the THC said last.
+    const status = machine.status;
+    const fresh = machine.link === 'connected' && !machine.stale;
+    const busy = job.busy;
+    untrack(() => thc.machineSeen(status, fresh, busy));
   });
 });

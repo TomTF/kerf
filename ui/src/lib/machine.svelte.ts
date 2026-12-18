@@ -26,6 +26,7 @@ import {
 } from './job/preflight';
 import type { Axis } from './jog';
 import { alarmText, messageText } from './machine-format';
+import { notice } from './notice.svelte';
 
 export type { Link, Reconnect };
 
@@ -37,6 +38,9 @@ export interface LogLine {
 const LOG_LIMIT = 200;
 /** Status is polled every 200 ms; older than this and the shown values are not trustworthy. */
 const STALE_AFTER_MS = 1500;
+
+/** A connect cancelled too late found a job running there and was kept (see #connect). */
+export const KEPT_FOR_JOB = 'Auf der Maschine läuft ein Job. Kerf bleibt verbunden, damit du ihn siehst und anhalten kannst.';
 
 /** Longest wait for a new work offset to show in the status (ms). */
 const OFFSET_WAIT_MS = 6000;
@@ -97,6 +101,8 @@ class MachineStore {
   #zeroAxes: Axis[] = [];
   /** True while connected but no status arrived for STALE_AFTER_MS. */
   stale = $state(false);
+  /** While stale: how long (ms) no report came, in steps of the watchdog (500 ms); 0 otherwise. */
+  silentMs = $state(0);
   alarm = $state<string | null>(null);
   error = $state<string | null>(null);
   log = $state<LogLine[]>([]);
@@ -187,8 +193,17 @@ class MachineStore {
         // Cancelled meanwhile. After "Trennen" the late connection is closed; a newer connect
         // replaces it in the backend anyway, and closing here could hit that newer one.
         // `link` may have changed while awaiting; TypeScript still sees 'connecting'.
-        if ((this.link as Link) === 'disconnected') await backend.disconnect(this.#lastStop);
-        return false;
+        if ((this.link as Link) !== 'disconnected') return false;
+        if (!c.busy) {
+          await backend.disconnect(this.#lastStop);
+          return false;
+        }
+        // A job runs on that session (the window was reloaded mid-job). Closing it is no way
+        // out: a job the backend sends is reset with its session whatever `stop` says, and a
+        // file job would go on with nobody watching. Kerf keeps the connection and shows the
+        // job, with Stopp at hand; "Trennen" then asks as usual.
+        this.#attempt = attempt;
+        notice.show(KEPT_FOR_JOB, null, 'warn');
       }
       this.#session = c.session;
       this.url = c.url;
@@ -282,6 +297,9 @@ class MachineStore {
    * out (false also when the backend failed).
    */
   async disconnect(stop = true): Promise<boolean> {
+    // Cancelling a connect the operator started never stops a file job there: nothing of that
+    // controller was seen yet. (The reconnect loop keeps the choice; its question says it.)
+    if (this.link === 'connecting' && !this.reconnect) stop = false;
     this.#lastStop = stop;
     this.#stopReconnect();
     this.#setHoming(NOT_HOMED);
@@ -418,6 +436,7 @@ class MachineStore {
           if (this.offsetPending && m.value.wco && wcoKey(m.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
           this.stale = false;
+          this.silentMs = 0;
           if (this.#sdPending === session && sdCheckAllowed(m.value)) {
             this.#sdPending = 0;
             void this.#checkSd(session);
@@ -453,7 +472,9 @@ class MachineStore {
   #startWatchdog() {
     clearInterval(this.#watchdog);
     this.#watchdog = setInterval(() => {
-      this.stale = this.link === 'connected' && Date.now() - this.#lastStatus > STALE_AFTER_MS;
+      const silent = Date.now() - this.#lastStatus;
+      this.stale = this.link === 'connected' && silent > STALE_AFTER_MS;
+      this.silentMs = this.stale ? silent : 0;
     }, 500);
   }
 
@@ -468,6 +489,7 @@ class MachineStore {
     this.sd = 'unknown';
     this.#offsetSettled();
     this.stale = false;
+    this.silentMs = 0;
     if (error) this.error = error;
   }
 

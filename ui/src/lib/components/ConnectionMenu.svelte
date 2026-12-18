@@ -2,7 +2,7 @@
   import Button from './Button.svelte';
   import DisconnectButton from './DisconnectButton.svelte';
   import LinkState from './LinkState.svelte';
-  import { chipLabel, hostOf, LOSS_NOTE, menuActions, runAction, type MenuAction } from '../connection';
+  import { chipLabel, hostOf, LOSS_NOTE, menuActions, menuJobNote, runAction, type MenuAction } from '../connection';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
   import { thc } from '../thc.svelte';
@@ -27,6 +27,9 @@
   const open = $derived(machine.link === 'connected' || machine.reconnect !== null);
   /** The reason shared by the held-back choices (they all wait for the same job or movement). */
   const block = $derived(actions.find((a) => a.block)?.block ?? null);
+  /** The disconnect question is open. */
+  let asking = $state(false);
+  const note = $derived(menuJobNote({ detached: job.run === 'detached', adopted: job.adopted, asking, block }));
   const detail = $derived(
     machine.target?.kind === 'simulator'
       ? 'Nichts bewegt sich, kein Brenner. Jobs lassen sich gefahrlos ausprobieren.'
@@ -54,18 +57,18 @@
   <p class="state"><LinkState text={label.text} tone={label.tone} /></p>
   {#if detail}<p class="detail">{detail}</p>{/if}
   {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{LOSS_NOTE}</p>{/if}
-  {#if job.run === 'detached'}<p class="detail">{job.adopted === 'stream' ? 'Ein Job läuft (von vorher).' : 'Auf der Maschine läuft noch ein Job von der SD-Karte.'}</p>{/if}
+  {#if note.head}<p class="detail">{note.head}</p>{/if}
   <p class="thc">{thcSummary(thc)}</p>
   <div class="actions">
     {#each actions as a (a.label)}
       {#if a.kind === 'disconnect'}
-        <DisconnectButton label={a.label} ondone={onclose} />
+        <DisconnectButton label={a.label} ondone={onclose} bind:asking />
       {:else}
         <Button variant={a.tone} disabled={a.block !== null} onclick={() => run(a)}>{a.label}</Button>
       {/if}
     {/each}
   </div>
-  {#if block}<p class="detail">{block}</p>{/if}
+  {#if note.foot}<p class="detail">{note.foot}</p>{/if}
 </div>
 
 <style>

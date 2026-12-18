@@ -1,9 +1,11 @@
 import { untrack } from 'svelte';
 import { backend } from '../backend';
-import type { JobEnd, SessionJobEvent, Target } from '../backend/types';
+import type { JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
+import { detachedEnd } from '../connection';
 import { alarmText } from '../machine-format';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
+import { RestWatch } from '../rest-watch';
 import { checkProgram, type Finding } from './checks';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
 import { lineEnds, rejectedText, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind } from './run';
@@ -246,6 +248,7 @@ class JobStore {
     // Disconnecting on purpose resets the controller (see src-tauri machine.rs `close`).
     if (this.via === 'sd' && dropped) {
       this.run = 'detached';
+      this.#atRest.reset();
       this.result = 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.';
       return;
     }
@@ -260,6 +263,7 @@ class JobStore {
   adopt(c: { session: number; busy: 'stream' | 'sd' | null; target: Target }) {
     if (!c.busy || this.busy) return;
     this.run = 'detached';
+    this.#atRest.reset();
     this.adopted = c.busy;
     this.kind = 'job';
     this.via = c.busy;
@@ -283,6 +287,23 @@ class JobStore {
     if (this.run !== 'detached') return;
     if (this.adopted) return this.#adoptedEnded(false, 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
     this.#ended('failed', 'cancelled', 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+  }
+
+  /** Reports at rest in a row, before a job Kerf does not follow counts as ended. */
+  #atRest = new RestWatch();
+
+  /**
+   * A report while a job runs on the controller without Kerf following it (detached, or taken
+   * over after a reload). It ends in an alarm, or once the controller has been at rest without
+   * the SD job for several reports: a single Idle comes with every pierce dwell and arc wait.
+   * A job the backend sends (taken over, `stream`) ends only by its job event or with the link,
+   * as FluidNC reports Idle while M3 waits for the arc.
+   */
+  detachedReport(now: Target | null, status: MachineStatus | null, at = Date.now()) {
+    if (this.run !== 'detached' || this.adopted === 'stream' || !status) return;
+    const end = detachedEnd(this.ranOn, now, status);
+    if (end?.alarm) return this.detachedEnded(true);
+    if (this.#atRest.see(status, end !== null, at)) this.detachedEnded(false);
   }
 
   /** After reconnecting, the controller no longer runs the SD job it ran when the link dropped. */
@@ -480,6 +501,7 @@ class JobStore {
     if (end.kind === 'done' && this.kind === 'frame') this.stamps = { ...this.stamps, framedAt: Date.now() };
     if (end.kind === 'detached') {
       this.run = 'detached';
+      this.#atRest.reset();
       this.result = this.#endText(end);
       return;
     }

@@ -217,8 +217,10 @@ export interface DisconnectWarning {
   /** The choices besides "Abbrechen"; the one that stops the job is red. */
   choices: DisconnectChoice[];
   /**
-   * Set while no report of this session is in: the choices show, but locked, with this line.
-   * Without a report the backend cannot tell a file job from a machine at rest.
+   * Set for a short while (see DisconnectFacts.waited) when no report of this session is in yet:
+   * the stop choice shows locked, with this line (see choiceLocked). Without a report the backend
+   * cannot tell a file job from a machine at rest; it asks itself, waits 1 s and, without an
+   * answer, says no reset went out (MAY_RUN_ON).
    */
   waiting: string | null;
 }
@@ -232,6 +234,19 @@ export interface DisconnectFacts {
   adopted: 'stream' | 'sd' | null;
   /** The latest report of this session; null while none is in. */
   status: Pick<MachineStatus, 'state' | 'sd'> | null;
+  /**
+   * The question has been open for 1 s, or the machine counts as stale: no longer wait for a
+   * report, the stop choice may be taken.
+   */
+  waited: boolean;
+}
+
+/** How long the stop choice waits for a first report (ms). */
+export const WAIT_FOR_STATUS_MS = 1000;
+
+/** Only the stop choice waits; "Trennen, Job läuft weiter" is never locked. */
+export function choiceLocked(w: DisconnectWarning, c: DisconnectChoice): boolean {
+  return w.waiting !== null && c.stop;
 }
 
 const ABORT_TEXT = 'Job läuft. Trennen bricht ihn sofort ab, die Maschine braucht danach eine Referenzfahrt.';
@@ -265,7 +280,7 @@ export function disconnectWarning(f: DisconnectFacts): DisconnectWarning | null 
         { label: 'Trennen, Job läuft weiter', stop: false },
         { label: 'Job anhalten und trennen', stop: true },
       ],
-      waiting: f.status ? null : WAIT_FOR_STATUS,
+      waiting: f.status || f.waited ? null : WAIT_FOR_STATUS,
     };
   }
   const kind = f.status?.state.kind;
@@ -360,6 +375,20 @@ export function menuActions(c: ConnectContext & { savedUrl: string; failure: Tar
   const first = out[0];
   if (first && first.tone === 'secondary') out[0] = { ...first, tone: 'primary' };
   return out;
+}
+
+/**
+ * The connection menu's lines about a job on the controller, so that each thing is said once:
+ * the line under the state, the reason under the held-back choices. While the disconnect
+ * question is open it says it; the other two keep quiet.
+ */
+export function menuJobNote(f: { detached: boolean; adopted: 'stream' | 'sd' | null; asking: boolean; block: string | null }): {
+  head: string | null;
+  foot: string | null;
+} {
+  const foot = f.block === DETACHED_BLOCK && (f.detached || f.asking) ? null : f.block;
+  if (!f.detached || f.asking) return { head: null, foot };
+  return { head: f.adopted === 'stream' ? 'Ein Job läuft (von vorher).' : 'Auf der Maschine läuft noch ein Job von der SD-Karte.', foot };
 }
 
 /** What a menu choice does; a held-back choice does nothing. Returns whether it ran. */

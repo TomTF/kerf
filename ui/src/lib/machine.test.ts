@@ -79,6 +79,7 @@ vi.mock('./backend', () => {
 });
 
 const CONTROLLER: Target = { kind: 'controller', url: 'ws://192.168.0.190/' };
+const KEPT_FOR_JOB = 'Auf der Maschine läuft ein Job. Kerf bleibt verbunden, damit du ihn siehst und anhalten kannst.';
 
 function report(
   machine: { session: number },
@@ -399,35 +400,62 @@ describe('cancelled and overtaken connects', () => {
     await settle();
     expect(machine.link).toBe('connecting');
     await machine.disconnect();
-    expect(fake.sent).toEqual(['disconnect']);
+    // Cancelling a connect never stops a file job there: nothing of it was seen.
+    expect(fake.sent).toEqual(['disconnect, job goes on']);
     fake.held.shift()?.(true);
     await pending;
     expect(machine.link).toBe('disconnected');
     expect(machine.target).toBeNull();
-    // The late connection is closed again.
-    expect(fake.sent).toEqual(['disconnect', 'disconnect']);
+    // The late connection is closed again, the same way.
+    expect(fake.sent).toEqual(['disconnect, job goes on', 'disconnect, job goes on']);
   });
 
-  it('closes a late connection the way the operator chose: "Trotzdem trennen" sends no reset', async () => {
+  it('keeps a late connection on which a job runs, instead of resetting it', async () => {
     const machine = await freshMachine();
-    fake.running = 'sd';
+    const seen: unknown[] = [];
+    machine.onConnected((c) => seen.push(c.busy));
     fake.answer = 'hold';
     const pending = machine.connect(CONTROLLER);
     await settle();
-    expect(await machine.disconnect(false)).toBe(false);
+    await machine.disconnect(); // "Abbrechen" on "Verbinde …"
+    fake.busy = 'stream'; // the window was reloaded while the backend sent a job
     fake.held.shift()?.(true);
     await pending;
+    expect(machine.link).toBe('connected');
+    expect(seen).toEqual(['stream']); // the job store adopts it
+    expect(fake.sent).toEqual(['disconnect, job goes on']); // no second close
+    const { notice } = await import('./notice.svelte');
+    expect(notice.current?.text).toBe(KEPT_FOR_JOB);
+  });
+
+  it('closes a late reconnect the way the operator chose: "Trotzdem trennen" sends no reset', async () => {
+    const machine = await freshMachine();
+    /** The link drops; the reconnect loop's attempt hangs until released. */
+    async function lostAndRetrying() {
+      await machine.connect(CONTROLLER);
+      report(machine, 'run', { percent: 20, file: 'kerf-job.nc' });
+      fake.answer = 'hold';
+      fake.handler?.({ session: machine.session, event: { type: 'disconnected', value: 'keine Antwort seit 2 s' } });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(machine.reconnect).not.toBeNull();
+      fake.answer = 'ok';
+    }
+    fake.running = 'sd';
+    await lostAndRetrying();
+    expect(await machine.disconnect(false)).toBe(false);
+    fake.held.shift()?.(true);
+    await settle();
     expect(machine.link).toBe('disconnected');
     expect(fake.sent).toEqual(['disconnect, job goes on', 'disconnect, job goes on']);
     expect(fake.running).toBe('sd');
-    // The next "Trennen" without a choice stops again.
+    // "Nicht mehr versuchen" with no job known stops, the late connection too.
+    fake.sent = [];
     fake.held = [];
-    const next = machine.connect(CONTROLLER);
-    await settle();
+    await lostAndRetrying();
     await machine.disconnect();
     fake.held.shift()?.(true);
-    await next;
-    expect(fake.sent.slice(2)).toEqual(['disconnect', 'disconnect']);
+    await settle();
+    expect(fake.sent).toEqual(['disconnect', 'disconnect']);
   });
 
   it('lets a switch overtake an attempt of the reconnect loop', async () => {

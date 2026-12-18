@@ -6,14 +6,17 @@ import {
   connectFailure,
   DETACHED_BLOCK,
   detachedEnd,
+  choiceLocked,
   disconnectFlow,
   disconnectWarning,
   hostOf,
   MAY_RUN_ON,
   WAIT_FOR_STATUS,
+  WAIT_FOR_STATUS_MS,
   KIND_KEY,
   lossText,
   menuActions,
+  menuJobNote,
   readLastTarget,
   runAction,
   sameTarget,
@@ -221,7 +224,14 @@ describe('detached SD job', () => {
 describe('disconnect warning', () => {
   const report = (kind: 'idle' | 'run' | 'hold' | 'home', sd: MachineStatus['sd'] = null) =>
     ({ state: kind === 'hold' ? { kind, code: 0 } : { kind }, sd }) as Pick<MachineStatus, 'state' | 'sd'>;
-  const facts = (over: Partial<DisconnectFacts> = {}): DisconnectFacts => ({ run: 'idle', link: 'connected', adopted: null, status: report('idle'), ...over });
+  const facts = (over: Partial<DisconnectFacts> = {}): DisconnectFacts => ({
+    run: 'idle',
+    link: 'connected',
+    adopted: null,
+    status: report('idle'),
+    waited: false,
+    ...over,
+  });
   const SD_CHOICES = [
     { label: 'Trennen, Job läuft weiter', stop: false },
     { label: 'Job anhalten und trennen', stop: true },
@@ -241,10 +251,18 @@ describe('disconnect warning', () => {
     expect(w?.waiting).toBeNull();
   });
 
-  it('locks the choices until a report of this session is in', () => {
-    const w = disconnectWarning(facts({ run: 'detached', status: null }));
-    expect(w?.choices).toEqual(SD_CHOICES);
-    expect(w?.waiting).toBe(WAIT_FOR_STATUS);
+  it('locks only the stop choice, and only until a report is in or it waited long enough', () => {
+    const w = disconnectWarning(facts({ run: 'detached', status: null }))!;
+    expect(w.choices).toEqual(SD_CHOICES);
+    expect(w.waiting).toBe(WAIT_FOR_STATUS);
+    expect(w.choices.map((c) => choiceLocked(w, c))).toEqual([false, true]);
+    // 1 s passed, or the machine counts as stale: the stop choice may be taken.
+    const late = disconnectWarning(facts({ run: 'detached', status: null, waited: true }))!;
+    expect(late.waiting).toBeNull();
+    expect(late.choices.map((c) => choiceLocked(late, c))).toEqual([false, false]);
+    const reported = disconnectWarning(facts({ run: 'detached', status: report('run', { percent: 3, file: 'x.nc' }) }))!;
+    expect(reported.choices.map((c) => choiceLocked(reported, c))).toEqual([false, false]);
+    expect(WAIT_FOR_STATUS_MS).toBe(1000);
   });
 
   it('asks from the report alone when the store knows no job (after a reload)', () => {
@@ -396,5 +414,23 @@ describe('network search', () => {
     expect(hostOf('ws://192.168.0.190/')).toBe('192.168.0.190');
     expect(hostOf('ws://thc-plasma.local:81/')).toBe('thc-plasma.local:81');
     expect(hostOf(' 10.0.0.2 ')).toBe('10.0.0.2');
+  });
+});
+
+describe('menu job note', () => {
+  it('says the job on the controller once', () => {
+    // Detached SD job, menu open: the line under the state says it, not the reason below.
+    expect(menuJobNote({ detached: true, adopted: null, asking: false, block: DETACHED_BLOCK })).toEqual({
+      head: 'Auf der Maschine läuft noch ein Job von der SD-Karte.',
+      foot: null,
+    });
+    // The disconnect question is open: it says it alone.
+    expect(menuJobNote({ detached: true, adopted: 'sd', asking: true, block: DETACHED_BLOCK })).toEqual({ head: null, foot: null });
+    expect(menuJobNote({ detached: true, adopted: 'stream', asking: false, block: null }).head).toBe('Ein Job läuft (von vorher).');
+    // Other reasons stay.
+    expect(menuJobNote({ detached: false, adopted: null, asking: false, block: 'Die Maschine fährt gerade. Wechseln geht erst, wenn sie steht.' })).toEqual({
+      head: null,
+      foot: 'Die Maschine fährt gerade. Wechseln geht erst, wenn sie steht.',
+    });
   });
 });

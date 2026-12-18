@@ -19,7 +19,7 @@
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
-  import { chipLabel, DEFAULT_URL, detachedEnd } from './lib/connection';
+  import { chipLabel, DEFAULT_URL } from './lib/connection';
   import { takeSheet } from './lib/job/take-sheet';
   import { previewRun } from './lib/job/run-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
@@ -113,15 +113,14 @@
     if (job.busy && pct !== undefined) job.sdPercent = pct;
   });
   $effect(() => {
-    // Back after a drop during an SD job: has the controller finished meanwhile? Only that
-    // controller can tell; the simulator or another machine says nothing about it.
+    // Back after a drop during an SD job (or a job taken over after a reload): has the
+    // controller finished meanwhile? Only that controller can tell (see job.detachedReport).
     if (job.run !== 'detached' || machine.link !== 'connected') return;
-    const end = detachedEnd(job.ranOn, machine.target, machine.status);
-    if (end) job.detachedEnded(end.alarm);
+    job.detachedReport(machine.target, machine.status);
   });
   const chip = $derived(chipLabel(machine));
   /** The torch may burn while Kerf cannot reach the machine: red on every view. */
-  const arc = $derived(arcAlarm({ machineLink: machine.link, machineStale: machine.stale, thc }));
+  const arc = $derived(arcAlarm({ machineLink: machine.link, machineSilentMs: machine.silentMs, thc }));
   let menuOpen = $state(false);
 </script>
 
@@ -143,7 +142,7 @@
         <LinkState text={chip.text} tone={chip.tone} />
       </button>
     </header>
-    {#if arc}<p class="arc" role="alert">{arc}</p>{/if}
+    {#if arc}<p class="arc {arc.tone}" role="alert">{arc.text}</p>{/if}
     {#if menuOpen}
       <ConnectionMenu
         onclose={() => (menuOpen = false)}
@@ -237,6 +236,10 @@
     color: var(--on-danger);
     font-size: 17px;
     font-weight: 700;
+  }
+  .arc.warn {
+    background: var(--warn);
+    color: var(--on-warn);
   }
   h1 {
     margin: 0;

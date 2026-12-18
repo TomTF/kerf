@@ -312,7 +312,7 @@ describe('detached SD job', () => {
     fake.jobHandler?.({ session: machine.session, event: { type: 'end', value: { kind: 'detached', reason: 'keine Antwort seit 2 s' } } });
     report(machine.session, 'run', undefined, { percent: 40, file: 'kerf-job.nc' });
     // What DisconnectButton does: ask, then run the operator's choice.
-    const w = disconnectWarning({ run: job.run, link: machine.link, adopted: job.adopted, status: machine.status })!;
+    const w = disconnectWarning({ run: job.run, link: machine.link, adopted: job.adopted, status: machine.status, waited: false })!;
     expect(w.waiting).toBeNull();
     const c = w.choices.find((x) => x.stop === (choice === 'stop'))!;
     const warned: string[] = [];
@@ -353,6 +353,7 @@ describe('a job taken over after a reload', () => {
     adopted: job.adopted,
     link: machine.link,
     status: machine.status,
+    waited: false,
   });
 
   it('shows a file job as running, asks before disconnecting and ends with the report', async () => {
@@ -372,10 +373,11 @@ describe('a job taken over after a reload', () => {
     expect(disconnectWarning(facts(job, machine))?.waiting).toBe(WAIT_FOR_STATUS);
     report(machine.session, 'run', undefined, { percent: 42, file: 'kerf-job.nc' });
     expect(disconnectWarning(facts(job, machine))?.choices.map((c) => c.label)).toEqual(['Trennen, Job läuft weiter', 'Job anhalten und trennen']);
-    report(machine.session, 'idle');
-    const end = detachedEnd(job.ranOn, machine.target, machine.status);
-    expect(end).toEqual({ alarm: false });
-    job.detachedEnded(end!.alarm);
+    const t = Date.now();
+    for (const dt of [0, 600, 1200, 1800]) {
+      report(machine.session, 'idle');
+      job.detachedReport(machine.target, machine.status, t + dt);
+    }
     expect(job.run).toBe('done');
     expect(job.adopted).toBeNull();
     expect(job.result).toBe('Der Job von vorher ist zu Ende. Kerf hat ihn nicht verfolgt, Werkstück prüfen.');
@@ -407,6 +409,53 @@ describe('a job taken over after a reload', () => {
     expect(job.run).toBe('failed');
     expect(job.adopted).toBeNull();
     expect(job.result).toBe('Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.');
+  });
+
+  it('a job the backend sends is not ended by Idle reports (pierce dwell, arc wait)', async () => {
+    const { machine, job } = await fresh();
+    fake.busy = 'stream';
+    await machine.connect(CONTROLLER);
+    const t = Date.now();
+    for (let i = 0; i < 20; i++) {
+      report(machine.session, i % 4 === 0 ? 'run' : 'idle');
+      job.detachedReport(machine.target, machine.status, t + i * 200);
+    }
+    // One Idle report alone would have ended it before (App called detachedEnd per report).
+    expect(detachedEnd(job.ranOn, machine.target, machine.status)).toEqual({ alarm: false });
+    expect(job.run).toBe('detached');
+    expect(job.adopted).toBe('stream');
+  });
+
+  it('a file job ends only after several Idle reports in a row without SD, not on one', async () => {
+    const { machine, job } = await fresh();
+    fake.busy = 'sd';
+    await machine.connect(CONTROLLER);
+    const t = Date.now();
+    const feed = (kind: 'idle' | 'run', sd: boolean, dt: number) => {
+      report(machine.session, kind, undefined, sd ? { percent: 50, file: 'kerf-job.nc' } : null);
+      job.detachedReport(machine.target, machine.status, t + dt);
+    };
+    feed('run', true, 0);
+    feed('idle', true, 200); // a dwell reported with the SD field: never an end
+    feed('idle', false, 400); // a single Idle without SD (a gap in the report)
+    feed('idle', false, 600);
+    feed('run', true, 800);
+    expect(job.run).toBe('detached');
+    feed('idle', false, 1000);
+    feed('idle', false, 1600);
+    expect(job.run).toBe('detached');
+    feed('idle', false, 2600);
+    expect(job.run).toBe('done');
+  });
+
+  it('a file job ends at once in an alarm', async () => {
+    const { machine, job } = await fresh();
+    fake.busy = 'sd';
+    await machine.connect(CONTROLLER);
+    report(machine.session, 'alarm');
+    job.detachedReport(machine.target, machine.status);
+    expect(job.run).toBe('failed');
+    expect(job.result).toBe('Der Job von vorher wurde abgebrochen (Alarm). Werkstück prüfen.');
   });
 
   it('a new session adopts nothing', async () => {
