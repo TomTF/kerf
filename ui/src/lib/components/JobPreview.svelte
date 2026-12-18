@@ -14,6 +14,7 @@
     torch = null,
     mark = null,
     zeroLocked = false,
+    corner = false,
     label,
   }: {
     program: Program;
@@ -29,6 +30,8 @@
     mark?: string | null;
     /** The work zero is locked: drawn so at the corner. */
     zeroLocked?: boolean;
+    /** The work zero as the blue corner, always in the picture. */
+    corner?: boolean;
     label?: string;
   } = $props();
 
@@ -44,7 +47,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, lockText: m().jobPreview.zeroLocked });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

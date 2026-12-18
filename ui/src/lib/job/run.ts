@@ -207,6 +207,12 @@ export function barText(r: RunProgress): string {
   return [t.percent(r.percent), r.total ? t.contour(r.contour, r.total) : '', t.left(minutesText(r.remaining))].filter(Boolean).join(' · ');
 }
 
+/** The same on a narrower bar, without the time left: `Job 26 % · Kontur 7/27`. */
+export function barShort(r: RunProgress): string {
+  const t = m().run;
+  return [t.percent(r.percent), r.total ? t.contour(r.contour, r.total) : ''].filter(Boolean).join(' · ');
+}
+
 /** For the run display: `Kontur 7 von 12`. */
 export function contourText(r: RunProgress): string {
   const t = m().jobRun;

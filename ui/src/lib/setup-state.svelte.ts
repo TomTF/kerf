@@ -10,6 +10,7 @@ import { edgeAngle, type EdgeError } from './job/transform';
 import { num } from './i18n/format';
 import { jogBlock, probeTest, probeZero } from './jog';
 import { machine } from './machine.svelte';
+import { sheetZero } from './next-sheet';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
 import { setupSteps } from './setup';
@@ -80,14 +81,41 @@ class SetupState {
    * only for a run of the rest job itself (see restTimes).
    */
   rest = $derived(restTimes(job.stamps.doneAt, job.restMade));
-  zeroFacts = $derived<ZeroFacts>({
-    zTop: job.wco !== null && zeroZAtTop(job.wco[2]),
-    zero: machine.zeroTimes,
-    unhomed: zeroUnhomed(machine.zero, machine.status?.wco),
-    // A rest job goes on with the zero of the run it continues: only its own runs count.
-    cutAt: job.restMade ? this.rest.doneAt : machine.cutAt,
-    doneAt: this.rest.doneAt,
-    restAfter: this.rest.restAfter,
+  /** Every pierce of the whole job probes first. */
+  probesAll = $derived.by(() => {
+    // The next sheet gets the whole job, also after a rest job.
+    const p = job.fullProgram ?? job.program;
+    return !!p && p.contours.every((c) => c.probed);
+  });
+  /** The zero facts; after Fertig as the way picked says (next sheet at the same stop, a new sheet). */
+  zeroFacts = $derived<ZeroFacts>(
+    sheetZero(
+      {
+        zTop: job.wco !== null && zeroZAtTop(job.wco[2]),
+        zero: machine.zeroTimes,
+        unhomed: zeroUnhomed(machine.zero, machine.status?.wco),
+        // A rest job goes on with the zero of the run it continues: only its own runs count.
+        cutAt: job.restMade ? this.rest.doneAt : machine.cutAt,
+        doneAt: this.rest.doneAt,
+        restAfter: this.rest.restAfter,
+      },
+      phase.choice,
+      this.probesAll,
+    ),
+  );
+  /**
+   * Why the machine cannot take the job now, in a few words; null when it can. Start and the start
+   * dialog of the next sheet lock with it.
+   */
+  startBlock = $derived.by(() => {
+    const b = m().machine.block;
+    if (job.busy) return job.task ?? b.job;
+    if (machine.link !== 'connected') return b.notConnected;
+    if (machine.status?.state.kind !== 'idle' || machine.stale) return b.notReady;
+    if (machine.offsetPending) return m().jobPanel.hint.zeroPending;
+    if (!job.wco) return m().machine.setup.noWco;
+    if (job.errors.length) return m().jobPanel.facts.errors(job.errors.length);
+    return null;
   });
   /** Limit switches that report "triggered", e.g. `X, Y`. */
   limits = $derived(
@@ -121,7 +149,7 @@ class SetupState {
       job: this.#jobVolts,
       set: this.#thcSet,
       lock: thc.editable ? null : m().thcPanel.onlyWhenOff,
-      without: this.#without !== null && this.#without === job.text,
+      without: this.#without !== null && this.#without === (job.full?.text ?? job.text),
     };
   });
   /** Pierces of the loaded job with no probe before them, as the check counts them. */
@@ -173,6 +201,7 @@ class SetupState {
         probing: zeroing.probing,
         noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
         noRoomTest: !probeTest(machine.status?.mpos),
+        way: phase.choice?.way === 'more' ? null : (phase.choice?.way ?? null),
       },
       {
         name: job.program ? (job.name ?? '') : null,
@@ -219,7 +248,8 @@ class SetupState {
 
   /** "Ohne Verbindung schneiden" (asked first): this job runs without Kerf's link to the THC. */
   cutWithoutThc() {
-    this.#without = job.text;
+    // For the job as a whole: a rest job and the whole job after it are one job.
+    this.#without = job.full?.text ?? job.text;
   }
 
   /**

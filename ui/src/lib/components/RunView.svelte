@@ -6,16 +6,20 @@
   import { job } from '../job/job.svelte';
   import { minutesText } from '../job/preflight';
   import { contourText, openContour } from '../job/run';
+  import { feedButtons, feedSince, pauseTorch } from '../finish';
+  import { finish } from '../finish-state.svelte';
   import { machine } from '../machine.svelte';
+  import { phase } from '../phase-state.svelte';
   import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
   import { lerp3, snaps, SMOOTH_MS } from '../smooth';
 
   /**
-   * The machine view while a job runs: where the job stands, the arc voltage and the feed
-   * override, large enough to read and tap from the machine with gloves. Pause and Stopp stay in
-   * the status bar.
+   * The machine view while a job runs or pauses (Design-Konzept M7): the picture, then where the
+   * job stands, the arc voltage and the feed override side by side, the override in three buttons
+   * a glove can hit. In a pause a large line says what the torch and the axes do. Pause and Stopp
+   * stay in the status bar (there Pause becomes "Weiter").
    */
 
   const p = $derived(job.program);
@@ -41,49 +45,70 @@
   });
   const st = $derived(thc.link === 'connected' && !thc.stale ? thc.status : null);
   const faults = $derived(st ? thcFaults(st) : []);
-  const simulated = $derived(machine.targetKind === 'simulator');
+  const paused = $derived(phase.current === 'paused');
+  /** The torch in the pause, as the THC sees it: a feed hold alone does not switch the plasma off. */
+  const arc = $derived(pauseTorch({ connected: thc.link === 'connected', stale: thc.stale, status: thc.status }));
+  /** Hold:0: the axes have come to a stop; Hold:1 they still brake. */
+  const still = $derived(machine.status?.state.kind === 'hold' && machine.status.state.code === 0);
+  const pct = $derived(machine.feedOverride);
+  const can = $derived(feedButtons(pct));
   const t = $derived(m().runView);
 </script>
 
 {#if p && r}
   <section class="runview" aria-label={t.label}>
     <div class="stage">
-      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} label={t.picture} />
+      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} corner label={t.picture} />
     </div>
-    <div class="info">
-      <div class="where" role="status">
-        <span class="label">
-          {#if simulated}<span class="sim">{m().status.simTag}</span>{/if}
-          {job.run === 'detached' ? t.fromSd : t.running}
-          <span class="name" title={job.name}>{job.name}</span>
+    {#if paused}
+      <div class="pause" class:burns={arc === 'on'} role="status">
+        <span class="word">{t.pause.word}</span>
+        <span class="what">
+          {#if arc === 'off'}
+            <strong>{t.pause.torchOff}</strong>
+          {:else if arc === 'on'}
+            <strong class="danger">{t.pause.torchOn}</strong> ({t.pause.torchOnNote})
+          {:else if arc === 'enabled'}
+            <strong class="warn">{t.pause.torchEnabled}</strong>
+          {:else}
+            <strong class="warn">{t.pause.torchUnknown}</strong>
+          {/if}
+          · {still ? t.pause.axes : t.pause.axesBraking} · <span class="muted">{t.pause.sheet}</span>
         </span>
-        <strong class="contour">{contourText(r)}</strong>
-        <span class="time">{t.left} <span class="mono">{minutesText(r.remaining)}</span> · {r.percent} %</span>
-        <div class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></div>
       </div>
-      <div class="thc" aria-label="THC">
+    {/if}
+    <div class="facts">
+      <div class="fact" role="status">
+        <span class="k">{job.run === 'detached' ? t.fromSd : t.progress}</span>
+        <strong class="v">{contourText(r)}</strong>
+        <span class="sub">{t.left} <span class="mono">{minutesText(r.remaining)}</span> · {r.percent} %</span>
+        <span class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></span>
+      </div>
+      <div class="fact" aria-label="THC">
+        <span class="k">{t.arc}</span>
         {#if st}
-          <div class="val main">
-            <span class="k">{t.arc}</span>
-            {#if st.arcOk}<strong class="mono">{formatVolts(st.volts)} V</strong>{:else}<strong class="phase">{thcPhase(st)}</strong>{/if}
-          </div>
-          <div class="val"><span class="k">{t.target}</span><span class="mono">{formatVolts(st.target)} V</span></div>
-          <div class="val"><span class="k">{t.offset}</span><span>{formatOffset(st.offset)}</span></div>
-          {#each faults as f (f)}<p class="fault">{f}</p>{/each}
+          <strong class="v mono">{st.arcOk ? formatVolts(st.volts) : '–'} V</strong>
+          <span class="sub">
+            {st.arcOk ? t.targetLine(formatVolts(st.target), formatOffset(st.offset)) : st.code === 0 && !st.enable ? t.arcOff : thcPhase(st)}
+          </span>
         {:else}
-          <p class="muted">{t.thcOff}</p>
+          <strong class="v mono none">–</strong>
+          <span class="sub">{m().status.thcOff}</span>
         {/if}
       </div>
-    </div>
-    <div class="feed" role="group" aria-label={t.feed}>
-      <span class="k">{t.feed}</span>
-      <strong class="mono pct" class:changed={machine.feedOverride !== 100}>{machine.feedOverride} %</strong>
-      <div class="three">
-        <Button size="l" label={t.feedMinus} disabled={machine.feedOverride <= 10} onclick={() => machine.realtime('feedMinus10')}>−10</Button>
-        <Button size="l" label={t.feedReset} disabled={machine.feedOverride === 100} onclick={() => machine.realtime('feedReset')}>100 %</Button>
-        <Button size="l" label={t.feedPlus} disabled={machine.feedOverride >= 200} onclick={() => machine.realtime('feedPlus10')}>+10</Button>
+      <div class="fact">
+        <span class="k">{t.feed}</span>
+        <strong class="v mono" class:changed={pct !== 100}>{pct} %</strong>
+        <span class="sub">{feedSince(finish.feed)}</span>
       </div>
     </div>
+    {#each faults as f (f)}<p class="fault">{f}</p>{/each}
+    <div class="three" role="group" aria-label={t.feed}>
+      <Button label={t.feedMinus} disabled={!can.minus} onclick={() => machine.realtime('feedMinus10')}>{t.feedMinusShort}</Button>
+      <Button label={t.feedReset} disabled={!can.reset} onclick={() => machine.realtime('feedReset')}>100 %</Button>
+      <Button label={t.feedPlus} disabled={!can.plus} onclick={() => machine.realtime('feedPlus10')}>{t.feedPlusShort}</Button>
+    </div>
+    {#if paused && arc !== 'on'}<p class="note">{t.pause.resumeNote(r.contour)}</p>{/if}
   </section>
 {/if}
 
@@ -99,64 +124,99 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-l);
   }
+  /* The picture takes what is left: it gives way first on a low screen. */
   .stage {
     flex: 1 1 0;
-    min-height: 160px;
+    min-height: 140px;
   }
-  .info {
+  .runview > :not(.stage) {
+    flex: none;
+  }
+  /* The pause in large type: amber frame, the torch state first. Red only while the arc burns. */
+  .pause {
     display: flex;
+    align-items: baseline;
     flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--warn);
+    border-radius: 14px;
+  }
+  .pause.burns {
+    border-color: var(--danger);
+    background: var(--danger-bg);
+  }
+  .pause .word {
+    font-family: var(--font-display);
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--warn);
+  }
+  .pause .what {
+    min-width: 0;
+    font-size: 17px;
+    line-height: 1.35;
+    color: var(--text);
+  }
+  .pause strong {
+    font-weight: 700;
+  }
+  .pause .danger {
+    color: var(--danger);
+  }
+  .pause .warn {
+    color: var(--warn);
+  }
+  .pause .muted {
+    color: var(--text-muted);
+  }
+  /* Where the job stands, the arc and the feed side by side; the contour gets the most room. */
+  .facts {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--space-3) var(--space-5);
   }
-  .where {
-    flex: 1 1 220px;
+  .fact {
     min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 2px;
   }
-  .label,
   .k {
     font-size: 13px;
     font-weight: 600;
     letter-spacing: 0.04em;
     text-transform: uppercase;
     color: var(--text-muted);
-  }
-  .label {
-    display: flex;
-    gap: 6px;
-    min-width: 0;
     white-space: nowrap;
-  }
-  .label .sim {
-    color: var(--sim);
-  }
-  .name {
-    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
-    font-weight: 400;
-    letter-spacing: 0;
-    text-transform: none;
   }
-  .name::before {
-    content: '· ';
-  }
-  /* The contour and the arc voltage are the two largest values, the time left right below. */
-  .contour {
+  .v {
     font-family: var(--font-display);
-    font-size: 34px;
-    line-height: 1.15;
+    font-size: 26px;
+    font-weight: 700;
+    line-height: 1.2;
   }
-  .time {
-    font-size: 24px;
-    color: var(--text-2);
+  .v.mono {
+    font-family: var(--font-mono);
+  }
+  .v.none {
+    color: var(--text-muted);
+  }
+  .v.changed {
+    color: var(--warn);
+  }
+  .sub {
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--text-muted);
   }
   .bar {
-    margin-top: var(--space-2);
-    height: 6px;
-    border-radius: 3px;
+    margin-top: var(--space-1);
+    height: 4px;
+    border-radius: 2px;
     background: var(--surface-3);
     overflow: hidden;
   }
@@ -165,91 +225,54 @@
     height: 100%;
     background: var(--accent);
   }
-  /* Arc voltage large on the left, set point and correction beside it. The left column has a
-     fixed width so that voltage and phase text (they alternate) do not push the right one. */
-  .thc {
-    flex: 1 1 300px;
-    display: grid;
-    grid-template-columns: 11rem minmax(0, 1fr);
-    align-content: start;
-    gap: var(--space-2) var(--space-5);
-  }
-  .val {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 20px;
-    font-weight: 600;
-    white-space: nowrap;
-  }
-  .val.main {
-    grid-row: span 2;
-    min-width: 0;
-    white-space: normal;
-  }
-  .val.main strong {
-    font-size: 34px;
-    line-height: 1.1;
-  }
-  .val.main .phase {
-    font-size: 20px;
-    line-height: 1.2;
-    color: var(--text-2);
-  }
   .fault {
-    grid-column: 1 / -1;
     margin: 0;
     font-size: 14px;
     color: var(--warn);
   }
-  .muted {
-    grid-column: 1 / -1;
-    margin: 0;
-    font-size: 14px;
-    line-height: 1.45;
-    color: var(--text-muted);
-  }
-  .feed {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    align-items: baseline;
-    gap: var(--space-2) var(--space-3);
-  }
-  .pct {
-    font-size: 22px;
-  }
-  .pct.changed {
-    color: var(--warn);
-  }
-  /* Glove size: three wide, tall buttons. */
+  /* Glove size: three wide buttons, a full touch target each. */
   .three {
-    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-3);
   }
   .three :global(.btn) {
-    min-height: 64px;
     min-width: 0;
-    font-size: 20px;
+    font-size: 16px;
   }
-  /* Low screens (1280 × 720): the picture gives way first. */
+  .note {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+  /* Low screens (1280 × 720): closer together, the picture gives way first. */
   @media (max-height: 760px) {
     .runview {
       gap: var(--space-3);
       padding: var(--space-3) var(--space-4);
     }
-    .contour {
-      font-size: 30px;
+    .pause {
+      padding: var(--space-2) var(--space-4);
     }
-    .time {
-      font-size: 21px;
+    .pause .word {
+      font-size: 26px;
     }
-    .val.main strong {
-      font-size: 30px;
+  }
+  /* 1024 px: the run display is one column of two, the values a little smaller. */
+  @media (max-width: 1180px) {
+    .facts {
+      column-gap: var(--space-3);
+    }
+    .v {
+      font-size: 22px;
+    }
+    .three {
+      gap: var(--space-2);
     }
     .three :global(.btn) {
-      min-height: var(--touch-l);
+      padding-inline: var(--space-2);
+      font-size: 15px;
     }
   }
 </style>

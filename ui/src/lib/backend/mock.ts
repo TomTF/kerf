@@ -2,7 +2,8 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
 
 /**
  * A job held in contour `contour` (1-based) for screenshots, then ended as `end` says:
- * 'run' keeps it running, 'stop' as after Stopp, 'alarm' by a limit switch alarm (switch X stays
+ * 'run' keeps it running, 'hold' too but paused (feed hold, torch off), 'stop' as after Stopp,
+ * 'alarm' by a limit switch alarm (switch X stays
  * triggered), 'unlocked' the same and then unlocked as after a tap on "Entsperren" (the mock does
  * that itself, nothing sends `$X`), 'done' to the end. Only the first job is held: going on from a
  * contour then runs through like any other job, and after the alarm a homing (`$H`) or unlock
@@ -12,13 +13,15 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
  * - `?job=sheet&demo&run=7`: the demo sheet (27 contours) running in contour 7, THC cutting;
  *   `?job&run=2` the small test plate (2 contours).
  * - `&end=stop`: stopped there ("Gestoppt in Kontur 7"); `&end=alarm`: aborted by an alarm
- *   (with the list after an alarm); `&end=done`: finished.
+ *   (with the list after an alarm); `&end=done`: finished; `&end=hold`: paused there.
+ * - `&feed=90`: the feed override goes to 90 % in that contour ("ab Kontur 7"); without a run, from
+ *   the start. `&end=done` ends the job half a second after the change.
  * - Add `&ready` for a ticked list "Vor dem Start", `&view=draw|cut|library` for the status bar
  *   in another view, `&tab=thc` for another tab beside the run display.
  */
 export interface MockRun {
   contour: number;
-  end: 'run' | 'stop' | 'alarm' | 'unlocked' | 'done';
+  end: 'run' | 'hold' | 'stop' | 'alarm' | 'unlocked' | 'done';
 }
 
 /** Lines a held job is acked past the pierce of its contour (inside the cut). */
@@ -46,7 +49,12 @@ const SHEET_Z = -17.3;
  * `adopt`: the connect takes over a session on which a job runs (the window was reloaded mid-job):
  * 'sd' a file job at 42 %, 'stream' a job the backend sends. `lateMs`: the first status report
  * comes this late (the disconnect question waits for it). `zTop`: the Z zero still at the top of
- * the travel, the torch up there too (after power-on and homing, before "Z antasten").
+ * the travel, the torch up there too (after power-on and homing, before "Z antasten"). `feed`:
+ * the feed override at the start (%).
+ *
+ * Realtime commands act as on the controller, as far as the preview needs them: feed hold pauses
+ * a running job (Hold) and cycle start goes on, the feed override steps by 10 % within 10 … 200 %
+ * and is reported, a reset ends the job as stopped and puts the override back to 100 %.
  */
 export function createMockBackend(
   opts: {
@@ -59,6 +67,7 @@ export function createMockBackend(
     adopt?: 'sd' | 'stream';
     lateMs?: number;
     zTop?: boolean;
+    feed?: number;
   } = {},
 ): MachineBackend {
   const handlers = new Set<(ev: SessionEvent) => void>();
@@ -77,20 +86,27 @@ export function createMockBackend(
   let heldOnce = false;
   /** The limit switch a held job's alarm hit (X) reports "triggered". */
   let limitHit = false;
+  /** A job that runs through line by line (not held); its timer. */
+  let ticking: ReturnType<typeof setInterval> | undefined;
+  /** Feed hold: the job stands until cycle start. */
+  let paused = false;
+  /** The feed override; `opts.feed` is set in the contour a held job stops in (`opts.run`). */
+  let feed = opts.run ? 100 : (opts.feed ?? 100);
   const mpos = { x: 452, y: 233.5, z: opts.zTop ? 0 : -12 };
   // A zero near the table corner, so the demo sheet (`?demo`) fits the travel. "Null" moves it.
   const wco = { x: 5.853, y: 25.802, z: opts.zTop ? 0 : -15.8 };
   /** G91 is on (a probe sequence). */
   let relative = false;
   const status = (): MachineStatus => ({
-    state: { kind: opts.adopt ? 'run' : (held ?? (opts.alarm ? 'alarm' : 'idle')) },
+    // Hold:0 is a hold that has come to a stop.
+    state: paused ? { kind: 'hold', code: 0 } : { kind: opts.adopt ? 'run' : (held ?? (ticking ? 'run' : opts.alarm ? 'alarm' : 'idle')) },
     mpos: { ...mpos },
     wpos: { x: mpos.x - wco.x, y: mpos.y - wco.y, z: mpos.z - wco.z },
     wco: { ...wco },
     feed: 0,
     spindle: 0,
     pins: { limitX: opts.alarm === 'start' || limitHit, limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
-    overrides: { feed: 100, rapid: 100, spindle: 100 },
+    overrides: { feed, rapid: 100, spindle: 100 },
     sd: opts.adopt === 'sd' ? { percent: 42, file: 'kerf-job.nc' } : null,
   });
 
@@ -137,7 +153,23 @@ export function createMockBackend(
       setOffset(line);
       emit({ type: 'message', value: { type: 'ok' } });
     },
-    async realtime() {},
+    async realtime(cmd) {
+      const runs = held === 'run' || ticking !== undefined;
+      if (cmd === 'feedHold' && runs) paused = true;
+      else if (cmd === 'cycleStart') paused = false;
+      else if (cmd === 'feedReset') feed = 100;
+      else if (cmd === 'feedPlus10') feed = Math.min(200, feed + 10);
+      else if (cmd === 'feedMinus10') feed = Math.max(10, feed - 10);
+      else if (cmd === 'reset') {
+        paused = false;
+        feed = 100;
+        if (!runs) return;
+        clearInterval(ticking);
+        ticking = undefined;
+        if (held === 'run') held = 'idle';
+        emitJob({ type: 'end', value: { kind: 'cancelled' } });
+      }
+    },
     async onEvent(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
@@ -149,11 +181,13 @@ export function createMockBackend(
         holdJob(lines.length, pierces, opts.run);
         return;
       }
-      // Pretends the controller accepts one line every 50 ms.
+      // Pretends the controller accepts one line every 50 ms, none while it holds.
       let acked = 0;
       const tick = setInterval(() => {
+        if (paused) return;
         if (!moveZ(lines[acked] ?? '')) {
           clearInterval(tick);
+          ticking = undefined;
           held = 'alarm';
           emit({ type: 'message', value: { type: 'alarm', value: PROBE_ALARM } });
           emitJob({ type: 'end', value: { kind: 'alarm', code: PROBE_ALARM } });
@@ -163,9 +197,11 @@ export function createMockBackend(
         emitJob({ type: 'progress', value: { acked, total: lines.length } });
         if (acked >= lines.length) {
           clearInterval(tick);
+          ticking = undefined;
           emitJob({ type: 'end', value: { kind: 'done' } });
         }
       }, 50);
+      ticking = tick;
     },
     async sdReady() {
       return opts.sd ?? false;
@@ -221,22 +257,33 @@ export function createMockBackend(
   /** Acks the job into contour `run.contour` at once and holds or ends it there. */
   function holdJob(total: number, pierces: number[], run: MockRun) {
     const pierce = pierces[Math.min(Math.max(run.contour, 1), pierces.length) - 1]!;
-    const acked = run.end === 'done' ? total : Math.min(pierce + HOLD_INSIDE, total - 1);
+    const acked = Math.min(pierce + HOLD_INSIDE, total - 1);
     held = 'run';
     setTimeout(() => {
       emitJob({ type: 'progress', value: { acked, total } });
-      if (run.end === 'run') return;
-      const alarm = run.end === 'alarm' || run.end === 'unlocked';
-      held = alarm ? 'alarm' : 'idle';
-      limitHit = alarm;
-      if (alarm) emit({ type: 'message', value: { type: 'alarm', value: LIMIT_ALARM } });
-      emitJob({ type: 'end', value: run.end === 'done' ? { kind: 'done' } : alarm ? { kind: 'alarm', code: LIMIT_ALARM } : { kind: 'cancelled' } });
-      if (run.end === 'unlocked') {
-        setTimeout(() => {
-          held = 'idle';
-          limitHit = false;
-        }, 600);
-      }
+      // The override changes in that contour ("ab Kontur 7"); a status report carries it.
+      if (opts.feed) feed = opts.feed;
+      if (run.end === 'hold') paused = true;
+      if (run.end === 'run' || run.end === 'hold') return;
+      setTimeout(() => end(total, run), 500);
     }, 300);
+  }
+
+  /** Ends a held job as `run.end` says. */
+  function end(total: number, run: MockRun) {
+    // A Stopp in between ended it already.
+    if (held !== 'run') return;
+    if (run.end === 'done') emitJob({ type: 'progress', value: { acked: total, total } });
+    const alarm = run.end === 'alarm' || run.end === 'unlocked';
+    held = alarm ? 'alarm' : 'idle';
+    limitHit = alarm;
+    if (alarm) emit({ type: 'message', value: { type: 'alarm', value: LIMIT_ALARM } });
+    emitJob({ type: 'end', value: run.end === 'done' ? { kind: 'done' } : alarm ? { kind: 'alarm', code: LIMIT_ALARM } : { kind: 'cancelled' } });
+    if (run.end === 'unlocked') {
+      setTimeout(() => {
+        held = 'idle';
+        limitHit = false;
+      }, 600);
+    }
   }
 }

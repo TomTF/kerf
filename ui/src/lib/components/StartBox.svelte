@@ -79,24 +79,14 @@
       start: () => void job.start(),
     });
   }
+  const connected = $derived(machine.link === 'connected');
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
-  /** Why the machine cannot take the job now, in a few words; null when it can. */
-  const machineWhy = $derived.by(() => {
-    const b = m().machine.block;
-    if (job.busy) return job.task ?? b.job;
-    if (machine.link !== 'connected') return b.notConnected;
-    if (!idle) return b.notReady;
-    if (machine.offsetPending) return t.hint.zeroPending;
-    if (!job.wco) return m().machine.setup.noWco;
-    if (job.errors.length) return t.facts.errors(job.errors.length);
-    return null;
-  });
   /** Start in its three looks (rule 1). */
   const look = $derived(
     startButton({
-      machine: machineWhy,
+      machine: setup.startBlock,
       offline: machine.link !== 'connected',
       fileBad: setup.fileErrors > 0,
       open: setup.current.open.length,
@@ -162,6 +152,13 @@
           {@const wait = thc.settings?.pierceDelayMs}
           <p class="thcline">{t.thc.ready(formatVolts(thc.status.target), jobTarget !== null, wait !== undefined ? formatSeconds(wait) : null)}</p>
         {/if}
+      {/if}
+      {#if machine.feedOverride !== 100}
+        <!-- Still off 100 % from the last run: the job would run slower or faster than made. -->
+        <div class="feedline">
+          <p class="thcline warn">{m().machine.nextSheet.feedOff(machine.feedOverride)}</p>
+          <Button disabled={!connected} onclick={() => machine.realtime('feedReset')}>{m().machine.nextSheet.feedReset}</Button>
+        </div>
       {/if}
       {#if offerSet && thcLabels}
         <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={confirm.busy || !thc.editable || !canStart} onclick={setAndStart}>
@@ -251,5 +248,11 @@
   }
   .thcline.warn {
     color: var(--warn);
+  }
+  .feedline {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
   }
 </style>

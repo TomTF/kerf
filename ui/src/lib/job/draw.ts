@@ -29,6 +29,8 @@ export interface DrawOptions {
   /** The work zero is locked (an interrupted job needs it): a lock at the corner, with `lockText`. */
   zeroLocked?: boolean;
   lockText?: string;
+  /** The corner the job is set to (the work zero) in blue, always in the picture (run, Fertig). */
+  corner?: boolean;
 }
 
 interface Palette {
@@ -155,6 +157,12 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     view.minY = Math.min(view.minY, o.ghost.bounds.minY);
     view.maxX = Math.max(view.maxX, o.ghost.bounds.maxX);
     view.maxY = Math.max(view.maxY, o.ghost.bounds.maxY);
+  }
+  if (o.corner) {
+    view.minX = Math.min(view.minX, 0);
+    view.minY = Math.min(view.minY, 0);
+    view.maxX = Math.max(view.maxX, 0);
+    view.maxY = Math.max(view.maxY, 0);
   }
   const table = o.wco
     ? { minX: TRAVEL.x[0] - o.wco[0], minY: TRAVEL.y[0] - o.wco[1], maxX: TRAVEL.x[1] - o.wco[0], maxY: TRAVEL.y[1] - o.wco[1] }
@@ -322,6 +330,22 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       ctx.fillText(text, r.x + 26, r.y + r.h / 2);
       ctx.textBaseline = 'alphabetic';
     }
+  }
+
+  if (o.corner && !o.zeroLocked) {
+    // The corner as in the sheet picture of Einrichten: two legs along the sheet edges and a dot.
+    const z = { x: T.x(0), y: T.y(0) };
+    ctx.strokeStyle = c.done;
+    ctx.fillStyle = c.done;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(z.x, z.y - 22);
+    ctx.lineTo(z.x, z.y);
+    ctx.lineTo(z.x + 22, z.y);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(z.x, z.y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   const at = o.torch ?? (o.head ? headAt(p, o.t) : null);

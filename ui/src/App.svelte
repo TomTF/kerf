@@ -68,7 +68,18 @@
   //   M1 `?connect&job=sheet&demo&ready=corner`, M5 the same with `ready=surface` at 1024 × 768,
   //   M6 `?connect&job=sheet&demo&ready=surface&edge=tilt`, M4 `?connect&job=noprobe&ready=home`,
   //   Start ready `?connect&job=sheet&demo&ready=all`.
-  // - `?run=7&end=stop|alarm|done`: a job run against the mock, see `MockRun` in lib/backend/mock.ts.
+  // - `?run=7&end=stop|alarm|done|hold`: a job run against the mock, see `MockRun` in
+  //   lib/backend/mock.ts; `&feed=90` turns the feed override to 90 % in that contour; `&next`
+  //   (after `end=done`) opens the start dialog of the next sheet over Fertig, `&next=ok` with the
+  //   same stop ticked (lib/job/run-preview). With `ready=all` the run starts once the THC has the
+  //   job's cut voltage.
+  // Phases Läuft, Pause and Fertig against the mockups (add `&lang=en` for English):
+  //   Läuft `?connect&job=sheet&demo&ready=all&run=7`,
+  //   M7 Pause at 90 % from contour 7 `?connect&job=sheet&demo&ready=all&run=7&end=hold&feed=90`,
+  //   M3 Fertig with "Vorschub lief zuletzt auf 90 % (ab Kontur 7)"
+  //   `?connect&job=sheet&demo&ready=all&run=7&end=done&feed=90`,
+  //   M8 next sheet `?connect&job=sheet&demo&ready=all&run=7&end=done&feed=90&next` (not ticked)
+  //   and the same with `&next=ok` (ticked, Starten green; the override row in amber).
   // - `?interrupted`: the phase "Unterbrochen" after Stopp in contour 7 of the demo sheet (as
   //   `?job=sheet&demo&ready&run=7&end=stop`); `?interrupted=alarm` after a limit switch alarm
   //   there, before the homing; `?interrupted=unlocked` the same after "Entsperren". Add

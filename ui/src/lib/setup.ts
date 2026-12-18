@@ -61,6 +61,12 @@ export interface SetupFacts {
   /** No room below Z for the probe (probeZero), or for the probe test (probeTest). */
   noRoomProbe: boolean;
   noRoomTest: boolean;
+  /**
+   * The way picked after the last cut (next-sheet.ts): `next` the new sheet lies at the same stop
+   * (the corner says so), `new` a new sheet (its corner is open, not amber "schon geschnitten");
+   * null when none.
+   */
+  way?: 'next' | 'new' | null;
 }
 
 /** The cut voltage: the job's and the THC's set point. */
@@ -252,7 +258,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       done: corner.done && surface.done,
       // Its points say why they are locked or amber; the step itself only waits for its turn.
       reason: null,
-      done$: cornerAt !== null ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}` : s.done,
+      done$: f.way === 'next' ? s.sameStop : cornerAt !== null ? `${s.cornerAt(clockTime(cornerAt))} · ${turnText(f.rotation)}` : s.done,
       wait$: waitJob,
     },
   ];
@@ -311,7 +317,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
 }
 
 /** "liegt gerade", "gedreht 22,4°". */
-function turnText(deg: number): string {
+export function turnText(deg: number): string {
   const s = m().machine.setup;
   return Math.abs(deg) < 1e-9 ? s.straight : s.turned(num(Math.abs(deg), 1));
 }
@@ -331,7 +337,8 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
   const turn = cornerSet ? j.turn : null;
   const cornerDone = cornerSet && !f.aligning && !travelXY && !turn;
   // A zero there, but from before, set before the homing or already cut: set it again (amber).
-  const old = !cornerSet && !f.aligning && (f.used || f.wcoKnown || f.unhomed);
+  // Not for a new sheet picked after the cut: its corner is simply the next thing to do.
+  const old = !cornerSet && !f.aligning && f.way !== 'new' && (f.used || f.wcoKnown || f.unhomed);
   const cornerAt = xyZeroAt(f.zero);
   const cornerState = turn
     ? s.turnFails
@@ -340,7 +347,9 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
       : cornerSet && cornerAt !== null
         ? f.aligning
           ? clockTime(cornerAt)
-          : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
+          : f.way === 'next'
+            ? `${s.sameStop} · ${clockTime(cornerAt)}`
+            : `${clockTime(cornerAt)} · ${turnText(f.rotation)}`
         : old
           ? f.unhomed
             ? s.unhomed

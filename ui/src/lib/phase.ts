@@ -7,7 +7,8 @@
  *   left; the job store keeps where (job.stopPoint) over the rest job, a refused start and a
  *   restart. Only "Job beenden" (job.endInterrupted) ends it; until then the corner, the zero and
  *   the rotation stay as the cut needs them.
- * - Fertig: the last run ended with every contour cut.
+ * - Fertig: the last run ended with every contour cut, until the operator picks a way on (next
+ *   sheet at the same stop, more parts from this sheet, a new sheet; see next-sheet.ts).
  * - Einrichten: everything else.
  */
 import { m } from './i18n/i18n.svelte';
@@ -29,13 +30,15 @@ export interface PhaseFacts {
   outcome: Pick<Outcome, 'kind'> | null;
   /** The last start was refused: the controller never took the job, nothing was cut. */
   refused: boolean;
+  /** A way on from Fertig was picked after the last cut (phase.choice): back to Einrichten. */
+  left: boolean;
 }
 
 export function machinePhase(f: PhaseFacts): Phase {
   if (f.jobRuns) return f.held ? 'paused' : 'running';
   if (f.stopped) return 'interrupted';
   // Stopped after the last contour is as good as done: nothing is left to cut.
-  if (f.outcome && !f.refused) return 'finished';
+  if (f.outcome && !f.refused && !f.left) return 'finished';
   return 'setup';
 }
 
@@ -141,9 +144,11 @@ export function interruption(f: InterruptFacts): Interruption {
 /**
  * Why the work zero and the sheet rotation may not change now; null when they may. While a job is
  * interrupted, or a rest job is loaded, its rest needs the corner, the zero and the angle it was
- * cut with: zeroing X, Y or Z would put it somewhere else.
+ * cut with: zeroing X, Y or Z would put it somewhere else. Once the rest job cut everything
+ * (Fertig) nothing is left that needs them: the next sheet may get a new corner.
  */
 export function zeroLock(f: { phase: Phase; resumedAt: number }): string | null {
   const t = m().machine.block;
-  return f.phase === 'interrupted' ? t.interrupted : f.resumedAt > 0 ? t.restLoaded : null;
+  if (f.phase === 'interrupted') return t.interrupted;
+  return f.phase !== 'finished' && f.resumedAt > 0 ? t.restLoaded : null;
 }

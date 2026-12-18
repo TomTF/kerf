@@ -516,6 +516,18 @@ class Plate {
     if (this.tableCut) this.#setOverride(cutKey(this.tableCut), setValue(this.tableCut, this.cutOverride, field, v));
   }
 
+  /**
+   * Changes one cut value of `base`, a table entry that need not be the one chosen now (the feed a
+   * run cut with, see Fertig); returns the state before, for undo.
+   */
+  setCutValueOf(base: CutParams, field: CutField, v: number): CutBefore {
+    const key = cutKey(base);
+    const o = this.overrides[key];
+    const before = { key, override: o && $state.snapshot(o) };
+    this.#setOverride(key, setValue(base, o, field, v));
+    return before;
+  }
+
   /** Marks the current values as checked after a test cut today; returns the state before, for undo. */
   markCutChecked(date = new Date()): CutBefore | null {
     const before = this.#before();

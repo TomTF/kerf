@@ -223,6 +223,75 @@ export const machineDe = {
       fileBad: 'Datei hat einen Fehler',
       /** Start locked: no work offset reported yet. */
       noWco: 'Nullpunkt noch unbekannt',
+      /** The sheet after "Nächstes Blech, gleicher Anschlag" (Fertig, M8). */
+      sameStop: 'gleicher Anschlag',
+    },
+    /** The phase Fertig (FinishedCard, M3): the run in one line, the ways on, the cut. */
+    finished: {
+      label: 'Fertig',
+      /** `27 Konturen in 3:12`. */
+      title: (n: number, time: string) => `${n === 1 ? '1 Kontur' : `${n} Konturen`} in ${time}`,
+      ways: 'Wie geht es weiter?',
+      next: 'Nächstes Blech, gleicher Anschlag',
+      nextSub: 'Neues Blech an denselben Anschlag legen. Ecke und Vorschau bleiben.',
+      more: 'Weitere Teile aus diesem Blech',
+      moreSub: 'In Schneiden weitere Teile anordnen, das Blech bleibt liegen.',
+      fresh: 'Neues Blech einrichten',
+      freshSub: 'Ecke und Oberfläche neu setzen.',
+      rate: 'Wie war der Schnitt?',
+      /** The cut edge pictures, in the order of the tiles (finish.ts RATINGS). */
+      ratings: { good: 'Gut', drossBelow: 'Bart unten', drossAbove: 'Bart oben', bevel: 'Kante schräg', notThrough: 'Nicht durch' },
+      /** Before the override, which follows in bold: `Vorschub lief zuletzt auf 90 %.` */
+      feedRan: 'Vorschub lief zuletzt auf',
+      /** After the override when it changed after the first contour: `(ab Kontur 7)`. */
+      feedFrom: (n: number) => `(ab Kontur ${n})`,
+      /** The button: the run's feed into the cut data of the material. */
+      /** The override is in the sentence above it. */
+      remember: (name: string) => `Für ${name} merken`,
+      rememberLabel: (feed: string, name: string) => `Vorschub ${feed} mm/min in die Schnittdaten von ${name} übernehmen`,
+      saved: 'Gespeichert ✓',
+      /** The loaded job was made again with the new feed, the override is back at 100 %. */
+      savedJob: 'Job mit neuem Vorschub, Regler auf 100 %',
+      /** "Rückgängig" without a live link: the cut data go back, the job keeps the new feed. */
+      undoKeptJob: 'Schnittdaten zurückgenommen. Der geladene Job behält den neuen Vorschub, der Regler bleibt auf 100 %.',
+      /** A file from elsewhere names no material Kerf knows: where to change it instead. */
+      noMaterial: 'Die Datei kommt nicht aus Kerf: den Vorschub im CAM-Programm ändern.',
+      /** A Kerf job whose material is no longer in the cut table. */
+      noEntry: (name: string) => `${name} steht nicht mehr in der Schnitttabelle: den Vorschub in Schneiden von Hand eintragen.`,
+      /** A rating other than "Gut" for another material than the one chosen in Schneiden. */
+      otherMaterial: (cut: string, chosen: string) =>
+        `Der Schnitt lief mit ${cut}, in Schneiden ist ${chosen} gewählt. Dort ${cut} wählen, um die Schnittdaten anzupassen.`,
+      /** A rating other than "Gut" for a file from elsewhere. */
+      noCutData: 'Die Datei kommt nicht aus Kerf: die Schnittdaten im CAM-Programm anpassen.',
+      /** Under the sheet picture: where the torch stands after the run. */
+      torchCorner: (z: string) => `Brenner steht über der Ecke links vorne, Höhe ${z} mm.`,
+      torchFrom: (x: string, y: string, z: string) => `Brenner steht bei X ${x} · Y ${y} mm von der Ecke, Höhe ${z} mm.`,
+    },
+    /** The start dialog of the next sheet (M8): plain words, no machine coordinates. */
+    nextSheet: {
+      title: 'Nächstes Blech starten',
+      labels: { job: 'Job', sheet: 'Blech', height: 'Höhe', thc: 'Schneidspannung', thcState: 'THC', feed: 'Vorschub' },
+      job: (name: string, n: number, time: string) => `${name} · ${n === 1 ? '1 Kontur' : `${n} Konturen`} · ca. ${time}`,
+      sheet: (time: string, turn: string) => `Ecke wie beim letzten Blech (gesetzt ${time}), ${turn}`,
+      noCorner: 'Ecke nicht von Kerf gesetzt: im Schritt Blech setzen',
+      probesAll: 'wird vor jeder Zündung neu angetastet',
+      probeFirst: 'Der Job tastet nicht vor jeder Zündung an: erst Oberfläche antasten',
+      thcSame: (v: string) => `${v} V, wie im Job`,
+      thcDiffers: (set: string, job: string) => `THC steht auf ${set} V, der Job braucht ${job} V`,
+      thcOff: 'THC nicht verbunden: im Schritt Schneidspannung entscheiden',
+      /** The feed override is still off 100 % from the last run. */
+      feedOff: (pct: number) => `Vorschub steht auf ${pct} %`,
+      /** The same in the dialog's row "Vorschub". */
+      feedOffRow: (pct: number) => `steht auf ${pct} %`,
+      feedReset: 'Auf 100 %',
+      /** "Starten" after a rest job: the whole job, loaded again, cannot start as it is. */
+      wholeNotReady: 'Der ganze Job lässt sich so nicht starten: in Einrichten steht, was fehlt.',
+      confirm: 'Das neue Blech liegt am selben Anschlag',
+      start: 'Starten',
+      simNote: 'Simulator: schneidet nicht.',
+      /** Why "Starten" is locked: `erst Referenzfahrt`. */
+      first: (what: string) => `erst ${what}`,
+      confirmFirst: 'erst bestätigen',
     },
     jog: {
       steps: 'Schrittweite',

@@ -1,26 +1,45 @@
 import { isTauri } from '../backend';
+import { finish } from '../finish-state.svelte';
 import { machine } from '../machine.svelte';
+import { phase } from '../phase-state.svelte';
+import { setup } from '../setup-state.svelte';
 import { job } from './job.svelte';
 
 /**
  * Browser preview only: `?run=…` (or `?interrupted`) starts the loaded job against the mock, for
  * screenshots of the run display, the status bar and the end of a run. The mock holds the job in the contour asked
  * for and ends it as `end` says (see `run` in backend/mock.ts for all params). Connects the mock
- * simulator itself unless `?connect` does.
+ * simulator itself unless `?connect` does. The run counts as having taken the job's estimated
+ * time ("27 Konturen in 3:15"): the mock ends it at once. With `&end=done`, `&next` then opens
+ * the start dialog of the next sheet (M8), `&next=ok` with the same stop ticked. With
+ * `&ready=all` the run waits until the THC has the job's cut voltage, so Läuft, Pause and Fertig
+ * show the same set point.
  */
 export function previewRun() {
   if (isTauri) return;
   const params = new URLSearchParams(location.search);
   if (!params.has('run') && !params.has('interrupted')) return;
   if (!params.has('connect')) void machine.connect({ kind: 'simulator' });
+  const next = params.get('next');
+  const thcFirst = params.get('ready') === 'all';
   let started = false;
+  let opened = next === null;
   $effect.root(() => {
     $effect(() => {
       if (started) return;
       const idle = machine.link === 'connected' && machine.status?.state.kind === 'idle';
       if (!idle || !job.program || job.errors.length || !job.wco || machine.offsetPending) return;
+      if (thcFirst && setup.current.steps.some((s) => s.id === 'thc' && !s.done)) return;
       started = true;
+      const duration = job.program.duration;
       void job.start();
+      finish.startedAt = Date.now() - duration * 1000;
+    });
+    $effect(() => {
+      if (opened || phase.current !== 'finished') return;
+      opened = true;
+      finish.next();
+      if (next === 'ok') finish.confirm(true);
     });
   });
 }

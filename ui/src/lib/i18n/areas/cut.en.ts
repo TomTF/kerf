@@ -44,6 +44,7 @@ export const cutEn: typeof cutDe = {
       torch: 'Torch',
       kerfShort: 'Kerf',
       change: 'Change',
+      seen: (what: string) => `Last cut: ${what}`,
       thickness: 'Thickness (mm)',
       thicknessLabel: 'Sheet thickness in mm',
       current: 'Current',

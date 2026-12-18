@@ -87,18 +87,42 @@ export const jobDe = {
   runView: {
     label: 'Job läuft',
     picture: 'Job auf der Maschine, aktuelle Kontur hervorgehoben',
-    running: 'Job läuft',
     fromSd: 'Läuft von der SD-Karte weiter',
     /** Before the time left: "noch ca. 1:20". */
     left: 'noch ca.',
     arc: 'Lichtbogen',
-    target: 'Soll',
-    offset: 'Korrektur',
-    thcOff: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung.',
     feed: 'Vorschub',
     feedMinus: 'Vorschub minus 10 Prozent',
     feedReset: 'Vorschub zurück auf 100 Prozent',
     feedPlus: 'Vorschub plus 10 Prozent',
+    /** The three override buttons (glove size, M7). */
+    feedMinusShort: 'Vorschub −10',
+    feedPlusShort: 'Vorschub +10',
+    progress: 'Fortschritt',
+    /** Under the override: since which contour it stands, or that it is the job's own feed. */
+    feedSince: (n: number) => `ab Kontur ${n}`,
+    feedAsJob: 'wie im Job',
+    /** Under the arc voltage while the THC reports: set point and correction. */
+    targetLine: (v: string, offset: string) => `Soll ${v} V · Korrektur ${offset}`,
+    /** The arc while the THC sees none and is off. */
+    arcOff: 'aus',
+    /** The pause (M7): what the torch and the axes do, in large type. */
+    pause: {
+      word: 'Pause',
+      torchOff: 'Brenner aus',
+      /** A feed hold alone does not switch the plasma off: the THC still sees an arc. */
+      torchOn: 'Brenner brennt noch',
+      torchOnNote: 'Stopp schaltet ihn aus',
+      /** Switched on, no arc: a pause during the pierce. */
+      torchEnabled: 'Brenner eingeschaltet, kein Lichtbogen',
+      torchUnknown: 'Brenner: keine Meldung vom THC',
+      /** Hold:0, the axes have come to a stop; before that they still brake. */
+      axes: 'Achsen stehen',
+      axesBraking: 'Achsen bremsen',
+      sheet: 'Blech nicht verschieben',
+      /** Kerf cannot make the plasma fire again: a hold leaves the torch signal as it was. */
+      resumeNote: (n: number) => `Ohne Lichtbogen schneidet „Weiter“ nicht: dann Stopp und ab Kontur ${n} fortsetzen.`,
+    },
   },
 
   /** Maschine › Job (JobPanel). */

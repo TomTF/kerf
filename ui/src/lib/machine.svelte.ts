@@ -168,6 +168,12 @@ class MachineStore {
     this.#connectedListeners.push(fn);
   }
 
+  #overrideListeners: ((pct: number) => void)[] = [];
+  /** Calls `fn` with the feed override whenever a report changes it (the run notes since when). */
+  onFeedOverride(fn: (pct: number) => void) {
+    this.#overrideListeners.push(fn);
+  }
+
   /**
    * Connects on the operator's request. Stops any reconnect in progress, and a connect still in
    * flight is dropped in favour of this one.
@@ -484,7 +490,11 @@ class MachineStore {
         if (msg.type === 'status') {
           this.status = msg.value;
           this.#setHoming(homingStep(this.#homing, msg.value.state.kind));
-          if (msg.value.overrides) this.feedOverride = msg.value.overrides.feed;
+          const feed = msg.value.overrides?.feed;
+          if (feed !== undefined && feed !== this.feedOverride) {
+            this.feedOverride = feed;
+            for (const fn of this.#overrideListeners) fn(feed);
+          }
           if (this.offsetPending && msg.value.wco && wcoKey(msg.value.wco) !== this.#offsetBefore) this.#offsetSettled();
           this.#lastStatus = Date.now();
           this.stale = false;

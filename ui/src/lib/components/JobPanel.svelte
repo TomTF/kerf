@@ -13,6 +13,7 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { phase } from '../phase-state.svelte';
+  import { torchLine } from '../finish';
 
   /**
    * Maschine › Job: the loaded job itself, to look at. Its preview, one line of facts, what the
@@ -23,6 +24,9 @@
   let { onsimulate }: { onsimulate: () => void } = $props();
 
   const p = $derived(job.program);
+  /** Fertig (M3): the corner in blue, and where the torch stands, under the picture. */
+  const finished = $derived(phase.current === 'finished');
+  const torchAt = $derived(finished && !machine.stale ? torchLine(machine.status?.wpos ?? null) : null);
   const running = $derived(job.run === 'running');
   /** Connected to the simulator: no real transfer. */
   const simulated = $derived(machine.targetKind === 'simulator');
@@ -135,11 +139,13 @@
           current={stop ? (stop.index ?? 0) : null}
           mark={stop ? m().jobPreview.contour(stop.from) : null}
           zeroLocked={!!stop}
+          corner={finished}
         />
       </button>
       {#if stop}<p class="legend">{m().jobPreview.legend}</p>{/if}
     {/if}
     <p class="facts mono">{factLine}</p>
+    {#if torchAt}<p class="muted">{torchAt}</p>{/if}
     {#if job.rotation}<p class="muted">{t.facts.rotated}: {rotationText(job.rotation)}</p>{/if}
 
     <!-- What the check found, with its words: faults red, hints and what Kerf fixes itself amber. -->

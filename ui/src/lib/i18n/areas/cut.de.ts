@@ -48,6 +48,8 @@ export const cutDe = {
       torch: 'Brenner',
       kerfShort: 'Fuge',
       change: 'Ändern',
+      /** A cut rated in Fertig (other than "Gut"), at the top of the open cut data. */
+      seen: (what: string) => `Letzter Schnitt: ${what}`,
       thickness: 'Dicke (mm)',
       thicknessLabel: 'Blechdicke in mm',
       current: 'Strom',

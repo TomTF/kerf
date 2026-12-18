@@ -242,6 +242,18 @@ describe('cut data for a thickness', () => {
     expect(plate.thickness).toBe(2);
   });
 
+  it('takes a feed into an entry other than the chosen one, with undo', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 2);
+    const before = plate.setCutValueOf(entry('Baustahl', 3), 'feed', 2250);
+    // The chosen entry stays as it was; the other one has the new feed, kept for the next start.
+    expect(plate.cut?.feed).toBe(2500);
+    expect(plate.overrides['Maschinenbrenner|Baustahl|3']?.values.feed).toBe(2250);
+    expect(JSON.parse(stored.get('kerf.cuts') ?? '{}')['Maschinenbrenner|Baustahl|3'].values.feed).toBe(2250);
+    plate.restoreCut(before);
+    expect(plate.overrides['Maschinenbrenner|Baustahl|3']).toBeUndefined();
+  });
+
   it('a stored thickness the table no longer has is moved to the nearest on load', async () => {
     stored.set('kerf.plate', JSON.stringify({ material: 'Baustahl', thickness: 4.5 }));
     const plate = await loaded();

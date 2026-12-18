@@ -157,6 +157,14 @@ describe('setupSteps: the sheet', () => {
     expect(byId(facts({ ...homed, wcoKnown: true }), seen()).sheet).toMatchObject({ warn: false, state: 'jetzt dran' });
   });
 
+  it('after Fertig: the next sheet at the same stop says so, a new sheet is plainly open', () => {
+    const same = facts({ ...homed, xyOk: true, zOk: true, zero, way: 'next' });
+    expect(byId(same, seen()).sheet).toMatchObject({ done: true, state: 'gleicher Anschlag' });
+    expect(parts(same, seen()).corner!.state).toBe('gleicher Anschlag · 10:42');
+    // "Neues Blech einrichten": the corner is the next thing to do, not amber "schon geschnitten".
+    expect(parts(facts({ ...homed, used: true, wcoKnown: true, way: 'new' }), seen()).corner).toMatchObject({ warn: false, now: true, state: '' });
+  });
+
   it('checks the travel once the corner is set: the corner stays open, the note says where', () => {
     const j = seen({ travelXY: 'Job ragt 20 mm rechts über den Verfahrweg' });
     const s = setupSteps(facts({ ...homed, xyOk: true, zero }), j);

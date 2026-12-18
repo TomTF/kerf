@@ -7,7 +7,7 @@ afterEach(() => {
   locale.lang = 'de';
 });
 
-const setup: PhaseFacts = { jobRuns: false, held: false, stopped: false, outcome: null, refused: false };
+const setup: PhaseFacts = { jobRuns: false, held: false, stopped: false, outcome: null, refused: false, left: false };
 
 describe('machine phase', () => {
   it('is set-up before the first run and while a start was refused', () => {
@@ -31,6 +31,13 @@ describe('machine phase', () => {
     expect(machinePhase({ ...setup, outcome: { kind: 'done' } })).toBe('finished');
     expect(machinePhase({ ...setup, outcome: { kind: 'stopped' } })).toBe('finished');
   });
+
+  it('goes back to set-up once a way on is picked, and runs again from there', () => {
+    expect(machinePhase({ ...setup, outcome: { kind: 'done' }, left: true })).toBe('setup');
+    expect(machinePhase({ ...setup, outcome: { kind: 'done' }, left: true, jobRuns: true })).toBe('running');
+    // A way on never ends an interruption: only "Job beenden" does.
+    expect(machinePhase({ ...setup, stopped: true, left: true })).toBe('interrupted');
+  });
 });
 
 describe('the corner lock', () => {
@@ -40,6 +47,8 @@ describe('the corner lock', () => {
     // A rest job picked in the preview without a stop: "Ganzen Job laden" frees the corner.
     expect(zeroLock({ phase: 'setup', resumedAt: 7 })).toBe('Ecke gesperrt, solange der Restjob geladen ist. „Ganzen Job laden“ gibt sie frei.');
     for (const p of ['setup', 'running', 'paused', 'finished'] as const) expect(zeroLock({ phase: p, resumedAt: 0 })).toBeNull();
+    // A rest job that cut everything leaves nothing to keep the corner for.
+    expect(zeroLock({ phase: 'finished', resumedAt: 7 })).toBeNull();
     locale.lang = 'en';
     expect(zeroLock({ phase: 'interrupted', resumedAt: 0 })).toBe('Corner locked until the job is ended');
   });

@@ -470,6 +470,21 @@ class JobStore {
     return null;
   }
 
+  /**
+   * The same sheet job made again with other cut data (the feed of the last run kept for the
+   * material): the stamps and how the last run ended stay, so Fertig stays. After a rest job the
+   * whole job behind it is replaced; it is loaded with the next way on. False while a job runs or
+   * waits to go on.
+   */
+  retake(text: string, origin: JobOrigin): boolean {
+    if (this.busy || this.stopPoint || this.name === null) return false;
+    // The last run's line (#lastJob) stays valid: a feed changes F words only, not the lines.
+    this.origin = origin;
+    if (this.full) this.full = { ...this.full, text };
+    else this.text = text;
+    return true;
+  }
+
   /** Back to the whole job after a resume; the same job, so origin and stamps stay. */
   restoreFull() {
     if (this.busy || !this.full) return;
@@ -502,6 +517,16 @@ class JobStore {
   setRotation(deg: number) {
     if (this.busy || deg === this.rotation || this.#rotationLock()) return;
     this.rotation = deg;
+    this.stamps = { ...this.stamps, framedAt: null };
+  }
+
+  /**
+   * "Neues Blech einrichten" after Fertig: the old sheet's angle and outline run go with it; the
+   * job and its seen preview stay (they belong to the job, not to the sheet).
+   */
+  newSheet() {
+    if (this.busy || this.#rotationLock()) return;
+    this.rotation = 0;
     this.stamps = { ...this.stamps, framedAt: null };
   }
 

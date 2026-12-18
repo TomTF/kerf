@@ -1,7 +1,7 @@
 <script lang="ts">
   import Button from './Button.svelte';
   import { job } from '../job/job.svelte';
-  import { barText, endWord } from '../job/run';
+  import { barShort, barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
   import { nav } from '../nav.svelte';
   import { notice } from '../notice.svelte';
@@ -39,7 +39,12 @@
    */
   const jobNote = $derived(
     job.progress
-      ? { text: barText(job.progress), tone: 'run' }
+      ? {
+          text: barText(job.progress),
+          short: barShort(job.progress),
+          tiny: job.progress.total ? `${job.progress.contour}/${job.progress.total}` : `${job.progress.percent} %`,
+          tone: 'run',
+        }
       : job.adopted && job.busy
         ? { text: m().run.adopted + (st?.sd ? ` · ${Math.round(st.sd.percent)} %` : ''), tone: 'warn' }
         : job.task && job.run === 'running'
@@ -64,7 +69,8 @@
     </span>
     {#if jobNote}
       <button type="button" class="job {jobNote.tone}" onclick={openJob}>
-        {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}{jobNote.text}
+        {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}
+        {#if 'short' in jobNote}<span class="long">{jobNote.text}</span><span class="short">{jobNote.short}</span><span class="tiny">{jobNote.tiny}</span>{:else}{jobNote.text}{/if}
       </button>
     {/if}
     {#if thc.link === 'connected' && thc.status && !thc.stale}
@@ -285,10 +291,38 @@
   footer.alarmed :global(.btn.danger:not(:disabled)) {
     box-shadow: 0 0 0 2px var(--text);
   }
-  /* While a job runs, its line matters more than the coordinates; they give way below 1500 px. */
+  /*
+   * While a job runs the position stays in its place (rule 7), right after the state: below
+   * 1500 px the job's line drops the time left, below 1180 px it is only `7/27` (the run display
+   * shows the rest), and the job line and the THC give way before the position.
+   */
+  .job .short,
+  .job .tiny {
+    display: none;
+  }
+  footer.withjob .pos {
+    order: 1;
+  }
+  footer.withjob .job {
+    order: 2;
+  }
+  footer.withjob .thc {
+    order: 3;
+  }
   @media (max-width: 1500px) {
-    footer.withjob .pos {
+    .job .long {
       display: none;
+    }
+    .job .short {
+      display: inline;
+    }
+  }
+  @media (max-width: 1180px) {
+    .job .short {
+      display: none;
+    }
+    .job .tiny {
+      display: inline;
     }
   }
   /* 1024 px: everything in one line, Pause and Stopp included. */

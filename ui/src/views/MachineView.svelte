@@ -8,6 +8,8 @@
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import WorkflowCard from '../lib/components/WorkflowCard.svelte';
   import InterruptedCard from '../lib/components/InterruptedCard.svelte';
+  import FinishedCard from '../lib/components/FinishedCard.svelte';
+  import NextSheetDialog from '../lib/components/NextSheetDialog.svelte';
   import Icon from '../lib/components/Icon.svelte';
   import JogPad from '../lib/components/JogPad.svelte';
   import RunView from '../lib/components/RunView.svelte';
@@ -24,6 +26,7 @@
   import { zeroing } from '../lib/zeroing.svelte';
   import { setup } from '../lib/setup-state.svelte';
   import { phase } from '../lib/phase-state.svelte';
+  import { finish } from '../lib/finish-state.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -131,9 +134,10 @@
   /** The phase "Unterbrochen" decides the left column (rule 2); null in every other phase. */
   const interrupted = $derived(phase.interruption);
   const isInterrupted = $derived(phase.current === 'interrupted');
-  // A job interrupted on a narrow screen: its card is the first thing to see.
+  const isFinished = $derived(phase.current === 'finished');
+  // A job interrupted or finished on a narrow screen: its card is the first thing to see.
   $effect(() => {
-    if (isInterrupted && untrack(() => narrow)) tab = 'flow';
+    if ((isInterrupted || isFinished) && untrack(() => narrow)) tab = 'flow';
   });
   // Step 1 shows the inputs for triggered limit switches: they are a tab.
   $effect(() => {
@@ -203,13 +207,16 @@
   </div>
 {/if}
 </div>
-<!-- The phase card ("Einrichten", or "Unterbrochen"), position and jog pad: placed by the layout,
+<!-- The phase card ("Einrichten", "Unterbrochen" or "Fertig"), position and jog pad: placed by the layout,
      in columns of their own (wide) or the phase card as a tab beside position and jog (narrow).
      The inputs are a tab on both. -->
 {#snippet phaseCard()}
   {#if interrupted}
     <!-- Unterbrochen: where the job stopped and the way on, nothing of the set-up beside it. -->
     <InterruptedCard i={interrupted} {onsimulate} />
+  {:else if isFinished}
+    <!-- Fertig: the ways on and the cut, nothing of the set-up beside it. -->
+    <FinishedCard {onsheet} />
   {:else}
     <WorkflowCard setup={setup.current} tight={bannered} head={!split} {onsimulate} {onsheet} />
   {/if}
@@ -306,6 +313,8 @@
     <div class="col fixed">{@render positionAndJog()}</div>
   {/if}
 </div>
+<!-- "Nächstes Blech" from Fertig: its start dialog over the Fertig card (M8). -->
+{#if finish.view}<NextSheetDialog />{/if}
 {/if}
 
 <style>
@@ -543,7 +552,8 @@
     align-self: stretch;
   }
   .col > :global(.workflow),
-  .col > :global(.interrupted) {
+  .col > :global(.interrupted),
+  .col > :global(.finished) {
     flex: 1 1 auto;
   }
   .name {
@@ -654,13 +664,15 @@
       grid-column: 1;
     }
   }
-  /* "Ablauf" or "Unterbrochen" in the panel: the panel is their frame, no second card inside. */
+  /* "Ablauf", "Unterbrochen" or "Fertig" in the panel: the panel is their frame, no second card inside. */
   .panel > :global(.workflow),
-  .panel > :global(.interrupted) {
+  .panel > :global(.interrupted),
+  .panel > :global(.finished) {
     flex: 1 1 auto;
   }
   .panel > :global(.workflow > .card),
-  .panel > :global(.interrupted > .card) {
+  .panel > :global(.interrupted > .card),
+  .panel > :global(.finished > .card) {
     padding: 0;
     border: none;
     background: transparent;

@@ -1,5 +1,6 @@
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
+import { choiceNow, type SheetChoice, type Way } from './next-sheet';
 import { interruption, machinePhase, stopReason, zeroLock } from './phase';
 
 /**
@@ -9,6 +10,16 @@ import { interruption, machinePhase, stopReason, zeroLock } from './phase';
  * and the job store every new angle (lockRotation).
  */
 class PhaseState {
+  /**
+   * The way on picked in Fertig (next-sheet.ts); it holds until another cut ends. One only looked
+   * at (the start dialog open) holds only while the run's end is still there: a job loaded again,
+   * even the same one, ends Fertig and with it the dialog.
+   */
+  #choice = $state<SheetChoice | null>(null);
+  choice = $derived.by(() => {
+    const c = choiceNow(this.#choice, machine.cutAt, job.full?.text ?? job.text);
+    return c?.pending && !job.outcome ? null : c;
+  });
   current = $derived(
     machinePhase({
       jobRuns: job.kind === 'job' && job.busy,
@@ -16,6 +27,7 @@ class PhaseState {
       stopped: job.stopPoint !== null,
       outcome: job.outcome,
       refused: job.note?.kind === 'refused',
+      left: this.choice !== null && !this.choice.pending,
     }),
   );
   /** Contour, cause and lock of the interruption; null in every other phase. */
@@ -46,6 +58,27 @@ class PhaseState {
     machine.lockOffsets(() => this.zeroLock);
     job.lockRotation(() => this.zeroLock);
   }
+
+  /**
+   * Fertig: the operator picked a way on; back to Einrichten until the next cut ends. `pending`:
+   * only looked at (the start dialog of the next sheet), Fertig stays until `take`.
+   */
+  choose(way: Way, pending = false) {
+    if (this.current !== 'finished') return;
+    this.#choice = { way, after: machine.cutAt, at: Date.now(), ...(pending ? { pending: { text: job.full?.text ?? job.text } } : {}) };
+  }
+
+  /** The way looked at is taken ("Starten"): Fertig ends. */
+  take() {
+    const c = this.choice;
+    if (c?.pending) this.#choice = { way: c.way, after: c.after, at: c.at };
+  }
+
+  /** The start dialog of the next sheet was cancelled: back to Fertig. */
+  unchoose() {
+    this.#choice = null;
+  }
+
 }
 
 export const phase = new PhaseState();

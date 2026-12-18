@@ -19,6 +19,7 @@
   import { minutesText } from '../lib/job/preflight';
   import { planSummary, sheetMatch } from '../lib/job/sheet-job';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../lib/job/take-sheet';
+  import { nav } from '../lib/nav.svelte';
 
   /** `onsimulate` opens the preview of the job just taken; `onmachine` only goes to Maschine. */
   let { onsimulate, onmachine, ondraw }: { onsimulate: () => void; onmachine: () => void; ondraw: () => void } = $props();
@@ -27,6 +28,18 @@
 
   let showPaths = $state(true);
   let materialOpen = $state(false);
+  // A cut rated in Fertig (nav.cutHelp): the cut data open, with what was seen. Fertig sends it
+  // only when the job's material is the one chosen here: nothing is switched unasked.
+  $effect(() => {
+    if (!nav.cutHelp || !plate.ready) return;
+    untrack(() => (materialOpen = true));
+  });
+  /** Closes the cut data; what was seen in Fertig is dealt with then. */
+  function closeMaterial() {
+    adjusting = false;
+    materialOpen = false;
+    nav.cutHelp = null;
+  }
   /** The cut values as fields to change, instead of the list. */
   let adjusting = $state(false);
   let sheetOpen = $state(false);
@@ -209,6 +222,9 @@
 
   <aside class="side">
     <Card title={t.material.title}>
+      {#if nav.cutHelp && materialOpen}
+        <p class="seen" role="status">{t.material.seen(m().machine.finished.ratings[nav.cutHelp.rating])}</p>
+      {/if}
       {#if cut && !materialOpen}
         <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
           <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
@@ -235,7 +251,7 @@
         {:else}
           <p class="checkedline">✓ {t.material.checked}</p>
         {/if}
-        <Button onclick={() => ((adjusting = false), (materialOpen = false))}>{t.material.done}</Button>
+        <Button onclick={closeMaterial}>{t.material.done}</Button>
         {#if plate.cutOverride}<Button onclick={resetCut}>{t.material.reset}</Button>{/if}
       {:else}
         {#if torches.length > 1}
@@ -267,7 +283,7 @@
           </dl>
           <div class="pair">
             <Button onclick={() => (adjusting = true)}>{t.material.adjust}</Button>
-            <Button onclick={() => (materialOpen = false)}>{t.material.done}</Button>
+            <Button onclick={closeMaterial}>{t.material.done}</Button>
           </div>
         {/if}
       {/if}
@@ -606,6 +622,13 @@
     margin: 0;
     font-size: 13px;
     color: var(--text-muted);
+  }
+  /* What was seen at the last cut, above the values to change. */
+  .seen {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
   }
   .checkedline {
     margin: 0;
