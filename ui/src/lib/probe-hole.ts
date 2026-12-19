@@ -58,22 +58,33 @@ export interface SpotFacts {
   /** Planned parts (their boxes) and locked areas, sheet mm. */
   parts: readonly Box[];
   locked: readonly Box[];
-  /** Free metal wanted around the target (mm). */
+  /** Free metal wanted around the hole's edge (mm). */
   clear: number;
+  /** The hole's diameter and the lead-in length (mm): the cut reaches that far from the target. */
+  dia: number;
+  leadIn: number;
 }
+
+/** How far the cut reaches from the torch target: the hole's radius and the lead-in. */
+export const holeReach = (dia: number, leadIn: number): number => dia / 2 + leadIn;
+
+/** The distance from the torch target to an edge, part or locked area: `clear` from the hole's edge. */
+export const centreClear = (f: Pick<SpotFacts, 'clear' | 'dia' | 'leadIn'>): number => f.clear + holeReach(f.dia, f.leadIn);
 
 /**
  * The first reason the hole cannot go at the torch target, else null: the target and the move of
  * the crosshair onto the hole must lie in the travel, the target on the sheet, and `clear` from
- * the sheet's edge, the planned parts and the locked areas.
+ * the sheet's edge, the planned parts and the locked areas, `clear` counted from the hole's edge
+ * (so the target keeps `centreClear` from them).
  */
 export function spotProblem(f: SpotFacts): SpotProblem | null {
   if (!inTravel(f.target) || !inTravel(expectedTorch(f.target, f.laser))) return 'travel';
   const at: Pt = [f.target[0] - f.zero[0], f.target[1] - f.zero[1]];
+  const far = centreClear(f);
   if (!pointInPolygon(at, f.sheet)) return 'offSheet';
-  if (edgeDist(at, f.sheet) < f.clear) return 'edge';
-  if (f.parts.some((b) => boxDist(at, b) < f.clear)) return 'part';
-  if (f.locked.some((b) => boxDist(at, b) < f.clear)) return 'locked';
+  if (edgeDist(at, f.sheet) < far) return 'edge';
+  if (f.parts.some((b) => boxDist(at, b) < far)) return 'part';
+  if (f.locked.some((b) => boxDist(at, b) < far)) return 'locked';
   return null;
 }
 

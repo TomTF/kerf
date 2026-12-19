@@ -531,6 +531,7 @@ export const machineDe = {
         noCut: 'Für dieses Blech gibt es keine Schnittdaten.',
         interrupted: 'Erst den unterbrochenen Job beenden.',
         part: 'Bei einem Teil ohne Blech gibt es keine freie Stelle: den Versatz in den Einstellungen eintragen.',
+        noMap: 'Bei gedrehtem Blech oder einem Job aus einer Datei lässt sich die Stelle nicht dem Blech zuordnen.',
       },
       title: 'Laserversatz prüfen',
       stepOf: (n: number) => `Schritt ${n} von 3`,
@@ -583,6 +584,8 @@ export const machineDe = {
         title: 'Das Loch gilt nicht',
         text: 'Der Schnitt wurde gestoppt, das Loch ist nicht ganz geschnitten. Die Stelle bleibt gesperrt. „Nochmal“ schneidet ein neues Loch an anderer Stelle.',
         again: 'Nochmal',
+        titleMove: 'Abgebrochen nach dem Schnitt',
+        textMove: 'Das Loch ist geschnitten und die Stelle gesperrt, aber das Laserkreuz kam nicht zur Lochmitte. „Nochmal“ schneidet ein neues Loch an anderer Stelle.',
       },
       mid: {
         text: (step: string) => `Laserkreuz mit ${step} mm auf die Lochmitte fahren. Dann „Mitte hier“.`,

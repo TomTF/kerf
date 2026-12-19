@@ -106,3 +106,26 @@ describe('start confirmation', () => {
     expect(run).toHaveBeenCalledOnce();
   });
 });
+
+describe('start confirmation with a tick', () => {
+  it('does not start without the tick, also not after the wait for the THC', async () => {
+    const c = new StartConfirm();
+    c.ask();
+    c.needTick = true;
+    const run = vi.fn();
+    c.start(run);
+    expect(run).not.toHaveBeenCalled();
+    expect(c.open).toBe(true);
+    const thc = slowThc();
+    c.ticked = true;
+    const done = c.setThenStart(thc.o);
+    c.ticked = false;
+    thc.answer();
+    await done;
+    expect(thc.start).not.toHaveBeenCalled();
+    expect(c.open).toBe(true);
+    c.ticked = true;
+    c.start(run);
+    expect(run).toHaveBeenCalledOnce();
+  });
+});

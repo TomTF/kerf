@@ -20,7 +20,7 @@
       {t.label} · {t.entered(at !== null ? dayText(at) : null)}<span class="never">{t.never}</span>
       {#if block}<span class="why">{block}</span>{/if}
     </span>
-    <Button variant="quiet" disabled={!!block} onclick={() => probeHole.open()}>{t.open} ›</Button>
+    <Button variant="quiet" state={block ? 'locked' : 'ready'} onclick={() => probeHole.open()}>{t.open} ›</Button>
   </div>
 {/if}
 

@@ -1,4 +1,4 @@
-import { mount } from 'svelte';
+import { mount, unmount } from 'svelte';
 import '@fontsource/inter/400.css';
 import '@fontsource/inter/600.css';
 import '@fontsource/inter/700.css';
@@ -29,5 +29,8 @@ if (splash && !new URLSearchParams(location.search).has('splash')) {
     Math.max(0, SPLASH_MS - performance.now()),
   );
 }
+
+// A hot reload of this module must not mount a second app next to the first.
+import.meta.hot?.dispose(() => void unmount(app));
 
 export default app;

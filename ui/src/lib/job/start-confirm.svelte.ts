@@ -26,6 +26,8 @@ export class StartConfirm {
   error = $state<string | null>(null);
   /** The amber tick of the row "Blech" (the sheet may not lie as the corner says); Starten waits for it. */
   ticked = $state(false);
+  /** The case has the tick above: starting without it does nothing (the buttons wait for it as well). */
+  needTick = false;
   #token = 0;
   /** The machine was ready while the confirmation was open (see follow). */
   #wasReady = false;
@@ -63,20 +65,21 @@ export class StartConfirm {
 
   /** Starts now (the plain start button). */
   start(run: () => void) {
-    if (!this.open) return;
+    if (!this.open || (this.needTick && !this.ticked)) return;
     this.cancel();
     run();
   }
 
   /** Sets the job's THC set point, checks the THC reports it back, then starts, unless cancelled meanwhile. */
   async setThenStart(o: SetThenStart) {
-    if (!this.open || this.busy) return;
+    if (!this.open || this.busy || (this.needTick && !this.ticked)) return;
     const token = ++this.#token;
     this.busy = true;
     this.error = null;
     let error = await o.set();
     if (token !== this.#token || !this.open) return;
     this.busy = false;
+    if (this.needTick && !this.ticked) return;
     const read = o.readBack();
     if (!error && (read === undefined || !sameVolts(read, o.target))) error = m().jobPanel.thc.readBack(formatVolts(read));
     if (error) {

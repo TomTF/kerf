@@ -58,7 +58,8 @@
           <span class="mark">{free ? '✓' : '✗'}</span>{t.spot.free(probeHole.clear, !probeHole.checked)}
         </li>
       </ul>
-      <Button variant="primary" state={probeHole.holeBlock ? 'locked' : 'ready'} why={probeHole.holeBlock} onclick={() => probeHole.holeHere()}>{t.spot.hole}</Button>
+      <Button variant="primary" state={probeHole.holeBlock ? 'locked' : 'ready'} onclick={() => probeHole.holeHere()}>{t.spot.hole}</Button>
+      {#if probeHole.holeBlock}<p class="reason" role="status">{probeHole.holeBlock}</p>{/if}
       <Button onclick={() => probeHole.cancel()}>{m().common.cancel}</Button>
       <p class="muted">{t.steps[1]} · {t.steps[2]}</p>
     {:else if f.step === 'confirm'}
@@ -82,18 +83,19 @@
         <p class="muted">{t.confirm.ppe}</p>
         <div class="pair">
           <Button onclick={() => probeHole.back()}>{m().common.cancel}</Button>
-          <Button variant="primary" state={probeHole.cutBlock ? 'locked' : 'ready'} why={probeHole.cutBlock} onclick={() => void probeHole.cut()}>
+          <Button variant="primary" state={probeHole.cutBlock ? 'locked' : 'ready'} onclick={() => void probeHole.cut()}>
             <span class="moves-dot"></span>{t.confirm.cut}
           </Button>
         </div>
+        {#if probeHole.cutBlock}<p class="reason" role="status">{probeHole.cutBlock}</p>{/if}
       </ConfirmBox>
     {:else if f.step === 'cutting'}
       <h3>2 {t.steps[1]}</h3>
       <p role="status">{f.moving ? t.moving : t.cutting}</p>
     {:else if f.step === 'failed'}
       <h3>2 {t.steps[1]}</h3>
-      <p class="strong">{t.failed.title}</p>
-      <p>{t.failed.text}</p>
+      <p class="strong">{f.moved ? t.failed.titleMove : t.failed.title}</p>
+      <p>{f.moved ? t.failed.textMove : t.failed.text}</p>
       <div class="pair">
         <Button onclick={() => probeHole.cancel()}>{m().common.cancel}</Button>
         <Button variant="primary" onclick={() => probeHole.again()}>{t.failed.again}</Button>
@@ -102,7 +104,8 @@
       <h3>3 {t.steps[2]}</h3>
       <p class="done"><span class="mark">✓</span>{t.mid.cut(day(f.at))}</p>
       <p>{t.mid.text(num(MID_STEP))}</p>
-      <Button variant="primary" state={probeHole.midBlock ? 'locked' : 'ready'} why={probeHole.midBlock} onclick={() => probeHole.midHere()}>{t.mid.here}</Button>
+      <Button variant="primary" state={probeHole.midBlock ? 'locked' : 'ready'} onclick={() => probeHole.midHere()}>{t.mid.here}</Button>
+      {#if probeHole.midBlock}<p class="reason" role="status">{probeHole.midBlock}</p>{/if}
       <Button onclick={() => probeHole.cancel()}>{m().common.cancel}</Button>
     {:else if measured}
       <h3>3 {t.steps[2]}</h3>
@@ -158,6 +161,12 @@
   }
   .strong {
     font-weight: 600;
+  }
+  /* The reason of a locked button, on its own line under it (rule 1). */
+  .reason {
+    color: var(--text-muted);
+    font-size: 13px;
+    overflow-wrap: anywhere;
   }
   .ok-text,
   .done .mark {

@@ -17,6 +17,8 @@
     corner = false,
     locked = [],
     sheet = null,
+    zoom = 1,
+    whole = false,
     label,
   }: {
     program: Program;
@@ -38,6 +40,9 @@
     locked?: Box[];
     /** The sheet in work mm: the picture follows the zoom rule (11.4). */
     sheet?: Box | null;
+    /** Hand zoom and "Alles" (run picture), see ViewFacts. */
+    zoom?: number;
+    whole?: boolean;
     label?: string;
   } = $props();
 
@@ -53,7 +58,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, locked, sheet, lockText: m().jobPreview.zeroLocked });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

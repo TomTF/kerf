@@ -141,7 +141,8 @@
     border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   }
   footer {
-    min-height: var(--statusbar-h);
+    box-sizing: border-box;
+    height: var(--statusbar-h);
     padding: 10px var(--space-6);
     border-top: 1px solid var(--border);
     background: var(--bg-rail);

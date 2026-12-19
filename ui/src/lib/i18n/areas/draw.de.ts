@@ -218,8 +218,8 @@ export const drawDe = {
       setList: 'Gesetzt',
       release: 'Maß aufheben',
       releaseLabel: (what: string) => `${what} aufheben`,
-      deleteOne: 'Element löschen',
-      deleteMany: 'Elemente löschen',
+      deleteOne: 'Element entfernen',
+      deleteMany: 'Elemente entfernen',
       /** A change refused because it cannot hold together with the rest. */
       conflict: 'Geht nicht: widerspricht einem anderen Maß oder einer Bedingung.',
       tooMany: (n: number) => `Höchstens ${n} Löcher in einem Muster.`,

@@ -76,6 +76,8 @@ body {
   font-size: 15px;
   -webkit-font-smoothing: antialiased;
   user-select: none; /* touch UI: no accidental text selection while tapping */
+  /* One fixed screen: a page that scrolls would show a second copy of the app below and beside it. */
+  overflow: hidden;
 }
 
 #app {

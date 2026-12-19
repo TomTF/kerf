@@ -119,8 +119,8 @@
       <!-- While the tilt question is open, only the corner and the question: the rows below come back after it. -->
       {#each rows as p (p.id)}
         {@const undo = undoOf(p)}
-        <li class="part" class:now={p.now} class:set={p.set} class:optional={p.optional}>
-          <span class="mark" aria-hidden="true">{p.set ? '✓' : '•'}</span>
+        <li class="part" class:now={p.now} class:set={p.set} class:warned={p.warn && p.set} class:optional={p.optional}>
+          <span class="mark" aria-hidden="true">{p.warn && p.set ? '!' : p.set ? '✓' : '•'}</span>
           <span class="text">
             <span class="name">{t.parts[p.id]}</span>{#if p.state}<span class="state" class:warn={p.warn} class:rec={p.recommended && !p.done}
                 >&nbsp;· {p.state}</span
@@ -302,6 +302,12 @@
   .set .mark {
     font-size: 13px;
     color: var(--ok);
+  }
+  /* Set, but with an open warning: the amber sign, not the tick. */
+  .warned .mark {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--warn);
   }
   .text {
     min-width: 0;

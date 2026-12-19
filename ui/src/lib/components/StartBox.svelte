@@ -149,6 +149,14 @@
   /** The amber tick: a corner or sheet that may not match, or holes not traced (Starten waits for it). */
   const caution = $derived(confirmation?.sheet.caution ?? (untoured && !simulated ? { tick: m().preflight.confirm.sheet.notTouredTick } : null));
   const waitsTick = $derived(!!caution && !confirm.ticked);
+  $effect(() => {
+    confirm.needTick = !!caution;
+  });
+  // Another case while the dialog is open: the tick of the case before does not count.
+  $effect(() => {
+    void caution?.tick;
+    confirm.ticked = false;
+  });
   /** The job's outline on the small sheet picture; a turned job is drawn by its angle only. */
   const outline = $derived(p?.bounds && !job.rotation ? p.bounds : null);
   const lockedBoxes = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation }));

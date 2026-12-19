@@ -80,10 +80,20 @@ describe('Probeloch gates', () => {
     expect(f.probeHole.flow).toBeNull();
   });
 
+  it('is locked for a rotated sheet, with the reason', async () => {
+    const f = await fresh();
+    f.probeHole.simOk = true;
+    const { job } = await import('./job/job.svelte');
+    job.rotation = 1.5;
+    expect(f.probeHole.block).toBe('Bei gedrehtem Blech oder einem Job aus einer Datei lässt sich die Stelle nicht dem Blech zuordnen.');
+    f.probeHole.open();
+    expect(f.probeHole.flow).toBeNull();
+  });
+
   it('counts the offset as checked only after a test hole', async () => {
     const f = await fresh();
     expect(f.probeHole.checked).toBe(false);
-    expect(f.probeHole.clear).toBe(100);
+    expect(f.probeHole.clear).toBe(100 + 5 + f.plate.options.leadIn);
   });
 });
 
@@ -97,7 +107,7 @@ describe('Probeloch result', () => {
     expect(f.sheetForm.laserMeta.thickness).toBe(f.plate.thickness);
     expect(f.sheetForm.laserMeta.checkedAt).not.toBeNull();
     expect(f.probeHole.checked).toBe(true);
-    expect(f.probeHole.clear).toBe(15);
+    expect(f.probeHole.clear).toBe(15 + 5 + f.plate.options.leadIn);
     expect(f.notice.current?.text).toBe('Laserversatz geändert');
     f.notice.act();
     expect(f.sheetForm.laser).toEqual({ x: 42, y: -18.5 });

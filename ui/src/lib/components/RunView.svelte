@@ -55,13 +55,26 @@
   const pct = $derived(machine.feedOverride);
   const can = $derived(feedButtons(pct));
   const t = $derived(m().runView);
+  /** Hand zoom of the picture as in Schneiden: "+" and "−", "Alles" shows the whole sheet. */
+  let zoom = $state(1);
+  let whole = $state(false);
+  const zoomBy = (f: number) => {
+    whole = false;
+    zoom = Math.min(8, Math.max(0.25, zoom * f));
+  };
+  const tb = $derived(m().cut.board);
   const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation }));
 </script>
 
 {#if p && r}
   <section class="runview" aria-label={t.label}>
     <div class="stage">
-      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} {locked} sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })} mark={current != null ? m().jobPreview.contour(current + 1) : null} corner label={t.picture} />
+      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} {locked} sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })} mark={current != null ? m().jobPreview.contour(current + 1) : null} corner {zoom} {whole} label={t.picture} />
+      <div class="zoomstrip" role="group" aria-label={tb.view}>
+        <button type="button" aria-label={tb.zoomIn} onclick={() => zoomBy(1.5)}>+</button>
+        <button type="button" aria-label={tb.zoomOut} onclick={() => zoomBy(1 / 1.5)}>−</button>
+        <button type="button" class="all" class:sel={whole} onclick={() => ((whole = true), (zoom = 1))}>{tb.zoomAll}</button>
+      </div>
     </div>
     {#if paused}
       <div class="pause" class:burns={arc === 'on'} role="status">
@@ -129,8 +142,36 @@
   }
   /* The picture takes what is left: it gives way first on a low screen. */
   .stage {
+    position: relative;
     flex: 1 1 0;
     min-height: 140px;
+  }
+  /* Along the bottom: the overview of a zoomed picture sits top right. */
+  .zoomstrip {
+    position: absolute;
+    bottom: var(--space-2);
+    right: var(--space-2);
+    display: flex;
+    gap: var(--space-1);
+  }
+  .zoomstrip button {
+    min-width: 56px;
+    min-height: var(--touch);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 20px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .zoomstrip button.all {
+    font-size: 13px;
+  }
+  .zoomstrip button.sel {
+    border-color: var(--accent);
+    background: var(--accent-bg-strong);
   }
   .runview > :not(.stage) {
     flex: none;

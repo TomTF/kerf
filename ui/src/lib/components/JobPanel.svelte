@@ -182,7 +182,8 @@
       {/if}
     {/if}
     {#if transfer}<p class="muted transfer">{t.facts.transfer}: {transfer}</p>{/if}
-    {#if machine.link === 'connected'}<LaserRow />{/if}
+    <!-- Not after the cut: the row would sit below the fold of the finished card; the check stays in Maschine. -->
+    {#if machine.link === 'connected' && !finished}<LaserRow />{/if}
   </div>
 {/if}
 

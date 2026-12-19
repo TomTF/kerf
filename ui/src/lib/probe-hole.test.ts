@@ -5,6 +5,7 @@ import { readProgram } from './job/program';
 import {
   CLEAR_CHECKED,
   CLEAR_UNCHECKED,
+  centreClear,
   clearance,
   expectedTorch,
   holeArea,
@@ -33,6 +34,8 @@ const facts = (o: Partial<SpotFacts> = {}): SpotFacts => ({
   parts: [],
   locked: [],
   clear: CLEAR_UNCHECKED,
+  dia: 10,
+  leadIn: 0,
   ...o,
 });
 
@@ -77,6 +80,17 @@ describe('spotProblem', () => {
     expect(spotProblem(facts({ parts: [box] }))).toBe('part');
     expect(spotProblem(facts({ locked: [box] }))).toBe('locked');
     expect(spotProblem(facts({ parts: [box], clear: CLEAR_CHECKED }))).toBeNull();
+  });
+
+  it('counts the hole radius and the lead-in: a 20 mm sheet (hole 40 mm) needs more than 15 mm to a part', () => {
+    const box = { minX: 380, minY: 450, maxX: 470, maxY: 520 };
+    // The target (500, 500) lies 30 mm from the box: enough for 15 + 5, not for 15 + 20 or 15 + 5 + 12.
+    expect(spotProblem(facts({ parts: [box], clear: CLEAR_CHECKED }))).toBeNull();
+    expect(spotProblem(facts({ parts: [box], clear: CLEAR_CHECKED, dia: 40 }))).toBe('part');
+    expect(spotProblem(facts({ parts: [box], clear: CLEAR_CHECKED, leadIn: 12 }))).toBe('part');
+    expect(spotProblem(facts({ locked: [box], clear: CLEAR_CHECKED, dia: 40 }))).toBe('locked');
+    expect(spotProblem(facts({ target: [190, 600], clear: CLEAR_CHECKED, dia: 190 }))).toBe('edge');
+    expect(centreClear(facts({ clear: CLEAR_CHECKED, dia: 40, leadIn: 3 }))).toBe(38);
   });
 
   it('follows a free sheet shape', () => {

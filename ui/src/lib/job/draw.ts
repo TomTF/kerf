@@ -39,6 +39,9 @@ export interface DrawOptions {
    * the whole sheet or only the used area plus 50 mm, with an overview inset when it shows less.
    */
   sheet?: Box | null;
+  /** Hand zoom and "Alles" of the large run picture (like Schneiden); see ViewFacts. */
+  zoom?: number;
+  whole?: boolean;
 }
 
 interface Palette {
@@ -244,7 +247,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   if (o.sheet) {
     const sheet = { w: o.sheet.maxX - o.sheet.minX, h: o.sheet.maxY - o.sheet.minY };
     const used = [p.bounds, o.ghost?.bounds, ...(o.locked ?? [])].filter((b): b is Box => !!b);
-    const v = viewBox({ sheet, used });
+    const v = viewBox({ sheet, used, zoom: o.zoom, whole: o.whole });
     area = { ...v.area };
     // The torch and the corner are always inside, whatever the rule says.
     for (const at of [o.torch, o.corner ? ([0, 0] as const) : null]) {
@@ -259,21 +262,10 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   if (table) {
     const r = { x: T.x(table.minX), y: T.y(table.maxY), w: (table.maxX - table.minX) * T.s, h: (table.maxY - table.minY) * T.s };
-    // Outside the travel: lightly hatched, so the dark area does not read as a missing picture.
-    ctx.save();
-    ctx.strokeStyle = c.grid;
-    ctx.globalAlpha = 0.45;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let d = -h; d < w; d += 14) {
-      ctx.moveTo(d, h);
-      ctx.lineTo(d + h, 0);
-    }
-    ctx.stroke();
-    ctx.restore();
+    // Outside the travel stays plain dark: hatching means "locked" (11.2).
     ctx.fillStyle = c.table;
     ctx.fillRect(r.x, r.y, r.w, r.h);
-    // Not in the small picture of the job tab: the hatch says enough there.
+    // Not in the small picture of the job tab.
     const spot = h >= 160 ? outsideSpot(w, h, r) : null;
     if (spot) {
       const text = m().jobPreview.outside;

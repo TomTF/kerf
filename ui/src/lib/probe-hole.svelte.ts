@@ -19,6 +19,7 @@ import {
   clearance,
   expectedTorch,
   holeArea,
+  holeReach,
   holeDiameter,
   measureHole,
   sheetPolygon,
@@ -37,7 +38,8 @@ export type ProbeFlow =
   | { step: 'spot' }
   | { step: 'confirm'; target: Pt; dia: number }
   | { step: 'cutting'; target: Pt; dia: number; moving: boolean }
-  | { step: 'failed' }
+  /** `moved`: the hole is cut, the stop came on the way of the crosshair. */
+  | { step: 'failed'; moved?: boolean }
   | { step: 'mid'; target: Pt; dia: number; at: number }
   | { step: 'result'; target: Pt; dia: number; at: number; measured: Measured; asked: boolean };
 
@@ -78,6 +80,8 @@ class ProbeHole {
     const t = m().machine.probeHole.block;
     if (machine.targetKind === 'simulator' && !this.simOk) return t.simulator;
     if (phase.interruption) return t.interrupted;
+    // Machine mm only equal sheet mm for an unrotated job that is the sheet itself (lockedForJob).
+    if (job.rotation !== 0 || (job.program && job.origin?.kind !== 'sheet')) return t.noMap;
     const move = sheetForm.moveBlock;
     if (move) return move;
     if (holeSetup.active) return t.part;
@@ -103,12 +107,14 @@ class ProbeHole {
       parts,
       locked: plate.used,
       clear: clearance(this.checked),
+      dia: holeDiameter(plate.thickness),
+      leadIn: plate.options.leadIn,
     });
   });
   /** The words for `problem`. */
   problemText = $derived.by((): string | null => {
     const t = m().machine.probeHole.problem;
-    const c = clearance(this.checked);
+    const c = this.clear;
     switch (this.problem) {
       case null:
         return null;
@@ -125,7 +131,7 @@ class ProbeHole {
   /** Why "Loch hier" is locked; null when it can be tapped. */
   holeBlock = $derived(this.block ?? this.problemText);
   /** Why "Loch schneiden" is locked; null when it can be tapped. */
-  cutBlock = $derived(this.block ?? (this.ticked ? null : m().machine.probeHole.confirm.needTick));
+  cutBlock = $derived(this.block ?? this.problemText ?? (this.ticked ? null : m().machine.probeHole.confirm.needTick));
   /** Why "Mitte hier" is locked: the position is read at standstill. */
   midBlock = $derived(this.block ?? (machine.status?.state.kind === 'idle' ? null : m().machine.form.stillMoving));
 
@@ -182,6 +188,10 @@ class ProbeHole {
     }
     const centre: Pt = [f.target[0] - wco.x, f.target[1] - wco.y];
     const lines = [JOB_PREAMBLE, ...sendableLines(probeHoleProgram({ centre, dia: f.dia, cut, options: plate.options }))];
+    if (job.busy) {
+      notice.show(m().jobRun.refuse.jobRuns, null, 'warn');
+      return;
+    }
     this.flow = { step: 'cutting', target: f.target, dia: f.dia, moving: false };
     const why = await job.sequence(lines, () => m().machine.probeHole.cutting);
     const at = Date.now();
@@ -194,7 +204,11 @@ class ProbeHole {
     }
     this.flow = { step: 'cutting', target: f.target, dia: f.dia, moving: true };
     const stuck = await job.sequence(moveToLines(expectedTorch(f.target, sheetForm.laser)), () => m().machine.probeHole.moving);
-    if (stuck) notice.show(stuck, null, 'warn');
+    if (stuck) {
+      this.flow = { step: 'failed', moved: true };
+      notice.show(`${m().machine.probeHole.notice.cutStopped}: ${stuck}`, null, 'warn');
+      return;
+    }
     this.flow = { step: 'mid', target: f.target, dia: f.dia, at };
   }
 
@@ -255,8 +269,13 @@ class ProbeHole {
     }
   });
 
-  /** The free metal wanted around the target (mm). */
-  clear = $derived(clearance(this.checked));
+  /** The distance wanted from the target to an edge, part or locked area (mm): free metal plus the cut's reach. */
+  clear = $derived(clearance(this.checked) + this.#reach);
+  /** The same once the offset is checked: what the next hole will ask for. */
+  clearChecked = $derived(clearance(true) + this.#reach);
+  get #reach() {
+    return holeReach(holeDiameter(plate.thickness), plate.options.leadIn);
+  }
 
   /**
    * Browser preview only (screenshots, App.svelte): the flow at a step, as against the simulator.

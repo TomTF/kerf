@@ -3,7 +3,6 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { probeHole } from '../probe-hole.svelte';
-  import { CLEAR_CHECKED } from '../probe-hole';
 
   /**
    * Maschine › Job while the test hole for the laser offset is open (Design-Konzept 11.9): the
@@ -27,7 +26,7 @@
     <p class="muted">{t.result.expected}</p>
   {:else}
     <p class="muted">{t.spot.legend(num(dia))}</p>
-    <p class="muted">{probeHole.checked ? t.spot.zoneChecked(probeHole.clear) : t.spot.zone(probeHole.clear, CLEAR_CHECKED)}</p>
+    <p class="muted">{probeHole.checked ? t.spot.zoneChecked(probeHole.clear) : t.spot.zone(probeHole.clear, probeHole.clearChecked)}</p>
   {/if}
 </div>
 

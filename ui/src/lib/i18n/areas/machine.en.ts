@@ -428,6 +428,7 @@ export const machineEn: typeof machineDe = {
         noCut: 'There is no cut data for this sheet.',
         interrupted: 'End the interrupted job first.',
         part: 'A part without a sheet has no free spot: enter the offset in the settings.',
+        noMap: 'With a rotated sheet or a job from a file the spot cannot be matched to the sheet.',
       },
       title: 'Check laser offset',
       stepOf: (n: number) => `Step ${n} of 3`,
@@ -479,6 +480,8 @@ export const machineEn: typeof machineDe = {
         title: 'The hole does not count',
         text: 'The cut was stopped, the hole is not cut through. The spot stays locked. "Again" cuts a new hole at another spot.',
         again: 'Again',
+        titleMove: 'Stopped after the cut',
+        textMove: 'The hole is cut and the spot is locked, but the crosshair did not reach the hole centre. "Again" cuts a new hole at another spot.',
       },
       mid: {
         text: (step: string) => `Move the crosshair onto the hole centre in ${step} mm steps. Then "Centre here".`,
