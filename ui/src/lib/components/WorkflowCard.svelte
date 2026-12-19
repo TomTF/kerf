@@ -483,6 +483,8 @@
     flex-direction: column;
     min-height: 0;
     overflow-y: auto;
+    /* Nothing in a step may scroll sideways: long lines wrap, locked buttons end in the cell. */
+    overflow-x: hidden;
     scrollbar-color: var(--border-strong) transparent;
   }
   /* A shade at the edge where more steps lie out of view (it scrolls away at the end). */

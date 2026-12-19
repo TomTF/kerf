@@ -1,14 +1,10 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import HolePicture from './HolePicture.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import { edgeErrorText } from '../job/transform';
   import { num } from '../i18n/format';
   import { holeSetup } from '../hole-setup.svelte';
   import { m } from '../i18n/i18n.svelte';
-  import { plate } from '../cam/plate.svelte';
-  import { job } from '../job/job.svelte';
-  import { sheetMatch } from '../job/sheet-job';
   import type { SheetPart, SheetStep } from '../setup';
   import { setup as live } from '../setup-state.svelte';
   import { zeroing } from '../zeroing.svelte';
@@ -28,10 +24,8 @@
   const surface = $derived(sheet.parts[1]!);
   const tour = $derived(sheet.parts[2]!);
   const how = $derived(holeSetup.how ?? 'corner');
-  const where = $derived(t.where[how]);
   const refName = $derived(m().draw.sketch.holes.refName[how]);
-  /** A small picture of the part beside the words, so "wie im Bild" holds where the Job tab is not in view. */
-  const pattern = $derived(plate.holes && sheetMatch(job.origin, plate.fingerprint) === 'current' ? plate.holes : null);
+  const lockReason = $derived(corner.reason ?? holeSetup.refBlock);
   const variant = (p: SheetPart) => (p.primary ? 'primary' : 'secondary');
   const undoRef = $derived(corner.done || corner.set ? zeroing.inlineUndo(['x', 'y']) : null);
   const undoZ = $derived(surface.done ? zeroing.inlineUndo(['z']) : null);
@@ -41,15 +35,14 @@
 <div class="part">
   {#if !corner.set}
     <!-- M10: the reference is the one thing to do. -->
-    <div class="intro">
-      <p class="how">{t.how(where)} {t.lies}</p>
-      {#if pattern}<div class="mini"><HolePicture {pattern} target /></div>{/if}
-    </div>
+    <p class="how">{t.how}</p>
     <SpotTarget id="zero">
-      <Button variant={variant(corner)} size="l" state={corner.reason || holeSetup.refBlock ? 'locked' : 'ready'} why={corner.reason ?? holeSetup.refBlock} onclick={() => void holeSetup.setRef()}>{t.refHere}</Button>
+      <Button variant={variant(corner)} size="l" state={lockReason ? 'locked' : 'ready'} onclick={() => void holeSetup.setRef()}>{t.refHere}</Button>
     </SpotTarget>
-    {#if corner.state && corner.warn}<p class="warnline">{corner.state}</p>{/if}
-    <p class="later"><span class="ring" aria-hidden="true">○</span><span>{t.later}&nbsp;· <span class="rec">{t.laterRec}</span>, {t.laterSurface}</span></p>
+    <!-- Rule 1: the reason of a locked button stands on its own line under it, never cut off. -->
+    {#if lockReason}<p class="reason" role="status">{lockReason}</p>{/if}
+    {#if corner.state && corner.warn}<p class="warnline">{t.ref}: {corner.state}</p>{/if}
+    <p class="later">{t.later}</p>
   {:else}
     <ul class="rows">
       <li class="row set">
@@ -86,10 +79,7 @@
       {:else if tour.now}
         <!-- M10b: Kerf does not know the outline; the laser shows whether every hole lies on the part. -->
         <li class="below box">
-          <div class="intro">
-            <p class="how">{t.unknown} {t.lies}</p>
-            {#if pattern}<div class="mini"><HolePicture {pattern} /></div>{/if}
-          </div>
+          <p class="how">{t.unknown}</p>
           <SpotTarget id="frame">
             <Button
               variant={variant(tour)}
@@ -109,7 +99,7 @@
             <Button disabled={tour.busy} onclick={() => holeSetup.skip()}>{t.skip}</Button>
             <p class="sub">{t.alignCornerOnly}</p>
           {/if}
-          <p class="later"><span class="ring" aria-hidden="true">○</span><span>{t.laterOnly}</span></p>
+          <p class="later">{t.laterOnly}</p>
         </li>
       {:else}
         <li class="row" class:set={tour.set} class:optional={!tour.set}>
@@ -162,24 +152,14 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-  }
-  .intro {
-    display: flex;
-    gap: var(--space-2);
-    align-items: flex-start;
-  }
-  .intro .how {
-    flex: 1;
     min-width: 0;
   }
-  /* The part in small, with its reference: the words refer to it. */
-  .mini {
-    flex: none;
-    width: 104px;
-    height: 72px;
-    background: var(--canvas);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-s);
+  /* The reason of a locked button, on its own line under it (rule 1). */
+  .reason {
+    margin: 0;
+    font-size: 13px;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
   }
   .how {
     margin: 0;
@@ -189,23 +169,11 @@
   }
   .later {
     margin: 0;
-    display: flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: 36px;
+    padding-top: var(--space-2);
     border-top: 1px solid var(--border);
     font-size: 14px;
+    line-height: 1.35;
     color: var(--text-2);
-  }
-  .ring {
-    flex: none;
-    width: 14px;
-    color: var(--text-muted);
-    text-align: center;
-  }
-  .rec {
-    color: var(--accent);
-    font-weight: 600;
   }
   .warnline {
     margin: 0;
