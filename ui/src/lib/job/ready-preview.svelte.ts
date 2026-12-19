@@ -1,7 +1,10 @@
 import { untrack } from 'svelte';
 import { isTauri } from '../backend';
+import { plate } from '../cam/plate.svelte';
 import { holeSetup } from '../hole-setup.svelte';
 import { machine } from '../machine.svelte';
+import { probeHole } from '../probe-hole.svelte';
+import { moveToLines } from '../sheet-shape';
 import { setup } from '../setup-state.svelte';
 import { sheetForm } from '../sheet-form.svelte';
 import { thc } from '../thc.svelte';
@@ -50,6 +53,8 @@ export function readyStep(params: URLSearchParams, interrupted: boolean): (() =>
     };
     if (refToo) void holeSetup.setRef().then(showTour);
     else showTour();
+    const probe = params.get('probe');
+    if (probe) previewProbe(probe);
     // The shape taken at the machine: its zero goes on it, then the search for a place.
     if (formParam === 'taken')
       void sheetForm.take().then(() => {
@@ -64,4 +69,20 @@ export function readyStep(params: URLSearchParams, interrupted: boolean): (() =>
     thcPrepared = true;
     void setup.setThc();
   };
+}
+
+const PROBE_STEPS = ['spot', 'confirm', 'cutting', 'failed', 'mid', 'result', 'far'] as const;
+
+/**
+ * `&probe=spot|confirm|cutting|failed|mid|result|far`: the test hole for the laser offset (11.9) at
+ * that step. The offset is set to the mockup's (X 42, Y -18.5, entered 17 days ago, never
+ * checked) and the torch goes to a free spot of the sheet first, so the checks of step 1 pass.
+ */
+function previewProbe(step: string) {
+  const wco = machine.status?.wco;
+  if (!wco || !(PROBE_STEPS as readonly string[]).includes(step)) return;
+  sheetForm.setLaser(42, -18.5, { at: Date.now() - 17 * 86_400_000, checkedAt: null, thickness: null });
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+  const spot: [number, number] = [clamp(wco.x + 0.6 * plate.sheet.w, 60, 940), clamp(wco.y + 0.6 * plate.sheet.h, 60, 1440)];
+  void job.sequence(moveToLines(spot), () => '').then(() => probeHole.preview(step as (typeof PROBE_STEPS)[number]));
 }

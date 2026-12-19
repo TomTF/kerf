@@ -260,6 +260,10 @@ export const jobDe = {
       sheet: {
         name: 'Blech',
         corner: 'Ecke links vorne',
+        part: 'Teil',
+        free: (n: number, time: string) => `Freie Form, ${n === 1 ? '1 Punkt' : `${n} Punkte`}, abgefahren ${time}`,
+        toured: 'Löcher abgefahren',
+        reference: { corner: 'Bezug Ecke links vorne', point: 'Bezug Punkt', centre: 'Bezug Mitte' },
         straight: 'liegt gerade',
         turned: (deg: string) => `${deg}° gedreht`,
         old: (when: string) => `Ecke von früher, gesetzt ${when}`,

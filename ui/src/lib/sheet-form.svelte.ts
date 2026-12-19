@@ -37,6 +37,7 @@ import { zeroing } from './zeroing.svelte';
 
 const KEY = 'kerf.form';
 const LASER_KEY = 'kerf.laser';
+const LASER_META_KEY = 'kerf.laser.meta';
 /** The torch counts as on point 1 within this (mm). */
 const ON_POINT = 0.5;
 /** The probe spot keeps this far from the job's cuts (mm). */
@@ -68,6 +69,16 @@ interface Saved {
 }
 
 type Offset = { x: number; y: number };
+/**
+ * What is known about the laser offset (11.9): when it was entered, when and for which sheet
+ * thickness a test hole checked it. Null times: not known (entered before Kerf noted them) or
+ * never checked.
+ */
+export interface LaserMeta {
+  at: number | null;
+  checkedAt: number | null;
+  thickness: number | null;
+}
 const sameOffset = (a: Offset, b: Offset) => a.x === b.x && a.y === b.y;
 /** Where the surface was probed (machine X/Y) and the Z zero it gave (machine.zero.z). */
 interface Probed {
@@ -116,6 +127,7 @@ class SheetForm {
   laser = $state({ x: 0, y: 0 });
   /** The laser offset the points were traced with; null without points. */
   tracedWith = $state<Offset | null>(null);
+  laserMeta = $state<LaserMeta>({ at: null, checkedAt: null, thickness: null });
   /** Where the surface was probed last and the Z zero that gave; null: not since Kerf knows. */
   probedAt = $state<Probed | null>(null);
   /** "Im Bild wählen": the points in the picture can be tapped (M9c). */
@@ -149,6 +161,9 @@ class SheetForm {
     if (s.tracedWith && finite(s.tracedWith.x) && finite(s.tracedWith.y)) this.tracedWith = { x: s.tracedWith.x, y: s.tracedWith.y };
     const l = read<{ x: number; y: number }>(LASER_KEY);
     if (finite(l.x) && finite(l.y)) this.laser = { x: l.x, y: l.y };
+    const lm = read<LaserMeta>(LASER_META_KEY);
+    const time = (v: unknown) => (finite(v) ? v : null);
+    this.laserMeta = { at: time(lm.at), checkedAt: time(lm.checkedAt), thickness: time(lm.thickness) };
   }
 
   #save() {
@@ -482,9 +497,13 @@ class SheetForm {
    * to trace again); a taken shape is checked at point 1 again with the new offset, like after a
    * homing: the zero, a fit and its turn stay, so this works with a rest job loaded too.
    */
-  setLaser(x: number, y: number) {
+  setLaser(x: number, y: number, meta?: LaserMeta) {
+    const changed = x !== this.laser.x || y !== this.laser.y;
     this.laser = { x, y };
     write(LASER_KEY, this.laser);
+    // Typed in: a new value nobody checked yet. A measured one comes with its own facts.
+    if (meta || changed) this.laserMeta = meta ?? { at: Date.now(), checkedAt: null, thickness: null };
+    write(LASER_META_KEY, this.laserMeta);
     if (this.taken && this.tracedWith && !sameOffset(this.tracedWith, this.laser)) {
       this.taken = { ...this.taken, recheck: true };
       this.#save();

@@ -11,6 +11,8 @@ export interface UsedArea extends Box {
   at: number;
   /** Outlines of the parts cut there (SVG path, sheet mm), drawn faintly; absent when not known. */
   d?: string;
+  /** A test hole for the laser offset (11.9), not a cut job: its label says "Probeloch". */
+  probe?: true;
 }
 
 const E = 1e-6;
@@ -59,10 +61,10 @@ export function readUsed(raw: unknown): UsedArea[] {
   const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
   return raw.flatMap((a: unknown) => {
     if (!a || typeof a !== 'object') return [];
-    const { minX, minY, maxX, maxY, at, d } = a as Record<string, unknown>;
+    const { minX, minY, maxX, maxY, at, d, probe } = a as Record<string, unknown>;
     if (![minX, minY, maxX, maxY, at].every(finite) || (maxX as number) <= (minX as number) || (maxY as number) <= (minY as number)) return [];
     const area: UsedArea = { minX: minX as number, minY: minY as number, maxX: maxX as number, maxY: maxY as number, at: at as number };
-    return [typeof d === 'string' && d ? { ...area, d } : area];
+    return [{ ...area, ...(typeof d === 'string' && d ? { d } : {}), ...(probe === true ? { probe } : {}) }];
   });
 }
 

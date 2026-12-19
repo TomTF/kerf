@@ -11,7 +11,7 @@
   import { smallView } from '../sheet-view-box';
   import { isTauri } from '../backend';
   import { job } from '../job/job.svelte';
-  import { confirmText, thcStartLabels } from '../job/preflight';
+  import { confirmText, thcStartLabels, type ConfirmShape } from '../job/preflight';
   import { StartConfirm } from '../job/start-confirm.svelte';
   import { formatSeconds } from '../machine-format';
   import { machine } from '../machine.svelte';
@@ -20,6 +20,7 @@
   import { setup } from '../setup-state.svelte';
   import { tourMissing } from '../holes-setup';
   import { holeSetup } from '../hole-setup.svelte';
+  import { sheetForm } from '../sheet-form.svelte';
   import { phase } from '../phase-state.svelte';
 
   /**
@@ -100,6 +101,11 @@
       open: setup.current.open,
     }),
   );
+  /** What lies on the table when it is no rectangle (E5): the traced shape, the hole pattern. */
+  const shape = $derived.by((): ConfirmShape | undefined => {
+    if (holeSetup.how && setup.holeTour) return { kind: 'holes', how: holeSetup.how, tour: setup.holeTour };
+    return sheetForm.free && sheetForm.taken ? { kind: 'free', points: sheetForm.points.length, at: sheetForm.taken.at } : undefined;
+  });
   const confirmation = $derived(
     p
       ? confirmText({
@@ -116,6 +122,7 @@
           now: Date.now(),
           rotation: job.rotation,
           items: setup.items ?? [],
+          shape: shape,
         })
       : null,
   );
@@ -178,7 +185,7 @@
       </ul>
       <div class="sheetrow" class:caution>
         <SheetPicture sheet={plate.sheet} job={outline} rotation={job.rotation} locked={lockedBoxes} view={small.view} width={132} height={small.height} plain />
-        <p class="sheettext"><span class="rowname">{m().preflight.confirm.sheet.name}</span>{confirmation.sheet.text}</p>
+        <p class="sheettext"><span class="rowname">{confirmation.sheetName}</span>{confirmation.sheet.text}</p>
       </div>
       {#if caution}
         <label class="tick">

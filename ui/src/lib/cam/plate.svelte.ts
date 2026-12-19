@@ -708,6 +708,14 @@ class Plate {
     return this.arrange();
   }
 
+  /** A test hole for the laser offset (11.9) locks its area; returns it for undo. */
+  lockProbe(box: Box, at: number): UsedArea {
+    const area: UsedArea = { ...box, at, probe: true };
+    this.used = [...this.used, area];
+    this.save();
+    return area;
+  }
+
   /** A tap on a locked area frees it (parts fell out, or a mistake); returns it for undo. */
   freeUsed(index: number): UsedArea | null {
     const a = this.used[index];

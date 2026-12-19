@@ -44,6 +44,7 @@ export const cutEn: typeof cutDe = {
       zero: 'Front left corner',
       usedLabel: (time: string) => `cut ${time} · locked`,
       usedLabelShort: (time: string) => `${time} locked`,
+      probeLabel: (time: string) => `Test hole ${time}`,
       pickArea: 'Select the locked area',
     },
 

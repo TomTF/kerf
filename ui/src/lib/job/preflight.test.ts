@@ -262,6 +262,27 @@ describe('confirmText', () => {
     now: at(11, 0),
   };
 
+  it('names a traced free shape by its points and when it was traced (E5)', () => {
+    const items = preflight(facts({ homed: true, zero: base.zero }));
+    const c = confirmText({ ...base, items, shape: { kind: 'free', points: 6, at: at(10, 10) } });
+    expect(c.sheet).toEqual({ text: 'Freie Form, 6 Punkte, abgefahren 10:10', caution: null });
+    expect(c.sheetName).toBe('Blech');
+    // A shape does not hide that the corner is old: the tick stays.
+    const old = confirmText({ ...base, zero: { x: at(9, 0), y: at(9, 0), z: at(9, 0) }, cutAt: at(9, 30), items, shape: { kind: 'free', points: 6, at: at(8, 0) } });
+    expect(old.sheet.caution).not.toBeNull();
+  });
+
+  it('names the reference of a hole pattern and its tour, the row "Teil" (E5)', () => {
+    const items = preflight(facts({ homed: true, zero: base.zero }));
+    const row = (tour: 'done' | 'first' | 'open', rotation = 0) =>
+      confirmText({ ...base, items, rotation, shape: { kind: 'holes', how: 'corner', tour } });
+    expect(row('done').sheet.text).toBe('Bezug Ecke links vorne, gesetzt 10:42 · Löcher abgefahren');
+    expect(row('done').sheetName).toBe('Teil');
+    expect(row('first').sheet.text).toBe('Bezug Ecke links vorne, gesetzt 10:42 · Löcher beim ersten Teil abgefahren');
+    expect(row('open', 2.4).sheet.text).toBe('Bezug Ecke links vorne, gesetzt 10:42 · 2,4° gedreht');
+    expect(row('open').sheet.text).toBe('Bezug Ecke links vorne, gesetzt 10:42');
+  });
+
   it('names the real values and the open points', () => {
     const items = preflight(facts({ homed: true, zero: base.zero }));
     const c = confirmText({ ...base, items });

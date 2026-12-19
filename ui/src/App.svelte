@@ -141,6 +141,10 @@
   //   with "Löcher beim ersten Teil abgefahren" `…&ready=all&tour=first&confirm`,
   //   Fertig with "Nächstes Teil" `?connect&holes&job=sheet&ready=all&run=3&end=done`, after
   //   tapping it (reference open again) `…&run=3&end=done&nextpart`.
+  // - `&probe=spot|confirm|cutting|failed|mid|result|far` (with `?connect&job=sheet&demo&ready=all`):
+  //   the test hole for the laser offset (11.9, E6 to E6c) at that step: pick a spot, the question,
+  //   cutting, stopped, crosshair on the middle, the result (0.8 mm off), the question at 14 mm.
+  //   The torch goes to a free spot first; the offset is X 42, Y -18.5, never checked.
   // - `?reset` starts without an interruption saved by an earlier preview; the params above that
   //   load or run a job do so too, so a screenshot always starts from a known state.
   const formParam = isTauri ? null : params.get('form');

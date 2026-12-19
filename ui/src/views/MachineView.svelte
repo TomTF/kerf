@@ -5,6 +5,8 @@
   import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
+  import ProbeFlow from '../lib/components/ProbeFlow.svelte';
+  import ProbePanel from '../lib/components/ProbePanel.svelte';
   import FormPanel from '../lib/components/FormPanel.svelte';
   import HoleJobPanel from '../lib/components/HoleJobPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
@@ -31,6 +33,7 @@
   import { finish } from '../lib/finish-state.svelte';
   import { sheetForm } from '../lib/sheet-form.svelte';
   import { holeSetup } from '../lib/hole-setup.svelte';
+  import { probeHole } from '../lib/probe-hole.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -241,7 +244,10 @@
      in columns of their own (wide) or the phase card as a tab beside position and jog (narrow).
      The inputs are a tab on both. -->
 {#snippet phaseCard()}
-  {#if interrupted}
+  {#if probeHole.flow}
+    <!-- The test hole for the laser offset (11.9) takes the place of the steps while it is open. -->
+    <ProbeFlow />
+  {:else if interrupted}
     <!-- Unterbrochen: where the job stopped and the way on, nothing of the set-up beside it. -->
     <InterruptedCard i={interrupted} {onsimulate} />
   {:else if isFinished}
@@ -332,6 +338,8 @@
         {@render phaseCard()}
       {:else if shown === 'inputs'}
         <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
+      {:else if shown === 'job' && probeHole.flow}
+        <ProbePanel />
       {:else if shown === 'job' && formView}
         <FormPanel />
       {:else if shown === 'job' && holesView}

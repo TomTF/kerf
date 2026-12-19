@@ -49,6 +49,7 @@ export const cutDe = {
       /** At the edge of the areas cut already (S1); the short one where the long one has no room. */
       usedLabel: (time: string) => `geschnitten ${time} · gesperrt`,
       usedLabelShort: (time: string) => `${time} gesperrt`,
+      probeLabel: (time: string) => `Probeloch ${time}`,
       /** A tap on a locked area selects it. */
       pickArea: 'Gesperrte Fläche wählen',
     },

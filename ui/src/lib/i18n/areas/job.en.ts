@@ -226,6 +226,10 @@ export const jobEn: typeof jobDe = {
       sheet: {
         name: 'Sheet',
         corner: 'Front left corner',
+        part: 'Part',
+        free: (n: number, time: string) => `Free shape, ${n === 1 ? '1 point' : `${n} points`}, traced ${time}`,
+        toured: 'Holes toured',
+        reference: { corner: 'Reference front left corner', point: 'Reference point', centre: 'Reference centre' },
         straight: 'lies straight',
         turned: (deg: string) => `turned ${deg}°`,
         old: (when: string) => `Corner from before, set ${when}`,

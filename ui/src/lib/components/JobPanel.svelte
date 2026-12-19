@@ -2,6 +2,7 @@
   import Button from './Button.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
   import JobPreview from './JobPreview.svelte';
+  import LaserRow from './LaserRow.svelte';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
   import { listFindings } from '../job/checks';
@@ -97,6 +98,7 @@
     {#if job.result && !job.busy}<p class="muted" role="status">{job.result}</p>{/if}
     <!-- A calm placeholder: loading a job is step 2 of "Ablauf". -->
     {#if !job.busy}<p class="placeholder">{t.noJob}</p>{/if}
+    {#if machine.link === 'connected'}<LaserRow />{/if}
   </div>
 {:else}
   <div class="job">
@@ -180,6 +182,7 @@
       {/if}
     {/if}
     {#if transfer}<p class="muted transfer">{t.facts.transfer}: {transfer}</p>{/if}
+    {#if machine.link === 'connected'}<LaserRow />{/if}
   </div>
 {/if}
 

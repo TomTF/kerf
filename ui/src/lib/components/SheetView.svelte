@@ -144,7 +144,11 @@
     const t = m().cut.board;
     // Below the sheet, past the corner's label ("Ecke links vorne").
     const belowX = outline ? 0 : font * (t.zero.length * 0.56 + 1.5);
-    return usedLabels(used, font, taken, (at) => t.usedLabel(clockTime(at)), (at) => t.usedLabelShort(clockTime(at)), belowX).map((l) => ({
+    // A test hole for the laser offset (11.9) is no cut job: "Probeloch 12:52".
+    const holes = new Set(used.filter((a) => a.probe).map((a) => a.at));
+    const long = (at: number) => (holes.has(at) ? t.probeLabel(clockTime(at)) : t.usedLabel(clockTime(at)));
+    const short = (at: number) => (holes.has(at) ? t.probeLabel(clockTime(at)) : t.usedLabelShort(clockTime(at)));
+    return usedLabels(used, font, taken, long, short, belowX).map((l) => ({
       ...l,
       y: sheet.h - l.y,
     }));

@@ -6,7 +6,9 @@ import type { MachineState } from '../backend/types';
 import { num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
 import { sameVolts } from '../thc-format';
+import type { Tour } from '../holes-setup';
 import type { Axis } from '../jog';
+import type { RefHow } from '../sketch/holes';
 
 /** Homing seen since connecting. */
 export interface Homing {
@@ -401,13 +403,23 @@ export interface ConfirmFacts {
   /** Sheet turned by the edge measurement (degrees); 0 straight. */
   rotation?: number;
   items: PreflightItem[];
+  /** What lies on the table when it is no rectangle: a traced free shape or a hole pattern (E5). */
+  shape?: ConfirmShape;
 }
+
+/**
+ * The free shape (4a): its points and when it was traced. A hole pattern (6b): how its reference
+ * was found and the state of the tour of its holes.
+ */
+export type ConfirmShape = { kind: 'free'; points: number; at: number } | { kind: 'holes'; how: RefHow; tour: Tour };
 
 export interface ConfirmText {
   title: string;
   note: string;
   /** The real values: job, pierces, duration. The zero is in `sheet`, in words (11.8). */
   facts: string[];
+  /** The name of that row: "Blech", for a hole pattern "Teil". */
+  sheetName: string;
   /** The row "Blech": where the corner is and how the sheet lies; `caution`: a tick Starten waits for. */
   sheet: SheetRow;
   /** Points of the list still open, or null. The THC has its own lines in the confirmation. */
@@ -482,7 +494,14 @@ export function sheetRow(f: ConfirmFacts): SheetRow {
   }
   if (at === null) return { text: c.unknown, caution: { tick: c.unknownTick } };
   if (!fresh) return { text: c.old(whenText(at, f.now)), caution: { tick: c.oldTick(whenText(at, f.now, true)) } };
-  return { text: `${c.corner}, ${m().preflight.zero.setAt(clockTime(at))} · ${turn}`, caution: null };
+  const s = f.shape;
+  if (s?.kind === 'free') return { text: c.free(s.points, clockTime(s.at)), caution: null };
+  const setAt = m().preflight.zero.setAt(clockTime(at));
+  if (s?.kind === 'holes') {
+    const tour = s.tour === 'done' ? c.toured : s.tour === 'first' ? m().machine.part.firstPart : null;
+    return { text: `${c.reference[s.how]}, ${setAt}${[tour, f.rotation ? turn : null].map((p) => (p ? ` · ${p}` : '')).join('')}`, caution: null };
+  }
+  return { text: `${c.corner}, ${setAt} · ${turn}`, caution: null };
 }
 
 export function confirmText(f: ConfirmFacts): ConfirmText {
@@ -494,6 +513,7 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
     title: f.simulated ? c.titleSim : f.resumedAt ? c.titleFrom(f.resumedAt) : c.title,
     note: f.simulated ? c.noteSim : c.note,
     facts: [f.name, c.pierces(f.pierces, durationText(f.duration))],
+    sheetName: f.shape?.kind === 'holes' ? c.sheet.part : c.sheet.name,
     sheet,
     open: open.length ? c.open(open.join(', ')) : null,
     again: restZeroMoved(f.zero, f.restAfter) ? `${t.restZeroMoved}.` : null,
