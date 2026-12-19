@@ -7,7 +7,8 @@ import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, plac
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
 
-export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
+/** `dim`: "Bemaßen", a size of one element or between two (dim.ts). */
+export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'dim';
 
 /** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
 export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance';

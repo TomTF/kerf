@@ -54,7 +54,7 @@
     origin.sketch = null;
   }
 
-  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc'];
+  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'dim'];
   const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
   const t = $derived(m().draw.sketch);
 

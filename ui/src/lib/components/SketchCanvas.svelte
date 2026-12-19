@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dimTap } from '../sketch/dim';
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
   import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
@@ -116,16 +117,29 @@
   /** Taps of the tool so far, and where the finger is now. */
   let pending = $state<Snap[]>([]);
   let hover = $state<Snap | null>(null);
+  /** "Bemaßen": the element waiting for a second tap, the one under the pressed finger, and whether the last pair had no size. */
+  let dimFirst = $state<number | null>(null);
+  let press = $state<number | null>(null);
+  let dimNone = $state(false);
   $effect(() => {
     // A new tool, or the sketch jumped (undo, clearing): start over.
     void sketch.tool;
     void sketch.jumps;
     pending = [];
+    dimFirst = null;
+    dimNone = false;
   });
+  /** An element of the sketch itself under the finger (a pattern copy carries no sizes of its own). */
+  const dimHit = (at: { x: number; y: number }) => {
+    const id = hitEnt(at);
+    return id !== null && !ex.byEnt.has(id) ? id : null;
+  };
 
   /** Ends a line chain (Fertig / Escape). */
   export function finish() {
     pending = [];
+    dimFirst = null;
+    dimNone = false;
   }
 
   /** The tapped point if it still exists, else a new one there. */
@@ -217,7 +231,7 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let gesture: {
     /** `label`: on a size label; a tap opens it, moving pans. `badge`: on the "7×" of a pattern. */
-    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge';
+    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim';
     tap?: SizeTap;
     pat?: number;
     id?: number;
@@ -280,11 +294,18 @@
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
       if (gesture?.kind === 'point') stopDrag();
+      press = null;
       const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
       gesture = { kind: 'pinch', x0: (p.x + q.x) / 2, y0: (p.y + q.y) / 2, view0: { ...view }, moved: true, d0: Math.hypot(p.x - q.x, p.y - q.y) };
       return;
     }
     const at = world(e);
+    // "Bemaßen": what is under the finger lights up; sliding the finger moves it; letting go takes it.
+    if (sketch.tool === 'dim') {
+      press = dimHit(at);
+      gesture = { kind: 'dim', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+      return;
+    }
     let pt = sketch.tool === 'select' ? hitPoint(at) : null;
     // Sizes are tapped with "Auswählen" only; the drawing tools put points there.
     const label = sketch.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-tap]') : null;
@@ -314,8 +335,12 @@
   function move(e: PointerEvent) {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const at = world(e);
-    if (sketch.tool !== 'select') hover = snap(at);
+    if (sketch.tool !== 'select' && sketch.tool !== 'dim') hover = snap(at);
     if (!gesture) return;
+    if (gesture.kind === 'dim') {
+      press = dimHit(at);
+      return;
+    }
     if (gesture.kind === 'pinch' && pointers.size === 2) {
       const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
       const v0 = gesture.view0;
@@ -351,6 +376,15 @@
     if (pointers.size > 0) return;
     gesture = null;
     if (!g) return;
+    if (g.kind === 'dim') {
+      const step = dimTap(sketch.s, dimFirst, press);
+      press = null;
+      dimFirst = step.first;
+      dimNone = step.none;
+      sketch.pick(step.select);
+      if (step.open) onsize?.(step.open);
+      return;
+    }
     if (g.kind === 'point') {
       if (g.moved) stopDrag(g.onto, g.id);
       else tapEnt(world(e));
@@ -844,7 +878,7 @@
   const preview = $derived.by(() => {
     const p = hover;
     const t = sketch.tool;
-    if (!p || t === 'select') return '';
+    if (!p || t === 'select' || t === 'dim') return '';
     const [a, b] = pending;
     if (!a) return '';
     if (t === 'line') return `M${sx(a.x)} ${sy(a.y)}L${sx(p.x)} ${sy(p.y)}`;
@@ -871,6 +905,7 @@
       rect: next ? h.rectEnd : h.rectStart,
       circle: next ? h.circleEdge : h.circleCentre,
       arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
+      dim: dimNone ? h.dimNone : dimFirst === null ? h.dimFirst : h.dimSecond,
     }[sketch.tool];
   });
   $effect(() => {
@@ -918,7 +953,7 @@
       {/each}
     {/each}
     {#each sketch.s.ents as e (e.id)}
-      <path class="ent" class:help={isHelp(e)} class:sel={sketch.sel.includes(e.id)} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+      <path class="ent" class:help={isHelp(e)} class:sel={sketch.sel.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
     {/each}
     {#if refMark}
       <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
@@ -936,7 +971,7 @@
       <circle class="pt" cx={sx(p.x)} cy={sy(p.y)} r="4" />
     {/each}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
-    {#if hover && sketch.tool !== 'select'}
+    {#if hover && sketch.tool !== 'select' && sketch.tool !== 'dim'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
     {#each scene.items as l (l.key)}
@@ -1049,6 +1084,12 @@
   .ent.sel {
     stroke: var(--accent);
     stroke-width: 3.5;
+  }
+  /* "Bemaßen": the element under the pressed finger, taken when it is let go. */
+  .ent.press {
+    stroke: var(--accent);
+    stroke-width: 6;
+    stroke-opacity: 0.6;
   }
   /* Copies of a pattern: like the elements, a bit quieter; they carry no sizes of their own. */
   .copy {

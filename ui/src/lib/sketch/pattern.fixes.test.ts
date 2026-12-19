@@ -158,14 +158,14 @@ describe('fixes', () => {
     const { s, p } = holeGrid(450, 450, 6, 44, 45, 9);
     const [f] = check(s);
     expect(f?.tight.length).toBeGreaterThan(0);
-    const ways = fixes(s, f!);
+    // The search stops after its time budget; under a full parallel run that cut it off empty.
+    const ways = fixes(s, f!, undefined, 10_000);
     const [first] = ways;
     expect(first).toMatchObject({ kind: 'fewerGrid', dx: 11, dy: 11 });
     const draft = JSON.parse(JSON.stringify(s)) as Sketch;
     applyFix(draft, p.id, first!);
     expect(solve(draft, { count: false }).ok).toBe(true);
     expect(check(draft)).toEqual([]);
-    // About 2000 holes: under a full parallel run this takes longer than the 5 s default.
   }, 20_000);
 
   it('keeps left-out places by column and row when a grid changes', () => {

@@ -96,6 +96,7 @@ export const drawDe = {
         rect: 'Rechteck',
         circle: 'Kreis',
         arc: 'Bogen',
+        dim: 'Bemaßen',
       },
       redo: 'Wiederherstellen',
       /** The switch: a tap adds to the selection instead of replacing it. */
@@ -240,6 +241,9 @@ export const drawDe = {
         arcStart: 'Anfang des Bogens antippen',
         arcEnd: 'Ende des Bogens antippen',
         arcThrough: 'Punkt auf dem Bogen antippen',
+        dimFirst: 'Element antippen, das ein Maß bekommt',
+        dimSecond: 'Noch einmal antippen: sein eigenes Maß · ein zweites Element: das Maß dazwischen',
+        dimNone: 'Zwischen diesen beiden gibt es kein Maß · ein anderes Element antippen',
       },
       grid: (mm: string) => `Raster ${mm} mm`,
       canvas: (n: number) => `Skizze, ${n} Elemente`,
