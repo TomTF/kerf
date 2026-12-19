@@ -444,7 +444,8 @@
       </ol>
     {/if}
     {#if (!confirming && pinned.length) || start}
-      <div class="start">
+      <!-- The start question takes the list's place at the top, not a box at the foot of an empty card. -->
+      <div class="start" class:asking={confirming}>
         {#if !confirming && pinned.length}
           <!-- Later steps in red or amber: always in view, right above Start. -->
           <ol class="pinned">
@@ -807,6 +808,10 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+  .start.asking {
+    margin-top: 0;
+    padding-top: 0;
   }
   .pinned {
     margin: 0;

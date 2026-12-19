@@ -192,7 +192,10 @@
         {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
       </ul>
       <div class="sheetrow" class:caution>
-        <SheetPicture sheet={plate.sheet} job={outline} rotation={job.rotation} locked={lockedBoxes} view={small.view} width={132} height={small.height} plain />
+        <!-- A hole pattern has no sheet: an empty sheet corner would say nothing, the words say it all. -->
+        {#if tour === null}
+          <SheetPicture sheet={plate.sheet} job={outline} rotation={job.rotation} locked={lockedBoxes} view={small.view} width={132} height={small.height} plain />
+        {/if}
         <p class="sheettext"><span class="rowname">{confirmation.sheetName}</span>{confirmation.sheet.text}</p>
       </div>
       {#if caution}
@@ -203,7 +206,8 @@
       {/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}
       {#if untoured}
-        <p class="openline strong">{pt.notToured}</p>
+        <!-- Skipping the tour is a choice: said plainly; on the machine the tick above asks for it. -->
+        <p class="plainline">{pt.notToured}</p>
         <p class="muted">{pt.notTouredNote}</p>
       {:else if tour === 'first'}
         <p class="thcline">{pt.firstPart}</p>
@@ -344,8 +348,9 @@
     height: 24px;
     accent-color: var(--warn);
   }
-  .openline.strong {
+  .plainline {
     font-weight: 600;
+    color: var(--text);
   }
   .pair {
     display: grid;
