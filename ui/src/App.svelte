@@ -413,7 +413,7 @@
   }
   /* A view appears (concept 11.11): its root fades in once. */
   main > :global(*) {
-    animation: k-fade 160ms var(--ease-out);
+    animation: k-enter 220ms var(--ease-out);
   }
   header {
     min-height: 64px;

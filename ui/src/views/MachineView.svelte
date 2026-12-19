@@ -439,7 +439,7 @@
   /* A tab or another phase card appears (concept 11.11). */
   .panel > :global(*),
   .col.fill > :global(*) {
-    animation: k-fade 160ms var(--ease-out);
+    animation: k-enter 220ms var(--ease-out);
   }
   .panel {
     flex: 1;
