@@ -402,8 +402,8 @@
           </div>
         {/if}
       {/if}
-      {#if cut?.checked}
-        <p class="muted">{ownValues ? t.material.ownPrefix : ''}{plate.cutOverride?.checkedAt ? checkedText(plate.cutOverride.checkedAt) : t.material.checked}</p>
+      {#if cut?.checked && plate.cutOverride?.checkedAt}
+        <p class="muted">{ownValues ? t.material.ownPrefix : ''}{checkedText(plate.cutOverride.checkedAt)}</p>
       {:else if cut && ownValues}
         <p class="guide"><strong>{t.material.ownTitle}</strong> {t.material.ownHint}</p>
       {:else if cut}

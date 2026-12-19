@@ -4,7 +4,7 @@
 //! `setLanguage` (German until then). `planJob` speaks the language of its CAM options
 //! (`options.lang`), like the program it writes.
 
-use kerf_cam::cam::{CamOptions, plan};
+use kerf_cam::cam::{CamOptions, RAPID_RATE_XY, plan};
 use kerf_cam::nest::{Sheet, Used, arrange_around};
 use kerf_cam::table::CutParams;
 use kerf_cam::templates::Template;
@@ -57,7 +57,7 @@ struct JobIn {
 /// Plans the job: `{ gcode, toolpaths, warnings }`.
 #[wasm_bindgen(js_name = planJob)]
 pub fn plan_job(input: &str) -> String {
-    run(input, |j: JobIn| {
+    run(input, |mut j: JobIn| {
         if j.parts.is_empty() {
             return Err(j
                 .options
@@ -65,6 +65,8 @@ pub fn plan_job(input: &str) -> String {
                 .pick("Keine Teile auf der Tafel", "No parts on the sheet")
                 .into());
         }
+        // The chart has feeds above what the machine drives (thin sheet); FluidNC would clip them.
+        j.cut.feed = j.cut.feed.min(RAPID_RATE_XY);
         let p = plan(&j.parts, &j.cut, &j.options);
         let gcode = gcode::program(&j.name, &p, &j.cut, &j.options)?;
         Ok(json!({ "gcode": gcode, "toolpaths": p.toolpaths, "warnings": p.warnings }))
@@ -140,6 +142,10 @@ mod tests {
     use super::*;
 
     fn job(options: Value) -> Value {
+        job_at_feed(options, None)
+    }
+
+    fn job_at_feed(options: Value, feed: Option<f64>) -> Value {
         let ring = Placement {
             shape: Template::Ring {
                 d: 80.0,
@@ -152,12 +158,24 @@ mod tests {
             rot: 0.0,
             name: "Ring".into(),
         };
-        let cut = kerf_cam::table::builtin().swap_remove(0);
+        let mut cut = kerf_cam::table::builtin().swap_remove(0);
+        if let Some(f) = feed {
+            cut.feed = f;
+        }
         let mut input = json!({ "name": "T", "parts": [ring], "cut": cut });
         if !options.is_null() {
             input["options"] = options;
         }
         serde_json::from_str(&plan_job(&input.to_string())).unwrap()
+    }
+
+    #[test]
+    fn plan_job_caps_the_feed_at_the_machine_rate() {
+        let g = job_at_feed(Value::Null, Some(9000.0))["gcode"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!g.contains("F9000") && g.contains("F8000"), "{g}");
     }
 
     #[test]

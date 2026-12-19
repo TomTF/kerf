@@ -93,8 +93,8 @@ describe('cut overrides', () => {
     expect(fieldRange('feed', base).max).toBe(MAX_XY_RATE);
     expect(readOverrides({ a: { values: { feed: MAX_XY_RATE + 1 } } })).toEqual({});
     expect(readOverrides({ a: { values: { feed: MAX_XY_RATE } } })).toEqual({ a: { values: { feed: MAX_XY_RATE } } });
-    // Every table entry is within it.
-    expect(cam.cutTable().every((c) => c.feed <= MAX_XY_RATE)).toBe(true);
+    // Only thin sheet in the chart is faster; planJob caps those feeds at the machine rate.
+    expect(cam.cutTable().filter((c) => c.feed > MAX_XY_RATE).every((c) => c.thickness <= 1.5)).toBe(true);
   });
 
   it('keeps the pierce height above the cut height', () => {

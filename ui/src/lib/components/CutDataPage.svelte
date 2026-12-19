@@ -131,10 +131,10 @@
     <Button variant="quiet" onclick={onclose}>‹ {t.back}</Button>
     <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}</span>{/if}</h2>
     <span class="spacer"></span>
-    <span class="state" class:ok={cut?.checked}>
-      {#if cut?.checked}✓ {plate.cutOverride?.checkedAt ? checkedText(plate.cutOverride.checkedAt) : m().cut.material.checked}{:else if changed}{t.own(changed)}{:else}{t.guide}{/if}
+    <span class="state" class:ok={cut?.checked && plate.cutOverride?.checkedAt}>
+      {#if cut?.checked && plate.cutOverride?.checkedAt}✓ {checkedText(plate.cutOverride.checkedAt)}{:else if changed}{t.own(changed)}{:else}{t.guide}{/if}
     </span>
-    {#if cut && !cut.checked}<Button label={t.testGoodLabel} onclick={testGood}>{t.testGood}</Button>{/if}
+    {#if cut && !plate.cutOverride?.checkedAt}<Button label={t.testGoodLabel} onclick={testGood}>{t.testGood}</Button>{/if}
     <Button variant="quiet" label={t.resetLabel} disabled={changed === 0} onclick={resetAll}>{t.reset}</Button>
   </header>
 

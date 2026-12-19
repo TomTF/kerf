@@ -1583,7 +1583,7 @@ mod tests {
             w: 60.0,
             h: 40.0,
             r: 0.0,
-            hole_d: 1.0,
+            hole_d: 0.5,
             inset: 10.0,
             nx: 1,
             ny: 1,

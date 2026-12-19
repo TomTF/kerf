@@ -17,7 +17,7 @@ export const cutDe = {
       removedAll: (n: number) => (n === 1 ? '1 Teil entfernt.' : `Alle ${n} Teile entfernt.`),
       noRoom: 'Für ein weiteres Teil ist kein Platz frei. Blech vergrößern oder anordnen.',
       checked: (cut: string) => `${cut}: als geprüft gespeichert.`,
-      reset: (cut: string) => `${cut}: zurück auf Richtwerte.`,
+      reset: (cut: string) => `${cut}: zurück auf die Tabellenwerte.`,
     },
 
     /** The bar above the sheet and the sheet itself. */
@@ -90,21 +90,21 @@ export const cutDe = {
       ownPrefix: 'Eigene Werte · ',
       ownTitle: 'Eigene Werte.',
       ownHint: 'Nach einem Probeschnitt als geprüft markieren.',
-      guideTitle: 'Richtwerte.',
-      guideHint: 'Vor dem ersten Schnitt mit dem Handbuch des Powermax 45 SYNC abgleichen.',
+      guideTitle: 'Werte von Hypertherm.',
+      guideHint: 'Schnitttabelle 810500MU, Powermax 45 SYNC, 45 A, Luft. Ein Probeschnitt entscheidet.',
     },
 
     /** The cut data page (S2): each value with what it does, own values, help per cut edge. */
     cutData: {
       label: 'Schnittdaten',
       back: 'Schneiden',
-      guide: 'Richtwerte aus dem Handbuch, mit Probeschnitt prüfen',
+      guide: 'Werte von Hypertherm, ein Probeschnitt entscheidet',
       own: (n: number) => (n === 1 ? '1 Wert geändert, ↺ setzt ihn zurück' : `${n} Werte geändert, ↺ setzt einzeln zurück`),
       /** Marks the values as checked: the test cut was good. */
       testGood: 'Probeschnitt gut',
       testGoodLabel: 'Nach einem guten Probeschnitt als geprüft speichern',
       reset: 'Zurücksetzen',
-      resetLabel: 'Alle Werte zurück auf die Richtwerte',
+      resetLabel: 'Alle Werte zurück auf die Tabellenwerte',
       groups: { pierce: 'Einstechen', end: 'Ende der Kontur', cut: 'Schneiden' },
       /** Plain name, the technical word small behind it (rule 4), and what the value does. */
       rows: {
@@ -120,8 +120,8 @@ export const cutDe = {
       /** Under the overburn: it is one value for every material, Zurücksetzen leaves it. */
       allMaterials: 'gilt für alle Materialien',
       /** The button under a changed value: back to the guide value. */
-      resetValue: (name: string, value: string, unit: string) => `${name} zurück auf Richtwert ${value} ${unit}`,
-      valueReset: (name: string) => `${name} zurück auf Richtwert.`,
+      resetValue: (name: string, value: string, unit: string) => `${name} zurück auf Tabellenwert ${value} ${unit}`,
+      valueReset: (name: string) => `${name} zurück auf den Tabellenwert.`,
       machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte und kleine Löcher“.',
       help: {
         /** The same words as in Fertig, where the same help is offered. */

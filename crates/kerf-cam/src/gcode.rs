@@ -529,7 +529,7 @@ mod tests {
         }];
         let p = plan(&parts, &cut, &o);
         let g = program("Test", &p, &cut, &o).unwrap();
-        assert!(g.contains("(THC-Soll: 127 V)"), "{g}");
+        assert!(g.contains("(THC-Soll: 137 V)"), "{g}");
         // Per contour: probe, set Z, pierce height, on, delay, down, THC on/off, off.
         assert_eq!(g.matches("G38.2").count(), 2);
         assert_eq!(g.matches("M62 P0").count(), 2);
@@ -551,7 +551,7 @@ mod tests {
         assert!(g.contains("(Antasten ab Z6 bis Z-8, F1000, Schaltweg 1,5 mm)"));
         assert!(g.contains("\nM5 (Brenner aus)\nG0 Z15 (sichere Hoehe)\n"));
         // First XY move after the plunge carries the cut feed.
-        let after = &g[g.find("G1 Z1.5 F500").unwrap()..];
+        let after = &g[g.find("G1 Z3.2 F500").unwrap()..];
         assert!(
             after
                 .lines()
@@ -663,7 +663,7 @@ mod tests {
             }
         }
         assert!(
-            g_en.starts_with("%\n(THC target: 127 V)\n(Pierces: 4, cut length: "),
+            g_en.starts_with("%\n(THC target: 137 V)\n(Pierces: 4, cut length: "),
             "{g_en}"
         );
         assert!(

@@ -1457,7 +1457,7 @@ fn every_word_is_fluidnc_and_the_program_ends_safely() {
         a.plan.toolpaths.len()
     )));
     assert!(head[4].contains("Baustahl 3 mm"));
-    assert_eq!(head[5], "(Teile: 8, Fuge 1,4 mm)");
+    assert_eq!(head[5], "(Teile: 8, Fuge 0,8 mm)");
     assert!(head[6].contains("Zuendhoehe 3,8 mm"));
     assert!(g.contains("(Kontur 1/27 - "));
 }
@@ -1672,13 +1672,13 @@ fn option_variants() {
     for t in a.plan.toolpaths.iter().filter(|t| t.kind == PathKind::Hole) {
         assert!(t.path.circle_diameter().is_none_or(|d| d + kerf >= 18.0));
     }
-    // 10 mm sheet: slow feed, high pierce, wide kerf.
+    // 10 mm sheet: slow feed, wide kerf.
     let a = audit(&parts, &steel(10.0), &CamOptions::default());
     a.assert_clean();
-    assert!(a.gcode.contains(" Z4.5 (Zuendhoehe)") && a.gcode.contains("F820"));
+    assert!(a.gcode.contains(" Z3.8 (Zuendhoehe)") && a.gcode.contains("F780"));
     let a = audit(&parts, &steel(10.0), &english);
     a.assert_clean();
-    assert!(a.gcode.contains(" Z4.5 (pierce height)") && a.gcode.contains("F820"));
+    assert!(a.gcode.contains(" Z3.8 (pierce height)") && a.gcode.contains("F780"));
 }
 
 #[test]
@@ -1776,7 +1776,7 @@ fn hole_smaller_than_the_kerf_is_skipped_with_a_warning() {
             w: 60.0,
             h: 40.0,
             r: 0.0,
-            hole_d: 1.2,
+            hole_d: 0.6,
             inset: 10.0,
             nx: 2,
             ny: 1,
@@ -2610,14 +2610,14 @@ fn hole_with_a_neck_narrower_than_the_kerf_is_cut_in_pieces() {
     let dumbbell = poly(&[
         (10.0, 10.0, 0.0),
         (30.0, 10.0, 0.0),
-        (30.0, 19.5, 0.0),
-        (40.0, 19.5, 0.0),
+        (30.0, 19.7, 0.0),
+        (40.0, 19.7, 0.0),
         (40.0, 10.0, 0.0),
         (60.0, 10.0, 0.0),
         (60.0, 30.0, 0.0),
         (40.0, 30.0, 0.0),
-        (40.0, 20.5, 0.0),
-        (30.0, 20.5, 0.0),
+        (40.0, 20.3, 0.0),
+        (30.0, 20.3, 0.0),
         (30.0, 30.0, 0.0),
         (10.0, 30.0, 0.0),
     ]);
