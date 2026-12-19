@@ -16,16 +16,16 @@
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
 }
-/* Template and sketch (Z1, Z2): a bottom bar across all columns, with "Aufs Blech" at its right. */
-.draw-grid.with-foot {
-  grid-template-rows: minmax(0, 1fr) auto;
+/* Template and sketch: name, library and "Aufs Blech" at the foot of the right column (as in
+   Text and DXF); the drawing reaches down to the bottom. */
+.draw-grid.side-foot {
   align-items: stretch;
   padding-bottom: var(--space-4);
 }
-.draw-grid.with-foot .draw-preview {
+.draw-grid.side-foot .draw-preview {
   min-height: 0;
 }
-.draw-grid:not(.sketch) > :not(.foot) {
+.draw-grid:not(.sketch) > :not(.side) {
   max-height: 100%;
   overflow-x: hidden;
   overflow-y: auto;

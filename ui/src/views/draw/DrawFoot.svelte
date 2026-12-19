@@ -1,10 +1,12 @@
 <script lang="ts">
   /**
-   * The bottom bar of "Zeichnen" (Z1, Z2, Z4): name, count, "In Bibliothek" at the left, the one
-   * main button "Aufs Blech" ("Weiter zum Schneiden" for a hole pattern) fixed at the bottom right
-   * (rules 1 and 6) in its three states.
+   * The foot of the right column of "Zeichnen" (template and sketch), as Text and DXF have it:
+   * name, count and "In Bibliothek", then the one main button "Aufs Blech" ("Weiter zum
+   * Schneiden" for a hole pattern) at the bottom right (rules 1 and 6) in its three states.
+   * The drawing beside it reaches down to the bottom.
    */
   import Button from '../../lib/components/Button.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
   import CountStepper from '../../lib/components/CountStepper.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import type { Question } from '../../lib/cam/keep';
@@ -48,16 +50,18 @@
 </script>
 
 <div class="foot">
-  <label class="name">
-    <span>{t.name}</span>
-    <input bind:value={name} {placeholder} maxlength="40" />
-  </label>
+  <!-- "In Bibliothek" as the library symbol beside the name it is kept under: one row less. -->
+  <div class="namerow">
+    <label class="name">
+      <span>{t.name}</span>
+      <input bind:value={name} {placeholder} maxlength="40" />
+    </label>
+    <Button variant="quiet" label={t.saveToLibrary} disabled={!canKeep} onclick={onkeep}><Icon name="library" size={22} /></Button>
+  </div>
   {#if !nocount}<CountStepper inline label={t.count} value={count} onchange={oncount} />{/if}
-  <span class="keep"><Button variant="quiet" disabled={!canKeep} onclick={onkeep}>{t.saveToLibrary}</Button></span>
   {#if asking}
     <SaveChoice question={asking} {many} onreplace={() => onanswer('replace')} onnew={() => onanswer('new')} oncancel={() => onanswer(null)} />
   {/if}
-  <span class="gap"></span>
   <div class="next">
     <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={onnext}>{label ?? t.toSheet}</Button>
   </div>
@@ -65,15 +69,33 @@
 
 <style>
   .foot {
-    grid-column: 1 / -1;
+    flex: none;
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
+    flex-direction: column;
+    gap: var(--space-2);
     min-width: 0;
+    padding: var(--space-3);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+  }
+  /* The count across the column: its name left, − n + at the right like the size fields. */
+  .foot :global(.stepper.inline) {
+    grid-template-columns: 1fr var(--touch) 56px var(--touch);
+  }
+  .namerow {
+    display: flex;
+    gap: var(--space-2);
+  }
+  .namerow > :global(.btn) {
+    flex: none;
+    width: var(--touch-l);
+    min-height: var(--touch-l);
+    padding: 0;
   }
   .name {
-    flex: 0 1 260px;
-    min-width: 140px;
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--space-3);
@@ -97,30 +119,10 @@
     font: inherit;
     outline: none;
   }
-  .gap {
-    flex: 1;
-  }
-  .keep {
-    flex: none;
-    display: flex;
-  }
-  .keep :global(.btn) {
-    white-space: nowrap;
-  }
   .next {
-    flex: none;
-    width: 250px;
     display: flex;
   }
   .next :global(.btn) {
     flex: 1;
-  }
-  @media (max-width: 1100px) {
-    .foot {
-      gap: var(--space-2);
-    }
-    .next {
-      width: 220px;
-    }
   }
 </style>

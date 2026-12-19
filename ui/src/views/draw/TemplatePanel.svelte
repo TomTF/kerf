@@ -84,7 +84,7 @@
   }
 </script>
 
-<div class="draw-grid with-foot tpl">
+<div class="draw-grid side-foot tpl">
   <Card title={m().draw.templates.title}>
     <div class="tiles">
       {#each TEMPLATES as t (t.kind)}
@@ -115,6 +115,8 @@
     {/if}
   </section>
 
+  <!-- The sizes, and below them name, library and the main button, as in Text and DXF. -->
+  <div class="side">
   <Card title={m().draw.templates.sizes}>
     <div class="dims">
       {#each info.fields as f (current.kind + f.key)}
@@ -143,9 +145,21 @@
     {next}
     onnext={add}
   />
+  </div>
 </div>
 
 <style>
+  .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .side > :global(.card) {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
   .tpl {
     grid-template-columns: minmax(180px, 250px) minmax(180px, 1fr) var(--draw-side);
   }

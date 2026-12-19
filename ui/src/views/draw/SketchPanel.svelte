@@ -328,7 +328,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="draw-grid with-foot sketch">
+<div class="draw-grid side-foot sketch">
   <section class="board" aria-label={t.label}>
     <div class="bar">
       <div class="seg tools" role="group" aria-label={t.toolLabel}>
@@ -514,23 +514,25 @@
         {/if}
       </Card>
     {/if}
+    <!-- Name, library and the main button at the foot of this column, as in Text and DXF. -->
+    <DrawFoot
+      bind:name={sketchOut.name}
+      {placeholder}
+      count={sketchOut.count}
+      oncount={(v) => (sketchOut.count = v)}
+      nocount={holes}
+      label={holes ? th.toCut : undefined}
+      canKeep={holes ? !!pattern : !!result}
+      onkeep={keep}
+      {asking}
+      many={!holes && (result?.parts.length ?? 0) > 1}
+      onanswer={save}
+      {next}
+      {onnext}
+    />
   </div>
 
-  <DrawFoot
-    bind:name={sketchOut.name}
-    {placeholder}
-    count={sketchOut.count}
-    oncount={(v) => (sketchOut.count = v)}
-    nocount={holes}
-    label={holes ? th.toCut : undefined}
-    canKeep={holes ? !!pattern : !!result}
-    onkeep={keep}
-    {asking}
-    many={!holes && (result?.parts.length ?? 0) > 1}
-    onanswer={save}
-    {next}
-    {onnext}
-  />
+
 </div>
 
 <style>
@@ -761,6 +763,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    gap: var(--space-3);
     overflow: hidden;
   }
   .side > :global(.card) {
