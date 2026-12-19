@@ -266,17 +266,20 @@
   .muted {
     color: var(--text-muted);
   }
+  /* The rows share one grid: the button column is as wide as the widest button, so "Ecke hier",
+     "Nochmal" and "Umriss abfahren" stand one under the other in one width. */
   .parts {
     margin: 0;
     padding: 0;
     list-style: none;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr) auto;
   }
   /* One point a line: mark, name and state, its button at the end. */
   .part {
+    grid-column: 1 / -1;
     display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
+    grid-template-columns: subgrid;
     align-items: center;
     column-gap: var(--space-2);
     min-height: 36px;
@@ -343,6 +346,7 @@
     white-space: nowrap;
   }
   .below {
+    grid-column: 1 / -1;
     padding-bottom: var(--space-2);
   }
   .note {
@@ -355,6 +359,9 @@
   .btns {
     display: flex;
     gap: var(--space-1);
+  }
+  .btns > :global(*) {
+    flex: 1 1 auto;
   }
   /* Low screens: the picture and the hint say it, the point's own line need not. */
   @media (max-height: 760px) {
