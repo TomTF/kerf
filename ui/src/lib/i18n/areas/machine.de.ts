@@ -254,6 +254,8 @@ export const machineDe = {
     /** The phase Fertig (FinishedCard, M3): the run in one line, the ways on, the cut. */
     /** "Nur Löcher" at the machine (6b, M10, M10b): the step "Teil" for a hole pattern. */
     part: {
+      /** Under a locked button while the controller takes a new zero (at most a few seconds). */
+      zeroWait: 'wird übernommen …',
       step: 'Teil',
       /** M10: where the laser crosshair goes, by how the reference was chosen in the sketch. */
       how: 'Laserkreuz auf den Bezug fahren (magenta im Bild rechts).',

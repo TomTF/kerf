@@ -193,6 +193,7 @@ export const machineEn: typeof machineDe = {
     },
     /** "Holes only" at the machine (6b, M10, M10b): the step "Part" for a hole pattern. */
     part: {
+      zeroWait: 'applying …',
       step: 'Part',
       how: 'Move the laser crosshair onto the reference (magenta in the picture on the right).',
       refHere: 'Reference here',

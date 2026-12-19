@@ -9,6 +9,7 @@
   import { setup as live } from '../setup-state.svelte';
   import { zeroing } from '../zeroing.svelte';
   import { job } from '../job/job.svelte';
+  import { machine } from '../machine.svelte';
 
   /**
    * The body of the step "Teil" for a hole pattern (Design-Konzept 6b, M10, M10b). Until the
@@ -33,7 +34,9 @@
   const align = $derived(holeSetup.align);
   /** While the machine runs (probe, tour) every row is locked for that one reason: the row says what
    * runs, the buttons show the lock alone. Otherwise the reason goes under the label. */
-  const why = (r: string | null | undefined) => (job.busy ? null : (r ?? null));
+  // The few seconds the controller takes a new zero: the lock alone, the Bezug line says why.
+  const why = (r: string | null | undefined) =>
+    job.busy || r === m().jobPanel.hint.zeroPending ? null : (r ?? null);
 </script>
 
 <div class="part">
@@ -45,14 +48,14 @@
     </SpotTarget>
     <!-- Rule 1: the reason of a locked button stands on its own line under it, never cut off. -->
     {#if lockReason}<p class="reason" role="status">{lockReason}</p>{/if}
-    {#if corner.state && corner.warn}<p class="warnline">{t.ref}: {corner.state}</p>{/if}
+    <!-- No line for an old zero ("von früher", "vor der Referenzfahrt"): setting the reference is this step anyway. -->
     <p class="later">{t.later}</p>
   {:else}
     <ul class="rows">
       <li class="row set">
         <span class="mark" aria-hidden="true">✓</span>
         <span class="text"
-          ><span class="name">{t.ref}: {refName}</span>{#if corner.state}<span class="state" class:warn={corner.warn}>&nbsp;· {corner.state}</span>{/if}</span
+          ><span class="name">{t.ref}: {refName}</span>{#if machine.offsetPending}<span class="state">&nbsp;· {t.zeroWait}</span>{:else if corner.state}<span class="state" class:warn={corner.warn}>&nbsp;· {corner.state}</span>{/if}</span
         >
         <span class="btns">
           <!-- Just set here: undone with a 48 px button beside the row's own (rule 8). -->
@@ -194,7 +197,7 @@
     padding: 0;
     list-style: none;
     display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) clamp(8.5rem, 42%, 11.5rem);
+    grid-template-columns: 14px minmax(0, 1fr) clamp(8.5rem, 55%, 11.5rem);
     column-gap: var(--space-2);
   }
   .rows > li {
@@ -267,9 +270,13 @@
   .part :global(.btn) {
     padding-inline: 12px;
   }
-  .row :global(.btn) {
+  .row :global(.btn),
+  .row :global(.btn.stacked) {
     white-space: normal;
     line-height: 1.2;
+  }
+  .row :global(.stacked .why) {
+    white-space: normal;
   }
   /* The ring that marks a moving button stays on the label's first line. */
   .lbl {
