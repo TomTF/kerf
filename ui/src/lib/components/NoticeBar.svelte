@@ -1,9 +1,8 @@
 <script lang="ts">
   /**
-   * The notice line above the status bar. It lies over the bottom edge of the view, in room App
-   * keeps free for it, so it never covers Stopp or a view's buttons and nothing moves under the
-   * finger when it comes or goes. In Maschine it sits under the side panel only (`--notice-left`,
-   * `--notice-right`): the cards beside it reach down to the status bar.
+   * The notice line, rendered by StatusBar inside its info row. While a notice shows it takes the
+   * room between the machine state and Pause/Stopp and hides the readouts there; without one it
+   * takes no room (the live region stays in the page). Bar and buttons keep their size.
    */
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
@@ -11,7 +10,7 @@
   import { m } from '../i18n/i18n.svelte';
 </script>
 
-<div class="slot" role="status" aria-live="polite">
+<div class="slot" class:shown={!!notice.current} role="status" aria-live="polite">
   {#if notice.current}
     {@const n = notice.current}
     <div class="notice {n.tone}">
@@ -23,20 +22,25 @@
 </div>
 
 <style>
+  /* Out of the row while empty, so it adds no gap; a flex item filling the free room when shown. */
   .slot {
     position: absolute;
-    left: var(--notice-left, 0px);
-    right: var(--notice-right, 0px);
-    bottom: 0;
-    z-index: 8;
+    width: 0;
+    height: 0;
+    overflow: hidden;
   }
-  /* A compact box at the left, as wide as its text needs: it lies over the free strip below the
-     cards and never over a button. */
+  .slot.shown {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    flex: 1 1 0;
+    min-width: 0;
+    /* The info row is 8 px taller than a touch target (focus ring room): use all of it. */
+    margin: calc(-1 * var(--space-1)) 0;
+  }
   .notice {
-    height: var(--notice-h);
-    width: fit-content;
-    max-width: min(640px, calc(100% - var(--notice-inset, var(--space-6)) - var(--space-6)));
-    margin: 0 0 0 var(--notice-inset, var(--space-6));
+    height: calc(var(--touch) + 2 * var(--space-1));
     box-sizing: border-box;
     display: flex;
     align-items: center;
@@ -46,7 +50,6 @@
     background: var(--surface-2);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-m);
-    box-shadow: 0 4px 16px rgb(0 0 0 / 0.35);
   }
   .notice.warn {
     box-shadow: inset 4px 0 0 var(--warn);
@@ -56,13 +59,16 @@
     min-width: 0;
     margin: 0;
     font-size: 15px;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--text);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
+  }
+  .notice :global(.btn) {
+    flex: none;
   }
   .close {
     flex: none;

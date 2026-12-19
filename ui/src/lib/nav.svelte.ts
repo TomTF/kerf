@@ -16,10 +16,8 @@ export interface CutHelp {
  * - `settingsTab`: the same tab for its settings ("Ändern" beside the laser offset), no address asked;
  * - `jobTab`: the job progress in the status bar asks for the job tab of Maschine. App opens
  *   the machine view for it (and closes the preview);
- * - `noticeLeft`, `noticeRight`: set by MachineView, where (px from the view's edges) the notice
- *   line lies: under the side panel, never over "Ablauf" or the jog pad (see NoticeBar).
  * And taken by CutView:
  * - `cutHelp`: open the cut data for a cut rated in Fertig (see CutHelp); kept until the cut data
  *   are closed again.
  */
-export const nav = $state({ connectionTab: false, settingsTab: false, jobTab: false, noticeLeft: 0, noticeRight: 0, cutHelp: null as CutHelp | null });
+export const nav = $state({ connectionTab: false, settingsTab: false, jobTab: false, cutHelp: null as CutHelp | null });

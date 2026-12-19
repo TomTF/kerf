@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import NoticeBar from './NoticeBar.svelte';
   import { job } from '../job/job.svelte';
   import { barShort, barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
@@ -68,7 +69,7 @@
 
 <footer class:alarmed class:sim={simulated} class:withjob={!!jobNote}>
   <!-- One row: what does not fit is left out (see .info), so Pause and Stopp never wrap. -->
-  <div class="info">
+  <div class="info" class:noticed={!!notice.current}>
     <span class="state {state.tone}" role="status">
       <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{state.label}
     </span>
@@ -98,6 +99,7 @@
         X <span class="num">{formatMm(noXY ? undefined : st.wpos.x)}</span> Y <span class="num">{formatMm(noXY ? undefined : st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
       </span>
     {/if}
+    <NoticeBar />
   </div>
   <div class="actions">
     {#if held}
@@ -168,6 +170,11 @@
     align-items: center;
     align-content: flex-start;
     gap: var(--touch) var(--space-4);
+  }
+  /* A notice takes the room between the state and Pause/Stopp: job, THC and position give way
+     (the bar keeps its size). The state and the buttons stay. */
+  .info.noticed > :global(:not(.state, .slot)) {
+    display: none;
   }
   .actions {
     flex: none;

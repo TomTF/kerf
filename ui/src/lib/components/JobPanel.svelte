@@ -94,10 +94,13 @@
 
 {#if !p}
   <div class="empty">
-    {@render adoptedBox()}
-    {#if job.result && !job.busy}<p class="muted" role="status">{job.result}</p>{/if}
-    <!-- A calm placeholder: loading a job is step 2 of "Ablauf". -->
-    {#if !job.busy}<p class="placeholder">{t.noJob}</p>{/if}
+    <div class="mid">
+      {@render adoptedBox()}
+      {#if job.result && !job.busy}<p class="muted" role="status">{job.result}</p>{/if}
+      <!-- A calm placeholder: loading a job is step 2 of "Ablauf". -->
+      {#if !job.busy}<p class="placeholder">{t.noJob}</p>{/if}
+    </div>
+    <!-- Like with a job loaded: a normal row at the bottom, not centred with the hint. -->
     {#if machine.link === 'connected'}<LaserRow />{/if}
   </div>
 {:else}
@@ -189,6 +192,14 @@
 
 <style>
   .empty {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  /* The hint stays centred in the room the laser row leaves. */
+  .mid {
     flex: 1;
     display: flex;
     flex-direction: column;

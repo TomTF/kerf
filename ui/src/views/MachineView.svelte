@@ -120,26 +120,6 @@
   /** The tab shown: one the layout has no room for (e.g. "Ablauf" on a wide screen) falls back. */
   const shown = $derived<Tab>(tabs.includes(tab) ? tab : split ? 'flow' : 'job');
 
-  /**
-   * The cards beside the side panel reach down to the status bar; the notice line sits under the
-   * side panel (see NoticeBar), whose bottom keeps the strip free.
-   */
-  let sideEl: HTMLElement | undefined = $state();
-  let sideWidth = $state(0);
-  $effect(() => {
-    void sideWidth; // measured again when the panel changes its width (window, run display)
-    void split;
-    const main = sideEl?.closest('main');
-    const s = sideEl?.getBoundingClientRect();
-    const box = main?.getBoundingClientRect();
-    nav.noticeLeft = s && box ? Math.max(0, Math.round(s.left - box.left)) : 0;
-    nav.noticeRight = s && box && split ? Math.max(0, Math.round(box.right - s.right)) : 0;
-    return () => {
-      nav.noticeLeft = 0;
-      nav.noticeRight = 0;
-    };
-  });
-
   const st = $derived(machine.status);
   /** A job may run on the controller; a detached SD job goes on after a reconnect, too. */
   const busy = $derived(job.busy);
@@ -323,8 +303,6 @@
     class="side"
     class:short={job.runDisplay && shown === 'job'}
     aria-label={tabs.map((id) => t.tabs[id]).join(', ')}
-    bind:this={sideEl}
-    bind:clientWidth={sideWidth}
   >
     <div class="tabs seg" role="tablist">
       {#each tabs as id (id)}
@@ -365,9 +343,7 @@
 {/if}
 
 <style>
-  /* The strip below the job panel the notice line may cover (see App.svelte main, NoticeBar). */
   .grid {
-    --strip: calc(var(--notice-h) - var(--space-2));
     flex: 1;
     padding: var(--space-5) var(--space-6);
     display: grid;
@@ -481,10 +457,8 @@
     line-height: 1.3;
     color: var(--text-muted);
   }
-  /* Stops short of the strip: the notice line lies there, below the panel. */
   .side {
     align-self: stretch;
-    margin-bottom: var(--strip);
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -571,11 +545,15 @@
   .col > :global(*) {
     flex: none;
   }
-  /* The phase card reaches down to the status bar: Start or the way on sits at the bottom; its
-     steps scroll inside on a low screen. */
-  .col.fill {
+  /* Every column reaches down to the status bar, like the side panel. The last card (Fahren) takes
+     the room left over; the jog pad stays at its top. */
+  .col {
     align-self: stretch;
   }
+  .col:not(.fill) > :global(.card:last-child) {
+    flex: 1 1 auto;
+  }
+  /* The phase card: Start or the way on sits at the bottom; its steps scroll inside on a low screen. */
   .col > :global(.workflow),
   .col > :global(.interrupted),
   .col > :global(.finished) {

@@ -1,7 +1,6 @@
 <script lang="ts">
   import NavRail, { type View } from './lib/components/NavRail.svelte';
   import StatusBar from './lib/components/StatusBar.svelte';
-  import NoticeBar from './lib/components/NoticeBar.svelte';
   import { notice } from './lib/notice.svelte';
   import { backend, isTauri } from './lib/backend';
   import { FILE_WITHOUT_PROBE, PLATE_WITH_HOLE, PREVIEW_CROSSING, PREVIEW_SHAPE, WIDE_BRACKET } from './lib/job/fixtures';
@@ -349,14 +348,7 @@
         }}
       />
     {/if}
-    <!-- `edge`: Maschine keeps the notice strip free only under its side panel (right column, or
-         the left one on a narrow screen); the cards beside it reach down to the status bar, and the
-         notice line lies under that panel only. -->
-    <main
-      class:edge={view === 'machine' && !simulating}
-      style:--notice-left="{view === 'machine' && !simulating ? nav.noticeLeft : 0}px"
-      style:--notice-right="{view === 'machine' && !simulating ? nav.noticeRight : 0}px"
-    >
+    <main>
     {#if view === 'machine' && simulating}
       <SimulationView
         from={simFrom}
@@ -396,7 +388,6 @@
     {:else}
       <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}
-    <NoticeBar />
     </main>
     <StatusBar />
   </div>
@@ -414,20 +405,6 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-  }
-  /*
-   * The notice line lies over the bottom of the view. The room it needs stays free all the time,
-   * so nothing moves when a notice comes or goes: main keeps all but --space-2 of it free, and
-   * every view has at least --space-4 of padding at its bottom, so a gap stays above the line.
-   */
-  main {
-    position: relative;
-    padding-bottom: calc(var(--notice-h) - var(--space-2));
-  }
-  /* Maschine: the line lines up with the right column (see MachineView). */
-  main.edge {
-    padding-bottom: 0;
-    --notice-inset: 0px;
   }
   header {
     min-height: 64px;
