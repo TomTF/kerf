@@ -89,7 +89,7 @@
     </div>
     {#each faults as f (f)}<p class="fault" role="alert">{f}</p>{/each}
 
-    <section class="set" class:locked={!canEdit} aria-label={t.settings}>
+    <section class="set" aria-label={t.settings}>
       <div class="sethead">
         <span class="label">{t.settings}</span>
         {#if lockReason}<span class="why"><Icon name="lock" size={16} />{lockReason}</span>{/if}
@@ -100,33 +100,42 @@
           <Button onclick={() => thc.loadSettings()}>{t.reload}</Button>
         </div>
       {/if}
-      <div class="field">
-        <span>{t.targetVolts}</span>
-        <div class="step">
-          <Button disabled={!canEdit} label={t.less(num(0.5), 'V')} onclick={() => (volts = clamp(volts - 0.5, 50, 220))}><Icon name="minus" size={22} /></Button>
-          <!-- A tap on the value opens the keypad; − and + step by 0,5 V. -->
-          <span class="val" class:pending={volts !== thc.settings?.targetVolts}>
-            <NumberField compact label={t.targetVolts} unit="V" value={volts} min={50} max={220} disabled={!canEdit} onchange={(v) => (volts = clamp(v, 50, 220))} />
-          </span>
-          <Button disabled={!canEdit} label={t.more(num(0.5), 'V')} onclick={() => (volts = clamp(volts + 0.5, 50, 220))}><Icon name="plus" size={22} /></Button>
+      {#if thc.settings && !canEdit}
+        <!-- Locked (a job runs, the torch burns): the values as plain rows, no greyed-out buttons.
+             The cut voltage stands above already. -->
+        <dl>
+          <div><dt>{t.pierceWait}</dt><dd>{num(pierce / 1000)} s</dd></div>
+        </dl>
+      {:else if thc.settings}
+        <!-- Name above, the stepper below over the full width: both rows alike, nothing wraps beside it. -->
+        <div class="field">
+          <span>{t.targetVolts}</span>
+          <div class="step">
+            <Button label={t.less(num(0.5), 'V')} onclick={() => (volts = clamp(volts - 0.5, 50, 220))}><Icon name="minus" size={22} /></Button>
+            <!-- A tap on the value opens the keypad; − and + step by 0,5 V. -->
+            <span class="val" class:pending={volts !== thc.settings?.targetVolts}>
+              <NumberField compact label={t.targetVolts} unit="V" value={volts} min={50} max={220} onchange={(v) => (volts = clamp(v, 50, 220))} />
+            </span>
+            <Button label={t.more(num(0.5), 'V')} onclick={() => (volts = clamp(volts + 0.5, 50, 220))}><Icon name="plus" size={22} /></Button>
+          </div>
         </div>
-      </div>
-      <!-- Not the material's "Einstechzeit" (the machine waits that, in the job): the THC only
-           holds the height this long after the arc stands, then it regulates. Seconds like there. -->
-      <div class="field">
-        <span>{t.pierceWait}<small class="sub">{t.pierceWaitSub}</small></span>
-        <div class="step">
-          <Button disabled={!canEdit} label={t.less(num(0.05), 's')} onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
-          <span class="val" class:pending={pierce !== thc.settings?.pierceDelayMs}>
-            <NumberField compact label={t.pierceWait} unit="s" value={pierce / 1000} min={0} max={5} disabled={!canEdit} onchange={(v) => (pierce = Math.round(v * 1000))} />
-          </span>
-          <Button disabled={!canEdit} label={t.more(num(0.05), 's')} onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
+        <!-- Not the material's "Einstechzeit" (the machine waits that, in the job): the THC only
+             holds the height this long after the arc stands, then it regulates. Seconds like there. -->
+        <div class="field">
+          <span>{t.pierceWait} <small class="sub">· {t.pierceWaitSub}</small></span>
+          <div class="step">
+            <Button label={t.less(num(0.05), 's')} onclick={() => (pierce = clamp(pierce - 50, 0, 5000))}><Icon name="minus" size={22} /></Button>
+            <span class="val" class:pending={pierce !== thc.settings?.pierceDelayMs}>
+              <NumberField compact label={t.pierceWait} unit="s" value={pierce / 1000} min={0} max={5} onchange={(v) => (pierce = Math.round(v * 1000))} />
+            </span>
+            <Button label={t.more(num(0.05), 's')} onclick={() => (pierce = clamp(pierce + 50, 0, 5000))}><Icon name="plus" size={22} /></Button>
+          </div>
         </div>
-      </div>
-      <div class="row">
-        <Button variant="primary" disabled={!canEdit || !changed || saving} onclick={save}>{saving ? t.sending : t.send}</Button>
-        {#if canEdit}<span class="hint">{changed ? t.changed : t.unchanged}</span>{/if}
-      </div>
+        <div class="row">
+          <Button variant="primary" disabled={!changed || saving} onclick={save}>{saving ? t.sending : t.send}</Button>
+          <span class="hint">{changed ? t.changed : t.unchanged}</span>
+        </div>
+      {/if}
       {#if saveError}<p class="fault" role="alert">{saveError}</p>{/if}
     </section>
   {/if}
@@ -248,15 +257,14 @@
   }
   .field {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-3);
+    flex-direction: column;
+    gap: var(--space-2);
     font-size: 14px;
     color: var(--text-2);
   }
   .step {
     display: grid;
-    grid-template-columns: 56px 110px 56px;
+    grid-template-columns: var(--touch-l) minmax(0, 1fr) var(--touch-l);
     align-items: center;
     gap: var(--space-2);
   }
@@ -267,11 +275,7 @@
   .val.pending :global(.value) {
     color: var(--warn);
   }
-  .locked .val :global(.value) {
-    color: var(--text-muted);
-  }
   .sub {
-    display: block;
     font-size: 13px;
     color: var(--text-muted);
   }
