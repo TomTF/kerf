@@ -199,6 +199,10 @@
     font-size: 14px;
     color: var(--text);
   }
+  /* Under the label of a narrow button: one step smaller, so a short reason fits whole. */
+  .stacked.locked .why {
+    font-size: 13px;
+  }
   .lock {
     display: inline-flex;
     color: var(--warn);

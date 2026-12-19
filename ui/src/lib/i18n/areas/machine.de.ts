@@ -416,7 +416,7 @@ export const machineDe = {
       pointHere: (n: number) => `Punkt ${n} hier`,
       removeLast: 'Letzten löschen',
       close: 'Form schließen',
-      minPoints: 'mindestens 3 Punkte',
+      minPoints: 'ab 3 Punkten',
       crossFirst: 'erst Kreuzung lösen',
       /** M9c: `Linie 4–5 kreuzt Linie 1–2.` */
       crosses: (a: string, b: string) => `Linie ${a} kreuzt Linie ${b}.`,

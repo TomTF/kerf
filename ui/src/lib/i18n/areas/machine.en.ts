@@ -324,7 +324,7 @@ export const machineEn: typeof machineDe = {
       pointHere: (n: number) => `Point ${n} here`,
       removeLast: 'Delete last',
       close: 'Close shape',
-      minPoints: 'at least 3 points',
+      minPoints: 'needs 3 points',
       crossFirst: 'fix the crossing first',
       crosses: (a: string, b: string) => `Line ${a} crosses line ${b}.`,
       removePoint: (n: number) => `Delete point ${n}`,

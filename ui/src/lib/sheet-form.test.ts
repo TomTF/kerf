@@ -120,7 +120,7 @@ describe('tracing', () => {
   it('locks "Form schließen" under three points, and closes back at point 1', async () => {
     const f = await fresh();
     f.setMode('free');
-    expect(f.closeBlock).toBe('mindestens 3 Punkte');
+    expect(f.closeBlock).toBe('ab 3 Punkten');
     for (const [x, y] of [
       [100, 100],
       [500, 100],

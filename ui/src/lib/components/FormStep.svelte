@@ -92,7 +92,8 @@
     {#if !f.crossing}
       <div class="pair even">
         <Button disabled={!n} onclick={() => f.removeLast()}>{t.removeLast}</Button>
-        <Button state={f.closeBlock ? 'locked' : 'ready'} why={f.closeBlock} onclick={() => f.close()}>{t.close}</Button>
+        <!-- Half the width: the reason ("ab 3 Punkten") goes under the label, not cut off beside it. -->
+        <Button stacked state={f.closeBlock ? 'locked' : 'ready'} why={f.closeBlock} onclick={() => f.close()}>{t.close}</Button>
       </div>
     {/if}
   {:else if !f.taken}
