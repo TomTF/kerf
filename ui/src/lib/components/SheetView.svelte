@@ -132,7 +132,7 @@
       taken.push({ minX: x0, maxX: x0 + w, minY: sheet.h - o.y - font * 0.2, maxY: sheet.h - o.y + font * 0.9 });
     }
     const t = m().cut.board;
-    // Below the sheet, past the corner's label ("Ecke links vorne = Nullpunkt").
+    // Below the sheet, past the corner's label ("Ecke links vorne").
     const belowX = outline ? 0 : font * (t.zero.length * 0.56 + 1.5);
     return usedLabels(used, font, taken, (at) => t.usedLabel(clockTime(at)), (at) => t.usedLabelShort(clockTime(at)), belowX).map((l) => ({
       ...l,

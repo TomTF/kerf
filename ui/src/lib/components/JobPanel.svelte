@@ -5,7 +5,7 @@
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
   import { listFindings } from '../job/checks';
-  import { minutesText } from '../job/preflight';
+  import { durationText } from '../job/preflight';
   import { adoptedNote, sideRun } from '../job/run';
   import { sheetMatch } from '../job/sheet-job';
   import { sheetReason, sheetStep, takeSheet } from '../job/take-sheet';
@@ -66,7 +66,7 @@
     const n = job.fullProgram ? t.facts.contoursOf(p.contours.length, job.fullProgram.contours.length) : String(p.contours.length);
     const b = job.fullProgram?.bounds ?? p.bounds;
     const size = b ? ` · ${Math.round(b.maxX - b.minX)} × ${Math.round(b.maxY - b.minY)} mm` : '';
-    return `${t.facts.contourCount(n, p.contours.length)} · ${minutesText(p.duration)}${size}`;
+    return `${t.facts.contourCount(n, p.contours.length)} · ${durationText(p.duration)}${size}`;
   });
   /** How the job reaches the machine; noise while a job is interrupted (nothing goes out then). */
   const transfer = $derived(

@@ -23,6 +23,9 @@ export const de = {
     searchNetwork: 'Im Netz suchen',
     /** A quiet "next" button: what is still missing (see next-state.ts). */
     stepsLeft: (n: number) => (n === 1 ? 'noch 1 Schritt ›' : `noch ${n} Schritte ›`),
+    /** A job's time (durationText): estimated `ca. 3:15 min`, measured `3:15 min`. */
+    about: (time: string) => `ca. ${time} min`,
+    took: (time: string) => `${time} min`,
   },
 
   /** The language choice; the names of the languages stay in their own language (LANG_NAMES). */
@@ -43,10 +46,10 @@ export const de = {
   /** Status bar at the bottom of every view. */
   status: {
     simTag: 'Simulator ·',
-    /** `THC · Schneidspannung soll 127,0 V` (rule 4: plain words, also here). */
-    setPoint: 'Schneidspannung soll',
-    /** The same on a narrow status bar: `Schneidspannung 127 V`. */
-    setShort: 'Schneidspannung',
+    /** While cutting: `THC 127,4 V · soll 127 V` (measured, then the set point). */
+    setPoint: 'soll',
+    /** At rest: `Schneidspannung 127 V` (rule 4: plain words, also here). */
+    cutVoltage: 'Schneidspannung',
     thcOff: 'THC nicht verbunden',
     resume: 'Weiter',
     pause: 'Pause',

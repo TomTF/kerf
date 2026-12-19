@@ -19,7 +19,7 @@
   import { plate, type Removed } from '../lib/cam/plate.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { job } from '../lib/job/job.svelte';
-  import { minutesText } from '../lib/job/preflight';
+  import { durationText } from '../lib/job/preflight';
   import { planSummary, sheetMatch } from '../lib/job/sheet-job';
   import { sheetPlan, sheetReason, sheetStep, takeSheet } from '../lib/job/take-sheet';
   import { nav } from '../lib/nav.svelte';
@@ -27,6 +27,7 @@
   import { freeAllWithUndo, placeAgain } from '../lib/finish-state.svelte';
   import { phase } from '../lib/phase-state.svelte';
   import { sheetForm } from '../lib/sheet-form.svelte';
+  import { fadeBelow } from '../lib/fade-below';
 
   /** `onsimulate` opens the preview of the job just taken; `onmachine` only goes to Maschine. */
   let { onsimulate, onmachine, ondraw }: { onsimulate: () => void; onmachine: () => void; ondraw: () => void } = $props();
@@ -437,7 +438,7 @@
             <Button onclick={ondraw}>{t.parts.toDraw}</Button>
           </div>
         {/each}
-        <ul class="parts">
+        <ul class="parts" use:fadeBelow>
           {#each groups as g (g.key)}
             {@const on = plate.selected !== null && g.ids.includes(plate.selected)}
             {@const broken = g.ids.some((id) => plate.broken.has(id))}
@@ -498,9 +499,9 @@
       </ConfirmBox>
     {:else}
       {#if summary && holes}
-        <span class="sum"><strong>{summary.pierces}</strong> {th.holeWord(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
+        <span class="sum"><strong>{summary.pierces}</strong> {th.holeWord(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · <strong>{durationText(summary.duration)}</strong></span>
       {:else if summary}
-        <span class="sum"><strong>{plate.placed.size}</strong> {t.go.parts(plate.placed.size)} · <strong>{summary.pierces}</strong> {t.go.contours(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
+        <span class="sum"><strong>{plate.placed.size}</strong> {t.go.parts(plate.placed.size)} · <strong>{summary.pierces}</strong> {t.go.contours(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · <strong>{durationText(summary.duration)}</strong></span>
       {/if}
       {#if plate.warnText}
         <span class="warn">{plate.warnText}</span>
@@ -508,18 +509,17 @@
       {/if}
       <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
       {#if step?.kind !== 'open' && plate.arrangeHelps && startReason === plate.blocker}<Button onclick={arrange}>{t.board.arrange}</Button>{/if}
-      <div class="goal">
-        {#if step?.kind === 'open'}
-          <Button variant="primary" size="l" onclick={toMachine}>{t.go.toMachine}</Button>
-        {:else}
-          <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>{t.go.checkAndSend}</Button>
-        {/if}
-        {#if match === 'current'}
-          <span class="at">{t.go.atMachine}</span>
-        {:else if match === 'stale'}
-          <span class="at stale">{t.go.atMachineOld}</span>
-        {/if}
-      </div>
+      <!-- What the machine holds, beside the button: a line under it would move it (rule 6). -->
+      {#if match === 'current'}
+        <span class="at">{t.go.atMachine}</span>
+      {:else if match === 'stale'}
+        <span class="at stale">{t.go.atMachineOld}</span>
+      {/if}
+      {#if step?.kind === 'open'}
+        <Button variant="primary" size="l" onclick={toMachine}>{t.go.toMachine}</Button>
+      {:else}
+        <Button variant="primary" size="l" disabled={!!startReason || !planned} onclick={toMachine}>{t.go.checkAndSend}</Button>
+      {/if}
     {/if}
   </footer>
 </div>
@@ -779,6 +779,10 @@
     flex: 0 1 auto;
     min-height: 52px;
     overflow-y: auto;
+  }
+  /* More parts below the edge: the list fades out there (fadeBelow), so a cut row reads as "scrolls". */
+  .partsbox .parts:global(.below) {
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent);
   }
   .partsbox .actions {
     flex: none;
@@ -1072,15 +1076,12 @@
     color: var(--text-muted);
     font-size: 14px;
   }
-  .goal {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: var(--space-1);
-  }
   .at {
+    flex: none;
+    max-width: 22ch;
     font-size: 13px;
-    text-align: center;
+    line-height: 1.3;
+    text-align: right;
     color: var(--text-muted);
   }
   .at.stale {

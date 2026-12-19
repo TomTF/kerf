@@ -87,19 +87,15 @@
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
-  /**
-   * Start in its three looks (rule 1). A hole pattern names its open steps ("noch offen: Teil,
-   * Schneidspannung ›"): on a low screen the step list may not show them all.
-   */
-  const look = $derived.by(() => {
-    const b = startButton({
+  /** Start in its three looks (rule 1), naming the open steps ("noch offen: Blech, Schneidspannung ›"). */
+  const look = $derived(
+    startButton({
       machine: setup.startBlock,
       offline: machine.link !== 'connected',
       fileBad: setup.fileErrors > 0,
-      open: setup.current.open.length,
-    });
-    return b.state === 'open' && setup.holeTour !== null ? { ...b, why: m().machine.part.openSteps(setup.current.open.join(', ')) } : b;
-  });
+      open: setup.current.open,
+    }),
+  );
   const confirmation = $derived(
     p
       ? confirmText({

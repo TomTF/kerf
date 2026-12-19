@@ -55,11 +55,13 @@
       <li class="row set">
         <span class="mark" aria-hidden="true">✓</span>
         <span class="text"
-          ><span class="name">{t.ref}: {refName}</span>{#if corner.state}<span class="state" class:warn={corner.warn}>&nbsp;· {corner.state}</span>{/if}{#if undoRef}<span class="state"
-              >&nbsp;·&nbsp;<button type="button" class="undo" disabled={!undoRef.ready} onclick={undoRef.run}>{m().common.undo}</button></span
-            >{/if}</span
+          ><span class="name">{t.ref}: {refName}</span>{#if corner.state}<span class="state" class:warn={corner.warn}>&nbsp;· {corner.state}</span>{/if}</span
         >
-        <Button variant="quiet" state={holeSetup.refBlock ? 'locked' : 'ready'} why={holeSetup.refBlock} onclick={() => void holeSetup.setRef()}>{t.again}</Button>
+        <span class="btns">
+          <!-- Just set here: undone with a 48 px button beside the row's own (rule 8). -->
+          {#if undoRef}<Button variant="quiet" disabled={!undoRef.ready} onclick={undoRef.run}>{m().common.undo}</Button>{/if}
+          <Button variant="quiet" state={holeSetup.refBlock ? 'locked' : 'ready'} why={holeSetup.refBlock} onclick={() => void holeSetup.setRef()}>{t.again}</Button>
+        </span>
       </li>
       {#if sheet.note}<li class="below"><p class="warnline">{sheet.note}</p></li>{/if}
       {#if align && align.ask !== null}
@@ -120,9 +122,7 @@
         <li class="row" class:now={surface.now} class:set={surface.set}>
           <span class="mark" aria-hidden="true">{surface.set ? '✓' : '•'}</span>
           <span class="text"
-            ><span class="name">{s.parts.surface}</span>{#if surface.state}<span class="state" class:warn={surface.warn}>&nbsp;· {surface.state}</span>{/if}{#if undoZ}<span
-                class="state">&nbsp;·&nbsp;<button type="button" class="undo" disabled={!undoZ.ready} onclick={undoZ.run}>{m().common.undo}</button></span
-              >{/if}
+            ><span class="name">{s.parts.surface}</span>{#if surface.state}<span class="state" class:warn={surface.warn}>&nbsp;· {surface.state}</span>{/if}
             {#if surface.now && !surface.busy}<span class="sub">{t.surfaceWhere}</span>{/if}</span
           >
           <!-- Probed over the first hole: after the tour the torch may stand beside the part. -->
@@ -137,9 +137,12 @@
               >
             </SpotTarget>
           {:else if surface.done}
-            <Button variant="quiet" state={surface.reason || holeSetup.probeBlock ? 'locked' : 'ready'} why={surface.reason ?? holeSetup.probeBlock} onclick={() => void holeSetup.probe()}
-              ><span class="moves-dot"></span>{s.again}</Button
-            >
+            <span class="btns">
+              {#if undoZ}<Button variant="quiet" disabled={!undoZ.ready} onclick={undoZ.run}>{m().common.undo}</Button>{/if}
+              <Button variant="quiet" state={surface.reason || holeSetup.probeBlock ? 'locked' : 'ready'} why={surface.reason ?? holeSetup.probeBlock} onclick={() => void holeSetup.probe()}
+                ><span class="moves-dot"></span>{s.again}</Button
+              >
+            </span>
           {/if}
         </li>
         {#if holeSetup.alignable}
@@ -286,26 +289,8 @@
     padding-inline: 12px;
     white-space: nowrap;
   }
-  .undo {
-    position: relative;
-    padding: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    font-weight: 600;
-    color: var(--text-2);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .undo::after {
-    content: '';
-    position: absolute;
-    inset: -14px -10px;
-  }
-  .undo:disabled {
-    color: var(--text-muted);
-    text-decoration: none;
-    cursor: default;
+  .btns {
+    display: flex;
+    gap: var(--space-1);
   }
 </style>

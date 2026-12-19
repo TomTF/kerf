@@ -5,7 +5,7 @@ import { render } from 'svelte/server';
 import WorkflowCard from './WorkflowCard.svelte';
 import { locale } from '../i18n/i18n.svelte';
 import { NO_ZERO, preflight } from '../job/preflight';
-import { NO_JOB, setupSteps, type JobFacts, type SetupFacts } from '../setup';
+import { NO_JOB, setupSteps, startButton, type JobFacts, type SetupFacts } from '../setup';
 
 const facts = (over: Partial<SetupFacts> = {}): SetupFacts => ({
   connected: true,
@@ -162,6 +162,19 @@ describe('card Einrichten', () => {
     const same = html(set, seen({ thc: { ...thc.thc, set: 127 } }));
     expect(same).toContain('127 V wie im Job');
     expect(same).not.toContain('Auf 127 V');
+  });
+
+  it('the cut voltage locked (THC on, a job on the machine): dashed with a lock, its reason once, not "jetzt dran"', () => {
+    const why = 'Nur möglich, solange der THC aus ist und kein Job läuft';
+    const steps = setupSteps(facts(set), seen({ thc: { ...thc.thc, lock: why } }));
+    const body = html(set, seen({ thc: { ...thc.thc, lock: why } }));
+    // Shown once (the line's label for a screen reader names it too).
+    expect(body.split(`>${why}<`).length - 1).toBe(1);
+    expect(body).toContain('THC 120 V');
+    expect(body).toMatch(/class="btn secondary[^"]*locked[^"]*"[^>]*disabled[^>]*>(<!---->)?Auf 127 V/);
+    // Still the step to do now: the list scrolls to it and Start leads there (keepNext looks for .step.next).
+    expect(body).toMatch(/class="step line thc[^"]*\bnext\b[^"]*locked/);
+    expect(startButton({ machine: null, offline: false, fileBad: false, open: steps.open }).why).toBe('noch offen: Schneidspannung ›');
   });
 
   it('keeps a later step in red right above Start, out of the scrolling list', () => {

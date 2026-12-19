@@ -24,7 +24,8 @@ export const drawDe = {
       dxf: 'DXF-Datei',
     },
     name: 'Name',
-    count: 'Anzahl',
+    /** How many parts go on the sheet (the pattern's count is "Löcher"). */
+    count: 'Stück',
     toSheet: 'Aufs Blech',
     /** The button in the notice after placing. */
     openSheet: 'Zum Blech',
@@ -264,7 +265,7 @@ export const drawDe = {
         holes: (n: number, skipped: number) => (skipped ? `${n - skipped} von ${n} Löchern` : n === 1 ? '1 Loch' : `${n} Löcher`),
         dir: 'Richtung',
         alongLine: 'Linie',
-        count: 'Anzahl',
+        count: 'Löcher',
         spread: 'Verteilen',
         step: 'Abstand',
         edges: 'Rand zu Rand',

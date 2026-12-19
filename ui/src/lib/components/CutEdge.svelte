@@ -2,8 +2,8 @@
   import type { CutRating } from '../finish';
 
   /**
-   * The cut edge in section, as "Wie war der Schnitt?" (Fertig) and "Schnitt nicht gut?" (cut
-   * data) show it: metal grey, dross in the torch colour.
+   * The cut edge in section, as "Wie war der Schnitt?" shows it in Fertig and in the cut
+   * data: metal grey, dross in the torch colour.
    */
   let { rating, width = 44, height = 24 }: { rating: CutRating; width?: number; height?: number } = $props();
 </script>

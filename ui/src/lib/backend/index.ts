@@ -16,8 +16,8 @@ const params = new URLSearchParams(typeof location === 'undefined' ? '' : locati
 // which a job runs (as after a reload mid-job); `?late=3` lets the first status report come 3 s late.
 // `?ztop` leaves the Z zero at the top of the travel, as before "Z antasten". `?feed=90` starts
 // with the feed override at 90 %.
-export const backend: MachineBackend = isTauri
-  ? tauriBackend
+const mock = isTauri
+  ? null
   : createMockBackend({
       alarm: mockAlarm(params),
       sd: params.has('sd'),
@@ -32,15 +32,17 @@ export const backend: MachineBackend = isTauri
       zTop: params.has('ztop'),
       feed: params.has('feed') ? Number(params.get('feed')) || 100 : undefined,
     });
+export const backend: MachineBackend = mock ?? tauriBackend;
 
-// Browser preview: `?cutting` shows the THC mid-cut (also while `?run` holds a job), `?nothc` an
+// Browser preview: the THC cuts while the preview machine runs a job (`?run` holds one), so before
+// the start it is off and takes a set point; `?cutting` shows it mid-cut without a job, `?nothc` an
 // unreachable THC.
 export const thcBackend: ThcBackend = isTauri
   ? tauriThc
   : createMockThc({
-      cutting: params.has('cutting') || mockRun(params)?.end === 'run',
+      cutting: () => params.has('cutting') || !!mock?.cutting(),
       absent: params.has('nothc'),
-      // `&thc=hold`: cutting, but holding the height with the longest reason (screenshots).
+      // `&thc=hold`: while it cuts, holding the height with the longest reason (screenshots).
       hold: params.get('thc') === 'hold',
     });
 

@@ -260,7 +260,7 @@ describe('setupSteps: the free sheet shape', () => {
   it('keeps the step open while parts reach over the margin', () => {
     const p = parts(facts({ ...set, form: form({ outside: 2 }) }), seen());
     expect(p.corner).toMatchObject({ done: false, warn: true, state: '2 Teile ragen über den Rand' });
-    expect(startButton({ machine: null, offline: false, fileBad: false, open: setupSteps(facts({ ...set, form: form({ outside: 2 }) }), seen()).open.length }).state).toBe('open');
+    expect(startButton({ machine: null, offline: false, fileBad: false, open: setupSteps(facts({ ...set, form: form({ outside: 2 }) }), seen()).open }).state).toBe('open');
   });
 
   it('wants the surface probed on the sheet, and recommends the outline', () => {
@@ -294,9 +294,9 @@ describe('setupSteps: the cut voltage', () => {
     expect(byId(set, seen({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: true, state: 'THC 120 V' });
   });
 
-  it('says why it cannot be set', () => {
+  it('says why it cannot be set, once: under its button, the state stays what the THC has', () => {
     const s = byId(set, seen({ thc: thcAt(127, 120, { lock: 'Nur bei ausgeschaltetem THC' }) }));
-    expect(s.thc).toMatchObject({ reason: 'Nur bei ausgeschaltetem THC', primary: false, state: 'Nur bei ausgeschaltetem THC' });
+    expect(s.thc).toMatchObject({ reason: 'Nur bei ausgeschaltetem THC', primary: false, state: 'THC 120 V' });
   });
 
   it('a job that uses the THC while it is away: open and amber, until the operator cuts without it', () => {
@@ -337,22 +337,24 @@ describe('setupSteps: homing and locks', () => {
 });
 
 describe('startButton', () => {
-  const go = { machine: null, offline: false, fileBad: false, open: 0 };
+  const go = { machine: null, offline: false, fileBad: false, open: [] as string[] };
 
   it('is green when every step is done and the machine takes the job', () => {
     expect(startButton(go)).toEqual({ state: 'ready', why: null });
   });
 
-  it('is open with the steps left, and leads there', () => {
-    expect(startButton({ ...go, open: 2 })).toEqual({ state: 'open', why: 'noch 2 Schritte ›' });
-    expect(startButton({ ...go, open: 1 })).toEqual({ state: 'open', why: 'noch 1 Schritt ›' });
+  it('is open naming the steps left, two at most and how many more, for sheets and hole patterns alike', () => {
+    expect(startButton({ ...go, open: ['Blech', 'Schneidspannung'] })).toEqual({ state: 'open', why: 'noch offen: Blech, Schneidspannung ›' });
+    expect(startButton({ ...go, open: ['Teil', 'Schneidspannung'] })).toEqual({ state: 'open', why: 'noch offen: Teil, Schneidspannung ›' });
+    expect(startButton({ ...go, open: ['Schneidspannung'] })).toEqual({ state: 'open', why: 'noch offen: Schneidspannung ›' });
+    expect(startButton({ ...go, open: ['Referenzfahrt', 'Job', 'Blech', 'Schneidspannung'] }).why).toBe('noch offen: Referenzfahrt, Job +2 ›');
     // The machine's reason waits while steps are open: the steps come first.
-    expect(startButton({ ...go, open: 2, machine: 'Maschine ist nicht bereit' }).state).toBe('open');
+    expect(startButton({ ...go, open: ['Job', 'Blech'], machine: 'Maschine ist nicht bereit' }).state).toBe('open');
   });
 
   it('is locked with the reason: a bad file, no connection, or the machine at the end', () => {
-    expect(startButton({ ...go, open: 2, fileBad: true })).toEqual({ state: 'locked', why: 'Datei hat einen Fehler' });
-    expect(startButton({ ...go, open: 3, offline: true, machine: 'Nicht verbunden' })).toEqual({ state: 'locked', why: 'Nicht verbunden' });
+    expect(startButton({ ...go, open: ['Job', 'Blech'], fileBad: true })).toEqual({ state: 'locked', why: 'Datei hat einen Fehler' });
+    expect(startButton({ ...go, open: ['Referenzfahrt', 'Job', 'Blech'], offline: true, machine: 'Nicht verbunden' })).toEqual({ state: 'locked', why: 'Nicht verbunden' });
     expect(startButton({ ...go, machine: 'Ein Job läuft' })).toEqual({ state: 'locked', why: 'Ein Job läuft' });
   });
 });
@@ -369,8 +371,8 @@ describe('in English', () => {
     expect(byId(set, seen({ thc: thcAt(127, null) })).thc!.state).toBe('THC not connected');
     expect(byId(facts()).sheet!.state).toBe('job first');
     expect(parts(facts({ ...homed, xyOk: true, zero, rotation: -22.4 }), seen()).corner!.state).toBe('10:42 · turned 22.4°');
-    expect(startButton({ machine: null, offline: false, fileBad: true, open: 1 }).why).toBe('File has an error');
-    expect(startButton({ machine: null, offline: false, fileBad: false, open: 2 }).why).toBe('2 steps left ›');
+    expect(startButton({ machine: null, offline: false, fileBad: true, open: ['Job'] }).why).toBe('File has an error');
+    expect(startButton({ machine: null, offline: false, fileBad: false, open: ['Sheet', 'Cut voltage', 'x'] }).why).toBe('still open: Sheet, Cut voltage +1 ›');
   });
 });
 

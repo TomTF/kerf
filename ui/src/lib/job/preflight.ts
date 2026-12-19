@@ -434,6 +434,15 @@ export function minutesText(s: number): string {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/**
+ * A job's time in words, the same everywhere (Schneiden, the job, Fertig, hole patterns): an
+ * estimate `ca. 3:15 min`, a time measured (`about` false) `3:15 min`.
+ */
+export function durationText(s: number, about = true): string {
+  const t = minutesText(s);
+  return about ? m().common.about(t) : m().common.took(t);
+}
+
 const mm1 = (v: number) => minus(fixed(Math.round(v * 10) / 10, 1));
 
 export function confirmText(f: ConfirmFacts): ConfirmText {
@@ -447,7 +456,7 @@ export function confirmText(f: ConfirmFacts): ConfirmText {
     note: f.simulated ? c.noteSim : c.note,
     facts: [
       f.name,
-      c.pierces(f.pierces, minutesText(f.duration)),
+      c.pierces(f.pierces, durationText(f.duration)),
       f.wco ? c.zero(mm1(f.wco[0]), mm1(f.wco[1]), zeroWhen) : c.zeroUnknown,
     ],
     open: open.length ? c.open(open.join(', ')) : null,

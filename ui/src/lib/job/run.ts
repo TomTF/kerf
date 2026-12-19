@@ -9,7 +9,7 @@
 import type { JobEnd } from '../backend/types';
 import { m } from '../i18n/i18n.svelte';
 import { alarmText, errorText } from '../machine-format';
-import { minutesText } from './preflight';
+import { durationText } from './preflight';
 import type { Program } from './program';
 
 /** Torch-off line per contour; missing for a contour whose torch stays on to the end. */
@@ -204,7 +204,7 @@ export function runProgress(f: RunFacts): RunProgress {
 /** For the status bar: `Job 45 % · Kontur 7/12 · noch 1:20`. */
 export function barText(r: RunProgress): string {
   const t = m().run;
-  return [t.percent(r.percent), r.total ? t.contour(r.contour, r.total) : '', t.left(minutesText(r.remaining))].filter(Boolean).join(' · ');
+  return [t.percent(r.percent), r.total ? t.contour(r.contour, r.total) : '', t.left(durationText(r.remaining))].filter(Boolean).join(' · ');
 }
 
 /** The same on a narrower bar, without the time left: `Job 26 % · Kontur 7/27`. */

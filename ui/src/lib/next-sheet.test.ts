@@ -116,7 +116,7 @@ describe('the start dialog of the next sheet', () => {
   it('says everything in plain words, no machine coordinates', () => {
     const d = nextSheetDialog(ready);
     expect(d.rows.map((r) => r.text)).toEqual([
-      'Kerf Baustahl 3 mm · 27 Konturen · ca. 3:15',
+      'Kerf Baustahl 3 mm · 27 Konturen · ca. 3:15 min',
       'Ecke wie beim letzten Blech (gesetzt 12:17), liegt gerade',
       'wird vor jeder Zündung neu angetastet',
       '127 V, wie im Job',

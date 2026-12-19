@@ -23,8 +23,24 @@ import { takeSheet } from './take-sheet';
 export function previewRun(onsheet: () => void = () => {}) {
   if (isTauri) return;
   const params = new URLSearchParams(location.search);
-  if (!params.has('run') && !params.has('interrupted')) return;
-  if (!params.has('connect')) void machine.connect({ kind: 'simulator' });
+  if (!params.has('connect') && (params.has('run') || params.has('interrupted'))) void machine.connect({ kind: 'simulator' });
+  const steps = runSteps(params, onsheet);
+  if (!steps) return;
+  $effect.root(() => {
+    for (const step of steps) {
+      $effect(() => {
+        step();
+      });
+    }
+  });
+}
+
+/**
+ * The work of previewRun as steps, each done as far as the app's state allows when called (one
+ * effect each, or a test calling them again); null when `params` ask for no run.
+ */
+export function runSteps(params: URLSearchParams, onsheet: () => void = () => {}): (() => void)[] | null {
+  if (!params.has('run') && !params.has('interrupted')) return null;
   const next = params.get('next');
   const more = params.has('more');
   const nextPart = params.has('nextpart');
@@ -34,26 +50,29 @@ export function previewRun(onsheet: () => void = () => {}) {
   const thcFirst = params.get('ready') === 'all';
   let started = false;
   let opened = next === null && !more && !nextPart;
-  $effect.root(() => {
-    $effect(() => {
+  return [
+    () => {
       if (started) return;
-      const idle = machine.link === 'connected' && machine.status?.state.kind === 'idle';
+      // As job.start asks: a start it refuses (a stale report, say) is tried again on the next report.
+      const idle = machine.link === 'connected' && !machine.stale && machine.status?.state.kind === 'idle';
       if (!idle || !job.program || job.errors.length || !job.wco || machine.offsetPending) return;
       if (thcFirst && setup.current.steps.some((s) => s.id === 'thc' && !s.done)) return;
       started = true;
       const duration = job.program.duration;
-      void job.start();
+      void job.start().then(() => {
+        if (job.run === 'idle') started = false;
+      });
       finish.startedAt = Date.now() - duration * 1000;
-    });
+    },
     // `&more=run`: the new job starts once the machine is idle again (as the first one did).
-    $effect(() => {
+    () => {
       if (second !== 'wait' || !opened || job.origin?.kind !== 'sheet' || setup.more !== 'beside') return;
       const idle = machine.link === 'connected' && machine.status?.state.kind === 'idle';
       if (!idle || !job.program || job.errors.length || !job.wco || machine.offsetPending) return;
       second = 'started';
       void job.start();
-    });
-    $effect(() => {
+    },
+    () => {
       if (opened || phase.current !== 'finished') return;
       opened = true;
       if (nextPart) {
@@ -69,6 +88,6 @@ export function previewRun(onsheet: () => void = () => {}) {
       }
       finish.next();
       if (next === 'ok') finish.confirm(true);
-    });
-  });
+    },
+  ];
 }

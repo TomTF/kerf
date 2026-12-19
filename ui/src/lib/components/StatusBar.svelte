@@ -78,11 +78,15 @@
     {/if}
     {#if thc.link === 'connected' && thc.status && !thc.stale}
       <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
-        <!-- Ready says nothing beside the set point: `THC · Schneidspannung soll 127,0 V`. -->
-        THC {#if thc.status.arcOk}<span class="mono">{formatVolts(thc.status.volts)} V</span>{:else if thc.status.code !== 0 || thc.status.enable}{thcPhase(thc.status)}{/if}
-        <span class="soll long">· {m().status.setPoint} <span class="mono">{formatVolts(thc.status.target)} V</span></span>
-        <!-- Narrow screens: the same in fewer letters (rule 4 keeps the plain word). -->
-        <span class="soll short">· {m().status.setShort} {num(thc.status.target, 0)} V</span>
+        {#if thc.status.arcOk}
+          <!-- Cutting: what the THC measures, then its set point: `THC 127,4 V · soll 127 V`. -->
+          THC <span class="mono">{formatVolts(thc.status.volts)} V</span>
+          <span class="soll">· {m().status.setPoint} {num(thc.status.target, 1)} V</span>
+        {:else}
+          <!-- At rest only the set point, in plain words (rule 4): `Schneidspannung 127 V`. -->
+          {#if thc.status.code !== 0 || thc.status.enable}THC {thcPhase(thc.status)} ·{/if}
+          <span class="soll">{m().status.cutVoltage} {num(thc.status.target, 1)} V</span>
+        {/if}
       </span>
     {:else if machine.link === 'connected'}
       <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
@@ -237,17 +241,8 @@
   .neutral {
     color: var(--text-muted);
   }
-  .soll.short {
-    display: none;
-  }
-  /* Narrow screens: the short set point, and the coordinates a little closer, so all fits one row. */
+  /* Narrow screens: the coordinates a little closer, so all fits one row. */
   @media (max-width: 1180px) {
-    .soll.long {
-      display: none;
-    }
-    .soll.short {
-      display: inline;
-    }
     footer {
       padding-left: var(--space-4);
       padding-right: var(--space-4);

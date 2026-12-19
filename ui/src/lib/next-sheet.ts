@@ -13,7 +13,7 @@
  */
 import { num } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
-import { clockTime, minutesText, type ZeroFacts } from './job/preflight';
+import { clockTime, durationText, type ZeroFacts } from './job/preflight';
 import type { JobOrigin } from './job/sheet-job';
 import { nextButton, type NextButton } from './next-state';
 import { turnText, type StepId, type ThcStep } from './setup';
@@ -164,7 +164,7 @@ export function nextSheetDialog(f: DialogFacts): NextSheetDialog {
   const s = m().machine.setup;
   const probeFirst = !f.probesAll && f.probedAt === null;
   const rows: DialogRow[] = [
-    { id: 'job', text: t.job(f.name, f.contours, minutesText(f.duration)), warn: false, action: null },
+    { id: 'job', text: t.job(f.name, f.contours, durationText(f.duration)), warn: false, action: null },
     {
       id: 'sheet',
       text: f.cornerAt !== null ? t.sheet(clockTime(f.cornerAt), turnText(f.rotation)) : t.noCorner,

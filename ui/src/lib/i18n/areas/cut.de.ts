@@ -41,7 +41,7 @@ export const cutDe = {
       remove: 'Entfernen',
       /** The sheet drawing (SheetView). */
       image: (w: string, h: string, n: number) => `Blech ${w} × ${h} mm mit ${n === 1 ? '1 Teil' : `${n} Teilen`}`,
-      zero: 'Ecke links vorne = Nullpunkt',
+      zero: 'Ecke links vorne',
       /** At the edge of the areas cut already (S1); the short one where the long one has no room. */
       usedLabel: (time: string) => `geschnitten ${time} · gesperrt`,
       usedLabelShort: (time: string) => `${time} gesperrt`,
@@ -119,7 +119,8 @@ export const cutDe = {
       valueReset: (name: string) => `${name} zurück auf Richtwert.`,
       machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte und kleine Löcher“.',
       help: {
-        title: 'Schnitt nicht gut?',
+        /** The same words as in Fertig, where the same help is offered. */
+        title: 'Wie war der Schnitt?',
         pick: 'Antippen, wie die Kante aussieht.',
         /** After the name of what was seen, in bold. */
         cause: {
@@ -143,7 +144,7 @@ export const cutDe = {
         applyLabel: (name: string, value: string, unit: string, cut: string) => `${name} ${value} ${unit} für ${cut} übernehmen`,
         applied: (name: string, value: string, unit: string, cut: string) => `${name} jetzt ${value} ${unit}, gespeichert für ${cut}.`,
         after: 'Danach ein Probeschnitt.',
-        note: 'Dieselbe Hilfe kommt nach jedem Job unter „Wie war der Schnitt?“.',
+        note: 'Dieselbe Frage kommt nach jedem Job unter Fertig.',
       },
     },
 
@@ -195,7 +196,6 @@ export const cutDe = {
       parts: (n: number): string => (n === 1 ? 'Teil' : 'Teile'),
       contours: (n: number): string => (n === 1 ? 'Kontur' : 'Konturen'),
       metres: 'm Schnitt',
-      about: 'ca.',
       seen: 'Gesehen',
       toMachine: 'Zur Maschine',
       checkAndSend: 'Prüfen und an die Maschine',
@@ -230,7 +230,7 @@ export const cutDe = {
       margin: 'Rand',
       gap: 'Abstand',
       clearance: (mm: string) => `Rand und Abstand gelten mit mindestens ${mm} mm: so weit reicht der Anschnitt mit Fuge über das Teil hinaus.`,
-      zeroNote: 'Nullpunkt ist die Ecke links vorne. Beim Einrichten X und Y dort nullen.',
+      zeroNote: 'Kerf misst alles ab der Ecke links vorne (Nullpunkt). Beim Einrichten fährst du den Brenner dorthin.',
       done: 'Fertig',
     },
 
@@ -268,7 +268,7 @@ export const cutDe = {
   library: {
     label: 'Gespeicherte Teile',
     empty: 'Noch keine Teile gespeichert.',
-    emptyHint: 'In „Zeichnen“ ein Teil anlegen und „In Bibliothek speichern“ tippen.',
+    emptyHint: 'In „Zeichnen“ ein Teil anlegen und „In Bibliothek“ tippen.',
     drawPart: 'Teil zeichnen',
     broken: 'nicht berechenbar',
     brokenLong: 'Dieses Teil lässt sich mit dem aktuellen Stand nicht mehr berechnen.',

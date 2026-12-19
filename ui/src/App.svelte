@@ -21,7 +21,6 @@
   import { holePattern } from './lib/sketch/holes';
   import { cutSegments } from './lib/sketch/pattern';
   import { cam } from './lib/cam/wasm';
-  import { holeSetup } from './lib/hole-setup.svelte';
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
@@ -30,9 +29,9 @@
   import { lockCut } from './lib/finish-state.svelte';
   import { SYMPTOMS, type Symptom } from './lib/cam/cut-help';
   import { previewRun } from './lib/job/run-preview.svelte';
+  import { previewReady } from './lib/job/ready-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
   import { thc } from './lib/thc.svelte';
-  import { setup } from './lib/setup-state.svelte';
   import { locale, m, type Lang } from './lib/i18n/i18n.svelte';
 
   const VIEWS: View[] = ['draw', 'cut', 'machine', 'library'];
@@ -159,40 +158,8 @@
     if (params.has('rot')) job.setRotation(Number(params.get('rot')) || 0);
     if (params.has('resume')) job.resumeFrom(Number(params.get('resume')) || 1);
   }
-  // `?ready` waits for the job and the first report with a work offset; the outline stays
-  // untraced (it is optional) unless `?framed` is given too.
-  const ready = params.get('ready');
-  let prepared = isTauri || !(ready !== null || interrupted);
-  $effect(() => {
-    if (prepared || job.name === null || !machine.status?.wco) return;
-    prepared = true;
-    // A hole pattern gets its reference the real way ("Bezug hier" at the crosshair), so the
-    // work position reads 0 there; then the tour state asked for.
-    const refToo = holeSetup.active && ready !== 'home' && ready !== 'corner';
-    const xy: ('x' | 'y')[] = refToo ? [] : ['x', 'y'];
-    machine.previewPrepared(ready === 'home' || ready === 'corner' ? [] : ready === 'surface' ? xy : [...xy, 'z']);
-    if (ready !== 'home') job.markPreviewSeen();
-    if (params.has('framed')) job.stamps = { ...job.stamps, framedAt: Date.now() };
-    const tour = params.get('tour');
-    const showTour = () => {
-      if (tour === 'touring' || tour === 'done' || tour === 'skipped' || tour === 'first' || tour === 'align') holeSetup.preview(tour);
-    };
-    if (refToo) void holeSetup.setRef().then(showTour);
-    else showTour();
-    // The shape taken at the machine: its zero goes on it, then the search for a place.
-    if (formParam === 'taken')
-      void sheetForm.take().then(() => {
-        if (params.get('fit') === '5') sheetForm.smallMargin();
-        else if (params.has('fit')) sheetForm.findFit();
-      });
-  });
-  // `?ready=all`: the THC takes the job's cut voltage once it reports.
-  let thcPrepared = isTauri || ready !== 'all';
-  $effect(() => {
-    if (thcPrepared || !setup.thcFacts || !thc.editable) return;
-    thcPrepared = true;
-    void setup.setThc();
-  });
+  // `?ready…` (and `?interrupted`) tick off the steps of Einrichten once the job is there.
+  previewReady(params, interrupted);
 
   // "Zeichnen" in the browser preview (screenshots), always with `?view=draw`:
   // - Z1 Vorlage: `?view=draw` (the template tab is the first).

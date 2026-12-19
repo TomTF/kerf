@@ -6,7 +6,7 @@
   import { holeSetup } from '../hole-setup.svelte';
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
-  import { minutesText } from '../job/preflight';
+  import { durationText } from '../job/preflight';
   import { sheetMatch } from '../job/sheet-job';
   import { nav } from '../nav.svelte';
   import { phase } from '../phase-state.svelte';
@@ -38,7 +38,7 @@
       <JobPreview program={p} corner />
     {/if}
   </div>
-  {#if p}<p class="facts">{t.facts(p.contours.length, minutesText(p.duration))}</p>{/if}
+  {#if p}<p class="facts">{t.facts(p.contours.length, durationText(p.duration))}</p>{/if}
   <p class="note">{set ? t.zeroSet : t.zeroNote}</p>
   <div class="rule"></div>
   <div class="laser">

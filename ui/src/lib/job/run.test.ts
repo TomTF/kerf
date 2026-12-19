@@ -108,8 +108,8 @@ describe('runProgress', () => {
   });
 
   it('reads as one line for the status bar', () => {
-    expect(barText({ contour: 7, total: 12, percent: 45, remaining: 80 })).toBe('Job 45 % · Kontur 7/12 · noch 1:20');
-    expect(barText({ contour: 0, total: 0, percent: 3, remaining: 5 })).toBe('Job 3 % · noch 0:05');
+    expect(barText({ contour: 7, total: 12, percent: 45, remaining: 80 })).toBe('Job 45 % · Kontur 7/12 · noch ca. 1:20 min');
+    expect(barText({ contour: 0, total: 0, percent: 3, remaining: 5 })).toBe('Job 3 % · noch ca. 0:05 min');
     expect(contourText({ contour: 7, total: 12, percent: 45, remaining: 80 })).toBe('Kontur 7 von 12');
   });
 });

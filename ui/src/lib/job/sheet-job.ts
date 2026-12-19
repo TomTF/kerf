@@ -1,7 +1,7 @@
 /** Where the loaded job came from, and whether it still matches the sheet in Schneiden. */
 import { fixed, num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
-import { minutesText } from './preflight';
+import { durationText } from './preflight';
 import { readProgram } from './program';
 
 import type { RefHow } from '../sketch/holes';
@@ -115,7 +115,7 @@ export function planSummary(gcode: string): PlanSummary {
 /** "Baustahl 3 mm · 8 Teile · ca. 2:05 min", under "Aus Schneiden holen". */
 export function sheetSubtitle(material: string, thickness: number, parts: number, summary: PlanSummary | null): string {
   const t = m().sheetJob;
-  return [t.material(material, num(thickness, 3)), t.parts(parts), summary ? t.time(minutesText(summary.duration)) : '']
+  return [t.material(material, num(thickness, 3)), t.parts(parts), summary ? durationText(summary.duration) : '']
     .filter(Boolean)
     .join(' · ');
 }

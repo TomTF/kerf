@@ -43,6 +43,8 @@ export const en: Messages = {
     searching: 'Searching …',
     searchNetwork: 'Search network',
     stepsLeft: (n: number) => (n === 1 ? '1 step left ›' : `${n} steps left ›`),
+    about: (time: string) => `approx. ${time} min`,
+    took: (time: string) => `${time} min`,
   },
 
   lang: {
@@ -60,8 +62,8 @@ export const en: Messages = {
 
   status: {
     simTag: 'Simulator ·',
-    setPoint: 'cut voltage target',
-    setShort: 'cut voltage',
+    setPoint: 'target',
+    cutVoltage: 'Cut voltage',
     thcOff: 'THC not connected',
     resume: 'Resume',
     pause: 'Pause',

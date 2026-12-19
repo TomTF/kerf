@@ -10,7 +10,8 @@ import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEven
  * (`$X`) brings the mock back to Idle and lets the switch go (moving off it is not modelled).
  *
  * Browser preview URL params (parsed in backend/index.ts, started by job/run-preview.svelte.ts):
- * - `?job=sheet&demo&run=7`: the demo sheet (27 contours) running in contour 7, THC cutting;
+ * - `?job=sheet&demo&run=7`: the demo sheet (27 contours) running in contour 7, THC cutting
+ *   while it runs (see `cutting`);
  *   `?job&run=2` the small test plate (2 contours).
  * - `&end=stop`: stopped there ("Gestoppt in Kontur 7"); `&end=alarm`: aborted by an alarm
  *   (with the list after an alarm); `&end=done`: finished; `&end=hold`: paused there.
@@ -71,7 +72,7 @@ export function createMockBackend(
     zTop?: boolean;
     feed?: number;
   } = {},
-): MachineBackend {
+): MachineBackend & { cutting(): boolean } {
   const handlers = new Set<(ev: SessionEvent) => void>();
   const jobHandlers = new Set<(ev: SessionJobEvent) => void>();
   const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
@@ -91,6 +92,8 @@ export function createMockBackend(
   let limitHit = false;
   /** A job that runs through line by line (not held); its timer. */
   let ticking: ReturnType<typeof setInterval> | undefined;
+  /** That job ignites (an outline run or a probe test does not). */
+  let tickingCuts = false;
   /** Feed hold: the job stands until cycle start. */
   let paused = false;
   /** The feed override; `opts.feed` is set in the contour a held job stops in (`opts.run`). */
@@ -114,6 +117,13 @@ export function createMockBackend(
   });
 
   return {
+    /**
+     * The torch burns: a job runs and is not paused. The preview THC reports a cut only then, so
+     * before the start it is off and its set point may be changed, as on the machine.
+     */
+    cutting() {
+      return (held === 'run' || (ticking !== undefined && tickingCuts)) && !paused;
+    },
     async connect(target: Target) {
       clearInterval(timer);
       // The controller answers only where the search found it.
@@ -190,6 +200,7 @@ export function createMockBackend(
         return;
       }
       // Pretends the controller accepts one line every 50 ms, none while it holds.
+      tickingCuts = pierces.length > 0;
       let acked = 0;
       const tick = setInterval(() => {
         if (paused) return;

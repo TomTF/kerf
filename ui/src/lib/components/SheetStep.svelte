@@ -117,46 +117,47 @@
           <span class="text">
             <span class="name">{t.parts[p.id]}</span>{#if p.state}<span class="state" class:warn={p.warn} class:rec={p.recommended && !p.done}
                 >&nbsp;· {p.state}</span
-              >{/if}{#if undo}<span class="state">&nbsp;·&nbsp;<button type="button" class="undo" disabled={!undo.ready} onclick={undo.run}
-                  >{m().common.undo}</button
-                ></span
               >{/if}
             {#if p.id === 'surface' && p.now && !p.busy && !p.warn}<span class="sub">{t.sub.surface}</span>{/if}
           </span>
-          {#if p.id === 'corner'}
-            {#if p.now && !live.aligning}
-              <SpotTarget id="zero">
-                <Button variant={variant(p)} disabled={!!p.reason} onclick={() => live.zeroXY()}>{t.cornerHere}</Button>
+          <span class="btns">
+            <!-- Just set here: undone with a 48 px button beside the row's own (rule 8). -->
+            {#if undo}<Button variant="quiet" disabled={!undo.ready} onclick={undo.run}>{m().common.undo}</Button>{/if}
+            {#if p.id === 'corner'}
+              {#if p.now && !live.aligning}
+                <SpotTarget id="zero">
+                  <Button variant={variant(p)} disabled={!!p.reason} onclick={() => live.zeroXY()}>{t.cornerHere}</Button>
+                </SpotTarget>
+              {:else if p.set && !live.aligning}
+                <Button variant="quiet" disabled={!!p.reason} onclick={() => live.alignOpen()}>{t.align}</Button>
+              {/if}
+            {:else if p.id === 'surface'}
+              {#if toProbe(p)}
+                <!-- A free shape: probe on the sheet, inside its margin; the torch goes there first. -->
+                <SpotTarget id="zeroZ">
+                  <Button
+                    variant={variant(p)}
+                    disabled={!!p.reason || p.busy}
+                    state={sheetForm.moveBlock ? 'locked' : 'ready'}
+                    why={sheetForm.moveBlock}
+                    onclick={() => void sheetForm.goToProbe()}
+                    ><span class="moves-dot"></span>{fm.toProbe}</Button
+                  >
+                </SpotTarget>
+              {:else if p.now}
+                <SpotTarget id="zeroZ">
+                  <Button variant={variant(p)} disabled={!!p.reason || p.busy} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
+                </SpotTarget>
+              {:else if p.done}
+                <Button variant="quiet" disabled={!!p.reason} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
+              {/if}
+            {:else if corner.set && !live.aligning}
+              <!-- Offered once the corner is there: the outline runs around the job from it. -->
+              <SpotTarget id="frame">
+                <Button variant="quiet" disabled={!!p.reason} onclick={() => job.frame()}><span class="moves-dot"></span>{t.trace}</Button>
               </SpotTarget>
-            {:else if p.set && !live.aligning}
-              <Button variant="quiet" disabled={!!p.reason} onclick={() => live.alignOpen()}>{t.align}</Button>
             {/if}
-          {:else if p.id === 'surface'}
-            {#if toProbe(p)}
-              <!-- A free shape: probe on the sheet, inside its margin; the torch goes there first. -->
-              <SpotTarget id="zeroZ">
-                <Button
-                  variant={variant(p)}
-                  disabled={!!p.reason || p.busy}
-                  state={sheetForm.moveBlock ? 'locked' : 'ready'}
-                  why={sheetForm.moveBlock}
-                  onclick={() => void sheetForm.goToProbe()}
-                  ><span class="moves-dot"></span>{fm.toProbe}</Button
-                >
-              </SpotTarget>
-            {:else if p.now}
-              <SpotTarget id="zeroZ">
-                <Button variant={variant(p)} disabled={!!p.reason || p.busy} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
-              </SpotTarget>
-            {:else if p.done}
-              <Button variant="quiet" disabled={!!p.reason} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
-            {/if}
-          {:else if corner.set && !live.aligning}
-            <!-- Offered once the corner is there: the outline runs around the job from it. -->
-            <SpotTarget id="frame">
-              <Button variant="quiet" disabled={!!p.reason} onclick={() => job.frame()}><span class="moves-dot"></span>{t.trace}</Button>
-            </SpotTarget>
-          {/if}
+          </span>
         </li>
         {#if p.id === 'corner' && (live.aligning || sheet.note)}
           <!-- The edge flow and the travel check belong to the corner: right below it (rule 3). -->
@@ -366,27 +367,9 @@
     font-weight: 600;
     color: var(--warn);
   }
-  .undo {
-    position: relative;
-    padding: 0;
-    border: none;
-    background: none;
-    font: inherit;
-    font-weight: 600;
-    color: var(--text-2);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    cursor: pointer;
-  }
-  .undo::after {
-    content: '';
-    position: absolute;
-    inset: -14px -10px;
-  }
-  .undo:disabled {
-    color: var(--text-muted);
-    text-decoration: none;
-    cursor: default;
+  .btns {
+    display: flex;
+    gap: var(--space-1);
   }
   /* Low screens: the picture and the hint say it, the point's own line need not. */
   @media (max-height: 760px) {

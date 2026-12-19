@@ -236,7 +236,7 @@ export const drawEn: typeof drawDe = {
         holes: (n: number, skipped: number) => (skipped ? `${n - skipped} of ${n} holes` : n === 1 ? '1 hole' : `${n} holes`),
         dir: 'Direction',
         alongLine: 'Line',
-        count: 'Count',
+        count: 'Holes',
         spread: 'Layout',
         step: 'Spacing',
         edges: 'Edge to edge',

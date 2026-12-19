@@ -203,8 +203,8 @@ export const machineDe = {
       turnFails: 'Job lässt sich nicht drehen',
       /** The sheet picture, read out. */
       picture: 'Blech mit Job, Ecke links vorne markiert',
-      pictureZero: 'Ecke links vorne = Nullpunkt',
-      pictureZeroShort: 'Nullpunkt',
+      pictureZero: 'Ecke links vorne',
+      pictureZeroShort: 'Ecke',
       /** The step "Schneidspannung" (rule 4: plain words, the effect in one line). */
       thcNow: (v: string) => `THC ${v} V`,
       thcSame: (v: string) => `${v} V wie im Job`,
@@ -223,6 +223,8 @@ export const machineDe = {
       laterList: (names: string) => `Danach: ${names}`,
       /** Start locked: the file must be fixed first. */
       fileBad: 'Datei hat einen Fehler',
+      /** Start while steps are open, named: `noch offen: Blech, Schneidspannung ›` (more: `… +1`). */
+      openSteps: (names: string) => `noch offen: ${names} ›`,
       /** Start locked: no work offset reported yet. */
       noWco: 'Nullpunkt noch unbekannt',
       /** The sheet after "Nächstes Blech, gleicher Anschlag" (Fertig, M8). */
@@ -282,7 +284,7 @@ export const machineDe = {
       /** The job tab (M10, M10b). */
       target: 'Bezug: hierhin',
       isCross: 'Bezug = Laserkreuz',
-      facts: (n: number, min: string) => `${n === 1 ? '1 Loch' : `${n} Löcher`} · ${min} min`,
+      facts: (n: number, time: string) => `${n === 1 ? '1 Loch' : `${n} Löcher`} · ${time}`,
       zeroNote: 'Der Bezug wird der Nullpunkt. Liegt das Teil schief, danach „Ausrichten“: zweiter Punkt an der Kante vorne.',
       zeroSet: 'Nullpunkt ist der Bezug. Liegt das Teil schief, nimm „Ausrichten“: zweiter Punkt an derselben Kante.',
       laser: 'Gemessen mit Laserkreuz · Kerf rechnet den Versatz zum Brenner ein',
@@ -295,8 +297,6 @@ export const machineDe = {
       setWithout: (v: string) => `Auf ${v} V setzen und ohne Abfahren starten`,
       keepWithout: (v: string) => `Mit ${v} V ohne Abfahren starten`,
       firstPart: 'Löcher beim ersten Teil abgefahren',
-      /** Start while steps are open, named (M10): `noch offen: Teil, Schneidspannung ›`. */
-      openSteps: (names: string) => `noch offen: ${names} ›`,
       /** Fertig. */
       holesIn: (n: number, time: string) => `${n === 1 ? '1 Loch' : `${n} Löcher`} in ${time}`,
       holesCut: (n: number) => (n === 1 ? '1 Loch geschnitten' : `${n} Löcher geschnitten`),
@@ -356,7 +356,7 @@ export const machineDe = {
     nextSheet: {
       title: 'Nächstes Blech starten',
       labels: { job: 'Job', sheet: 'Blech', height: 'Höhe', thc: 'Schneidspannung', thcState: 'THC', feed: 'Vorschub' },
-      job: (name: string, n: number, time: string) => `${name} · ${n === 1 ? '1 Kontur' : `${n} Konturen`} · ca. ${time}`,
+      job: (name: string, n: number, time: string) => `${name} · ${n === 1 ? '1 Kontur' : `${n} Konturen`} · ${time}`,
       sheet: (time: string, turn: string) => `Ecke wie beim letzten Blech (gesetzt ${time}), ${turn}`,
       noCorner: 'Ecke nicht von Kerf gesetzt: im Schritt Blech setzen',
       probesAll: 'wird vor jeder Zündung neu angetastet',

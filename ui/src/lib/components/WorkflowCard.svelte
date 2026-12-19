@@ -143,15 +143,27 @@
     void choosing;
     fit();
   });
-  // The list gets lower (a banner above) or higher: the step stays in view, and it fits again.
+  // The list gets lower (a banner above) or higher, or a step in it grows or shrinks (its text
+  // comes late, a box opens): the step stays in view, it fits again, and the fade below is right.
   $effect(() => {
-    if (!list) return;
+    const el = list;
+    if (!el) return;
     const ro = new ResizeObserver(() => {
       fit();
       keepNext();
     });
-    ro.observe(list);
-    return () => ro.disconnect();
+    const watch = (changes: MutationRecord[] = []) => {
+      for (const ch of changes) ch.removedNodes.forEach((n) => n instanceof Element && ro.unobserve(n));
+      for (const c of el.children) ro.observe(c);
+    };
+    ro.observe(el);
+    watch();
+    const mo = new MutationObserver(watch);
+    mo.observe(el, { childList: true });
+    return () => {
+      ro.disconnect();
+      mo.disconnect();
+    };
   });
 
   /** Start in its open look was tapped: to the first open step, its button ringed where it has one. */
@@ -235,14 +247,27 @@
 -->
 {#snippet thcLine(step: SetupStep, n: number)}
   {@const v = setup.thc}
-  <li class="step line thc" class:done={step.done} class:next={step.next} aria-label={t.stepLabel(n, setup.steps.length, t.steps.thc, step.state)}>
+  <!--
+    Locked (THC on, a job on the machine): dashed with a lock (rule 1), never the blue "jetzt dran".
+    It stays `next`, so the list scrolls to it and Start ("noch offen: Schneidspannung ›") leads there.
+  -->
+  <li
+    class="step line thc"
+    class:done={step.done}
+    class:next={step.next}
+    class:locked={!!step.reason}
+    aria-label={t.stepLabel(n, setup.steps.length, t.steps.thc, step.reason ?? step.state)}
+  >
     <span class="badge" aria-hidden="true">{step.done ? '✓' : n}</span>
     <span class="two">
       <span class="name">{t.steps.thc}</span>
       <span class="state" class:warn={step.warn}>{step.state}</span>
     </span>
     {#if v?.offerSet && v.job !== null}
-      <Button variant={step.primary ? 'primary' : 'secondary'} disabled={!!step.reason} onclick={() => void live.setThc()}>{t.thcSet(volts(v.job))}</Button>
+      <Button variant={step.primary ? 'primary' : 'secondary'} state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
+        >{t.thcSet(volts(v.job))}</Button
+      >
+      <!-- The reason once, here (the state above says what the THC has). -->
       {#if step.reason || squeeze < 2 || step.next}<span class="why">{step.reason ?? t.thcWhy(volts(v.job))}</span>{/if}
     {:else if v?.offerWithout && !askWithout}
       <Button variant="quiet" onclick={() => (askWithout = true)}>{t.withoutThc}</Button>
@@ -598,6 +623,12 @@
   .next .badge {
     border-color: var(--accent);
     color: var(--accent);
+  }
+  /* After .next: a locked next step keeps the quiet look. */
+  .step.locked .badge {
+    border-style: dashed;
+    border-color: var(--border-strong);
+    color: var(--text-muted);
   }
   .head {
     display: flex;

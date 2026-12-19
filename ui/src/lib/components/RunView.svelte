@@ -81,7 +81,7 @@
       <div class="fact" role="status">
         <span class="k">{job.run === 'detached' ? t.fromSd : t.progress}</span>
         <strong class="v">{contourText(r)}</strong>
-        <span class="sub">{t.left} <span class="mono">{minutesText(r.remaining)}</span> · {r.percent} %</span>
+        <span class="sub">{t.left} <span class="mono">{minutesText(r.remaining)}</span> min · {r.percent} %</span>
         <span class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></span>
       </div>
       <div class="fact" aria-label="THC">

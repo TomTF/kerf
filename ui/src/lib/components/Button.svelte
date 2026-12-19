@@ -11,8 +11,9 @@
    * `state` gives a "next" button its three looks (next-state.ts, rule 1): `ready` is the variant
    * as given (green Start, blue otherwise); `open` is quiet but tappable, with `why` (what is
    * missing) at its right in blue; `locked` is dashed, with a lock and `why` (the reason), and
-   * cannot be tapped. `stacked` puts `why` on a second line under the label, for a fixed-width
-   * button that must never wrap its label ("Aufs Blech").
+   * cannot be tapped (without `why` only the lock, the reason stands beside the button).
+   * `stacked` puts `why` on a second line under the label, for a fixed-width button that must
+   * never wrap its label ("Aufs Blech").
    */
   type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet' | 'link';
   let {
@@ -59,9 +60,9 @@
   {onclick}
 >
   {@render children()}
-  <!-- The label left, what is missing or why it is locked right. -->
-  {#if why && state !== 'ready'}
-    <span class="why">{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why}</span>
+  <!-- The label left, what is missing or why it is locked right (locked without `why`: the lock alone). -->
+  {#if (why && state !== 'ready') || state === 'locked'}
+    <span class="why">{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why ?? ''}</span>
   {/if}
 </button>
 

@@ -37,7 +37,7 @@ export const cutEn: typeof cutDe = {
       copy: 'Copy',
       remove: 'Remove',
       image: (w: string, h: string, n: number) => `Sheet ${w} × ${h} mm with ${n === 1 ? '1 part' : `${n} parts`}`,
-      zero: 'Front left corner = zero',
+      zero: 'Front left corner',
       usedLabel: (time: string) => `cut ${time} · locked`,
       usedLabelShort: (time: string) => `${time} locked`,
       pickArea: 'Select the locked area',
@@ -103,7 +103,7 @@ export const cutEn: typeof cutDe = {
       valueReset: (name: string) => `${name} back to the guide value.`,
       machineNote: 'Lead-in, probing and switch travel are in Cut under "Lead-ins and small holes".',
       help: {
-        title: 'Cut not good?',
+        title: 'How was the cut?',
         pick: 'Tap what the edge looks like.',
         cause: {
           drossBelow: 'mostly means: too slow.',
@@ -124,7 +124,7 @@ export const cutEn: typeof cutDe = {
         applyLabel: (name: string, value: string, unit: string, cut: string) => `Apply ${name} ${value} ${unit} for ${cut}`,
         applied: (name: string, value: string, unit: string, cut: string) => `${name} now ${value} ${unit}, saved for ${cut}.`,
         after: 'Then make a test cut.',
-        note: 'The same help comes after every job under "How was the cut?".',
+        note: 'The same question comes after every job, under Done.',
       },
     },
 
@@ -171,7 +171,6 @@ export const cutEn: typeof cutDe = {
       parts: (n: number) => (n === 1 ? 'part' : 'parts'),
       contours: (n: number) => (n === 1 ? 'contour' : 'contours'),
       metres: 'm cut',
-      about: 'approx.',
       seen: 'Viewed',
       toMachine: 'Go to machine',
       checkAndSend: 'Check and send to machine',
@@ -202,7 +201,7 @@ export const cutEn: typeof cutDe = {
       margin: 'Margin',
       gap: 'Gap',
       clearance: (mm: string) => `Margin and gap are at least ${mm} mm: that is how far the lead-in and kerf reach past the part.`,
-      zeroNote: 'Work zero is the front left corner. When setting up, zero X and Y there.',
+      zeroNote: 'Kerf measures everything from the front left corner (work zero). When setting up, you move the torch there.',
       done: 'Done',
     },
 
@@ -235,7 +234,7 @@ export const cutEn: typeof cutDe = {
   library: {
     label: 'Saved parts',
     empty: 'No parts saved yet.',
-    emptyHint: 'In "Draw", make a part and tap "Save to library".',
+    emptyHint: 'In "Draw", make a part and tap "To library".',
     drawPart: 'Draw a part',
     broken: 'cannot be calculated',
     brokenLong: 'This part can no longer be calculated with the current version.',

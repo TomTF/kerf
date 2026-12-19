@@ -15,13 +15,20 @@
   };
 
   $effect(() => {
-    if (!el) return;
+    const area = el;
+    if (!area) return;
     const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    // Content grows and shrinks with the selection: measure again then too.
-    const mo = new MutationObserver(measure);
-    mo.observe(el, { childList: true, subtree: true, characterData: true });
-    measure();
+    ro.observe(area);
+    // Content grows and shrinks with the selection, or once its fonts are in: measure again then
+    // too (the area's own box does not change for that).
+    const watch = (changes: MutationRecord[] = []) => {
+      for (const ch of changes) ch.removedNodes.forEach((n) => n instanceof Element && ro.unobserve(n));
+      for (const c of area.children) ro.observe(c);
+      measure();
+    };
+    const mo = new MutationObserver(watch);
+    mo.observe(area, { childList: true, subtree: true, characterData: true });
+    watch();
     return () => {
       ro.disconnect();
       mo.disconnect();

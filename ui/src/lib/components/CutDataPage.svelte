@@ -15,7 +15,7 @@
   /**
    * The cut data of the chosen material (Design-Konzept section 5, S2): the values in the order of
    * a cut, each with its plain name, what it does and the technical word small; a changed value
-   * shows its guide value to go back to. Right "Schnitt nicht gut?": a picture per cut edge, the
+   * shows its guide value to go back to. Right "Wie war der Schnitt?": a picture per cut edge, the
    * likely cause and one change to take over in the same box (rule 3), kept for this material.
    * Opened from "Wie war der Schnitt?" (nav.cutHelp) with what was seen already picked.
    */

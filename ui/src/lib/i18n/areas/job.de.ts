@@ -88,7 +88,7 @@ export const jobDe = {
     label: 'Job läuft',
     picture: 'Job auf der Maschine, aktuelle Kontur hervorgehoben',
     fromSd: 'Läuft von der SD-Karte weiter',
-    /** Before the time left: "noch ca. 1:20". */
+    /** Before the time left (in mono, then "min"): "noch ca. 1:20 min". */
     left: 'noch ca.',
     arc: 'Lichtbogen',
     feed: 'Vorschub',
@@ -248,7 +248,7 @@ export const jobDe = {
       title: 'Job starten?',
       noteSim: 'Nichts bewegt sich, kein Brenner. Der Simulator fährt den Job nur nach.',
       note: 'Der Brenner zündet. Blech aufgelegt, Schutzausrüstung an?',
-      pierces: (n: number, time: string) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} · ca. ${time} min`,
+      pierces: (n: number, time: string) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} · ${time}`,
       zero: (x: string, y: string, when: string) => `Nullpunkt X ${x} · Y ${y}, ${when}`,
       zeroUnknown: 'Nullpunkt unbekannt',
       zeroOld: 'von früher',
@@ -356,7 +356,6 @@ export const jobDe = {
     replaceFile: (name: string) => `An der Maschine liegt „${name}“ aus einer Datei. Durch die Tafel ersetzen?`,
     material: (name: string, mm: string) => `${name} ${mm} mm`,
     parts: (n: number) => (n === 1 ? '1 Teil' : `${n} Teile`),
-    time: (t: string) => `ca. ${t} min`,
     busy: 'An der Maschine läuft gerade ein Job',
     ack: 'Hinweise erst bestätigen',
     noPlan: 'Kein Job berechnet',

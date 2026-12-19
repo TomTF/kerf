@@ -22,7 +22,7 @@
   const t = $derived(m().machine);
   const foot = 15;
   const p = $derived(sheetPicture({ sheet, job, rotation, point2, size: { w: width, h: height, pad: 6, foot } }));
-  /** The corner's name under the picture; a narrow picture names only the zero (the hint beside it names the corner). */
+  /** The corner's name under the picture; a narrow picture says only "Ecke" (the hint beside it names which). */
   const cornerText = $derived(point2 !== null ? t.edge.p1 : width < 180 ? t.setup.pictureZeroShort : t.setup.pictureZero);
   /** From the corner on, moved left as far as it needs to fit (about 6 px a letter). */
   const labelX = $derived(Math.max(2, Math.min(p.corner[0] - 4, width - 4 - cornerText.length * 6)));

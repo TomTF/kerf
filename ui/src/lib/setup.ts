@@ -251,6 +251,8 @@ interface Base {
   open$?: string | null;
   /** Its state while a step before it is open. */
   wait$?: string | null;
+  /** The reason stands under the step's button (the cut voltage), so the state stays what it is now. */
+  reasonBelow?: boolean;
 }
 
 export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
@@ -343,6 +345,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       id: 'thc',
       done: jobDone && (linked ? !differs : v.without),
       reason: differs ? v.lock : null,
+      reasonBelow: true,
       warn: !linked && !v.without,
       done$: !linked ? s.thcWithout : v.job !== null ? s.thcSame(volts(v.job)) : s.thcNow(volts(v.set!)),
       open$: !linked ? (v.without ? s.thcWithout : s.thcOff) : s.thcNow(volts(v.set!)),
@@ -367,7 +370,7 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
         ? s.check
         : bad || warn
           ? (b.open$ ?? s.open)
-          : (b.reason ?? waiting ?? b.open$ ?? (isNext ? s.next : s.open));
+          : ((b.reasonBelow ? null : b.reason) ?? waiting ?? b.open$ ?? (isNext ? s.next : s.open));
     return { id: b.id, done: b.done, reason: b.reason, next: isNext, primary, state, warn, bad, note };
   });
   const sheetNext = next?.id === 'sheet';
@@ -572,16 +575,23 @@ export interface StartFacts {
   offline: boolean;
   /** The file has errors only another file or "Antasten einfügen" fixes. */
   fileBad: boolean;
-  /** Steps still open. */
-  open: number;
+  /** The names of the steps still open, in their order. */
+  open: string[];
+}
+
+/** Step names for a button: all of two, else the first two and how many more (`Referenzfahrt, Job +2`). */
+export function nameList(names: string[]): string {
+  return names.length <= 2 ? names.join(', ') : `${names.slice(0, 2).join(', ')} +${names.length - 2}`;
 }
 
 /**
  * Start in its three looks (rule 1): locked while the file has an error or no machine is there;
- * open ("noch 2 Schritte ›", it leads to the first open step) while steps are open; once every
- * step is done, ready (green), or locked with the machine's reason.
+ * open while steps are open, naming them ("noch offen: Blech, Schneidspannung ›": on a low screen
+ * the list may not show them all; a tap leads to the first); once every step is done, ready
+ * (green), or locked with the machine's reason.
  */
 export function startButton(f: StartFacts): NextButton {
-  const lock = f.fileBad ? m().machine.setup.fileBad : f.offline || f.open === 0 ? f.machine : null;
-  return nextButton({ lock, open: f.open });
+  const lock = f.fileBad ? m().machine.setup.fileBad : f.offline || f.open.length === 0 ? f.machine : null;
+  const b = nextButton({ lock, open: f.open.length });
+  return b.state === 'open' ? { ...b, why: m().machine.setup.openSteps(nameList(f.open)) } : b;
 }

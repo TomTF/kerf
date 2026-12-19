@@ -20,7 +20,7 @@ describe('cut and library texts', () => {
     locale.lang = 'en';
     const sheet = render(SheetDialog, { props: { onclose: () => {} } }).body;
     expect(sheet).toContain('Width (X)');
-    expect(sheet).toContain('Work zero is the front left corner.');
+    expect(sheet).toContain('Kerf measures everything from the front left corner (work zero).');
     expect(sheet).not.toMatch(/Breite|Nullpunkt|Fertig/);
 
     const save = render(SaveChoice, { props: choice }).body;
@@ -39,6 +39,6 @@ describe('cut and library texts', () => {
     const save = render(SaveChoice, { props: { ...choice, many: false } }).body;
     expect(save).toContain('„Halter“ in der Bibliothek überschreiben?');
     expect(save).toContain('Als neues Teil speichern');
-    expect(render(SheetDialog, { props: { onclose: () => {} } }).body).toContain('Nullpunkt ist die Ecke links vorne.');
+    expect(render(SheetDialog, { props: { onclose: () => {} } }).body).toContain('Kerf misst alles ab der Ecke links vorne (Nullpunkt).');
   });
 });

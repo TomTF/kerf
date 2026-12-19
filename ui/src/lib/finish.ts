@@ -8,7 +8,7 @@ import { CUT_LIMITS } from './cam/cut-overrides';
 import type { CutParams } from './cam/types';
 import { num } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
-import { minutesText } from './job/preflight';
+import { durationText } from './job/preflight';
 
 /** The feed override and the contour (1-based) it was set in; `since` null at 100 %. */
 export interface FeedRecord {
@@ -71,10 +71,10 @@ export function finishTitle(contours: number, ms: number | null, holes = false):
   // A hole pattern counts holes (rule 4: the operator's word, not "Konturen").
   if (holes) {
     const pt = m().machine.part;
-    return ms === null || ms < 0 ? pt.holesCut(contours) : pt.holesIn(contours, minutesText(ms / 1000));
+    return ms === null || ms < 0 ? pt.holesCut(contours) : pt.holesIn(contours, durationText(ms / 1000, false));
   }
   const t = m().machine.finished;
-  return ms === null || ms < 0 ? m().jobRun.outcome.cut(contours) : t.title(contours, minutesText(ms / 1000));
+  return ms === null || ms < 0 ? m().jobRun.outcome.cut(contours) : t.title(contours, durationText(ms / 1000, false));
 }
 
 /** The answers to "Wie war der Schnitt?", in the order of the tiles. */
