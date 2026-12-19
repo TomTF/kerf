@@ -295,7 +295,6 @@ export const jobDe = {
     thenZero: 'Nullpunkt X/Y neu setzen.',
     thenBigger: 'Der Job ist größer als der Tisch.',
     probeHere: 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.',
-    zNotOnSheet: 'Z-Nullpunkt liegt nicht auf dem Blech.',
     zTooHigh: (hi: string, room: string) => `Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z ${hi} mm, über dem Nullpunkt ist nur Platz bis Z ${room} mm.`,
     zTooLow: (lo: string, room: string) => `Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z ${lo} mm, unter dem Nullpunkt ist nur Platz bis Z ${room} mm.`,
     innerLate: (inner: number, outer: number) =>
@@ -304,6 +303,8 @@ export const jobDe = {
     /** The checklist in the preview. */
     summary: {
       travel: 'Alle Bahnen im Verfahrweg',
+      /** X/Y set, Z0 still at the top: Z is set by „Oberfläche antasten“ before the start. */
+      travelXY: 'Alle Bahnen im Verfahrweg X/Y (Z erst nach dem Antasten)',
       fits: 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)',
       process: 'Vor jedem Zünden Höhe gemessen, Höhenregelung vor Brenner aus beendet',
       order: 'Innenkonturen vor Außenkonturen',

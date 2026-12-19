@@ -94,7 +94,11 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
     findings,
     xyTravelOk: travel.every((f) => f.fix === 'zeroZ'),
     summary: [
-      { label: wco ? t.summary.travel : t.summary.fits, ok: travel.length === 0, level: 'error' },
+      {
+        label: !wco ? t.summary.fits : zeroZAtTop(wco[2]) ? t.summary.travelXY : t.summary.travel,
+        ok: travel.length === 0,
+        level: 'error',
+      },
       { label: t.summary.process, ok: procFindings.every((f) => f.level !== 'error'), level: 'error' },
       { label: t.summary.order, ok: order.length === 0, level: 'hint' },
       { label: t.summary.rapids, ok: rapids.length === 0, level: 'hint' },
@@ -134,10 +138,10 @@ function checkZ([lo, hi]: [number, number], wcoZ: number): Finding | null {
   const [min, max] = TRAVEL.z;
   const t = m().checks;
   const error = (text: string): Finding => ({ level: 'error', text: `${text} ${t.probeHere}`, fix: 'zeroZ' });
-  if (hi + wcoZ > max + 1e-6) {
-    if (zeroZAtTop(wcoZ)) return error(t.zNotOnSheet);
-    return error(t.zTooHigh(fmt(hi), fmt(max - wcoZ)));
-  }
+  // Z0 still at the top (power-on, homing): not set yet, not wrong. "Oberfläche antasten" sets it,
+  // and Start waits for that step anyway (preflight zTop); the preview checks X/Y only then.
+  if (zeroZAtTop(wcoZ)) return null;
+  if (hi + wcoZ > max + 1e-6) return error(t.zTooHigh(fmt(hi), fmt(max - wcoZ)));
   if (lo + wcoZ < min - 1e-6) return error(t.zTooLow(fmt(lo), fmt(min - wcoZ)));
   return null;
 }

@@ -62,12 +62,14 @@ describe('who can fix a check error', () => {
   });
 
   it('a Z out of travel: the Z zero', () => {
-    const errors = checkProgram(p, [10, 10, 5]).findings.filter((f) => f.level === 'error');
+    // Probed too high: the job's heights no longer fit below the top.
+    const errors = checkProgram(p, [10, 10, -5]).findings.filter((f) => f.level === 'error');
     expect(errors.map((f) => f.fix)).toEqual(['zeroZ']);
-    // The case from the simulator: X/Y set, Z0 still at the top after homing.
+    // The case from the simulator: X/Y set, Z0 still at the top after homing. Not set yet is no
+    // error: on to the machine, where "Oberfläche antasten" sets it before the start.
     const top = checkProgram(p, [100, 100, 0]).findings.filter((f) => f.level === 'error');
-    expect(top.map((f) => f.text)).toEqual(['Z-Nullpunkt liegt nicht auf dem Blech. An der Maschine den Brenner über das Blech fahren und „Z antasten“.']);
-    expect(previewNext(top, true)).toBe('zeroZ');
+    expect(top).toEqual([]);
+    expect(previewNext(top, true)).toBe('go');
   });
 
   it('a job larger than the table: the program, with or without a zero', () => {

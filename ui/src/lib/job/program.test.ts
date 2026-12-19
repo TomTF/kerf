@@ -218,7 +218,10 @@ describe('checkProgram', () => {
     it('takes the travel edges themselves', () => {
       expect(travel('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100', [0, 0, 0])).toEqual([]);
       const r = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100'), [0, 0, 0]);
-      expect(r.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg', ok: true, level: 'error' });
+      // Z0 at the top here (as after homing): the summary names X/Y, Z follows the probing.
+      expect(r.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg X/Y (Z erst nach dem Antasten)', ok: true, level: 'error' });
+      const set = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-50'), [0, 0, -40]);
+      expect(set.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg', ok: true, level: 'error' });
     });
 
     it('names each axis that leaves it, a thousandth beyond the edge', () => {
@@ -236,16 +239,22 @@ describe('checkProgram', () => {
 
     it('names the Z zero, in work coordinates, and leads to "Z antasten"', () => {
       const probe = 'An der Maschine den Brenner über das Blech fahren und „Z antasten“.';
-      // Z0 still at the top of the travel (power-on, homing): never set on a sheet.
-      expect(travel('G0 X10 Y10 Z15\nG1 Z-1.5 F500', [0, 0, 0])).toEqual([`Z-Nullpunkt liegt nicht auf dem Blech. ${probe}`]);
-      expect(travel('G0 X10 Y10 Z1', [0, 0, -0.9])).toEqual([`Z-Nullpunkt liegt nicht auf dem Blech. ${probe}`]);
+      // Z0 still at the top of the travel (power-on, homing): not set yet, no error. Start waits
+      // for "Oberfläche antasten" anyway; the summary says Z comes then.
+      expect(travel('G0 X10 Y10 Z15\nG1 Z-1.5 F500', [0, 0, 0])).toEqual([]);
+      expect(travel('G0 X10 Y10 Z1', [0, 0, -0.9])).toEqual([]);
+      expect(checkProgram(readProgram('G0 X10 Y10 Z15'), [0, 0, 0]).summary[0]).toEqual({
+        label: 'Alle Bahnen im Verfahrweg X/Y (Z erst nach dem Antasten)',
+        ok: true,
+        level: 'error',
+      });
       expect(travel('G0 X10 Y10 Z15', [0, 0, -10])).toEqual([
         `Z-Nullpunkt liegt zu hoch: Der Job fährt auf Z 15 mm, über dem Nullpunkt ist nur Platz bis Z 10 mm. ${probe}`,
       ]);
       expect(travel('G0 X10 Y10 Z-50', [0, 0, -60])).toEqual([
         `Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z −50 mm, unter dem Nullpunkt ist nur Platz bis Z −40 mm. ${probe}`,
       ]);
-      const r = checkProgram(readProgram('G0 X10 Y10 Z15'), [0, 0, 0]);
+      const r = checkProgram(readProgram('G0 X10 Y10 Z15'), [0, 0, -10]);
       expect(r.findings.map((f) => f.fix)).toEqual(['zeroZ']);
       expect(r.summary[0]!.ok).toBe(false);
       // The outline run goes: it stays below the top of the travel.

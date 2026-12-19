@@ -259,7 +259,6 @@ export const jobEn: typeof jobDe = {
     thenZero: 'Set the X/Y zero again.',
     thenBigger: 'The job is larger than the table.',
     probeHere: 'At the machine, move the torch over the sheet and use "Probe Z".',
-    zNotOnSheet: 'Z zero is not on the sheet.',
     zTooHigh: (hi: string, room: string) => `Z zero too high: the job goes to Z ${hi} mm, above the zero there is only room up to Z ${room} mm.`,
     zTooLow: (lo: string, room: string) => `Z zero too low: the job goes down to Z ${lo} mm, below the zero there is only room down to Z ${room} mm.`,
     innerLate: (inner: number, outer: number) =>
@@ -267,6 +266,7 @@ export const jobEn: typeof jobDe = {
     rapidOverPart: (n: number) => `A rapid after contour ${n} passes over the part already cut. If it tips up, the torch can catch on it.`,
     summary: {
       travel: 'All paths inside the travel limits',
+      travelXY: 'All paths inside the X/Y travel limits (Z once the surface is probed)',
       fits: 'Job fits on the table (zero not set yet)',
       process: 'Height probed before every pierce, height control ended before torch off',
       order: 'Inner contours before outer contours',

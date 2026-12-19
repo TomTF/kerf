@@ -177,12 +177,13 @@ describe('stamps', () => {
     expect(job.stamps).toMatchObject({ previewSeen: false, framedAt: null, started: false });
   });
 
-  it('runs the outline while only the Z zero is wrong, below the top of the travel', async () => {
+  it('runs the outline while the Z zero is not set yet, below the top of the travel', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
     report(machine.session, 'idle', { x: 100, y: 100, z: 0 });
     job.load('a.nc', PLATE_WITH_HOLE);
-    expect(job.errors.map((f) => f.fix)).toEqual(['zeroZ']);
+    // Z0 at the top is "not set yet", no error: "Oberfläche antasten" sets it before the start.
+    expect(job.errors).toEqual([]);
     await job.frame();
     expect(fake.started.at(-1)?.slice(0, 2)).toEqual(['G90 G21 G54', 'G0 Z-1']);
   });
