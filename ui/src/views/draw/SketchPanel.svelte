@@ -330,27 +330,23 @@
 
 <div class="draw-grid side-foot sketch">
   <section class="board" aria-label={t.label}>
-    <div class="bar">
-      <div class="seg tools" role="group" aria-label={t.toolLabel}>
-        {#each TOOLS as tool (tool)}
-          <button type="button" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} onclick={() => (sketch.tool = tool)}>{t.tool[tool]}</button>
-        {/each}
-      </div>
-      <span class="gap"></span>
-      <!-- On a narrow screen a symbol, its name as tooltip: the bar stays one row. -->
-      <button type="button" class="multi" class:on={sketch.multi} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
-        <span class="box" aria-hidden="true">{sketch.multi ? '✓' : ''}</span><span class="long" aria-hidden="true">{t.multi}</span><span class="ico" aria-hidden="true"><Icon name="multi" size={22} /></span>
+    <!-- The tools as a rail beside the drawing, symbol and name like the navigation: the drawing
+         gets the height a bar above it would take, and nothing lies over it. -->
+    <div class="rail" role="group" aria-label={t.toolLabel}>
+      {#each TOOLS as tool (tool)}
+        <button type="button" class="tool" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
+          <Icon name={tool} size={22} /><span>{t.tool[tool]}</span>
+        </button>
+      {/each}
+      <span class="railgap"></span>
+      <button type="button" class="tool" class:sel={sketch.multi} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
+        <Icon name="multi" size={22} /><span aria-hidden="true">{t.multiShort}</span>
       </button>
-      <!-- Symbols with their name as label and tooltip: the bar stays one row down to 1024 px. -->
-      <span class="icons">
-        <Button label={m().common.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
-        <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
-        <Button label={t.fit} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
-      </span>
     </div>
     <!-- What is open or wrong, in its own row above the drawing (never over it), its fix in the
          same box; with nothing to say, what the tool expects next. The row keeps its height. -->
     <div class="status">
+    <div class="said">
     {#if note?.kind === 'closed'}
       <div class="note warn" role="status">
         <p>{ends?.pts.length ? t.notClosed(ends.pts.length) : why}</p>
@@ -372,6 +368,13 @@
     {:else}
       <p class="hintline">{hint}</p>
     {/if}
+    </div>
+      <!-- Symbols with their name as label and tooltip, at the right of the hint row. -->
+      <span class="icons">
+        <Button label={m().common.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
+        <Button label={t.fit} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
+      </span>
     </div>
     <div class="stage">
       {#if around.length}
@@ -540,41 +543,63 @@
     grid-template-columns: minmax(0, 1fr) var(--draw-side);
     overflow: hidden;
   }
+  /* The rail at the left over both rows, the hint row and the drawing at its right. */
   .board {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--space-2) var(--space-3);
     min-height: 0;
     min-width: 0;
   }
-  .bar {
+  .rail {
+    grid-row: 1 / -1;
     display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
+    flex-direction: column;
+    gap: var(--space-1);
+    padding: var(--space-1);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    overflow-y: auto;
   }
-  .tools button {
-    flex: 0 0 auto;
-    padding: 0 var(--space-3);
-  }
-  .gap {
-    flex: 1;
-  }
-  /* A tick box with its words, no frame: lighter than the tools beside it. */
-  .multi {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--touch);
-    padding: 0 var(--space-2);
-    background: transparent;
-    border: none;
+  .tool {
+    width: 64px;
+    min-height: 56px;
+    padding: 6px 0;
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
-    color: var(--text);
+    background: transparent;
+    color: var(--text-2);
     font: inherit;
-    font-weight: 600;
-    white-space: nowrap;
+    font-size: 11px;
+    line-height: 1.1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
     cursor: pointer;
+  }
+  .tool.sel {
+    background: var(--accent-bg-strong);
+    border-color: var(--accent);
+    color: var(--text);
+    font-weight: 600;
+  }
+  .railgap {
+    flex: 1;
+    min-height: var(--space-2);
+  }
+  .said {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  .said > :global(*) {
+    flex: 1;
+    min-width: 0;
   }
   .box {
     display: grid;
@@ -599,16 +624,13 @@
     font: inherit;
     cursor: pointer;
   }
-  .helpsw.on .box,
-  .multi.on .box {
+  .helpsw.on .box {
     background: var(--accent);
     border-color: var(--accent);
     color: var(--on-accent);
   }
-  .ico {
-    display: none;
-  }
   .icons {
+    flex: none;
     display: flex;
     gap: var(--space-1);
   }
@@ -619,29 +641,6 @@
   @media (max-width: 1100px) {
     .sketch {
       --draw-side: 300px;
-    }
-    .tools button {
-      padding: 0 var(--space-2);
-    }
-    .bar {
-      flex-wrap: nowrap;
-    }
-    .multi {
-      justify-content: center;
-      min-width: var(--touch);
-      padding: 0;
-      color: var(--text-muted);
-    }
-    .multi .box,
-    .multi .long {
-      display: none;
-    }
-    .multi .ico {
-      display: grid;
-    }
-    .multi.on {
-      background: var(--accent-bg-strong);
-      color: var(--text);
     }
   }
   /* Over the top of the canvas, amber: a question, not a fault. */
@@ -715,14 +714,18 @@
     align-items: center;
     min-width: 0;
   }
+  /* Two lines at most beside the symbols at the right; the row keeps its height. */
   .hintline {
     margin: 0;
     padding: 0 var(--space-2);
     color: var(--text-muted);
     font-size: 14px;
-    white-space: nowrap;
+    line-height: 1.3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   /* What is open or wrong; its fix sits in the same box. */
   .note {

@@ -87,6 +87,7 @@ export const drawEn: typeof drawDe = {
       },
       redo: 'Redo',
       multi: 'Select several',
+      multiShort: 'Several',
       fit: 'Fit',
       titleNone: 'Dimensions and constraints',
       titleTwo: 'Two elements selected',

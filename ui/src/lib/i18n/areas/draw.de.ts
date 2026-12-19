@@ -100,6 +100,8 @@ export const drawDe = {
       redo: 'Wiederherstellen',
       /** The switch: a tap adds to the selection instead of replacing it. */
       multi: 'Mehrere wählen',
+      /** Under its symbol in the tool rail. */
+      multiShort: 'Mehrere',
       fit: 'Einpassen',
       titleNone: 'Längen und Bedingungen',
       titleTwo: 'Zwei Elemente gewählt',

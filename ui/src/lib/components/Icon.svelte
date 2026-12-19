@@ -19,6 +19,12 @@
     fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
     /** Two boxes, one behind the other: choose several. */
     multi: 'M8 8V4h12v12h-4M4 8h12v12H4z',
+    /** The sketch tools (Zeichnen › Skizze): pointer, line with its two ends, rectangle, circle, arc. */
+    select: 'M6 3l13 7.5-6 1.5-3 6z',
+    line: 'M6.5 17.5 17.5 6.5M3 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0M17 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+    rect: 'M4 6h16v12H4z',
+    circle: 'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0',
+    arc: 'M4 17a8 8 0 0 1 16 0M4 17h.01M20 17h.01',
     globe: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9',
   } as const;
   export type IconName = keyof typeof PATHS;
