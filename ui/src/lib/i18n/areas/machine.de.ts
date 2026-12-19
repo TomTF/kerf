@@ -3,7 +3,7 @@ export const machineDe = {
   /** Maschine: the view, the jog pad, zeroing and the sheet edge (MachineView, JogPad, EdgeAlign, zeroing). */
   machine: {
     /** `flow` and `inputs` only on narrow screens, where the side panel is the left column. */
-    tabs: { flow: 'Ablauf', job: 'Job', thc: 'THC', inputs: 'Eingänge', console: 'Konsole', conn: 'Verbindung' },
+    tabs: { flow: 'Ablauf', job: 'Job', thc: 'THC', inputs: 'Eingänge', console: 'Konsole' },
     connectNow: 'Jetzt verbinden',
     /** The banner while an alarm holds the machine. */
     alarmNext: 'Erst Referenzfahrt, dann weiterarbeiten.',

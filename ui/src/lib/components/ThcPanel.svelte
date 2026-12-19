@@ -5,7 +5,7 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { machine } from '../machine.svelte';
-  import { DEFAULT_THC_URL, thc } from '../thc.svelte';
+  import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, signalText, thcFaults, thcPhase } from '../thc-format';
 
   const st = $derived(thc.stale ? null : thc.status);
@@ -36,7 +36,6 @@
   let saving = $state(false);
   let saveError = $state<string | null>(null);
 
-  let url = $state(thc.url);
 
   const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, Math.round(v * 10) / 10));
 
@@ -132,17 +131,8 @@
     </section>
   {/if}
 
-  {#if machine.targetKind !== 'simulator'}
-    <label class="addr">
-      <span>{t.address}</span>
-      <div class="row">
-        <input class="mono" bind:value={url} placeholder={DEFAULT_THC_URL} spellcheck="false" autocomplete="off" />
-        <Button disabled={url.trim() === thc.url} onclick={() => thc.setUrl(url)}>{t.save}</Button>
-      </div>
-    </label>
-  {:else}
-    <p class="hint">{t.simulated}</p>
-  {/if}
+  <!-- The THC's address is set in Einstellungen (E8). -->
+  {#if machine.targetKind === 'simulator'}<p class="hint">{t.simulated}</p>{/if}
 </div>
 
 <style>
@@ -302,26 +292,5 @@
     align-items: center;
     gap: var(--space-3);
     flex-wrap: wrap;
-  }
-  .addr {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    font-size: 13px;
-    color: var(--text-muted);
-  }
-  .addr .row {
-    flex-wrap: nowrap;
-  }
-  input {
-    flex: 1;
-    min-width: 0;
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
-    color: var(--text);
-    user-select: text;
   }
 </style>

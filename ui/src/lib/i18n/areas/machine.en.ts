@@ -3,7 +3,7 @@ import type { machineDe } from './machine.de';
 /** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as machine.de.ts. */
 export const machineEn: typeof machineDe = {
   machine: {
-    tabs: { flow: 'Workflow', job: 'Job', thc: 'THC', inputs: 'Inputs', console: 'Console', conn: 'Connection' },
+    tabs: { flow: 'Workflow', job: 'Job', thc: 'THC', inputs: 'Inputs', console: 'Console' },
     connectNow: 'Connect now',
     alarmNext: 'Run homing first, then carry on.',
     startLockText: 'The machine does not know its position yet: home the machine, or unlock without homing.',

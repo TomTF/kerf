@@ -9,7 +9,7 @@
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
 
-  /** `onaddress`: show the connection tab to type an address. */
+  /** `onaddress`: open Einstellungen to type an address. */
   let { ondraw, onaddress }: { ondraw: () => void; onaddress: () => void } = $props();
 
   const SIM: Target = { kind: 'simulator' };

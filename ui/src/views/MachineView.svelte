@@ -2,7 +2,6 @@
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
-  import ConnectionPanel from '../lib/components/ConnectionPanel.svelte';
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
   import ProbeFlow from '../lib/components/ProbeFlow.svelte';
@@ -37,7 +36,7 @@
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
-  type Tab = 'flow' | 'job' | 'thc' | 'inputs' | 'console' | 'conn';
+  type Tab = 'flow' | 'job' | 'thc' | 'inputs' | 'console';
   /**
    * Wide screens (M1): the side panel is the right column, "Einrichten" has its own; the inputs are
    * a tab, so they never push the steps down.
@@ -45,8 +44,7 @@
   const SIDE_TABS: Tab[] = ['job', 'thc', 'inputs', 'console'];
   /**
    * Narrow screens (1024 × 768, M5): the side panel is the left column, "Ablauf" (or the phase
-   * card) first; position and jog pad stay beside it. On both, "Verbindung" shows only when asked
-   * for (the chip menu in the header, or no connection yet).
+   * card) first; position and jog pad stay beside it. The connection is set in Einstellungen (E8).
    */
   const SPLIT_TABS: Tab[] = ['flow', 'job', 'thc', 'inputs', 'console'];
   const NARROW = '(max-width: 1180px)';
@@ -63,46 +61,19 @@
   });
   // Browser preview only: `?tab=console` opens a tab (screenshots).
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
-  let tab = $state<Tab>(previewTab ?? (machine.link !== 'connected' ? 'conn' : narrowAtStart ? 'flow' : 'job'));
-  /** The operator asked for the page without a connection (to type an address): no start card. */
+  let tab = $state<Tab>(previewTab ?? (narrowAtStart ? 'flow' : 'job'));
+  /** The operator asked for the page without a connection (a preview tab): no start card. */
   let manual = $state(previewTab !== null);
-  /** The connection tab opens for a machine address. */
-  let wantsAddress = $state(false);
   let wasConnected = machine.link === 'connected';
-  /** `?tab=conn&connect`: the preview's own connect keeps the connection tab open. */
-  let keepPreviewTab = previewTab === 'conn';
   $effect(() => {
-    // After connecting, show the job. A lost link keeps the tab (the banner says it), so whoever
-    // watches the progress keeps it in view.
     const now = machine.link === 'connected';
-    if (now && !wasConnected) {
-      if (tab === 'conn' && !keepPreviewTab) tab = narrow ? 'flow' : 'job';
-      keepPreviewTab = false;
-      manual = false;
-      wantsAddress = false;
-    }
+    if (now && !wasConnected) manual = false;
     wasConnected = now;
   });
   const startCard = $derived(!manual && showStartCard(machine.link, machine.reconnect));
 
-  /** Shows the connection tab for a machine address (from the start card or the chip menu). */
-  function askAddress() {
-    manual = true;
-    wantsAddress = true;
-    tab = 'conn';
-  }
-  $effect(() => {
-    if (!nav.connectionTab) return;
-    nav.connectionTab = false;
-    askAddress();
-  });
-  // "Ändern" beside the laser offset: the connection tab, which holds the settings.
-  $effect(() => {
-    if (!nav.settingsTab) return;
-    nav.settingsTab = false;
-    manual = true;
-    tab = 'conn';
-  });
+  /** The start card's "Mit Maschine verbinden …": the address is typed in Einstellungen. */
+  const askAddress = () => (nav.settings = 'address');
   // The job progress in the status bar was tapped.
   $effect(() => {
     if (!nav.jobTab) return;
@@ -114,8 +85,7 @@
   /** Narrow and no run display: the side panel with "Ablauf" at the left, position and jog pad at the right. */
   const split = $derived(narrow && !job.runDisplay);
   const tabs = $derived.by<Tab[]>(() => {
-    const base = split ? SPLIT_TABS : SIDE_TABS;
-    return tab === 'conn' ? [...base, 'conn'] : base;
+    return split ? SPLIT_TABS : SIDE_TABS;
   });
   /** The tab shown: one the layout has no room for (e.g. "Ablauf" on a wide screen) falls back. */
   const shown = $derived<Tab>(tabs.includes(tab) ? tab : split ? 'flow' : 'job');
@@ -326,10 +296,8 @@
         <JobPanel {onsimulate} />
       {:else if shown === 'thc'}
         <ThcPanel />
-      {:else if shown === 'console'}
-        <ConsolePanel locked={busy} />
       {:else}
-        <ConnectionPanel start={wantsAddress ? 'controller' : undefined} />
+        <ConsolePanel locked={busy} />
       {/if}
     </div>
   </section>

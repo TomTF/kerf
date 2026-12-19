@@ -58,7 +58,7 @@
   {:else}
     <div class="laser">
       <span>{laserSet ? t.laser : t.noLaser}</span>
-      <Button variant="quiet" onclick={() => (nav.settingsTab = true)}>{t.change}</Button>
+      <Button variant="quiet" onclick={() => (nav.settings = 'laser')}>{t.change}</Button>
     </div>
   {/if}
 </div>

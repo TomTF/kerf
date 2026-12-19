@@ -39,8 +39,18 @@ export const de = {
     cut: 'Schneiden',
     machine: 'Maschine',
     library: 'Bibliothek',
+    /** In the rail, short so it fits its button with room to spare (13 letters of „Einstellungen“ do not). */
+    settings: 'Optionen',
+    /** Header title of the settings page. */
+    settingsTitle: 'Einstellungen',
     /** Header title of the job preview, opened from Maschine or Schneiden. */
     preview: 'Vorschau',
+  },
+
+  /** Einstellungen (E8): one card each; the laser and language cards use their own texts. */
+  settings: {
+    machine: 'Maschine',
+    thc: 'THC',
   },
 
   /** Status bar at the bottom of every view. */

@@ -57,7 +57,14 @@ export const en: Messages = {
     cut: 'Cut',
     machine: 'Machine',
     library: 'Library',
+    settings: 'Settings',
+    settingsTitle: 'Settings',
     preview: 'Preview',
+  },
+
+  settings: {
+    machine: 'Machine',
+    thc: 'THC',
   },
 
   status: {

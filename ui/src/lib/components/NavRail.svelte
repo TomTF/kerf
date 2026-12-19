@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  export type View = 'draw' | 'cut' | 'machine' | 'library';
+  export type View = 'draw' | 'cut' | 'machine' | 'library' | 'settings';
 </script>
 
 <script lang="ts">
@@ -13,12 +13,15 @@
     { id: 'cut', icon: 'cut' },
     { id: 'machine', icon: 'machine' },
     { id: 'library', icon: 'library' },
+    // Set apart at the bottom: what is set once, not a work area (E8).
+    { id: 'settings', icon: 'settings' },
   ];
 </script>
 
 <nav aria-label={m().nav.label}>
   <div class="logo" title="Kerf"><Icon name="logo" color="var(--arc)" /></div>
   {#each items as item (item.id)}
+    {#if item.id === 'settings'}<span class="gap"></span>{/if}
     <button
       type="button"
       class:active={item.id === current}
@@ -52,14 +55,23 @@
     place-items: center;
     margin-bottom: var(--space-3);
   }
+  .gap {
+    flex: 1;
+  }
+  /* Every label fits its button with room on both sides, in German and English: the longest,
+     „Schneiden“ in bold, is 62 px at 12 px (measured); „Einstellungen“ (78 px) would not, so the
+     rail says „Optionen“. */
   button {
-    width: 68px;
-    padding: 10px 0;
+    width: 76px;
+    padding: 10px 7px;
+    font-size: 12px;
+    line-height: 1.2;
+    text-align: center;
+    overflow-wrap: anywhere;
     border: none;
     border-radius: var(--radius-m);
     background: transparent;
     color: var(--text-muted);
-    font-size: 13px;
     display: flex;
     flex-direction: column;
     align-items: center;

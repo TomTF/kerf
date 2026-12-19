@@ -12,6 +12,7 @@
   import CutView from './views/CutView.svelte';
   import DrawView from './views/DrawView.svelte';
   import LibraryView from './views/LibraryView.svelte';
+  import SettingsView from './views/SettingsView.svelte';
   import { plate } from './lib/cam/plate.svelte';
   import { draw, sketchOut } from './lib/cam/draw.svelte';
   import { sketch } from './lib/sketch/sketch.svelte';
@@ -33,7 +34,7 @@
   import { thc } from './lib/thc.svelte';
   import { locale, m, type Lang } from './lib/i18n/i18n.svelte';
 
-  const VIEWS: View[] = ['draw', 'cut', 'machine', 'library'];
+  const VIEWS: View[] = ['draw', 'cut', 'machine', 'library', 'settings'];
 
   /**
    * The page and the backend speak the UI language: `<html lang>` for the screen reader and the
@@ -293,6 +294,12 @@
   if (!isTauri && params.has('notice')) notice.show(m().connection.ask.mayRunOn, null, 'warn');
 
   $effect(() => {
+    // The chip menu ("Adresse ändern") or "Ändern" beside the laser offset: Einstellungen takes the request.
+    if (!nav.settings) return;
+    view = 'settings';
+    simulating = false;
+  });
+  $effect(() => {
     // The job line in the status bar asks for Maschine › Job; MachineView opens the tab and clears the request.
     if (!nav.jobTab) return;
     view = 'machine';
@@ -332,7 +339,7 @@
   />
   <div class="main">
     <header>
-      <h1>{view === 'machine' && simulating ? m().nav.preview : m().nav[view]}</h1>
+      <h1>{view === 'machine' && simulating ? m().nav.preview : view === 'settings' ? m().nav.settingsTitle : m().nav[view]}</h1>
       <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
         <LinkState text={chip.text} tone={chip.tone} />
       </button>
@@ -341,11 +348,7 @@
     {#if menuOpen}
       <ConnectionMenu
         onclose={() => (menuOpen = false)}
-        onaddress={() => {
-          view = 'machine';
-          simulating = false;
-          nav.connectionTab = true;
-        }}
+        onaddress={() => (nav.settings = 'address')}
       />
     {/if}
     <main>
@@ -385,6 +388,8 @@
           simulating = true;
         }}
       />
+    {:else if view === 'settings'}
+      <SettingsView />
     {:else}
       <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}

@@ -11,13 +11,15 @@ export interface CutHelp {
 }
 
 /**
- * Requests between views that do not know each other, taken and cleared by MachineView:
- * - `connectionTab`: the chip menu (in the header) asks for the connection tab of Maschine;
- * - `settingsTab`: the same tab for its settings ("Ändern" beside the laser offset), no address asked;
+ * Requests between views that do not know each other. App opens the view for each; taken and cleared
+ * by SettingsView:
+ * - `settings`: open Einstellungen, taken by SettingsView: `address` from the chip menu (the machine
+ *   card on "Corgi"), `laser` from "Ändern" beside the laser offset (its card in view);
+ * By MachineView:
  * - `jobTab`: the job progress in the status bar asks for the job tab of Maschine. App opens
  *   the machine view for it (and closes the preview);
  * And taken by CutView:
  * - `cutHelp`: open the cut data for a cut rated in Fertig (see CutHelp); kept until the cut data
  *   are closed again.
  */
-export const nav = $state({ connectionTab: false, settingsTab: false, jobTab: false, cutHelp: null as CutHelp | null });
+export const nav = $state({ settings: null as 'address' | 'laser' | null, jobTab: false, cutHelp: null as CutHelp | null });
