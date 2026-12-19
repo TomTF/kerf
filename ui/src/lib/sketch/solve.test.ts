@@ -204,6 +204,26 @@ describe('freedom', () => {
   });
 });
 
+describe('freedom of helper lines', () => {
+  it('never asks for the length of a helper line, but for a hole that is not placed', () => {
+    const s = emptySketch();
+    const o = addPoint(s, 0, 0);
+    const x = addPoint(s, 200, 0);
+    const y = addPoint(s, 0, 100);
+    const front = addEnt(s, { kind: 'line', a: o, b: x, help: true });
+    const left = addEnt(s, { kind: 'line', a: o, b: y, help: true });
+    addCon(s, { kind: 'horizontal', e: front });
+    addCon(s, { kind: 'vertical', e: left });
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    // A hole with no sizes is still open; the helper lines stay held.
+    const c = addPoint(s, 50, 50);
+    const hole = addEnt(s, { kind: 'circle', c, r: 5 });
+    const f = freedom(s);
+    expect(f.free).toEqual([hole]);
+    expect(f.free).not.toContain(front);
+  });
+});
+
 describe('distance', () => {
   /** A 120 × 60 rectangle, fully sized, from (0, 0). */
   function plate() {

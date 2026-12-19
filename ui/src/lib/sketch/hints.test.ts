@@ -25,6 +25,16 @@ describe('sketch hints', () => {
     expect(openOrder(s, free)[0]).toBe(v.sel[0]);
   });
 
+  it('never asks for the length of a helper line: it only carries the distances', () => {
+    const s = emptySketch();
+    buildDemo('gusset', s);
+    const line = s.ents[0]!;
+    const help = addEnt(s, { kind: 'line', a: (line as { a: number }).a, b: (line as { b: number }).b, help: true });
+    const order = openOrder(s, [help, ...s.ents.map((e) => e.id)]);
+    expect(order).not.toContain(help);
+    expect(order).toContain(line.id);
+  });
+
   it('finds the two loose ends of an open outline, and none once it is closed', () => {
     const s = emptySketch();
     buildDemo('gap', s);

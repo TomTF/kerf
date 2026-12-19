@@ -3,7 +3,7 @@
  * little as possible, and tells which values are still open. The Jacobian is numeric (central
  * differences) but sparse: a change of one value only re-evaluates the conditions on it.
  */
-import { DEG, gapValue, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sketch } from './model';
+import { DEG, gapValue, isHelp, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -567,7 +567,8 @@ export function inside(p: XY, traces: XY[][]): boolean {
  * to its farthest point holds the turn. A value is free when it has a share in the null space
  * of the Jacobian that is left then; an entity is free when one of its point coordinates or its
  * radius is. The reduced row echelon form shows that directly: a value is held only if it has a
- * pivot and its pivot row is empty in all columns without one.
+ * pivot and its pivot row is empty in all columns without one. The loose end of a helper line
+ * is held along its line: a helper line's length is never asked for.
  */
 export function freedom(s: Sketch): Freedom {
   if (!s.ents.length) return { open: 0, free: [] };
@@ -604,6 +605,25 @@ export function freedom(s: Sketch): Freedom {
     row[j] = -(far.y - p0.y) / d;
     row[j + 1] = (far.x - p0.x) / d;
     pins.push(row);
+  }
+  // A helper line only carries distances: how far its loose end runs on is nobody's business.
+  // That end (no other element uses it) is held along the line, so its length is never open.
+  const uses = new Map<number, number>();
+  for (const e of s.ents) for (const id of pointsOf(e)) uses.set(id, (uses.get(id) ?? 0) + 1);
+  for (const e of s.ents) {
+    if (e.kind !== 'line' || !isHelp(e)) continue;
+    const a = pts.get(e.a)!;
+    const b = pts.get(e.b)!;
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d < 1e-9) continue;
+    for (const id of [e.a, e.b]) {
+      if (uses.get(id) !== 1) continue;
+      const row = new Float64Array(n);
+      const j = sys.at.get(id)!;
+      row[j] = (b.x - a.x) / d;
+      row[j + 1] = (b.y - a.y) / d;
+      pins.push(row);
+    }
   }
   const { rows, piv } = echelon([...pins, ...J], n, tol);
   const pivot = new Uint8Array(n);

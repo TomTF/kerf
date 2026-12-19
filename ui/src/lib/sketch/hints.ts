@@ -21,7 +21,8 @@ export function hasSize(s: Sketch, e: Ent): boolean {
 /**
  * The open elements in the order to point at them: first those without a size of their own,
  * straight lines before slanted ones (a slanted line usually follows from the others: "ergibt
- * sich"), rounds in between; then the rest as drawn.
+ * sich"), rounds in between; then the rest as drawn. Helper lines never need a size of their
+ * own (they only carry the distances to the edges): they are left out.
  */
 export function openOrder(s: Sketch, free: number[]): number[] {
   const rank = (e: Ent) => {
@@ -29,7 +30,7 @@ export function openOrder(s: Sketch, free: number[]): number[] {
     const base = k === 'horizontal' || k === 'vertical' ? 0 : k === 'line' ? 2 : 1;
     return hasSize(s, e) ? base + 3 : base;
   };
-  const es = free.map((id) => s.ents.find((e) => e.id === id)).filter((e): e is Ent => !!e);
+  const es = free.map((id) => s.ents.find((e) => e.id === id)).filter((e): e is Ent => !!e && !isHelp(e));
   return es
     .map((e, i) => ({ e, i, r: rank(e) }))
     .sort((a, b) => a.r - b.r || a.i - b.i)

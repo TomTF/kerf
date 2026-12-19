@@ -219,7 +219,8 @@
 
   const has = (k: ConKind) => !!sketch.find(k);
   /** A size field not set yet looks open ("antippen und eingeben"). */
-  const ask = (e: Ent) => (hasSize(sketch.s, e) ? null : t.askSize);
+  // A helper line needs no length of its own: its field shows the drawn length, not a question.
+  const ask = (e: Ent) => (hasSize(sketch.s, e) || isHelp(e) ? null : t.askSize);
 
   /** What the side panel shows: a tapped copy, a pattern's settings, the chosen elements, or help. */
   const copyPat = $derived(sketch.copy ? sketch.s.pats.find((p) => p.id === sketch.copy?.pat) : undefined);
