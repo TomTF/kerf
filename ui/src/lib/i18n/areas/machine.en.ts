@@ -88,6 +88,8 @@ export const machineEn: typeof machineDe = {
     },
     setup: {
       title: 'Set up',
+      startTitle: 'Start',
+      simAside: 'Simulator',
       count: (done: number, total: number) => `${done} of ${total} done`,
       steps: {
         home: 'Home machine',

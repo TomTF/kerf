@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { fade, fly } from 'svelte/transition';
+  import { cubicOut } from 'svelte/easing';
+  import { motion } from '../motion';
   import { thc } from '../thc.svelte';
   import { formatVolts, jobThcTarget, sameVolts, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
@@ -33,9 +36,10 @@
    */
   let {
     confirming = $bindable(false),
+    flat = false,
     button = true,
     onopen = () => {},
-  }: { confirming?: boolean; button?: boolean; onopen?: () => void } = $props();
+  }: { confirming?: boolean; button?: boolean; onopen?: () => void; flat?: boolean } = $props();
 
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
   const previewConfirm = !isTauri && new URLSearchParams(location.search).has('confirm');
@@ -183,9 +187,11 @@
   });
 </script>
 
-<div class="startbox">
+<div class="startbox" class:flat={flat && confirm.open}>
   {#if confirm.open && confirmation}
-    <ConfirmBox label={t.confirmLabel} tone={simulated ? 'sim' : 'ok'} oncancel={() => confirm.cancel()}>
+    <!-- As the setup card's own content: the text rises in, the buttons stay where Start was. -->
+    <ConfirmBox label={t.confirmLabel} tone={simulated ? 'sim' : 'ok'} {flat} oncancel={() => confirm.cancel()}>
+      <div class="cbody" in:fly={{ y: 16, duration: motion(220), easing: cubicOut }}>
       <p class="ctitle">{confirmation.title}</p>
       <p>{confirmation.note}</p>
       <ul class="values">
@@ -236,6 +242,8 @@
           <Button disabled={!connected} onclick={() => machine.realtime('feedReset')}>{m().machine.nextSheet.feedReset}</Button>
         </div>
       {/if}
+      </div>
+      <div class="cfoot" in:fade={{ duration: motion(160) }}>
       {#if offerSet && thcLabels}
         <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={confirm.busy || !thc.editable || !canStart || waitsTick} onclick={setAndStart}>
           {confirm.busy ? t.thc.setting : thcLabels.set}
@@ -250,6 +258,7 @@
           <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart || waitsTick} onclick={start}>{startLabel}</Button>
         </div>
       {/if}
+      </div>
     </ConfirmBox>
   {:else if button}
     <!-- How the last run ended stays in view next to Start. -->
@@ -273,6 +282,25 @@
   .startbox {
     display: flex;
     flex-direction: column;
+    gap: var(--space-2);
+  }
+  /* The start question fills the card: text at the top, its buttons at the foot where Start was. */
+  .startbox.flat {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .cbody,
+  .cfoot {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .flat .cbody {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .cfoot {
     gap: var(--space-2);
   }
   .startbox > :global(.spot),

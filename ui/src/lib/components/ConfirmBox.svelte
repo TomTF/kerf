@@ -4,15 +4,17 @@
   /**
    * An inline question before something that cannot be taken back (start, replacing a job).
    * `tone`: `ok` a real start, `sim` a start in the simulator (violet), `plain` any other question.
-   * `row` lays text and buttons side by side (a footer). Escape cancels.
+   * `row` lays text and buttons side by side (a footer). `flat`: no box of its own, it fills the
+   * card it stands in (the start question in the setup card). Escape cancels.
    */
   let {
     label,
     tone = 'plain',
     row = false,
+    flat = false,
     oncancel,
     children,
-  }: { label: string; tone?: 'ok' | 'sim' | 'plain'; row?: boolean; oncancel: () => void; children: Snippet } = $props();
+  }: { label: string; tone?: 'ok' | 'sim' | 'plain'; row?: boolean; flat?: boolean; oncancel: () => void; children: Snippet } = $props();
 
   /** It opens where the button was, often at the bottom: bring it into view. */
   function reveal(node: HTMLElement) {
@@ -24,6 +26,7 @@
 <div
   class="confirm {tone}"
   class:row
+  class:flat
   use:reveal
   role="alertdialog"
   aria-label={label}
@@ -43,16 +46,24 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  .confirm.flat {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    border: none;
+    border-radius: 0;
+    background: none;
+  }
   .confirm.row {
     flex: 1;
     flex-direction: row;
     align-items: center;
   }
-  .confirm.ok {
+  .confirm.ok:not(.flat) {
     border-left: 4px solid var(--ok);
   }
   /* In the simulator the confirmation is violet: nothing there looks like a real start. */
-  .confirm.sim {
+  .confirm.sim:not(.flat) {
     border-left: 4px solid var(--sim);
   }
   .confirm :global(p) {

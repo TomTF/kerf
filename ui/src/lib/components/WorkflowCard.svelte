@@ -1,5 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
+  import { fade } from 'svelte/transition';
+  import { motion } from '../motion';
   import Button from './Button.svelte';
   import Card from './Card.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
@@ -352,13 +354,17 @@
 {/snippet}
 
 {#snippet count()}
-  <span class="count">{t.count(setup.done, setup.steps.length)}</span>
+  {#if confirming}
+    {#if machine.targetKind === 'simulator'}<span class="count sim">{t.simAside}</span>{/if}
+  {:else}
+    <span class="count">{t.count(setup.done, setup.steps.length)}</span>
+  {/if}
 {/snippet}
 
 <div class="workflow" class:tight class:squeeze2={squeeze >= 2}>
-  <Card title={head ? t.title : undefined} aside={head ? count : undefined}>
+  <Card title={head ? (confirming ? t.startTitle : t.title) : undefined} aside={head ? count : undefined}>
     {#if !confirming}
-      <ol class="steps" class:overflows class:below bind:this={list} onscroll={edge}>
+      <ol class="steps" class:overflows class:below bind:this={list} onscroll={edge} in:fade={{ duration: motion(160) }}>
         {#each setup.steps as step, i (step.id)}
           {@const label = t.stepLabel(i + 1, setup.steps.length, name(step.id), step.state)}
           {@const variant = step.primary ? 'primary' : 'secondary'}
@@ -454,7 +460,7 @@
             {/each}
           </ol>
         {/if}
-        {#if start}<StartBox bind:confirming onopen={toOpen} />{/if}
+        {#if start}<StartBox bind:confirming flat onopen={toOpen} />{/if}
       </div>
     {/if}
   </Card>
@@ -475,6 +481,10 @@
   .count {
     font-size: 13px;
     color: var(--text-muted);
+  }
+  .count.sim {
+    color: var(--sim);
+    font-weight: 600;
   }
   .steps {
     margin: 0;
@@ -810,6 +820,8 @@
     gap: var(--space-2);
   }
   .start.asking {
+    flex: 1 1 auto;
+    min-height: 0;
     margin-top: 0;
     padding-top: 0;
   }

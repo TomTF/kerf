@@ -111,6 +111,10 @@ export const machineDe = {
     /** The phase Einrichten (WorkflowCard, setup.ts): four steps from the homing to Start. */
     setup: {
       title: 'Einrichten',
+      /** The card's title while it asks before the start. */
+      startTitle: 'Starten',
+      /** Beside "Starten" when the target is the simulator. */
+      simAside: 'Simulator',
       /** Beside the title: `2 von 4 erledigt`. */
       count: (done: number, total: number) => `${done} von ${total} erledigt`,
       steps: {
