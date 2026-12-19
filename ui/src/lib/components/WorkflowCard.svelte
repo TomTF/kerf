@@ -262,13 +262,13 @@
     <span class="two">
       <span class="name">{t.steps.thc}</span>
       <span class="state" class:warn={step.warn}>{step.state}</span>
+      <!-- The reason once, in the text column, so it never runs under the button (the state says what the THC has). -->
+      {#if v?.offerSet && v.job !== null && (step.reason || squeeze < 2 || step.next)}<span class="why">{step.reason ?? t.thcWhy(volts(v.job))}</span>{/if}
     </span>
     {#if v?.offerSet && v.job !== null}
       <Button variant={step.primary ? 'primary' : 'secondary'} state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
         >{t.thcSet(volts(v.job))}</Button
       >
-      <!-- The reason once, here (the state above says what the THC has). -->
-      {#if step.reason || squeeze < 2 || step.next}<span class="why">{step.reason ?? t.thcWhy(volts(v.job))}</span>{/if}
     {:else if v?.offerWithout && !askWithout}
       <Button variant="quiet" onclick={() => (askWithout = true)}>{t.withoutThc}</Button>
     {/if}
@@ -534,7 +534,8 @@
     grid-template-columns: 28px minmax(0, 1fr) auto;
     align-items: center;
     min-height: var(--touch);
-    padding: 0;
+    /* A two-line state must not touch the rule above or below. */
+    padding: var(--space-2) 0;
   }
   /* The buttons at the end of the lines are all equally wide (11.5), the current step's too. */
   .step.line > :global(.btn) {
@@ -562,9 +563,10 @@
   /* The cut voltage: what it does under its line. */
   .step.line.thc {
     row-gap: 0;
-    padding: var(--space-1) 0;
   }
-  .thc .why,
+  .thc .why {
+    margin-top: 2px;
+  }
   .thc .ask {
     grid-column: 2 / -1;
   }
