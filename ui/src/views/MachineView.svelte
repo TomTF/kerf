@@ -61,7 +61,7 @@
   });
   // Browser preview only: `?tab=console` opens a tab (screenshots).
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
-  let tab = $state<Tab>(previewTab ?? (narrowAtStart ? 'flow' : 'job'));
+  let tab = $state<Tab>(previewTab ?? (job.runDisplay ? 'thc' : narrowAtStart ? 'flow' : 'job'));
   /** The operator asked for the page without a connection (a preview tab): no start card. */
   let manual = $state(previewTab !== null);
   let wasConnected = machine.link === 'connected';
@@ -74,6 +74,16 @@
 
   /** The start card's "Mit Maschine verbinden …": the address is typed in Einstellungen. */
   const askAddress = () => (nav.settings = 'address');
+  // While a job runs, the arc voltage and its correction matter more than the job's facts: the side
+  // panel turns to THC when the run starts (also when Maschine opens during one), and back when it
+  // ends if the operator left it there.
+  let wasRunning = job.runDisplay;
+  $effect(() => {
+    const now = job.runDisplay;
+    if (now && !wasRunning) tab = 'thc';
+    else if (!now && wasRunning && tab === 'thc') tab = narrow ? 'flow' : 'job';
+    wasRunning = now;
+  });
   // The job progress in the status bar was tapped.
   $effect(() => {
     if (!nav.jobTab) return;
