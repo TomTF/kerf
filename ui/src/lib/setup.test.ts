@@ -149,7 +149,7 @@ describe('setupSteps: the sheet', () => {
   });
 
   it('marks a corner from before, set before the homing, or one a cut used, in amber', () => {
-    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner).toMatchObject({ warn: true, state: 'von früher – neu setzen' });
+    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner).toMatchObject({ warn: true, state: 'alter Nullpunkt der Steuerung – neu setzen' });
     expect(parts(facts({ ...homed, wcoKnown: true, unhomed: true }), seen()).corner!.state).toBe('vor der Referenzfahrt gesetzt – neu setzen');
     expect(parts(facts({ ...homed, used: true }), seen()).corner!.state).toBe('schon geschnitten – neu setzen');
     // The step itself only says its turn: the corner says why, once (folded: "erst Job").
@@ -366,7 +366,7 @@ describe('in English', () => {
     expect(s.home!.state).toBe('done 10:20');
     expect(s.job!.state).toBe('a.nc · preview ✓');
     expect(s.thc!.state).toBe('THC 120 V');
-    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner!.state).toBe('from before – set again');
+    expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner!.state).toBe('old controller zero – set again');
     expect(byId(facts(homed), seen({ unprobed: 3 })).job!.state).toBe('3 pierces without probing');
     expect(byId(set, seen({ thc: thcAt(127, null) })).thc!.state).toBe('THC not connected');
     expect(byId(facts()).sheet!.state).toBe('job first');

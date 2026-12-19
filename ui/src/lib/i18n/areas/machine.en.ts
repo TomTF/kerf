@@ -116,7 +116,7 @@ export const machineEn: typeof machineDe = {
       cornerAt: (time: string) => `corner ${time}`,
       open: 'open',
       next: 'now',
-      old: 'from before – set again',
+      old: 'old controller zero – set again',
       unhomed: 'set before homing – set again',
       cut: 'already cut – set again',
       probing: 'probing …',

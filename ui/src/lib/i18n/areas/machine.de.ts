@@ -147,7 +147,7 @@ export const machineDe = {
       open: 'offen',
       next: 'jetzt dran',
       /** An X/Y zero Kerf did not set after the homing (from before, or typed in the console). */
-      old: 'von früher – neu setzen',
+      old: 'alter Nullpunkt der Steuerung – neu setzen',
       /** An X/Y zero set while the machine was not homed. */
       unhomed: 'vor der Referenzfahrt gesetzt – neu setzen',
       /** An X/Y zero a cut used since. */
