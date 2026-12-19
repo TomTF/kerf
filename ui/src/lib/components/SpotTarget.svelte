@@ -16,12 +16,26 @@
 <span bind:this={node} class="spot" class:on>{@render children()}</span>
 
 <style>
+  /*
+   * The ring is light and stands off the control by a gap, so it shows on any button: the blue
+   * main button too (a blue ring there was blue on blue). It closes in twice, then stays until
+   * the spot ends; "reduce motion" keeps it still.
+   */
   .spot {
     display: grid;
     border-radius: var(--radius-m);
-    transition: box-shadow 0.3s;
+    outline: 3px solid transparent;
+    outline-offset: 4px;
+    transition: outline-color 0.3s;
   }
   .spot.on {
-    box-shadow: 0 0 0 3px var(--accent);
+    outline-color: var(--text);
+    animation: spot-in 0.6s var(--ease-out) 2;
+  }
+  @keyframes spot-in {
+    from {
+      outline-offset: 12px;
+      outline-color: transparent;
+    }
   }
 </style>
