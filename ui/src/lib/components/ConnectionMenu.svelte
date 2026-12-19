@@ -53,8 +53,8 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
 
-<button type="button" class="backdrop" aria-label={m().connection.closeMenu} onclick={onclose}></button>
-<div class="menu" role="dialog" aria-label={m().connection.dialog}>
+<button type="button" class="backdrop k-fade" aria-label={m().connection.closeMenu} onclick={onclose}></button>
+<div class="menu k-pop" role="dialog" aria-label={m().connection.dialog}>
   <p class="state"><LinkState text={label.text} tone={label.tone} /></p>
   {#if detail}<p class="detail">{detail}</p>{/if}
   {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{lossNote()}</p>{/if}
@@ -92,6 +92,8 @@
     border: 1px solid var(--border-strong);
     background: var(--surface-2);
     box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+    /* It grows out of the chip it opens from. */
+    transform-origin: top right;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);

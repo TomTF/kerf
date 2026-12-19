@@ -42,8 +42,8 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !e.defaultPrevented && onclose()} />
 
-<button type="button" class="backdrop" aria-label={m().common.cancel} onclick={onclose}></button>
-<div class="dialog" role="dialog" aria-label={t.title}>
+<button type="button" class="backdrop k-fade" aria-label={m().common.cancel} onclick={onclose}></button>
+<div class="dialog k-pop" role="dialog" aria-label={t.title}>
   <h2>{t.title}</h2>
   <div class="ways" role="radiogroup" aria-label={t.title}>
     <div class="way" class:sel={way === 'rect'}>

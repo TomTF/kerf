@@ -148,6 +148,59 @@ select {
   opacity: 0.85;
 }
 
+/*
+ * Motion (concept 11.11): short, only easing out, never in the way. `scale` and `translate` are the
+ * separate properties, so they add to a `transform` that centres a dialog. Real-time values, the
+ * canvas and Stopp do not move. The block below turns all of it off for "reduce motion".
+ */
+:root {
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes k-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes k-pop {
+  from {
+    opacity: 0;
+    scale: 0.97;
+  }
+}
+@keyframes k-up {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+@keyframes k-down {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+}
+/* A view or tab appears. */
+.k-fade {
+  animation: k-fade 160ms var(--ease-out);
+}
+/* A dialog, keypad or menu appears. */
+.k-pop {
+  animation: k-pop 180ms var(--ease-out);
+}
+/* A banner from above, a notice from below. */
+.k-down {
+  animation: k-down 180ms var(--ease-out);
+}
+.k-up {
+  animation: k-up 180ms var(--ease-out);
+}
+.seg > button {
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    box-shadow 150ms var(--ease-out);
+}
+
 @media (prefers-reduced-motion: reduce) {
   * {
     transition: none !important;

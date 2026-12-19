@@ -79,7 +79,11 @@
     font-weight: 700;
     font-size: 15px;
     cursor: pointer;
-    transition: filter 0.1s;
+    transition:
+      filter 0.1s,
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      color 150ms var(--ease-out);
   }
   .btn:active:not(:disabled) {
     filter: brightness(1.15);

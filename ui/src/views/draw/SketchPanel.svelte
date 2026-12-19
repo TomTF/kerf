@@ -580,6 +580,10 @@
     justify-content: center;
     gap: 4px;
     cursor: pointer;
+    transition:
+      background-color 150ms var(--ease-out),
+      border-color 150ms var(--ease-out),
+      color 150ms var(--ease-out);
   }
   .tool.sel {
     background: var(--accent-bg-strong);

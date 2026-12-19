@@ -77,6 +77,9 @@
     align-items: center;
     gap: var(--space-1);
     cursor: pointer;
+    transition:
+      background-color 150ms var(--ease-out),
+      color 150ms var(--ease-out);
   }
   button.active {
     background: var(--accent-bg);

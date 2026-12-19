@@ -43,7 +43,7 @@
 </script>
 
 {#if asking && warning}
-  <div class="ask" role="alertdialog" aria-label={m().connection.ask.label}>
+  <div class="ask k-fade" role="alertdialog" aria-label={m().connection.ask.label}>
     <p>{warning.text}</p>
     {#if warning.waiting}<p class="waiting" role="status">{warning.waiting}</p>{/if}
     <!-- Two ways out are stacked, the one that stops the job last and red. -->

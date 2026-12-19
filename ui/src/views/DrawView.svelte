@@ -45,6 +45,10 @@
 </div>
 
 <style>
+  /* Another way to draw appears (concept 11.11). */
+  .draw > :global(:not(.top)) {
+    animation: k-fade 160ms var(--ease-out);
+  }
   .draw {
     flex: 1;
     min-height: 0;

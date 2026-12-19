@@ -172,7 +172,7 @@
 <div class="banners">
 {#if machine.reconnect}
   <!-- One compact line, so the job panel below stays in view. -->
-  <div class="banner loss" role="status">
+  <div class="banner loss k-down" role="status">
     <strong>{lossText(machine.reconnect)}</strong>
     {#if machine.targetKind === 'controller'}<span class="note">{lossNote()}</span>{/if}
     <span class="banner-actions">
@@ -181,7 +181,7 @@
   </div>
 {/if}
 {#if alarmBanner}
-  <div class="banner severe" role="alert">
+  <div class="banner severe k-down" role="alert">
     <strong>{machine.alarm}</strong>
     <span>{t.alarmNext}</span>
     {#if limitsActive}
@@ -435,6 +435,11 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-l);
     padding: var(--space-4);
+  }
+  /* A tab or another phase card appears (concept 11.11). */
+  .panel > :global(*),
+  .col.fill > :global(*) {
+    animation: k-fade 160ms var(--ease-out);
   }
   .panel {
     flex: 1;

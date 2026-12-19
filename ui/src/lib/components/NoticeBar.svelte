@@ -13,7 +13,7 @@
 <div class="slot" class:shown={!!notice.current} role="status" aria-live="polite">
   {#if notice.current}
     {@const n = notice.current}
-    <div class="notice {n.tone}">
+    <div class="notice k-up {n.tone}">
       <p>{n.text}</p>
       {#if n.action}<Button onclick={() => notice.act()}>{n.action.label}</Button>{/if}
       <button type="button" class="close" aria-label={m().notice.close} onclick={() => notice.dismiss()}><Icon name="close" size={20} /></button>

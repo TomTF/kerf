@@ -344,7 +344,7 @@
         <LinkState text={chip.text} tone={chip.tone} />
       </button>
     </header>
-    {#if arc}<p class="arc {arc.tone}" role="alert">{arc.text}</p>{/if}
+    {#if arc}<p class="arc k-down {arc.tone}" role="alert">{arc.text}</p>{/if}
     {#if menuOpen}
       <ConnectionMenu
         onclose={() => (menuOpen = false)}
@@ -410,6 +410,10 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  /* A view appears (concept 11.11): its root fades in once. */
+  main > :global(*) {
+    animation: k-fade 160ms var(--ease-out);
   }
   header {
     min-height: 64px;

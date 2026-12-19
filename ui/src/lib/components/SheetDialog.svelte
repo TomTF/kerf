@@ -17,8 +17,8 @@
 <!-- The keypad of a field handles its own Escape first. -->
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !e.defaultPrevented && onclose()} />
 
-<button type="button" class="backdrop" aria-label={t.close} onclick={onclose}></button>
-<div class="dialog" role="dialog" aria-label={t.title}>
+<button type="button" class="backdrop k-fade" aria-label={t.close} onclick={onclose}></button>
+<div class="dialog k-pop" role="dialog" aria-label={t.title}>
   <h2>{t.title}</h2>
   <div class="two">
     <NumberField label={t.width} value={plate.sheet.w} min={50} max={1000} onchange={(v) => plate.setSheet({ w: v })} />

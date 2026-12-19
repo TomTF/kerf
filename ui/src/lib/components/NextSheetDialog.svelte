@@ -30,8 +30,8 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && !e.defaultPrevented && finish.cancel()} />
 
 {#if v}
-  <div class="backdrop" aria-hidden="true"></div>
-  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby={id}>
+  <div class="backdrop k-fade" aria-hidden="true"></div>
+  <div class="dialog k-pop" role="dialog" aria-modal="true" aria-labelledby={id}>
     <h2 {id}>{t.title}</h2>
     <dl class="rows">
       {#each v.rows as r (r.id)}

@@ -109,9 +109,9 @@
 
 {#if shown}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="backdrop" use:portal onclick={() => (shown = false)}>
+  <div class="backdrop k-fade" use:portal onclick={() => (shown = false)}>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
-    <div class="pad" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
+    <div class="pad k-pop" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
       <div class="head">{label}</div>
       <output class="entry" class:fresh>{entry || ' '}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</output>
       <p class="hint" class:bad={!!problem && !fresh}>{problem && !fresh ? problem : m().keypad.range(show(min), show(max), unit)}</p>
