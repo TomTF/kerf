@@ -435,11 +435,21 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   }
 }
 
-/** Torch position at time `t`. */
+/** Torch position at time `t`; during a pause between moves (dwell, probe offset) it stays where the last move ended. */
 export function headAt(p: Program, t: number): Vec3 {
-  const mv = moveAt(p, t);
+  let lo = 0;
+  let hi = p.moves.length - 1;
+  let last = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (p.moves[mid]!.t0 <= t) {
+      last = mid;
+      lo = mid + 1;
+    } else hi = mid - 1;
+  }
+  const mv = p.moves[last];
   if (mv) return positionAt(mv, t);
-  return p.moves.length ? (t <= 0 ? p.moves[0]!.from : p.moves.at(-1)!.to) : [0, 0, 0];
+  return p.moves[0]?.from ?? [0, 0, 0];
 }
 
 /** The move running at time `t` (binary search; moves are sorted by time). */

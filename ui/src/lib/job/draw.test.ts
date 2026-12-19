@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { labelSpot, outsideSpot } from './draw';
+import { headAt, labelSpot, outsideSpot } from './draw';
+import { readProgram } from './program';
 
 describe('note outside the travel', () => {
   it('goes into the widest strip beside the table', () => {
@@ -27,5 +28,40 @@ describe('label beside a point', () => {
   it('flips to the other side at the right and top edge, and stays on the canvas', () => {
     expect(labelSpot({ x: 380, y: 10 }, size, 400, 300)).toEqual({ x: 290, y: 20, w: 80, h: 22 });
     expect(labelSpot({ x: 50, y: 295 }, size, 70, 300)).toEqual({ x: 2, y: 263, w: 80, h: 22 });
+  });
+});
+
+describe('headAt', () => {
+  const circle = (x: number) => [
+    `G0 X${x - 10} Y0`,
+    'G38.2 Z-20 F300',
+    'G10 L20 Z0',
+    'G0 Z3.8',
+    'M3 S1000',
+    'G4 P0.5',
+    'G1 Z1.5 F2000',
+    `G1 X${x} F3000`,
+    `G2 X${x} Y0 I0 J10`,
+    'M5',
+    'G0 Z15',
+  ];
+  const p = readProgram(['G21 G90', ...circle(20), ...circle(60), ...circle(100), 'M30'].join('\n'));
+
+  it('stays at the current circle during pierce dwell and probing, never jumps to the next or last one', () => {
+    for (const ct of p.contours) {
+      const t = ct.t0 + 0.25; // in the pierce dwell, before the first move of this contour
+      const at = headAt(p, t);
+      expect(at[0]).toBeLessThan(ct.pierce[0] + 11);
+      expect(at[0]).toBeGreaterThan(ct.pierce[0] - 11);
+    }
+  });
+
+  it('never moves backwards along X while playing through the pauses', () => {
+    let prev = -Infinity;
+    for (let t = 0; t <= p.duration; t += 0.05) {
+      const x = headAt(p, t)[0];
+      expect(x).toBeGreaterThanOrEqual(prev - 11); // circle radius: X varies at most 10 around its centre
+      prev = Math.max(prev, x - 11);
+    }
   });
 });
