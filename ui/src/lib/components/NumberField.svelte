@@ -13,6 +13,7 @@
   import Button from './Button.svelte';
   import { entryValue, keyOf, press, type Key } from '../keypad';
   import { decimalSign, num } from '../i18n/format';
+  import { portal } from '../portal';
   import { m } from '../i18n/i18n.svelte';
 
   let {
@@ -108,7 +109,7 @@
 
 {#if shown}
   <!-- svelte-ignore a11y_no_static_element_interactions, a11y_click_events_have_key_events -->
-  <div class="backdrop" onclick={() => (shown = false)}>
+  <div class="backdrop" use:portal onclick={() => (shown = false)}>
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions, a11y_click_events_have_key_events -->
     <div class="pad" role="dialog" aria-modal="true" aria-label={label} tabindex="-1" {onkeydown} onclick={(e) => e.stopPropagation()} use:focus>
       <div class="head">{label}</div>
