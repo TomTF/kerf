@@ -79,3 +79,20 @@
 }.draw-grid:not(.sketch) > .draw-preview {
   scrollbar-gutter: auto;
 }
+
+/* A field with "In Bibliothek" as the library symbol at its right (all four ways of drawing). */
+.draw-namerow {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+.draw-namerow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.draw-namerow > .btn {
+  flex: none;
+  width: var(--touch-l);
+  min-height: var(--touch-l);
+  padding: 0;
+}

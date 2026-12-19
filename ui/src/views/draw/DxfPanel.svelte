@@ -1,6 +1,7 @@
 <script lang="ts">
   import AddBar from '../../lib/components/AddBar.svelte';
   import Button from '../../lib/components/Button.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
   import Card from '../../lib/components/Card.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
@@ -141,13 +142,15 @@
       <Button onclick={() => fileInput?.click()}>{m().draw.dxf.openOther}</Button>
       {#if error}<p class="draw-why">{error}</p>{/if}
       <AddBar>
-        <NumberField label={m().draw.dxf.countEach} value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
-        <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>{m().draw.toSheet}</Button>
+        <!-- No name here (the file's): "In Bibliothek" as the library symbol beside the count. -->
+        <div class="draw-namerow">
+          <NumberField label={m().draw.dxf.countEach} value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
+          <Button variant="quiet" label={m().draw.saveToLibrary} disabled={!drawing.on.some(Boolean) || !!asking} onclick={keep}><Icon name="library" size={22} /></Button>
+        </div>
         {#if asking}
           <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
-        {:else}
-          <Button disabled={!drawing.on.some(Boolean)} onclick={keep}>{m().draw.saveToLibrary}</Button>
         {/if}
+        <Button variant="primary" size="l" disabled={!drawing.on.some(Boolean)} onclick={add}>{m().draw.toSheet}</Button>
       </AddBar>
     </Card>
   </div>

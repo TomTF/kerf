@@ -10,6 +10,7 @@
 <script lang="ts">
   import AddBar from '../../lib/components/AddBar.svelte';
   import Button from '../../lib/components/Button.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
   import Card from '../../lib/components/Card.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import PartsView from '../../lib/components/PartsView.svelte';
@@ -364,16 +365,18 @@
       {/if}
     </div>
     <AddBar>
-      <TextField label={m().draw.name} bind:value={lettering.name} placeholder={name} />
+      <!-- As in Vorlage and Skizze: "In Bibliothek" as the library symbol beside the name. -->
+      <div class="draw-namerow">
+        <TextField label={m().draw.name} bind:value={lettering.name} placeholder={name} />
+        {#if lettering.mode === 'plate'}
+          <Button variant="quiet" label={m().draw.saveToLibrary} disabled={!result || !!asking} onclick={keep}><Icon name="library" size={22} /></Button>
+        {/if}
+      </div>
+      {#if lettering.mode === 'plate' && asking}
+        <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
+      {/if}
       <NumberField label={m().draw.count} value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
       <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
-      {#if lettering.mode === 'plate'}
-        {#if asking}
-          <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
-        {:else}
-          <Button disabled={!result} onclick={keep}>{m().draw.saveToLibrary}</Button>
-        {/if}
-      {/if}
     </AddBar>
   </Card>
 </div>
