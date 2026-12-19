@@ -32,11 +32,13 @@
   const undoRef = $derived(corner.done || corner.set ? zeroing.inlineUndo(['x', 'y']) : null);
   const undoZ = $derived(surface.done ? zeroing.inlineUndo(['z']) : null);
   const align = $derived(holeSetup.align);
-  /** While the machine runs (probe, tour) every row is locked for that one reason: the row says what
+  /** While the machine runs (probe, tour) the running button only says what runs (no lock); every other row is locked for that one reason: the row says what
    * runs, the buttons show the lock alone. Otherwise the reason goes under the label. */
   // The few seconds the controller takes a new zero: the lock alone, the Bezug line says why.
   const why = (r: string | null | undefined) =>
     job.busy || r === m().jobPanel.hint.zeroPending ? null : (r ?? null);
+  /** While the machine runs every button of the step is simply greyed out, none dashed with a lock. */
+  const lockOf = (r: string | null | undefined) => (!job.busy && r ? 'locked' : 'ready');
 </script>
 
 <div class="part">
@@ -60,7 +62,7 @@
         <span class="btns">
           <!-- Just set here: undone with a 48 px button beside the row's own (rule 8). -->
           {#if undoRef}<Button variant="quiet" disabled={!undoRef.ready} onclick={undoRef.run}>{m().common.undo}</Button>{/if}
-          <Button variant="quiet" state={holeSetup.refBlock ? 'locked' : 'ready'} stacked why={why(holeSetup.refBlock)} onclick={() => void holeSetup.setRef()}>{t.again}</Button>
+          <Button variant="quiet" state={lockOf(holeSetup.refBlock)} disabled={job.busy} stacked why={why(holeSetup.refBlock)} onclick={() => void holeSetup.setRef()}>{t.again}</Button>
         </span>
       </li>
       {#if sheet.note}<li class="below"><p class="warnline">{sheet.note}</p></li>{/if}
@@ -91,7 +93,7 @@
             <Button
               variant={variant(tour)}
               size="l"
-              state={tour.reason || holeSetup.tourBlock ? 'locked' : 'ready'}
+              state={!tour.busy && (tour.reason || holeSetup.tourBlock) ? 'locked' : 'ready'}
               why={tour.busy ? null : (tour.reason ?? holeSetup.tourBlock)}
               disabled={tour.busy}
               onclick={() => void holeSetup.tour()}><span class="lbl"><span class="moves-dot"></span>{tour.busy ? t.touring : t.tour}</span></Button
@@ -112,7 +114,7 @@
         <li class="row" class:set={tour.set} class:optional={!tour.set}>
           <span class="mark" aria-hidden="true">{tour.set ? '✓' : '•'}</span>
           <span class="text"><span class="name">{t.tourName}</span><span class="state">&nbsp;· {tour.state}</span></span>
-          <Button variant="quiet" state={holeSetup.tourBlock ? 'locked' : 'ready'} stacked why={why(holeSetup.tourBlock)} onclick={() => void holeSetup.tour()}
+          <Button variant="quiet" state={lockOf(holeSetup.tourBlock)} disabled={job.busy} stacked why={why(holeSetup.tourBlock)} onclick={() => void holeSetup.tour()}
             ><span class="lbl"><span class="moves-dot"></span>{tour.set ? t.tourAgain : t.tourName}</span></Button
           >
         </li>
@@ -127,7 +129,7 @@
             <SpotTarget id="zeroZ">
               <Button
                 variant={variant(surface)}
-                state={surface.reason || holeSetup.probeBlock ? 'locked' : 'ready'}
+                state={!surface.busy && (surface.reason || holeSetup.probeBlock) ? 'locked' : 'ready'}
                 stacked
                 why={surface.busy ? null : why(surface.reason ?? holeSetup.probeBlock)}
                 disabled={surface.busy}
@@ -137,7 +139,7 @@
           {:else if surface.done}
             <span class="btns">
               {#if undoZ}<Button variant="quiet" disabled={!undoZ.ready} onclick={undoZ.run}>{m().common.undo}</Button>{/if}
-              <Button variant="quiet" state={surface.reason || holeSetup.probeBlock ? 'locked' : 'ready'} stacked why={why(surface.reason ?? holeSetup.probeBlock)} onclick={() => void holeSetup.probe()}
+              <Button variant="quiet" state={lockOf(surface.reason ?? holeSetup.probeBlock)} disabled={job.busy} stacked why={why(surface.reason ?? holeSetup.probeBlock)} onclick={() => void holeSetup.probe()}
                 ><span class="lbl"><span class="moves-dot"></span>{s.again}</span></Button
               >
             </span>
@@ -147,7 +149,7 @@
           <li class="row optional">
             <span class="mark" aria-hidden="true">•</span>
             <span class="text"><span class="name">{t.align}</span></span>
-            <Button variant="quiet" state={holeSetup.refBlock ? 'locked' : 'ready'} stacked why={why(holeSetup.refBlock)} onclick={() => holeSetup.alignOpen()}>{t.align}</Button>
+            <Button variant="quiet" state={lockOf(holeSetup.refBlock)} disabled={job.busy} stacked why={why(holeSetup.refBlock)} onclick={() => holeSetup.alignOpen()}>{t.align}</Button>
           </li>
         {/if}
       {/if}

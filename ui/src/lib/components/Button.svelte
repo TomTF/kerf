@@ -13,7 +13,7 @@
    * missing) at its right in blue; `locked` is dashed, with a lock and `why` (the reason), and
    * cannot be tapped (without `why` only the lock, the reason stands beside the button).
    * `stacked` puts `why` on a second line under the label, for a fixed-width button that must
-   * never wrap its label ("Aufs Blech").
+   * never wrap its label ("Aufs Blech"); with no `why` it is a plain button (a lock alone stays beside the label).
    */
   type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'danger-rim' | 'sim' | 'quiet' | 'link';
   let {
@@ -53,7 +53,7 @@
   class="btn {variant} {size}"
   class:open={state === 'open'}
   class:locked={state === 'locked'}
-  class:stacked
+  class:stacked={stacked && !!why}
   disabled={disabled || state === 'locked'}
   aria-label={label}
   title={label}
