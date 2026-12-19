@@ -7,6 +7,9 @@
  * 3. Blech: the front left corner and the surface set after the homing and not used by a cut yet,
  *    every part inside the travel. The travel check belongs here and runs by itself once the
  *    corner is set. Tracing the outline is offered, never waited for (FRAME_REQUIRED).
+ *    For a hole pattern (6b, M10, M10b) the step is "Teil": the reference point set with the laser
+ *    crosshair stands for the corner, the tour of the holes ("Löcher abfahren") for the outline:
+ *    offered and recommended, never waited for; it comes before the surface.
  * 4. Schneidspannung: with a THC connected, or a job that uses one. Done when the THC has the
  *    job's set point (or the job names none), or when the operator chose to cut without height
  *    control while the THC is away.
@@ -18,6 +21,7 @@ import { num } from './i18n/format';
 import { probeZeroBlock } from './jog';
 import { clockTime, FRAME_REQUIRED, xyZeroAt, type PreflightItem, type ZeroTimes } from './job/preflight';
 import { nextButton, type NextButton } from './next-state';
+import { tourMissing, type Tour } from './holes-setup';
 import { sameVolts } from './thc-format';
 
 export type StepId = 'home' | 'job' | 'sheet' | 'thc';
@@ -82,6 +86,15 @@ export interface SetupFacts {
   onUsed?: OnUsed;
   /** The free sheet shape (Design-Konzept 4a), when the step "Blech" is set to it; null: Rechteck. */
   form?: FormFacts | null;
+  /** The loaded job is a hole pattern (6b): the step is "Teil"; null otherwise. */
+  holes?: HoleFacts | null;
+}
+
+/** A hole pattern at the machine (holes-setup.ts). */
+export interface HoleFacts {
+  tour: Tour;
+  /** When the tour ended; null when not toured for this reference. */
+  tourAt: number | null;
 }
 
 /** The free sheet shape as the step "Blech" needs it (sheet-form.svelte.ts). */
@@ -274,6 +287,8 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
   const sheet = sheetStep(f, j, jog);
   const [corner, surface] = sheet.parts as [SheetPart, SheetPart, SheetPart];
   const cornerAt = xyZeroAt(f.zero);
+  // A hole pattern done without its tour says so in its line, before the start dialog does.
+  const untoured = !!f.holes && tourMissing(f.holes.tour);
 
   const waitJob = jobDone ? null : s.needJob;
   const base: Base[] = [
@@ -299,7 +314,12 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       done: corner.done && surface.done,
       // Its points say why they are locked or amber; the step itself only waits for its turn.
       reason: null,
-      done$: f.form
+      warn: untoured && corner.done && surface.done,
+      done$: f.holes
+        ? cornerAt !== null
+          ? `${m().machine.part.refAt(clockTime(cornerAt))} · ${untoured ? m().machine.part.notToured : turnText(f.rotation)}`
+          : s.done
+        : f.form
         ? [f.way === 'more' ? s.sameSheet : null, m().machine.form.doneLine(f.form.points)].filter(Boolean).join(' · ')
         : f.way === 'next'
           ? s.sameStop
@@ -360,9 +380,14 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
     unlock: !f.alarm ? 'hidden' : offline ? 'off' : 'on',
     test: jog ?? (f.noRoomTest ? t.block.zBottom : null),
     ready: !next,
-    open: base.filter((b) => !b.done).map((b) => s.steps[b.id]),
+    open: base.filter((b) => !b.done).map((b) => stepName(b.id, !!f.holes)),
     done: base.filter((b) => b.done).length,
   };
+}
+
+/** A step's name; the sheet's is "Teil" for a hole pattern. */
+export function stepName(id: StepId, holes: boolean): string {
+  return holes && id === 'sheet' ? m().machine.part.step : m().machine.setup.steps[id];
 }
 
 /** "liegt gerade", "gedreht 22,4°". */
@@ -388,8 +413,9 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
   const turn = cornerSet ? j.turn : null;
   const cornerDone = cornerSet && !f.aligning && !travelXY && !turn && !(form && form.outside > 0);
   // A zero there, but from before, set before the homing or already cut: set it again (amber).
-  // Not for a new sheet picked after the cut: its corner is simply the next thing to do.
-  const old = !form && !cornerSet && !f.aligning && f.way !== 'new' && (f.used || f.wcoKnown || f.unhomed);
+  // Not for a new sheet picked after the cut: its corner is simply the next thing to do. A next
+  // part ("Nächstes Teil") lies elsewhere: the zero of the last one is said to be old.
+  const old = !form && !cornerSet && !f.aligning && (f.way !== 'new' || !!f.holes) && (f.used || f.wcoKnown || f.unhomed);
   const cornerAt = xyZeroAt(f.zero);
   const shapeState = form ? formState(form, f.xyOk, turn ? s.turnFails : travelXY ? s.travel : null) : '';
   const cornerState = form
@@ -423,8 +449,11 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
   const surfaceDone = f.zOk && !travelZ && !offSheet;
   const outline = j.items?.find((i) => i.id === 'frame') ?? null;
   // A free shape: a wrong laser offset or a missed point shows only when the outline is traced.
-  const recommended = f.rotation !== 0 || f.tilt !== null || !!form;
-  const now: SheetPartId | null = !cornerDone ? 'corner' : !surfaceDone ? 'surface' : null;
+  const holes = f.holes ?? null;
+  const recommended = f.rotation !== 0 || f.tilt !== null || !!form || !!holes;
+  // A hole pattern: the tour comes before the surface while it is neither done nor passed over.
+  const tourNow = !!holes && (holes.tour === 'open' || holes.tour === 'touring');
+  const now: SheetPartId | null = !cornerDone ? 'corner' : tourNow ? 'outline' : !surfaceDone ? 'surface' : null;
   const notYet = m().preflight.frame.notYet;
   const surfaceState = f.probing
     ? s.probing
@@ -439,8 +468,21 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
           : now === 'surface'
             ? ''
             : s.later;
+  const pt = m().machine.part;
+  const tourState = (h: HoleFacts) =>
+    h.tour === 'done' && h.tourAt !== null
+      ? pt.touredAt(clockTime(h.tourAt))
+      : h.tour === 'touring'
+        ? pt.touring
+        : h.tour === 'skipped'
+          ? pt.skipped
+          : h.tour === 'first'
+            ? pt.firstToured
+            : s.recommended;
   // Traced before the last corner or cut: it says so in place of "wahlweise".
-  const outlineState = outline?.ok
+  const outlineState = holes
+    ? tourState(holes)
+    : outline?.ok
     ? outline.state
     : outline && outline.state !== notYet
       ? outline.state
@@ -477,15 +519,26 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
       warn: !!travelZ || offSheet,
       busy: f.probing,
     }),
-    part({
-      id: 'outline',
-      done: !!outline?.ok,
-      set: !!outline?.ok,
-      reason: j.name === null ? s.needJob : j.frame,
-      state: outlineState,
-      optional: !FRAME_REQUIRED,
-      recommended,
-    }),
+    holes
+      ? part({
+          id: 'outline',
+          done: holes.tour === 'done' || holes.tour === 'first',
+          set: holes.tour === 'done' || holes.tour === 'first',
+          reason: j.name === null ? s.needJob : cornerSet ? null : pt.refFirst,
+          state: outlineState,
+          busy: holes.tour === 'touring',
+          optional: true,
+          recommended: holes.tour === 'open',
+        })
+      : part({
+          id: 'outline',
+          done: !!outline?.ok,
+          set: !!outline?.ok,
+          reason: j.name === null ? s.needJob : j.frame,
+          state: outlineState,
+          optional: !FRAME_REQUIRED,
+          recommended,
+        }),
   ];
   return { parts, note: turn ?? travelXY ?? travelZ };
 }

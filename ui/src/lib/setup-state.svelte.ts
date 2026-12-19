@@ -5,7 +5,10 @@ import { m } from './i18n/i18n.svelte';
 import { addProbes, probeFrom, probeRefusalText, probeTo } from './job/add-probes';
 import { zeroZAtTop } from './job/checks';
 import { job } from './job/job.svelte';
-import { frameBlock, preflight, restTimes, zeroState, zeroUnhomed, type ZeroFacts } from './job/preflight';
+import { frameBlock, preflight, restTimes, xyZeroAt, zeroState, zeroUnhomed, type ZeroFacts } from './job/preflight';
+import { holeSetup } from './hole-setup.svelte';
+import { tourState, zeroForKind, type Tour } from './holes-setup';
+import { hashText } from './cam/fingerprint';
 import { readProgram } from './job/program';
 import { edgeAngle, type EdgeError } from './job/transform';
 import { num } from './i18n/format';
@@ -111,22 +114,28 @@ class SetupState {
   });
   /**
    * The zero facts; after Fertig as the way picked says (next sheet at the same stop, more parts
-   * from this sheet, a new sheet).
+   * from this sheet, a new sheet). A hole pattern's reference and a sheet corner are zeros of
+   * different kinds (zeroForKind).
    */
   zeroFacts = $derived<ZeroFacts>(
-    sheetZero(
-      {
-        zTop: job.wco !== null && zeroZAtTop(job.wco[2]),
-        zero: machine.zeroTimes,
-        unhomed: zeroUnhomed(machine.zero, machine.status?.wco),
-        // A rest job goes on with the zero of the run it continues: only its own runs count.
-        cutAt: job.restMade ? this.rest.doneAt : machine.cutAt,
-        doneAt: this.rest.doneAt,
-        restAfter: this.rest.restAfter,
-      },
-      phase.choice,
-      this.probesAll,
-      this.more,
+    zeroForKind(
+      sheetZero(
+        {
+          zTop: job.wco !== null && zeroZAtTop(job.wco[2]),
+          zero: machine.zeroTimes,
+          unhomed: zeroUnhomed(machine.zero, machine.status?.wco),
+          // A rest job goes on with the zero of the run it continues: only its own runs count.
+          cutAt: job.restMade ? this.rest.doneAt : machine.cutAt,
+          doneAt: this.rest.doneAt,
+          restAfter: this.rest.restAfter,
+        },
+        phase.choice,
+        this.probesAll,
+        this.more,
+      ),
+      holeSetup.active,
+      holeSetup.refAt,
+      holeSetup.laserSame,
     ),
   );
   /**
@@ -217,6 +226,23 @@ class SetupState {
       probeInside: f.probeInside,
     };
   });
+  /**
+   * A hole pattern (6b): the tour of its holes for the reference set now (the X/Y zero while it
+   * counts); null for any other job.
+   */
+  holeTour = $derived.by((): Tour | null => {
+    if (!holeSetup.active) return null;
+    const xyOk = zeroState(this.zeroFacts).xyOk;
+    return tourState({
+      job: job.stamps.loadedAt,
+      zero: xyOk ? xyZeroAt(machine.zeroTimes) : null,
+      text: hashText(job.text),
+      rotation: job.rotation,
+      record: holeSetup.record,
+      first: holeSetup.first,
+      touring: holeSetup.touring,
+    });
+  });
   /** Errors of the file itself (another file fixes them); the travel errors belong to the sheet. */
   fileErrors = $derived(job.errors.filter((f) => (f.fix ?? 'sheet') === 'sheet').length);
   current = $derived.by(() => {
@@ -246,7 +272,9 @@ class SetupState {
         way: phase.choice?.way === 'more' ? (this.more === 'cut' || this.more === 'beside' ? 'more' : null) : (phase.choice?.way ?? null),
         cutAgain: this.more === 'cut',
         onUsed: this.onUsed,
-        form: this.form,
+        // A part on the table has no sheet shape: its reference stands for the corner.
+        form: holeSetup.active ? null : this.form,
+        holes: this.holeTour ? { tour: this.holeTour, tourAt: this.holeTour === 'done' ? (holeSetup.record?.at ?? null) : null } : null,
       },
       {
         name: job.program ? (job.name ?? '') : null,
@@ -263,6 +291,12 @@ class SetupState {
       },
     );
   });
+  /**
+   * No X/Y zero to read a work position from: a free sheet shape not taken yet (4a), or a hole
+   * pattern without its reference (M10, after "Nächstes Teil"). Werkstück X/Y show a dash then,
+   * in the position panel and the status bar alike.
+   */
+  noXY = $derived(holeSetup.active ? !this.current.sheet.parts.find((p) => p.id === 'corner')?.set : sheetForm.free && !sheetForm.taken);
 
   home() {
     void machine.send('$H');

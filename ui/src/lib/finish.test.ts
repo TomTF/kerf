@@ -123,6 +123,9 @@ describe('the end of a run', () => {
   it('says how many contours in how long', () => {
     expect(finishTitle(27, 192_000)).toBe('27 Konturen in 3:12');
     expect(finishTitle(1, 59_600)).toBe('1 Kontur in 1:00');
+    // A hole pattern counts holes.
+    expect(finishTitle(4, 19_000, true)).toBe('4 Löcher in 0:19');
+    expect(finishTitle(1, null, true)).toBe('1 Loch geschnitten');
     // Without the start (Kerf did not see it) only the contours.
     expect(finishTitle(27, null)).toBe('27 Konturen geschnitten');
     locale.lang = 'en';

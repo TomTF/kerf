@@ -12,6 +12,8 @@ export interface SheetState {
   options: CamOptions;
   /** The cut data in use; part of the key so an edited table entry counts as a change. */
   cut: CutParams | null;
+  /** A hole pattern (6b) rather than the sheet; absent for a sheet, so its keys stay as they were. */
+  holes?: true;
 }
 
 /** Numbers closer than this count as equal: float noise from a drag or a conversion is no change. */
@@ -62,6 +64,7 @@ export function sheetFingerprint(s: SheetState): string {
       thickness: s.thickness,
       options: s.options,
       cut: s.cut,
+      holes: s.holes,
     }),
   );
 }

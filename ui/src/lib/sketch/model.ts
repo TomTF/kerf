@@ -12,7 +12,8 @@ export interface Pt {
 }
 
 export type Ent =
-  | { id: number; kind: 'line'; a: number; b: number }
+  /** `help`: a helper line ("Nur Löcher"): it carries sizes, it is never cut. */
+  | { id: number; kind: 'line'; a: number; b: number; help?: true }
   /** Counter-clockwise from `a` to `b` around the centre `c`. */
   | { id: number; kind: 'arc'; c: number; a: number; b: number }
   | { id: number; kind: 'circle'; c: number; r: number };
@@ -93,7 +94,19 @@ export interface Sketch {
   pats: Pattern[];
   /** Next free id (points, entities, conditions and patterns share it). */
   next: number;
+  /**
+   * "Schneidet: Nur Löcher" (Design-Konzept 6b): every closed shape is a hole in a part that is
+   * already on the table, nothing is cut around them. Absent: a part with its outline.
+   */
+  holes?: true;
+  /** The reference point ("Ecke links vorne") chosen by hand: a point of the sketch. Absent: the corner of the helper lines. */
+  ref?: number;
+  /** "Scheiben sind richtig": separate shapes are meant as discs, the question is not asked again. */
+  discs?: true;
 }
+
+/** A helper line: drawn dashed, carries sizes, never cut. */
+export const isHelp = (e: Ent): boolean => e.kind === 'line' && e.help === true;
 
 export const emptySketch = (): Sketch => ({ pts: [], ents: [], cons: [], pats: [], next: 1 });
 
@@ -129,6 +142,10 @@ export function addCon(s: Sketch, c: New<Con>): number {
 export function repair(s: Sketch): Sketch {
   const pts = new Set(s.pts.map((p) => p.id));
   s.ents = s.ents.filter((e) => pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
+  for (const e of s.ents) if (e.kind === 'line' && e.help !== undefined && e.help !== true) delete e.help;
+  if (s.holes !== undefined && s.holes !== true) delete s.holes;
+  if (s.discs !== undefined && s.discs !== true) delete s.discs;
+  if (s.ref !== undefined && !(typeof s.ref === 'number' && pts.has(s.ref))) delete s.ref;
   const ents = new Set(s.ents.map((e) => e.id));
   s.cons = s.cons.filter((c) => ents.has(c.e) && (!('f' in c) || ents.has(c.f)));
   const pats = Array.isArray(s.pats) ? (s.pats as unknown[]) : [];
@@ -215,6 +232,7 @@ export function mergePoints(s: Sketch, from: number, to: number) {
     } else e.c = swap(e.c);
   }
   for (const p of s.pats) if (p.kind === 'circle' && typeof p.about === 'number') p.about = swap(p.about);
+  if (s.ref !== undefined) s.ref = swap(s.ref);
   for (const e of s.ents.filter((x) => x.kind !== 'circle' && x.a === x.b)) removeEnt(s, e.id);
   s.pts = s.pts.filter((p) => p.id !== from);
 }
@@ -237,6 +255,7 @@ export function removeEnt(s: Sketch, id: number) {
     }
   }
   s.pts = s.pts.filter((p) => used.has(p.id));
+  if (s.ref !== undefined && !used.has(s.ref)) delete s.ref;
 }
 
 export function pointsOf(e: Ent): number[] {

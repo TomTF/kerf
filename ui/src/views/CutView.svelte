@@ -11,6 +11,7 @@
   import NewSheetDialog from '../lib/components/NewSheetDialog.svelte';
   import SheetView from '../lib/components/SheetView.svelte';
   import CutDataPage from '../lib/components/CutDataPage.svelte';
+  import HolePicture from '../lib/components/HolePicture.svelte';
   import { templateSize } from '../lib/cam/catalog';
   import { checkedText } from '../lib/cam/cut-overrides';
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
@@ -227,6 +228,20 @@
     if (id !== undefined) copy(id);
   }
 
+  /** "Nur Löcher" (6b): the hole pattern is the job, shown instead of the sheet. */
+  const holes = $derived(plate.holes);
+  const th = $derived(t.holes);
+  const refName = $derived(holes ? m().draw.sketch.holes.refName[holes.how] : '');
+
+  /** "Zurück zum Blech": the sheet with its parts is the job again; "Rückgängig" brings the pattern back. */
+  function backToSheet() {
+    const p = plate.holes;
+    if (!p) return;
+    const kept = $state.snapshot(p);
+    plate.setHoles(null);
+    notice.show(th.removed, undoAction(() => plate.setHoles(kept)));
+  }
+
   /** A cut value or size as the table has it (up to 3 decimals), in the UI's number format. */
   const n = (v: number) => num(v, 3);
 </script>
@@ -235,6 +250,20 @@
   <CutDataPage onclose={closeData} />
 {:else}
 <div class="grid">
+  {#if holes}
+  <!-- A hole pattern: its own job, no sheet, no nesting, no margin, no rest sheet (6b). -->
+  <section class="board" aria-label={th.label(holes.name)}>
+    <div class="bar">
+      <span class="htitle"><strong>{holes.name}</strong></span>
+      <span class="spacer"></span>
+      <Button onclick={backToSheet}>{th.back}</Button>
+    </div>
+    <div class="canvas holes">
+      <HolePicture pattern={holes} labels />
+    </div>
+    <p class="hnote">{th.note}</p>
+  </section>
+  {:else}
   <section class="board" aria-label={t.board.label} style:--bar-h="{barHeight}px">
     <div class="bar" bind:clientHeight={barHeight}>
       <div class="seg" role="group" aria-label={t.board.view}>
@@ -324,6 +353,7 @@
     {/if}
     {#if newOpen}<NewSheetDialog onclose={() => (newOpen = false)} {onmachine} />{/if}
   </section>
+  {/if}
 
   <aside class="side" class:below={sideBelow} bind:this={sideEl} onscroll={sideEdge}>
     <Card title={t.material.title}>
@@ -377,6 +407,18 @@
       {/if}
     </Card>
 
+    {#if holes}
+      <Card title={th.title}>
+        <dl>
+          <dt>{th.ref}</dt><dd class="ref">{refName}</dd>
+          <dt>{m().library.holes}</dt><dd>{holes.shape.holes.length}</dd>
+        </dl>
+        <div class="actions">
+          <Button onclick={ondraw}>{th.edit}</Button>
+        </div>
+        {#if plate.parts.length}<p class="muted">{th.backNote(plate.parts.length)}</p>{/if}
+      </Card>
+    {:else}
     <!-- The list scrolls inside its card, the buttons below it stay in reach (S3). -->
     <div class="partsbox">
     <Card title={t.parts.title(plate.parts.length)}>
@@ -427,8 +469,9 @@
       </div>
     </Card>
     </div>
+    {/if}
 
-    {#if plate.sheet.outline}
+    {#if plate.sheet.outline && !holes}
       <!-- S3: the shape from the machine; what it means for arranging and what is still to do there. -->
       <p class="shapenote">{t.newSheet.note}</p>
     {/if}
@@ -454,7 +497,9 @@
         <Button variant="primary" disabled={!!startReason} onclick={() => replace(true)}>{t.go.replace}</Button>
       </ConfirmBox>
     {:else}
-      {#if summary}
+      {#if summary && holes}
+        <span class="sum"><strong>{summary.pierces}</strong> {th.holeWord(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
+      {:else if summary}
         <span class="sum"><strong>{plate.placed.size}</strong> {t.go.parts(plate.placed.size)} · <strong>{summary.pierces}</strong> {t.go.contours(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · {t.go.about} <strong>{minutesText(summary.duration)}</strong> min</span>
       {/if}
       {#if plate.warnText}
@@ -623,6 +668,36 @@
     position: relative;
     flex: 1;
     min-height: 0;
+  }
+  .canvas.holes {
+    padding: var(--space-4);
+  }
+  .htitle {
+    line-height: var(--touch);
+    padding: 0 var(--space-2);
+    color: var(--text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .bar > .htitle {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .htitle strong {
+    color: var(--text);
+  }
+  .hnote {
+    margin: 0;
+    padding: var(--space-2) var(--space-2) 0;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  dd.ref {
+    font-family: inherit;
+    font-weight: 700;
+    color: var(--arc);
   }
   .empty {
     position: absolute;

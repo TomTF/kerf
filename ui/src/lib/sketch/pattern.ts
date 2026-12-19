@@ -4,7 +4,7 @@
  * checked against the outline around them, and handed to the CAM core as plain segments.
  */
 import type { SketchSeg } from '../cam/types';
-import { DEG, addCon, addEnt, addPoint, gapValue, pointsOf, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sketch, total } from './model';
+import { DEG, addCon, addEnt, addPoint, gapValue, isHelp, pointsOf, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sketch, total } from './model';
 export { total } from './model';
 import { closed, inside, solve } from './solve';
 
@@ -92,7 +92,9 @@ export interface Loop {
 }
 
 export function loops(s: Sketch, P: Points = pointMap(s)): Loop[] {
-  const up = new Map(s.ents.map((e) => [e.id, e.id]));
+  // Helper lines are never cut: they close no shape.
+  const all = s.ents.filter((e) => !isHelp(e));
+  const up = new Map(all.map((e) => [e.id, e.id]));
   const root = (id: number): number => {
     let r = id;
     while (up.get(r) !== r) r = up.get(r)!;
@@ -101,7 +103,7 @@ export function loops(s: Sketch, P: Points = pointMap(s)): Loop[] {
   };
   // Joined at their ends only: arcs around one centre are not one shape.
   const byPoint = new Map<number, number>();
-  for (const e of s.ents) {
+  for (const e of all) {
     if (e.kind === 'circle') continue;
     for (const p of [e.a, e.b]) {
       const other = byPoint.get(p);
@@ -110,7 +112,7 @@ export function loops(s: Sketch, P: Points = pointMap(s)): Loop[] {
     }
   }
   const groups = new Map<number, Ent[]>();
-  for (const e of s.ents) {
+  for (const e of all) {
     const r = root(e.id);
     const g = groups.get(r);
     if (g) g.push(e);
@@ -312,7 +314,8 @@ export function expand(s: Sketch, keepSkipped = true): Expanded {
 
 /** Segments for the CAM core: every copy a contour of its own, left-out copies absent. */
 export function cutSegments(s: Sketch): SketchSeg[] {
-  return toSegments(expand(s, false).s);
+  const x = expand(s, false).s;
+  return toSegments({ ...x, ents: x.ents.filter((e) => !isHelp(e)) });
 }
 
 /**

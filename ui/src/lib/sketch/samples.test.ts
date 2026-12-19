@@ -14,10 +14,10 @@ function built(name: (typeof DEMOS)[number]) {
 }
 
 describe('preview samples', () => {
-  it('are fully sized except the gusset, which waits for one size', () => {
+  it('are fully sized except the gusset and the hole row without its left edge, which wait for one size', () => {
     for (const name of DEMOS) {
       const { s } = built(name);
-      expect(freedom(s).open, name).toBe(name === 'gusset' ? 1 : name === 'gap' ? 1 : 0);
+      expect(freedom(s).open, name).toBe(name === 'gusset' || name === 'gap' || name === 'noref' ? 1 : 0);
     }
   });
 

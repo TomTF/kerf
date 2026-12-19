@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * The bottom bar of "Zeichnen" (Z1, Z2): name, count, "In Bibliothek" at the left, the one
-   * main button "Aufs Blech" fixed at the bottom right (rules 1 and 6) in its three states.
+   * The bottom bar of "Zeichnen" (Z1, Z2, Z4): name, count, "In Bibliothek" at the left, the one
+   * main button "Aufs Blech" ("Weiter zum Schneiden" for a hole pattern) fixed at the bottom right
+   * (rules 1 and 6) in its three states.
    */
   import Button from '../../lib/components/Button.svelte';
   import CountStepper from '../../lib/components/CountStepper.svelte';
@@ -22,6 +23,8 @@
     onanswer,
     next,
     onnext,
+    label,
+    nocount = false,
   }: {
     name: string;
     placeholder: string;
@@ -35,6 +38,10 @@
     onanswer: (how: 'replace' | 'new' | null) => void;
     next: NextButton;
     onnext: () => void;
+    /** The main button's words; "Aufs Blech" when not given. */
+    label?: string;
+    /** No count ("Nur Löcher": one pattern for the part on the table). */
+    nocount?: boolean;
   } = $props();
 
   const t = $derived(m().draw);
@@ -45,14 +52,14 @@
     <span>{t.name}</span>
     <input bind:value={name} {placeholder} maxlength="40" />
   </label>
-  <CountStepper inline label={t.count} value={count} onchange={oncount} />
+  {#if !nocount}<CountStepper inline label={t.count} value={count} onchange={oncount} />{/if}
   <span class="keep"><Button variant="quiet" disabled={!canKeep} onclick={onkeep}>{t.saveToLibrary}</Button></span>
   {#if asking}
     <SaveChoice question={asking} {many} onreplace={() => onanswer('replace')} onnew={() => onanswer('new')} oncancel={() => onanswer(null)} />
   {/if}
   <span class="gap"></span>
   <div class="next">
-    <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={onnext}>{t.toSheet}</Button>
+    <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={onnext}>{label ?? t.toSheet}</Button>
   </div>
 </div>
 

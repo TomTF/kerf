@@ -7,10 +7,12 @@
   import TemplatePanel from './draw/TemplatePanel.svelte';
   import TextPanel from './draw/TextPanel.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
+  import { sketch } from '../lib/sketch/sketch.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   const MODES: DrawMode[] = ['template', 'sketch', 'text', 'dxf'];
+  const th = $derived(m().draw.sketch.holes);
 </script>
 
 <div class="draw">
@@ -20,6 +22,16 @@
         <button type="button" class:sel={draw.mode === mode} aria-pressed={draw.mode === mode} onclick={() => (draw.mode = mode)}>{m().draw.modes[mode]}</button>
       {/each}
     </div>
+    {#if draw.mode === 'sketch'}
+      <!-- What the sketch cuts (6b): a part with its outline, or only holes in a part on the table. -->
+      <div class="cuts">
+        <span>{th.cuts}</span>
+        <div class="draw-seg" role="group" aria-label={th.cuts}>
+          <button type="button" class:sel={!sketch.s.holes} aria-pressed={!sketch.s.holes} onclick={() => sketch.setHoles(false)}>{th.part}</button>
+          <button type="button" class:sel={!!sketch.s.holes} aria-pressed={!!sketch.s.holes} onclick={() => sketch.setHoles(true)}>{th.holes}</button>
+        </div>
+      </div>
+    {/if}
   </div>
   {#if draw.mode === 'template'}
     <TemplatePanel {onopensheet} />
@@ -40,7 +52,23 @@
     flex-direction: column;
   }
   .top {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
     padding: var(--space-4) var(--space-6) 0;
+  }
+  .cuts {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--text-muted);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .cuts button {
+    flex: 0 0 auto;
+    padding: 0 var(--space-3);
   }
   .top .draw-seg {
     width: fit-content;

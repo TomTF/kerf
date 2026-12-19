@@ -14,6 +14,9 @@
   import { m } from '../i18n/i18n.svelte';
   import { startButton } from '../setup';
   import { setup } from '../setup-state.svelte';
+  import { tourMissing } from '../holes-setup';
+  import { holeSetup } from '../hole-setup.svelte';
+  import { phase } from '../phase-state.svelte';
 
   /**
    * Start at the end of "Einrichten", its confirmation, and how the last run ended. Start has the
@@ -30,7 +33,8 @@
   }: { confirming?: boolean; button?: boolean; onopen?: () => void } = $props();
 
   // Browser preview only: `?confirm` opens the start confirmation (screenshots).
-  const confirm = new StartConfirm(!isTauri && new URLSearchParams(location.search).has('confirm'));
+  const previewConfirm = !isTauri && new URLSearchParams(location.search).has('confirm');
+  const confirm = new StartConfirm(previewConfirm);
   // Leaving the view takes back a start that still waits for the THC.
   $effect(() => () => confirm.cancel());
   $effect(() => {
@@ -83,15 +87,19 @@
   const canStart = $derived(idle && !running && !!p && job.errors.length === 0 && job.wco !== null && !machine.offsetPending);
   // An alarm, a hold or a lost link closes the confirmation (and a start waiting for the THC).
   $effect(() => confirm.follow(canStart));
-  /** Start in its three looks (rule 1). */
-  const look = $derived(
-    startButton({
+  /**
+   * Start in its three looks (rule 1). A hole pattern names its open steps ("noch offen: Teil,
+   * Schneidspannung ›"): on a low screen the step list may not show them all.
+   */
+  const look = $derived.by(() => {
+    const b = startButton({
       machine: setup.startBlock,
       offline: machine.link !== 'connected',
       fileBad: setup.fileErrors > 0,
       open: setup.current.open.length,
-    }),
-  );
+    });
+    return b.state === 'open' && setup.holeTour !== null ? { ...b, why: m().machine.part.openSteps(setup.current.open.join(', ')) } : b;
+  });
   const confirmation = $derived(
     p
       ? confirmText({
@@ -100,7 +108,7 @@
           pierces: p.contours.length,
           duration: p.duration,
           wco: job.wco,
-          zero: machine.zeroTimes,
+          zero: setup.zeroFacts.zero,
           cutAt: setup.zeroFacts.cutAt,
           resumedAt: job.resumedAt,
           doneAt: setup.rest.doneAt,
@@ -110,8 +118,24 @@
         })
       : null,
   );
+  /**
+   * A hole pattern whose holes were not traced (6b): only the laser shows whether they all lie on
+   * the part, so the dialog says so in amber and Start says it goes on without (rule 7).
+   */
+  const tour = $derived(setup.holeTour);
+  const untoured = $derived(tour !== null && tourMissing(tour));
+  const pt = $derived(m().machine.part);
+  /** "Nächstes Teil" was tapped: the run before belongs to the last part, not to this one. */
+  const nextPart = $derived(holeSetup.active && phase.choice?.way === 'new');
+  const startLabel = $derived(confirmation ? (untoured && !simulated ? pt.startAnyway : confirmation.start) : '');
+
+  // A hole pattern started without its tour: both start buttons say so (rule 7).
   const thcLabels = $derived(
-    jobTarget !== null && thc.status ? thcStartLabels(simulated, formatVolts(jobTarget), formatVolts(thc.status.target)) : null,
+    jobTarget !== null && thc.status
+      ? untoured && !simulated
+        ? { set: pt.setWithout(formatVolts(jobTarget)), keep: pt.keepWithout(formatVolts(thc.status.target)) }
+        : thcStartLabels(simulated, formatVolts(jobTarget), formatVolts(thc.status.target))
+      : null,
   );
 
   function start() {
@@ -125,6 +149,14 @@
   }
   /** Every step done and nothing in the way: the one green button. */
   const green = $derived(look.state === 'ready' && canStart);
+  // Preview: a job or zero that arrives after the start (a hole pattern's reference) closes the
+  // confirmation opened at once; it opens again, once, when Start is green.
+  let reasked = false;
+  $effect(() => {
+    if (!previewConfirm || reasked || confirm.open || !green) return;
+    reasked = true;
+    ask();
+  });
 </script>
 
 <div class="startbox">
@@ -136,6 +168,12 @@
         {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
       </ul>
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}
+      {#if untoured}
+        <p class="openline strong">{pt.notToured}</p>
+        <p class="muted">{pt.notTouredNote}</p>
+      {:else if tour === 'first'}
+        <p class="thcline">{pt.firstPart}</p>
+      {/if}
       {#if confirmation.open}<p class="openline">{confirmation.open}</p>{/if}
       {#if usesThc}
         {#if thc.link !== 'connected' || thc.stale || !thc.status}
@@ -171,13 +209,13 @@
       {:else}
         <div class="pair">
           <Button autofocus onclick={() => confirm.cancel()}>{m().common.cancel}</Button>
-          <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart} onclick={start}>{confirmation.start}</Button>
+          <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart} onclick={start}>{startLabel}</Button>
         </div>
       {/if}
     </ConfirmBox>
   {:else if button}
     <!-- How the last run ended stays in view next to Start. -->
-    {#if job.outcome && !job.busy}<RunResult outcome={job.outcome} />{/if}
+    {#if job.outcome && !job.busy && !nextPart}<RunResult outcome={job.outcome} />{/if}
     <SpotTarget id="start">
       <Button
         variant={green ? 'ok' : 'secondary'}
@@ -230,6 +268,9 @@
   }
   .openline {
     color: var(--warn);
+  }
+  .openline.strong {
+    font-weight: 600;
   }
   .pair {
     display: grid;

@@ -261,7 +261,7 @@ export function probeSpot(poly: readonly Pt[], margin: number, near: Pt | null, 
 }
 
 /** Z of the move to a point (machine, mm): 1 mm below the top of the travel, clear of the sheet. */
-const MOVE_Z = TRAVEL.z[1] - 1;
+export const MOVE_Z = TRAVEL.z[1] - 1;
 
 /**
  * Moves the torch to machine X/Y `p` ("Zu Punkt 1 fahren", "Zum Antastpunkt"): Z up first, then

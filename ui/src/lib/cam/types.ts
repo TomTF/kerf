@@ -56,6 +56,11 @@ export interface CamOptions {
    * with the other options and not part of the sheet's fingerprint: a switch changes no job.
    */
   lang?: 'de' | 'en';
+  /**
+   * A hole pattern ("Nur Löcher"): only the holes are cut, the outline stands for the drawing's
+   * extent. Set for that one plan, never stored.
+   */
+  holesOnly?: boolean;
 }
 
 export type PathKind = 'outer' | 'hole' | 'smallHole';

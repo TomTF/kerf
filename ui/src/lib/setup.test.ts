@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { locale } from './i18n/i18n.svelte';
 import { NO_ZERO, preflight, type PreflightFacts } from './job/preflight';
-import { NO_JOB, nextStep, setupSteps, startButton, type FormFacts, type JobFacts, type SetupFacts, type ThcFacts } from './setup';
+import { NO_JOB, nextStep, setupSteps, startButton, type FormFacts, type HoleFacts, type JobFacts, type SetupFacts, type ThcFacts } from './setup';
 
 /** Local wall-clock times on one day. */
 const at = (h: number, m: number) => new Date(2026, 11, 17, h, m).getTime();
@@ -371,5 +371,52 @@ describe('in English', () => {
     expect(parts(facts({ ...homed, xyOk: true, zero, rotation: -22.4 }), seen()).corner!.state).toBe('10:42 · turned 22.4°');
     expect(startButton({ machine: null, offline: false, fileBad: true, open: 1 }).why).toBe('File has an error');
     expect(startButton({ machine: null, offline: false, fileBad: false, open: 2 }).why).toBe('2 steps left ›');
+  });
+});
+
+describe('setupSteps: a hole pattern (6b)', () => {
+  const holes = (tour: HoleFacts['tour'], tourAt: number | null = null) => ({ holes: { tour, tourAt } });
+
+  it('calls the step "Teil" and leads from the reference to the tour, then the surface', () => {
+    const open = setupSteps(facts({ ...homed, ...holes('open') }), seen());
+    expect(open.open).toEqual(['Teil']);
+    expect(primaries(facts({ ...homed, ...holes('open') }), seen())).toEqual(['corner']);
+    // Reference set: the tour is next and blue, the surface waits.
+    const ref = facts({ ...homed, xyOk: true, zero, ...holes('open') });
+    expect(primaries(ref, seen())).toEqual(['outline']);
+    expect(parts(ref, seen()).outline).toMatchObject({ now: true, done: false, optional: true, recommended: true });
+    // Toured or passed over: the surface is next.
+    for (const f of [facts({ ...homed, xyOk: true, zero, ...holes('done', at(10, 44)) }), facts({ ...homed, xyOk: true, zero, ...holes('skipped') })])
+      expect(primaries(f, seen())).toEqual(['surface']);
+    expect(parts(facts({ ...homed, xyOk: true, zero, ...holes('done', at(10, 44)) }), seen()).outline!.state).toBe('abgefahren 10:44');
+    expect(parts(facts({ ...homed, xyOk: true, zero, ...holes('skipped') }), seen()).outline!.state).toBe('nicht abgefahren');
+  });
+
+  it('never waits for the tour: reference and surface make the step done', () => {
+    const s = setupSteps({ ...set, ...holes('skipped') }, seen());
+    expect(s.ready).toBe(true);
+    expect(s.open).toEqual([]);
+    expect(setupSteps({ ...set, ...holes('first') }, seen()).sheet.parts.find((p) => p.id === 'outline')!.state).toBe('beim ersten Teil abgefahren');
+  });
+
+  it('wants the reference before the tour', () => {
+    expect(parts(facts({ ...homed, ...holes('open') }), seen()).outline!.reason).toBe('erst Bezug');
+  });
+});
+
+describe('setupSteps: a hole pattern done without its tour', () => {
+  it('says so in amber in the line of the step "Teil"', () => {
+    const s = setupSteps({ ...set, holes: { tour: 'skipped', tourAt: null } }, seen()).steps.find((x) => x.id === 'sheet')!;
+    expect(s).toMatchObject({ done: true, warn: true, state: 'Bezug 10:42 · Löcher nicht abgefahren' });
+    const toured = setupSteps({ ...set, holes: { tour: 'done', tourAt: at(10, 44) } }, seen()).steps.find((x) => x.id === 'sheet')!;
+    expect(toured).toMatchObject({ done: true, warn: false, state: 'Bezug 10:42 · liegt gerade' });
+  });
+});
+
+describe('setupSteps: the next part of a hole pattern', () => {
+  it('says the zero of the last part is old, as for a new reference', () => {
+    const next = facts({ ...homed, wcoKnown: true, way: 'new', holes: { tour: 'first', tourAt: null } });
+    expect(parts(next, seen()).corner).toMatchObject({ set: false, warn: true });
+    expect(parts(next, seen()).corner!.state).not.toBe('');
   });
 });

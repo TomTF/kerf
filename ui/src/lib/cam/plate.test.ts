@@ -560,3 +560,32 @@ describe('a web too thin for the sheet', () => {
     expect(plate.planned).toBeNull();
   });
 });
+
+describe('a hole pattern as the job of Schneiden', () => {
+  const pattern = {
+    name: 'Lochbild',
+    shape: { outer: { verts: [{ x: 0, y: 0, b: 0 }, { x: 100, y: 0, b: 0 }, { x: 100, y: 50, b: 0 }, { x: 0, y: 50, b: 0 }] }, holes: [] },
+    help: [],
+    how: 'corner' as const,
+  };
+
+  it('gives way to parts put on the sheet, once offered back', async () => {
+    const plate = await loaded();
+    plate.setHoles(pattern);
+    plate.add(square(), 'A', 1);
+    // Schneiden and the machine job show the sheet again.
+    expect(plate.holes).toBeNull();
+    expect(plate.takeReplaced()).toEqual(pattern);
+    expect(plate.takeReplaced()).toBeNull();
+    plate.setHoles(pattern);
+    plate.addGroup([{ template: square(), name: 'B', x: 0, y: 0 }], 1);
+    expect(plate.holes).toBeNull();
+    expect(plate.takeReplaced()).toEqual(pattern);
+  });
+
+  it('replaces nothing without a hole pattern', async () => {
+    const plate = await loaded();
+    plate.add(square(), 'A', 1);
+    expect(plate.takeReplaced()).toBeNull();
+  });
+});

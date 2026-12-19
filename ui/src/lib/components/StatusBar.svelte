@@ -11,8 +11,11 @@
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
+  import { setup } from '../setup-state.svelte';
 
   const st = $derived(machine.status);
+  /** No X/Y zero yet (setup.noXY): X and Y read "–,––". */
+  const noXY = $derived(setup.noXY);
   /** A job interrupted: "Unterbrochen" (amber), or "Alarm" (red) while the controller is in alarm; never "Bereit". */
   const interrupted = $derived(phase.interruption !== null);
   const bar = $derived<BarFacts>({
@@ -86,7 +89,7 @@
     {/if}
     {#if st?.wpos && !machine.stale}
       <span class="mono pos">
-        X <span class="num">{formatMm(st.wpos.x)}</span> Y <span class="num">{formatMm(st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
+        X <span class="num">{formatMm(noXY ? undefined : st.wpos.x)}</span> Y <span class="num">{formatMm(noXY ? undefined : st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
       </span>
     {/if}
   </div>

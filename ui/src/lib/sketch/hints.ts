@@ -2,7 +2,7 @@
  * What the sketch tells the operator (Z2): which open size to point at first, how an element is
  * called, and where an outline is still open, so the fix can sit in the same box (rule 3).
  */
-import { length, middle, point, type Con, type Ent, type Sketch } from './model';
+import { isHelp, length, middle, point, type Con, type Ent, type Sketch } from './model';
 
 export type ElementKind = 'line' | 'horizontal' | 'vertical' | 'circle' | 'arc';
 
@@ -41,10 +41,12 @@ export function openOrder(s: Sketch, free: number[]): number[] {
  * elements they belong to, in drawing order.
  */
 export function looseEnds(s: Sketch): { pts: number[]; ents: number[] } {
+  // Helper lines are open on purpose: their ends are no gap.
+  const cut = s.ents.filter((e) => !isHelp(e));
   const count = new Map<number, number>();
-  for (const e of s.ents) if (e.kind !== 'circle') for (const p of [e.a, e.b]) count.set(p, (count.get(p) ?? 0) + 1);
+  for (const e of cut) if (e.kind !== 'circle') for (const p of [e.a, e.b]) count.set(p, (count.get(p) ?? 0) + 1);
   const pts = [...count].filter(([, k]) => k % 2 === 1).map(([p]) => p);
-  const ents = s.ents.filter((e) => e.kind !== 'circle' && [e.a, e.b].some((p) => pts.includes(p))).map((e) => e.id);
+  const ents = cut.filter((e) => e.kind !== 'circle' && [e.a, e.b].some((p) => pts.includes(p))).map((e) => e.id);
   return { pts, ents };
 }
 

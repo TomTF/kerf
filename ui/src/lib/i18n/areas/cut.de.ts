@@ -173,6 +173,21 @@ export const cutDe = {
     },
 
     /** The footer: what the job holds, warnings, and the way to the machine. */
+    /** "Nur Löcher" (6b): a hole pattern is its own job, shown instead of the sheet. */
+    holes: {
+      title: 'Lochbild',
+      label: (name: string) => `Lochbild ${name}`,
+      note: 'Eigener Job für ein Teil, das schon auf dem Tisch liegt: kein Blech, kein Schachteln, kein Rand. Nullpunkt ist der Bezug.',
+      ref: 'Bezug',
+      count: (n: number) => (n === 1 ? '1 Loch' : `${n} Löcher`),
+      holeWord: (n: number): string => (n === 1 ? 'Loch' : 'Löcher'),
+      edit: 'In Zeichnen ändern',
+      back: 'Lochbild entfernen',
+      removed: 'Lochbild entfernt: Schneiden zeigt wieder das Blech.',
+      /** After parts went on the sheet while a hole pattern was the job (undo brings it back). */
+      replaced: 'Lochbild ersetzt: Schneiden zeigt wieder das Blech.',
+      backNote: (n: number) => (n === 1 ? 'Auf dem Blech wartet 1 Teil.' : n ? `Auf dem Blech warten ${n} Teile.` : ''),
+    },
     go: {
       replaceLabel: 'Job ersetzen',
       replace: 'Ersetzen',
@@ -262,6 +277,7 @@ export const cutDe = {
       text: 'Schild mit Text',
       dxf: 'DXF-Datei',
       own: 'Eigene Form',
+      holes: 'Nur Löcher',
     },
     type: 'Art',
     size: 'Größe',
@@ -271,6 +287,10 @@ export const cutDe = {
     count: 'Anzahl',
     toSheet: 'Aufs Blech',
     goToSheet: 'Zum Blech',
+    /** A hole pattern (6b) goes to Schneiden as its own job. */
+    toCut: 'Zum Schneiden',
+    holesNote: 'Löcher für ein Teil, das schon auf dem Tisch liegt: Kerf schneidet nur die Löcher.',
+    holesNoRef: 'Dieses Lochbild hat keinen Bezug. In Zeichnen öffnen und einen Bezug wählen.',
     replaceNote: (name: string) => `Was in „Zeichnen“ offen ist, wird durch „${name}“ ersetzt.`,
     replace: 'Ersetzen',
     edit: 'Bearbeiten',

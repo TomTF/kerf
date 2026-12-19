@@ -18,6 +18,10 @@
   import { sketch } from './lib/sketch/sketch.svelte';
   import { emptySketch } from './lib/sketch/model';
   import { buildDemo, DEMOS, type DemoName } from './lib/sketch/samples';
+  import { holePattern } from './lib/sketch/holes';
+  import { cutSegments } from './lib/sketch/pattern';
+  import { cam } from './lib/cam/wasm';
+  import { holeSetup } from './lib/hole-setup.svelte';
   import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
   import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
@@ -120,6 +124,24 @@
   //   beside the cut ones `…&more=again`, and cutting them (Läuft in Schneiden) `…&more=run`,
   //   S2 `?view=cut&cutdata`, S2 after "Bart unten" `?view=cut&cutdata=drossBelow`, after
   //   "Nicht durch" `?view=cut&cutdata=notThrough` (also `drossAbove`, `bevel`).
+  // - `?holes` (Design-Konzept 6b, "Nur Löcher"): Schneiden holds the hole pattern of the sample
+  //   `holes` (a row of 4 holes in an angle, reference front left), as "Weiter zum Schneiden"
+  //   leaves it; with `&job=sheet` it is the loaded job and the step "Blech" is "Teil". Without
+  //   `holes`, `?demo` and `?job=sheet` start with no hole pattern. `&tour=touring|done|skipped|
+  //   first|align` puts the step "Teil" in that state once the job is ready: the laser on its way,
+  //   toured, "Ohne Abfahren weiter", toured at the first part ("Nächstes Teil"), "Ausrichten" open.
+  //   `&nextpart` (after `run=3&end=done`) taps "Nächstes Teil" in Fertig.
+  // Nur Löcher against the mockups (add `&lang=en` for English):
+  //   Z4 `?view=draw&draw=sketch&demo=holes`, Z4 a helper line selected `…&demo=help`, Z4 the
+  //   reference missing `…&demo=noref`, Z4 the box "Das wären Scheiben" `…&demo=discs`,
+  //   Schneiden with the hole pattern `?view=cut&holes`,
+  //   M10 reference open `?connect&holes&job=sheet&ready=corner`,
+  //   M10b reference set, before the tour `?connect&holes&job=sheet&ready=surface`, the laser on
+  //   its way `…&tour=touring`, toured `…&tour=done`, "Ausrichten" `…&tour=align`,
+  //   start dialog with "Löcher nicht abgefahren" `?connect&holes&job=sheet&ready=all&confirm`,
+  //   with "Löcher beim ersten Teil abgefahren" `…&ready=all&tour=first&confirm`,
+  //   Fertig with "Nächstes Teil" `?connect&holes&job=sheet&ready=all&run=3&end=done`, after
+  //   tapping it (reference open again) `…&run=3&end=done&nextpart`.
   // - `?reset` starts without an interruption saved by an earlier preview; the params above that
   //   load or run a job do so too, so a screenshot always starts from a known state.
   const formParam = isTauri ? null : params.get('form');
@@ -144,9 +166,19 @@
   $effect(() => {
     if (prepared || job.name === null || !machine.status?.wco) return;
     prepared = true;
-    machine.previewPrepared(ready === 'home' || ready === 'corner' ? [] : ready === 'surface' ? ['x', 'y'] : ['x', 'y', 'z']);
+    // A hole pattern gets its reference the real way ("Bezug hier" at the crosshair), so the
+    // work position reads 0 there; then the tour state asked for.
+    const refToo = holeSetup.active && ready !== 'home' && ready !== 'corner';
+    const xy: ('x' | 'y')[] = refToo ? [] : ['x', 'y'];
+    machine.previewPrepared(ready === 'home' || ready === 'corner' ? [] : ready === 'surface' ? xy : [...xy, 'z']);
     if (ready !== 'home') job.markPreviewSeen();
     if (params.has('framed')) job.stamps = { ...job.stamps, framedAt: Date.now() };
+    const tour = params.get('tour');
+    const showTour = () => {
+      if (tour === 'touring' || tour === 'done' || tour === 'skipped' || tour === 'first' || tour === 'align') holeSetup.preview(tour);
+    };
+    if (refToo) void holeSetup.setRef().then(showTour);
+    else showTour();
     // The shape taken at the machine: its zero goes on it, then the search for a place.
     if (formParam === 'taken')
       void sheetForm.take().then(() => {
@@ -189,7 +221,21 @@
     sketch.load(s);
     sketch.tool = 'select';
     const names = m().demoParts;
-    const title = { strip: names.strip, row: names.strip, copy: names.strip, flange: names.flangeSketch, grid: names.perforated, check: names.perforated, gusset: names.gusset, gap: names.gusset, plate: names.basePlate };
+    const title: Record<DemoName, string> = {
+      strip: names.strip,
+      row: names.strip,
+      copy: names.strip,
+      flange: names.flangeSketch,
+      grid: names.perforated,
+      check: names.perforated,
+      gusset: names.gusset,
+      gap: names.gusset,
+      plate: names.basePlate,
+      holes: names.holeRow,
+      help: names.holeRow,
+      noref: names.holeRow,
+      discs: names.discs,
+    };
     sketchOut.name = title[name];
     if (v.copy) sketch.pickCopy(v.copy.pat, v.copy.index);
     else if (v.panel !== undefined) sketch.openPattern(v.panel);
@@ -239,6 +285,9 @@
       plate.arrange();
       plate.selected = null;
     }
+    // `?holes`: the sample hole pattern in Schneiden; a known start without it otherwise.
+    if (params.has('holes')) plate.setHoles(previewHoles());
+    else if (params.has('demo') || jobParam === 'sheet') plate.setHoles(null);
     const symptom = params.get('cutdata');
     if (!isTauri && plate.tableCut && (SYMPTOMS as readonly string[]).includes(symptom ?? '')) {
       const e = plate.tableCut;
@@ -251,6 +300,13 @@
       previewJob();
     }
   });
+
+  /** The hole pattern of the sample `holes`, as Zeichnen hands it to Schneiden. */
+  function previewHoles() {
+    const s = emptySketch();
+    buildDemo('holes', s);
+    return holePattern(m().demoParts.holeRow, s, cam.sketch(cutSegments(s)).parts);
+  }
 
   /** The preview, and where it was opened from: back goes there ("‹ Zur Tafel" from Schneiden). */
   let simulating = $state(!isTauri && params.has('sim'));

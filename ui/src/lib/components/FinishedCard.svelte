@@ -9,6 +9,7 @@
   import { job } from '../job/job.svelte';
   import { clockTime } from '../job/preflight';
   import { endWord } from '../job/run';
+  import { holeSetup } from '../hole-setup.svelte';
 
   /**
    * The phase Fertig (Design-Konzept M3): the run in one line, the three ways on in a fixed order
@@ -27,6 +28,9 @@
   /** Why the end reads other than "Fertig" (a stop after the last contour, an SD job Kerf lost sight of). */
   const reason = $derived(outcome && job.note && job.note.kind !== 'done' ? outcome.reason : null);
   const hint = $derived(finish.hint);
+  /** A hole pattern (6b): the next part lies elsewhere, its reference is always set anew. */
+  const holes = $derived(holeSetup.active);
+  const pt = $derived(m().machine.part);
 </script>
 
 {#snippet when()}
@@ -42,6 +46,14 @@
       </div>
       <span class="klabel">{t.ways}</span>
       <div class="ways">
+        {#if holes}
+        <Button variant="primary" size="l" onclick={() => finish.nextPart()}>
+          <span class="way"><span class="wt">{pt.next}</span><small>{pt.nextSub}</small></span>
+        </Button>
+        <Button size="l" onclick={() => finish.otherPart(onsheet)}>
+          <span class="way"><span class="wt">{pt.other}</span><small>{pt.otherSub}</small></span>
+        </Button>
+        {:else}
         <Button variant="primary" size="l" onclick={() => finish.next()}>
           <span class="way"><span class="wt">{t.next}</span><small>{t.nextSub}</small></span>
         </Button>
@@ -51,6 +63,7 @@
         <Button size="l" onclick={() => finish.fresh()}>
           <span class="way"><span class="wt">{t.fresh}</span><small>{t.freshSub}</small></span>
         </Button>
+        {/if}
       </div>
       <span class="klabel rule">{t.rate}</span>
       <div class="tiles" role="group" aria-label={t.rate}>

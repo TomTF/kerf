@@ -4,8 +4,14 @@ import { m } from '../i18n/i18n.svelte';
 import { minutesText } from './preflight';
 import { readProgram } from './program';
 
-/** A job from the sheet remembers the sheet state it was made from (see cam/fingerprint). */
-export type JobOrigin = { kind: 'sheet'; key: string } | { kind: 'file' };
+import type { RefHow } from '../sketch/holes';
+
+/**
+ * A job from the sheet remembers the sheet state it was made from (see cam/fingerprint).
+ * `holes`: a hole pattern for a part on the table (6b), with how its reference was chosen; its
+ * zero is that reference point, not a sheet corner.
+ */
+export type JobOrigin = { kind: 'sheet'; key: string; holes?: RefHow } | { kind: 'file' };
 
 /**
  * The loaded job against the sheet: `current` made from this sheet state, `stale` from an older
@@ -77,7 +83,8 @@ export interface LoadedJob {
  *   same program keeps its preview (it belongs to the job, not to the plate).
  * - The same program again keeps everything.
  * - A newer state of the same sheet keeps the load time: it is still the same plate on the
- *   table, so its zero still counts. Preview and outline start over.
+ *   table, so its zero still counts. Preview and outline start over. Not for a hole pattern:
+ *   other holes (or holes instead of a sheet) want the tour again.
  * - Anything else starts fresh.
  */
 export function nextStamps(prev: LoadedJob | null, origin: JobOrigin, text: string, now: number): JobStamps {
@@ -86,7 +93,7 @@ export function nextStamps(prev: LoadedJob | null, origin: JobOrigin, text: stri
   const same = prev.text === text && prev.origin.kind === origin.kind;
   if (prev.stamps.started) return same ? { ...fresh, previewSeen: prev.stamps.previewSeen } : fresh;
   if (same) return prev.stamps;
-  if (prev.origin.kind === 'sheet' && origin.kind === 'sheet') return { ...fresh, loadedAt: prev.stamps.loadedAt };
+  if (prev.origin.kind === 'sheet' && origin.kind === 'sheet' && !prev.origin.holes && !origin.holes) return { ...fresh, loadedAt: prev.stamps.loadedAt };
   return fresh;
 }
 

@@ -5,6 +5,7 @@
 import { addCon, overCap, roomFor, addEnt, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type RowDir, type Sketch } from './model';
 import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
 import { freedom, solve } from './solve';
+import { refOf } from './holes';
 
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc';
 
@@ -50,6 +51,8 @@ class SketchStore {
   panel = $state<number | null>(null);
   /** A row waiting for the line it runs along ("Linie", then the line tapped). */
   lineFor = $state<number | null>(null);
+  /** The reference point waits for a tap on an element ("Bezug ändern"). */
+  refFor = $state(false);
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
@@ -266,10 +269,17 @@ class SketchStore {
 
   /**
    * A tap on an entity: it replaces the selection, or with "Mehrere wählen" joins it; a second
-   * tap lets it go. While a row waits for its line, a tapped line becomes its direction.
+   * tap lets it go. While a row waits for its line, a tapped line becomes its direction; while the
+   * reference waits for its point, a tapped element gives it (refOf).
    */
   select(id: number | null) {
     this.message = null;
+    if (this.refFor) {
+      this.refFor = false;
+      const e = id === null ? undefined : entity(this.s, id);
+      if (e) this.change((s) => void (s.ref = refOf(s, e)));
+      return;
+    }
     if (this.lineFor !== null) {
       const p = this.lineFor;
       this.lineFor = null;
@@ -451,6 +461,49 @@ class SketchStore {
     return this.change((s) => void addEnt(s, { kind: 'line', a, b }));
   }
 
+  /** "Schneidet: Teil mit Umriss · Nur Löcher" (6b); one undo step. */
+  setHoles(on: boolean) {
+    if (!!this.s.holes === on) return;
+    this.change((s) => {
+      if (on) s.holes = true;
+      else delete s.holes;
+    }, true);
+    this.refFor = false;
+  }
+
+  /** "Als Hilfslinie" on a line, or back to a cut line. */
+  toggleHelp(id: number): boolean {
+    return this.change((s) => {
+      const e = entity(s, id);
+      if (e?.kind !== 'line') return;
+      if (e.help) delete e.help;
+      else e.help = true;
+    }, true);
+  }
+
+  /** "Als Hilfslinien" for an outline drawn around the holes: its lines carry sizes, nothing is cut. */
+  asHelp(ids: number[]): boolean {
+    return this.change((s) => {
+      for (const id of ids) {
+        const e = entity(s, id);
+        if (e?.kind === 'line') e.help = true;
+      }
+    }, true);
+  }
+
+  /** "Ändern" at the reference: the next tap on an element gives it; again: no longer. */
+  pickRef() {
+    this.refFor = !this.refFor;
+    this.sel = [];
+    this.copy = null;
+    this.panel = null;
+  }
+
+  /** "Scheiben sind richtig": separate shapes are meant as discs. */
+  keepDiscs() {
+    this.change((s) => void (s.discs = true), true);
+  }
+
   removeSelected() {
     const ids = [...this.sel];
     this.change((s) => ids.forEach((id) => removeEnt(s, id)), true);
@@ -459,8 +512,15 @@ class SketchStore {
     this.jumps++;
   }
 
+  /** Everything goes; what the sketch cuts ("Nur Löcher") stays. */
   clear() {
-    this.change((s) => Object.assign(s, emptySketch()), true);
+    this.change((s) => {
+      const holes = s.holes;
+      delete s.ref;
+      delete s.discs;
+      Object.assign(s, emptySketch(), holes ? { holes } : {});
+    }, true);
+    this.refFor = false;
     this.sel = [];
     this.copy = null;
     this.panel = null;

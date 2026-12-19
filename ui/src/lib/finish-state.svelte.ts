@@ -4,9 +4,10 @@ import { FEED_FULL, feedHint, feedStep, finishTitle, jobCut, overrideSteps, tabl
 import { num } from './i18n/format';
 import { dataName, m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
+import { holeSetup } from './hole-setup.svelte';
 import { readProgram } from './job/program';
 import { xyZeroAt } from './job/preflight';
-import { sheetPlan } from './job/take-sheet';
+import { sheetOrigin, sheetPlan } from './job/take-sheet';
 import { machine } from './machine.svelte';
 import { nav } from './nav.svelte';
 import { nextSheetDialog } from './next-sheet';
@@ -125,7 +126,7 @@ class FinishState {
   /** `27 Konturen in 3:12`: the contours of the run and how long it took. */
   title = $derived.by(() => {
     const done = job.stamps.doneAt;
-    return finishTitle(job.program?.contours.length ?? 0, done !== null && this.startedAt !== null ? done - this.startedAt : null);
+    return finishTitle(job.program?.contours.length ?? 0, done !== null && this.startedAt !== null ? done - this.startedAt : null, holeSetup.active);
   });
 
   /** "Vorschub lief zuletzt auf 90 %"; null at 100 %. */
@@ -208,6 +209,25 @@ class FinishState {
     });
   }
 
+  /**
+   * "Nächstes Teil" for a hole pattern (6b): the same job, the step "Teil" with the reference open
+   * (the old zero belongs to the part just done). Tour and align stay offered, not asked again.
+   */
+  nextPart() {
+    phase.choose('new');
+    job.restoreFull();
+    job.newSheet();
+    // The last part is done with: no "Fertig" in the status bar while the next one is set up.
+    job.markEndSeen();
+    holeSetup.alignCancel();
+  }
+
+  /** "Anderes Lochbild": as "Nächstes Teil", then to Schneiden (`go`) for another pattern. */
+  otherPart(go: () => void) {
+    this.nextPart();
+    go();
+  }
+
   /** "Das neue Blech liegt am selben Anschlag" ticked or not. */
   confirm(on: boolean) {
     if (this.dialog) this.#dialog = { confirmed: on, for: this.#for };
@@ -284,7 +304,7 @@ class FinishState {
     let retaken = false;
     if (fromSheet) {
       const p = sheetPlan();
-      retaken = !!p && job.retake(p.gcode, { kind: 'sheet', key: plate.fingerprint });
+      retaken = !!p && job.retake(p.gcode, sheetOrigin());
       if (retaken) void machine.realtime('feedReset');
     }
     const newText = job.full?.text ?? job.text;

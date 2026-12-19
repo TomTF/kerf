@@ -17,7 +17,8 @@ import { takeSheet } from './take-sheet';
  * show the same set point. `&more` (after `&end=done`) takes "Weitere Teile aus diesem Blech" and
  * goes to Schneiden (`onsheet`); `&more=again` then taps "Dieselben noch einmal" (the parts beside
  * the cut ones), `&more=run` also sends them and starts that job, which the mock holds running in
- * contour 3 (Schneiden while it cuts beside the locked areas).
+ * contour 3 (Schneiden while it cuts beside the locked areas). `&nextpart` (a hole pattern, 6b)
+ * taps "Nächstes Teil" in Fertig.
  */
 export function previewRun(onsheet: () => void = () => {}) {
   if (isTauri) return;
@@ -26,12 +27,13 @@ export function previewRun(onsheet: () => void = () => {}) {
   if (!params.has('connect')) void machine.connect({ kind: 'simulator' });
   const next = params.get('next');
   const more = params.has('more');
+  const nextPart = params.has('nextpart');
   const again = params.get('more') === 'again' || params.get('more') === 'run';
   const runAgain = params.get('more') === 'run';
   let second: 'wait' | 'started' | null = runAgain ? 'wait' : null;
   const thcFirst = params.get('ready') === 'all';
   let started = false;
-  let opened = next === null && !more;
+  let opened = next === null && !more && !nextPart;
   $effect.root(() => {
     $effect(() => {
       if (started) return;
@@ -54,6 +56,10 @@ export function previewRun(onsheet: () => void = () => {}) {
     $effect(() => {
       if (opened || phase.current !== 'finished') return;
       opened = true;
+      if (nextPart) {
+        finish.nextPart();
+        return;
+      }
       if (more) {
         finish.more(onsheet);
         if (!again) return;

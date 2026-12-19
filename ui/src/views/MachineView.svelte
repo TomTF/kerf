@@ -6,6 +6,7 @@
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
   import FormPanel from '../lib/components/FormPanel.svelte';
+  import HoleJobPanel from '../lib/components/HoleJobPanel.svelte';
   import ThcPanel from '../lib/components/ThcPanel.svelte';
   import WorkflowCard from '../lib/components/WorkflowCard.svelte';
   import InterruptedCard from '../lib/components/InterruptedCard.svelte';
@@ -29,6 +30,7 @@
   import { phase } from '../lib/phase-state.svelte';
   import { finish } from '../lib/finish-state.svelte';
   import { sheetForm } from '../lib/sheet-form.svelte';
+  import { holeSetup } from '../lib/hole-setup.svelte';
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
@@ -178,8 +180,8 @@
   const alarmBanner = $derived(machine.alarm !== null && !interrupted);
   /** A banner takes room above the cards: they get as tight as on a low screen, so they still fit. */
   const bannered = $derived(alarmBanner || machine.reconnect !== null);
-  /** A free shape not taken yet: there is no X/Y zero, so Werkstück shows a dash (4a "Fahren"). */
-  const noXY = $derived(sheetForm.free && !sheetForm.taken);
+  /** No X/Y zero (setup.noXY): Werkstück shows a dash (4a "Fahren", M10). */
+  const noXY = $derived(setup.noXY);
   const axes = $derived(
     (['x', 'y', 'z'] as const).map((a) => ({
       id: a as Axis,
@@ -200,8 +202,13 @@
    * the job, until the step "Blech" is done.
    */
   const formView = $derived(
-    sheetForm.free && phase.current === 'setup' && !job.runDisplay && !(setup.current.steps.find((s) => s.id === 'sheet')?.done ?? true),
+    !holeSetup.active && sheetForm.free && phase.current === 'setup' && !job.runDisplay && !(setup.current.steps.find((s) => s.id === 'sheet')?.done ?? true),
   );
+  /**
+   * A hole pattern (6b, M10, M10b): the Job tab shows the part with its reference while it is set
+   * up and at Fertig, never a sheet corner.
+   */
+  const holesView = $derived(holeSetup.active && (phase.current === 'setup' || phase.current === 'finished') && !job.runDisplay);
   /** Inputs that are on: a dot on their tab. */
   const activeInputs = $derived(inputs.filter((i) => i.on).map((i) => i.short));
 </script>
@@ -327,6 +334,8 @@
         <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
       {:else if shown === 'job' && formView}
         <FormPanel />
+      {:else if shown === 'job' && holesView}
+        <HoleJobPanel />
       {:else if shown === 'job'}
         <JobPanel {onsimulate} />
       {:else if shown === 'thc'}

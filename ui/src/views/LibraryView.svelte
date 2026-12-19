@@ -2,13 +2,15 @@
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
+  import HolePicture from '../lib/components/HolePicture.svelte';
   import NumberField from '../lib/components/NumberField.svelte';
+  import { storedPattern, type HolePattern } from '../lib/sketch/holes';
   import { templateInfo, templateSize } from '../lib/cam/catalog';
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
   import { cam } from '../lib/cam/wasm';
-  import { editItem, placedNote, replacesWork } from '../lib/cam/draw.svelte';
+  import { editItem, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
 
@@ -28,7 +30,14 @@
     return { ...shapeView(s), holes: s.holes.length };
   }
 
+  /** A hole pattern (6b): its holes around the reference, with the helper lines of its sketch. */
+  function holesOf(i: LibraryItem): HolePattern | null {
+    const s = i.source?.kind === 'sketch' ? i.source.sketch : null;
+    return s?.holes && i.template.kind === 'custom' ? storedPattern(i.name, i.template.shape, s) : null;
+  }
+
   function kindName(i: LibraryItem): string {
+    if (holesOf(i)) return t.kind.holes;
     if (i.template.kind !== 'custom') return templateInfo(i.template.kind).name;
     return t.kind[i.source?.kind ?? 'own'];
   }
@@ -49,8 +58,20 @@
 
   function add() {
     if (!sel) return;
+    const holes = holesOf(sel);
+    if (holes) {
+      // Its own job in Schneiden, not a part on the sheet.
+      plate.setHoles($state.snapshot(holes));
+      onopensheet();
+      return;
+    }
+    // Drawn as "Nur Löcher" but without a reference now: never a part with its outline cut.
+    if (sel.source?.kind === 'sketch' && sel.source.sketch.holes) {
+      notice.show(t.holesNoRef, null, 'warn');
+      return;
+    }
     const missing = plate.add($state.snapshot(sel.template), sel.name, count);
-    notice.show(placedNote(count - missing, count), { label: t.goToSheet, run: onopensheet }, missing ? 'warn' : 'info');
+    showPlaced(placedNote(count - missing, count), !missing, onopensheet, t.goToSheet);
   }
 
   function edit() {
@@ -92,9 +113,13 @@
       <ul class="tiles">
         {#each library.items as i (i.id)}
           {@const v = view(i)}
+          {@const hp = holesOf(i)}
           <li>
             <button type="button" class="tile" class:sel={sel?.id === i.id} aria-pressed={sel?.id === i.id} onclick={() => pick(i)}>
-              {#if v}
+              {#if hp}
+                <span class="pic"><HolePicture pattern={hp} /></span>
+                <span class="mark">{t.kind.holes}</span>
+              {:else if v}
                 <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
               {:else}
                 <span class="broken">{t.broken}</span>
@@ -110,9 +135,12 @@
 
   {#if sel}
     {@const v = view(sel)}
+    {@const hp = holesOf(sel)}
     <Card title={sel.name} name>
       <div class="preview">
-        {#if v}
+        {#if hp}
+          <div class="pic"><HolePicture pattern={hp} labels /></div>
+        {:else if v}
           <svg viewBox={v.box} role="img" aria-label="{sel.name} {templateSize(sel.template)} mm"><path d={v.d} transform="scale(1 -1)" /></svg>
         {:else}
           <p class="broken">{t.brokenLong}</p>
@@ -125,8 +153,13 @@
         {#if v}<dt>{t.holes}</dt><dd class="mono">{v.holes}</dd>{/if}
         <dt>{t.saved}</dt><dd>{date(sel.saved)}</dd>
       </dl>
-      <NumberField label={t.count} value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
-      <Button variant="primary" size="l" disabled={!v} onclick={add}>{t.toSheet}</Button>
+      {#if hp}
+        <p class="muted">{t.holesNote}</p>
+        <Button variant="primary" size="l" onclick={add}>{t.toCut}</Button>
+      {:else}
+        <NumberField label={t.count} value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
+        <Button variant="primary" size="l" disabled={!v} onclick={add}>{t.toSheet}</Button>
+      {/if}
       {#if replacing}
         <ConfirmBox label={replacing} oncancel={() => (replacing = null)}>
           <p>{replacing} {t.replaceNote(sel.name)}</p>
@@ -198,6 +231,27 @@
     height: 96px;
     width: 100%;
     margin-bottom: var(--space-1);
+  }
+  .pic {
+    display: block;
+    height: 96px;
+    margin-bottom: var(--space-1);
+  }
+  .preview .pic {
+    height: 200px;
+  }
+  .pic :global(svg) {
+    margin: 0;
+  }
+  /* "Nur Löcher": it goes to Schneiden as its own job, not onto the sheet. */
+  .mark {
+    align-self: flex-start;
+    padding: 0 var(--space-2);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-s);
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 600;
   }
   svg path {
     fill: var(--surface-2);

@@ -11,6 +11,7 @@ import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from '
 import { cam, CamError, loadCam } from './wasm';
 import { thinWeb, webFor } from './web';
 import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
+import { holePlacement, readHolePattern, type HolePattern } from '../sketch/holes';
 import { num } from '../i18n/format';
 
 export interface Part {
@@ -88,6 +89,8 @@ interface Saved {
   options: CamOptions;
   /** Areas cut already on this sheet (S1). */
   used: UsedArea[];
+  /** The hole pattern Schneiden shows instead of the sheet (6b); null: the sheet. */
+  holes?: HolePattern | null;
 }
 
 /** The stored layout; anything but an object (also `null`, a list or a number) counts as none. */
@@ -141,6 +144,14 @@ class Plate {
   used = $state<UsedArea[]>([]);
   /** The parts the last markCut took off the list, for "Dieselben noch einmal" (not kept over a restart). */
   again = $state.raw<Removed[]>([]);
+  /**
+   * "Nur Löcher" (Design-Konzept 6b): a hole pattern for a part on the table. While it is set,
+   * Schneiden shows it instead of the sheet and it is the job: no nesting, no sheet margin, no
+   * rest sheet; the parts on the sheet wait.
+   */
+  holes = $state<HolePattern | null>(null);
+  /** The hole pattern the last add replaced, for the undo in its notice (takeReplaced). */
+  #replaced: HolePattern | null = null;
 
   #nextId = 1;
 
@@ -158,6 +169,7 @@ class Plate {
     if (typeof s.material === 'string') this.material = s.material;
     if (finite(s.thickness)) this.thickness = s.thickness;
     this.used = readUsed(s.used);
+    this.holes = readHolePattern(s.holes);
     if (s.options) {
       const merged = { ...DEFAULT_OPTIONS, ...s.options };
       this.options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
@@ -187,6 +199,7 @@ class Plate {
       thickness: this.thickness,
       options: this.options,
       used: this.used,
+      holes: this.holes,
     };
     try {
       localStorage.setItem(KEY, JSON.stringify(s));
@@ -310,6 +323,8 @@ class Plate {
   blocker = $derived.by(() => {
     const t = m().cut.blocker;
     if (!this.ready) return this.loadError ?? t.loading;
+    // A hole pattern has no layout: only the cut data must be there.
+    if (this.holes) return this.cut ? null : t.chooseCut;
     if (this.parts.length === 0) return t.noParts;
     if (this.broken.size) return t.broken;
     if (!this.cut) return t.chooseCut;
@@ -322,12 +337,14 @@ class Plate {
   #plan(lang: Lang): PlannedJob | { error: string } | null {
     if (this.blocker || !this.cut) return null;
     try {
+      const holes = this.holes;
       return cam.plan({
         name: this.jobName,
-        parts: this.parts.map((p) => ({ shape: cam.shape(p.template), x: p.x, y: p.y, rot: p.rot, name: p.name })),
+        parts: holes ? [holePlacement(holes)] : this.parts.map((p) => ({ shape: cam.shape(p.template), x: p.x, y: p.y, rot: p.rot, name: p.name })),
         cut: this.cut,
-        // Not part of the stored options or the fingerprint: a switch changes no sheet.
-        options: { ...this.options, lang },
+        // Not part of the stored options or the fingerprint: a switch changes no sheet. The
+        // program zero of a hole pattern is its reference point (see holePlacement).
+        options: { ...this.options, lang, ...(holes ? { holesOnly: true } : {}) },
       });
     } catch (e) {
       return { error: e instanceof CamError ? e.message : String(e) };
@@ -338,12 +355,13 @@ class Plate {
   planned = $derived(this.#plan(locale.lang));
 
   /** Name of the job file and program, in the UI language: `Kerf Baustahl 3 mm` / `Kerf Mild steel 3 mm`. */
-  jobName = $derived(`Kerf ${dataName(this.material)} ${num(this.thickness, 3)} mm`);
+  jobName = $derived(this.holes ? this.holes.name : `Kerf ${dataName(this.material)} ${num(this.thickness, 3)} mm`);
 
   /** Key of the current sheet state; a job from the sheet keeps it to notice later changes. */
   fingerprint = $derived(
     sheetFingerprint({
-      parts: this.parts,
+      parts: this.holes ? [{ ...holePlacement(this.holes), template: { kind: 'custom', shape: this.holes.shape } }] : this.parts,
+      holes: this.holes ? true : undefined,
       torch: this.torch,
       material: this.material,
       thickness: this.thickness,
@@ -386,6 +404,7 @@ class Plate {
   /** Puts `count` parts (turned by `rot`) on the first free spots. Returns how many did not fit. */
   add(template: Template, name: string, count: number, rot = 0): number {
     const shape = cam.shape(template);
+    this.#dropHoles();
     const box = contourBox(cam.placed({ shape, x: 0, y: 0, rot, name }).outer);
     const w = box.maxX - box.minX;
     const h = box.maxY - box.minY;
@@ -413,6 +432,7 @@ class Plate {
    */
   addGroup(items: { template: Template; name: string; x: number; y: number }[], count: number): number {
     if (items.length === 0) return count;
+    this.#dropHoles();
     const boxes = items.map((i) => {
       const b = contourBox(cam.shape(i.template).outer);
       return { minX: i.x + b.minX, minY: i.y + b.minY, maxX: i.x + b.maxX, maxY: i.y + b.maxY };
@@ -729,6 +749,29 @@ class Plate {
       const h = Math.max(...outline.map((p) => p[1]));
       this.sheet = { ...rest, w: Math.ceil(w), h: Math.ceil(h), outline };
     }
+    this.save();
+  }
+
+  /**
+   * Parts put on the sheet while a hole pattern is the job of Schneiden: the sheet is the job
+   * again, so what Schneiden shows and what goes to the machine stay the same.
+   */
+  #dropHoles() {
+    if (!this.holes) return;
+    this.#replaced = this.holes;
+    this.holes = null;
+  }
+
+  /** The hole pattern the last add replaced (once): the notice offers it back. */
+  takeReplaced(): HolePattern | null {
+    const r = this.#replaced;
+    this.#replaced = null;
+    return r;
+  }
+
+  /** A hole pattern becomes the job of Schneiden (6b), or the sheet again (null). */
+  setHoles(p: HolePattern | null) {
+    this.holes = p;
     this.save();
   }
 

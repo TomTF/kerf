@@ -150,6 +150,20 @@ export const cutEn: typeof cutDe = {
       probeStart: 'Probe start height',
     },
 
+    /** "Holes only" (6b): a hole pattern is its own job, shown instead of the sheet. */
+    holes: {
+      title: 'Hole pattern',
+      label: (name: string) => `Hole pattern ${name}`,
+      note: 'A job of its own for a part that already lies on the table: no sheet, no nesting, no margin. The zero is the reference.',
+      ref: 'Reference',
+      count: (n: number) => (n === 1 ? '1 hole' : `${n} holes`),
+      holeWord: (n: number) => (n === 1 ? 'hole' : 'holes'),
+      edit: 'Change in Draw',
+      back: 'Remove hole pattern',
+      removed: 'Hole pattern removed: Cut shows the sheet again.',
+      replaced: 'Hole pattern replaced: Cut shows the sheet again.',
+      backNote: (n: number) => (n === 1 ? '1 part waits on the sheet.' : n ? `${n} parts wait on the sheet.` : ''),
+    },
     go: {
       replaceLabel: 'Replace job',
       replace: 'Replace',
@@ -230,6 +244,7 @@ export const cutEn: typeof cutDe = {
       text: 'Sign with text',
       dxf: 'DXF file',
       own: 'Custom shape',
+      holes: 'Holes only',
     },
     type: 'Type',
     size: 'Size',
@@ -239,6 +254,9 @@ export const cutEn: typeof cutDe = {
     count: 'Quantity',
     toSheet: 'Add to sheet',
     goToSheet: 'Go to sheet',
+    toCut: 'To Cut',
+    holesNote: 'Holes for a part that already lies on the table: Kerf cuts only the holes.',
+    holesNoRef: 'This hole pattern has no reference. Open it in Draw and choose one.',
     replaceNote: (name: string) => `What is open in "Draw" is replaced by "${name}".`,
     replace: 'Replace',
     edit: 'Edit',

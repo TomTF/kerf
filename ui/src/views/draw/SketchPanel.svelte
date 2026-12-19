@@ -3,7 +3,8 @@
    * Z2: the free sketch. Tools above the canvas, the chosen element (or pattern, or copy) at the
    * right, what is open or wrong in a box over the canvas with its fix, and "Aufs Blech" at the
    * bottom right: open while a size is missing or a pattern does not fit, locked while there is
-   * no closed shape.
+   * no closed shape. Z4 "Nur Löcher" (6b): every closed shape is a hole, lines can be helper lines,
+   * the reference point is shown and explained; "Weiter zum Schneiden" is open while it is missing.
    */
   import { tick } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
@@ -16,7 +17,7 @@
   import DrawFoot from './DrawFoot.svelte';
   import PatternPanel from './PatternPanel.svelte';
   import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
-  import { notice } from '../../lib/notice.svelte';
+  import { notice, undoAction } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
@@ -26,6 +27,8 @@
   import { patternLine } from '../../lib/sketch/pattern-text';
   import { distanceSide, elementKind, hasSize, looseEnds, openOrder } from '../../lib/sketch/hints';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
+  import { enclosing, holePattern, looksLikeDiscs, reference } from '../../lib/sketch/holes';
+  import { isHelp } from '../../lib/sketch/model';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
 
@@ -70,7 +73,19 @@
   });
   const result = $derived(made && 'result' in made ? made.result : null);
   const why = $derived(made && 'error' in made ? made.error : null);
-  const name = $derived((sketchOut.name || t.defaultName).trim());
+  /** "Nur Löcher": a hole pattern for a part on the table (6b). */
+  const holes = $derived(!!sketch.s.holes);
+  const th = $derived(t.holes);
+  /** The longer explanations, folded on a low screen. */
+  let more = $state(false);
+  const placeholder = $derived(holes ? th.defaultName : t.defaultName);
+  const name = $derived((sketchOut.name || placeholder).trim());
+  const ref = $derived(reference(sketch.s));
+  const pattern = $derived(holes && result ? holePattern(name, $state.snapshot(sketch.s) as Sketch, result.parts, ref) : null);
+  /** "Nur Löcher" with an outline drawn around holes: it would be cut out as one more hole. */
+  const around = $derived(holes ? enclosing(sketch.s) : []);
+  /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
+  const discs = $derived(!!result && looksLikeDiscs(sketch.s, result.parts));
 
   /** Least material between holes and to the edge: 5 mm, at least the sheet thickness. */
   const web = $derived(Math.max(WEB, plate.thickness));
@@ -112,14 +127,43 @@
     if (!sketch.s.ents.length) return { state: 'locked', why: t.lockEmpty };
     if (!result) return { state: 'locked', why: t.lockOpen };
     if (findings.length) return { state: 'open', why: t.pattern.check };
-    if (sketch.open > 0) return { state: 'open', why: t.openShort(sketch.open) };
+    // A missing reference is one more open thing: named with the sizes.
+    if (sketch.open > 0) return { state: 'open', why: holes && !ref ? th.openAndRef(sketch.open) : t.openShort(sketch.open) };
+    if (holes && around.length) return { state: 'open', why: th.aroundOpen };
+    if (holes && !ref) return { state: 'open', why: th.refOpen };
     return { state: 'ready', why: null };
   });
 
   function onnext() {
-    if (next.state === 'ready') add();
-    else if (findings[0]) sketch.openPattern(findings[0].pat);
-    else showFree();
+    if (next.state === 'ready') {
+      if (holes) toCut();
+      else add();
+    } else if (findings[0]) sketch.openPattern(findings[0].pat);
+    else if (sketch.open > 0) showFree();
+    else if (holes && around.length) showAround();
+    else if (holes && !ref && !sketch.refFor) sketch.pickRef();
+  }
+
+  /** The outline that would be cut out, chosen so it shows. */
+  function showAround() {
+    const ids = around.flatMap((a) => a.ents);
+    sketch.tool = 'select';
+    sketch.setMulti(ids.length > 1);
+    sketch.pick(ids);
+  }
+
+  /** "Als Hilfslinien": the outline's lines keep their sizes and are not cut (undo in the notice). */
+  function aroundAsHelp() {
+    if (!sketch.asHelp(around.flatMap((a) => (a.lines ? a.ents : [])))) return;
+    notice.show(th.madeHelp, undoAction(() => sketch.undo()));
+  }
+
+  /** "Weiter zum Schneiden": the hole pattern becomes the job of Schneiden, which opens. */
+  function toCut() {
+    if (!pattern) return;
+    plate.setHoles(pattern);
+    notice.show(th.inCut(pattern.name));
+    onopensheet();
   }
 
   const sel = $derived(sketch.sel.map((id) => entity(sketch.s, id)).filter((e): e is Ent => !!e));
@@ -227,6 +271,8 @@
    */
   function pieces(): Piece[] {
     if (!result) return [];
+    // A hole pattern as made (its holes around the reference), with its sketch: the library opens it again.
+    if (holes) return pattern ? [{ name, template: { kind: 'custom', shape: $state.snapshot(pattern.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }] : [];
     if (result.parts.length !== 1) return result.parts.map((p, i) => ({ name: `${name} ${i + 1}`, template: { kind: 'custom', shape: $state.snapshot(p.shape) } }));
     return [{ name, template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
   }
@@ -272,7 +318,10 @@
     } else if (e.ctrlKey && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       sketch.redo();
-    } else if (e.key === 'Escape') sketch.lineFor = null;
+    } else if (e.key === 'Escape') {
+      sketch.lineFor = null;
+      sketch.refFor = false;
+    }
   }
 </script>
 
@@ -324,6 +373,21 @@
     {/if}
     </div>
     <div class="stage">
+      {#if around.length}
+        <!-- "Nur Löcher" cuts every closed shape: an outline around the holes would cut the part out. -->
+        <div class="discs" role="status">
+          <p>{th.around}</p>
+          {#if around.every((a) => a.lines)}<Button onclick={aroundAsHelp}>{th.aroundAsHelp}</Button>{/if}
+          <Button variant="quiet" onclick={showAround}>{th.aroundShow}</Button>
+        </div>
+      {:else if discs}
+        <!-- Separate shapes in "Teil mit Umriss": discs, or holes for a part on the table? -->
+        <div class="discs" role="status">
+          <p>{th.discs}</p>
+          <Button onclick={() => sketch.setHoles(true)}>{th.holes}</Button>
+          <Button variant="quiet" onclick={() => sketch.keepDiscs()}>{th.keepDiscs}</Button>
+        </div>
+      {/if}
       <SketchCanvas
         bind:this={canvas}
         bind:hint
@@ -342,8 +406,27 @@
     {:else if openPat}
       <PatternPanel p={openPat} finding={findings.find((f) => f.pat === openPat.id)} {web} />
     {:else}
-      <Card {title}>
-        {#if sel.length === 0}
+      <Card title={holes && sel.length === 0 ? th.title : title}>
+        {#if sel.length === 0 && holes}
+          <ScrollArea>
+            <!-- The reference first; on a low screen the rest waits behind "Mehr" (the canvas keeps its room). -->
+            <div class="refrow">
+              <span class="k">{th.ref}</span>
+              <span class="v">{ref ? th.refName[ref.how] : th.refMissing}</span>
+              <Button variant="quiet" onclick={() => sketch.pickRef()}>{sketch.refFor ? th.changing : th.change}</Button>
+            </div>
+            <p class="hint">{ref ? th.refWhat : th.noRefWhat}</p>
+            <div class="extra" class:open={more}>
+              <p class="hint">{th.what}</p>
+              <p class="hint">{th.helpWhat}</p>
+            </div>
+            <span class="moretoggle"><Button variant="quiet" onclick={() => (more = !more)}>{more ? th.less : th.more}</Button></span>
+            {#if result?.warnings.length}
+              <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
+            {/if}
+          </ScrollArea>
+          {#if sketch.s.ents.length}<Button variant="quiet" onclick={clear}>{t.clearAll}</Button>{/if}
+        {:else if sel.length === 0}
           <ScrollArea>
             <p class="hint">{t.help}</p>
             {#if result?.warnings.length}
@@ -353,6 +436,14 @@
           {#if sketch.s.ents.length}<Button variant="quiet" onclick={clear}>{t.clearAll}</Button>{/if}
         {:else}
           <ScrollArea>
+            {#if one?.kind === 'line' && (holes || isHelp(one))}
+              <!-- "Nur Löcher": a line can carry sizes only (6b); one made so before stays one. -->
+              <!-- A switch: its state stays in view, a tap turns it back into a cut line. -->
+              <button type="button" class="helpsw" class:on={isHelp(one)} role="switch" aria-checked={isHelp(one)} onclick={() => sketch.toggleHelp(one.id)}>
+                <span class="box" aria-hidden="true">{isHelp(one) ? '✓' : ''}</span>{th.asHelp}
+              </button>
+              {#if isHelp(one)}<p class="hint">{th.isHelp}</p>{/if}
+            {/if}
             {#if one?.kind === 'line'}
               <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
               <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
@@ -426,13 +517,15 @@
 
   <DrawFoot
     bind:name={sketchOut.name}
-    placeholder={t.defaultName}
+    {placeholder}
     count={sketchOut.count}
     oncount={(v) => (sketchOut.count = v)}
-    canKeep={!!result}
+    nocount={holes}
+    label={holes ? th.toCut : undefined}
+    canKeep={holes ? !!pattern : !!result}
     onkeep={keep}
     {asking}
-    many={(result?.parts.length ?? 0) > 1}
+    many={!holes && (result?.parts.length ?? 0) > 1}
     onanswer={save}
     {next}
     {onnext}
@@ -489,6 +582,21 @@
     border-radius: 5px;
     font-size: 13px;
   }
+  .helpsw {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    color: var(--text);
+    font: inherit;
+    cursor: pointer;
+  }
+  .helpsw.on .box,
   .multi.on .box {
     background: var(--accent);
     border-color: var(--accent);
@@ -532,6 +640,63 @@
       background: var(--accent-bg-strong);
       color: var(--text);
     }
+  }
+  /* Over the top of the canvas, amber: a question, not a fault. */
+  .discs {
+    position: absolute;
+    top: var(--space-3);
+    left: var(--space-3);
+    right: var(--space-3);
+    z-index: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+    background: var(--surface);
+    border: 1px solid var(--warn);
+    border-radius: var(--radius-m);
+  }
+  .discs p {
+    flex: 1 1 260px;
+    margin: 0;
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .extra {
+    display: flex;
+    flex-direction: column;
+    gap: inherit;
+  }
+  .moretoggle {
+    display: none;
+  }
+  @media (max-height: 760px) {
+    .extra:not(.open) {
+      display: none;
+    }
+    .moretoggle {
+      display: block;
+    }
+  }
+  .refrow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: var(--touch);
+    padding-left: var(--space-3);
+    background: var(--surface-2);
+    border-radius: var(--radius-s);
+  }
+  .refrow .k {
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+  .refrow .v {
+    flex: 1;
+    font-weight: 700;
+    color: var(--arc);
   }
   .stage {
     position: relative;

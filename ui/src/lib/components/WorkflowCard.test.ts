@@ -207,7 +207,7 @@ describe('card Einrichten', () => {
     expect(body).toContain('Set up');
     expect(body).toContain('2 of 4 done');
     expect(body).toContain('Step 1 of 4: Home machine, done');
-    expect(body).toContain('Step 3 of 4: Sheet, next');
+    expect(body).toContain('Step 3 of 4: Sheet, now');
     expect(body).toContain('Front left corner');
     expect(body).toContain('Probe surface');
     expect(body).toContain('>Other<');

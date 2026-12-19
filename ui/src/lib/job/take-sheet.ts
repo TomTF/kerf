@@ -6,7 +6,7 @@ import { plate } from '../cam/plate.svelte';
 import { m } from '../i18n/i18n.svelte';
 import type { PlannedJob } from '../cam/types';
 import { job } from './job.svelte';
-import { takeReason, takeStep, type TakeStep } from './sheet-job';
+import { takeReason, takeStep, type JobOrigin, type TakeStep } from './sheet-job';
 
 /** The planned job for the sheet, or null (nothing to plan, or the planner failed). */
 export function sheetPlan(): PlannedJob | null {
@@ -45,6 +45,11 @@ export function restoreSheetJob() {
   job.restoreSheet(p && origin?.kind === 'sheet' && origin.key === plate.fingerprint ? p.gcode : null);
 }
 
+/** Where a job made from Schneiden now comes from: the sheet, or the hole pattern shown there. */
+export function sheetOrigin(): JobOrigin {
+  return plate.holes ? { kind: 'sheet', key: plate.fingerprint, holes: plate.holes.how } : { kind: 'sheet', key: plate.fingerprint };
+}
+
 /**
  * Loads the sheet as the job, remembering the sheet state. False when it cannot (see sheetReason),
  * and while a job is interrupted unless `end`: the operator said yes to ending it (sheetStep's
@@ -53,5 +58,5 @@ export function restoreSheetJob() {
 export function takeSheet(end = false): boolean {
   const p = sheetPlan();
   if (!p || sheetReason()) return false;
-  return job.load(`${plate.jobName}.nc`, p.gcode, { kind: 'sheet', key: plate.fingerprint }, end);
+  return job.load(`${plate.jobName}.nc`, p.gcode, sheetOrigin(), end);
 }

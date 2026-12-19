@@ -6,7 +6,8 @@ import type { Sketch } from '../sketch/model';
 import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
 import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
-import { notice } from '../notice.svelte';
+import { notice, undoAction } from '../notice.svelte';
+import { plate } from './plate.svelte';
 import { num } from '../i18n/format';
 import { m, type Lang } from '../i18n/i18n.svelte';
 import type { PlacedWhat } from '../i18n/areas/draw.de';
@@ -123,8 +124,11 @@ export function placedNote(placed: number, wanted: number, what: PlacedWhat = 'p
 }
 
 /** Tells what went on the sheet, with "Zum Blech"; amber when not everything fitted. */
-export function showPlaced(text: string, all: boolean, onopensheet: () => void) {
-  notice.show(text, { label: m().draw.openSheet, run: onopensheet }, all ? 'info' : 'warn');
+export function showPlaced(text: string, all: boolean, onopensheet: () => void, label = m().draw.openSheet) {
+  // The parts replaced a hole pattern as the job of Schneiden: said, with the way back.
+  const replaced = plate.takeReplaced();
+  if (replaced) notice.show(`${text} ${m().cut.holes.replaced}`, undoAction(() => plate.setHoles(replaced)), all ? 'info' : 'warn');
+  else notice.show(text, { label, run: onopensheet }, all ? 'info' : 'warn');
 }
 
 /** A size in the UI language, one decimal at most: `12,5` / `12.5`. */

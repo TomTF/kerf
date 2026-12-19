@@ -6,8 +6,8 @@ import { addCon, addEnt, addPoint, type Pattern, type Sketch } from './model';
 
 /** What the panel shows after loading a sample. */
 export type DemoView = { sel: number[]; panel?: number; copy?: { pat: number; index: number } };
-export type DemoName = 'plate' | 'gusset' | 'gap' | 'strip' | 'row' | 'copy' | 'flange' | 'grid' | 'check';
-export const DEMOS: DemoName[] = ['plate', 'gusset', 'gap', 'strip', 'row', 'copy', 'flange', 'grid', 'check'];
+export type DemoName = 'plate' | 'gusset' | 'gap' | 'strip' | 'row' | 'copy' | 'flange' | 'grid' | 'check' | 'holes' | 'help' | 'discs' | 'noref';
+export const DEMOS: DemoName[] = ['plate', 'gusset', 'gap', 'strip', 'row', 'copy', 'flange', 'grid', 'check', 'holes', 'help', 'discs', 'noref'];
 
 /** A plate w × h from (0, 0) and its four lines (bottom, right, top, left), all sizes set. */
 function plate(s: Sketch, w: number, h: number): number[] {
@@ -112,12 +112,46 @@ function grid(s: Sketch, open: boolean): DemoView {
 }
 
 /**
+ * Z4: "Nur Löcher", a row of 4 holes ⌀ 12, 50 apart, 25 from the left edge and 20 from the front
+ * edge of an angle on the table; the two edges are helper lines meeting at the reference corner.
+ * `help`: the front edge chosen; `ref`: false leaves out the left edge (no reference yet).
+ */
+function holeRow(s: Sketch, sel: 'none' | 'help', ref = true): DemoView {
+  s.holes = true;
+  const o = addPoint(s, 0, 0);
+  const front = addEnt(s, { kind: 'line', a: o, b: addPoint(s, 210, 0), help: true });
+  addCon(s, { kind: 'horizontal', e: front });
+  addCon(s, { kind: 'length', e: front, value: 210 });
+  const sides = [front, front, front, front];
+  if (ref) {
+    // Downwards, so the holes lie on its left like on a plate's left side.
+    const left = addEnt(s, { kind: 'line', a: addPoint(s, 0, 45), b: o, help: true });
+    addCon(s, { kind: 'vertical', e: left });
+    addCon(s, { kind: 'length', e: left, value: 45 });
+    sides[3] = left;
+  }
+  const c = hole(s, 25, 20, 12);
+  if (ref) at(s, sides, c, 25, 20);
+  else addCon(s, { kind: 'distance', e: front, f: c, value: 20, side: 1 });
+  s.pats.push({ id: s.next++, of: [c], skip: [], kind: 'row', dir: 'x', sign: 1, n: 4, spread: 'step', step: 50, edge: 25 });
+  return { sel: sel === 'help' ? [front] : [] };
+}
+
+/** Four separate discs ⌀ 12 in "Teil mit Umriss": the sketch asks whether holes were meant. */
+function discs(s: Sketch): DemoView {
+  for (let i = 0; i < 4; i++) hole(s, 25 + 50 * i, 20, 12);
+  return { sel: [] };
+}
+
+/**
  * Builds sample `name` into the empty sketch `s`:
  * - `plate` (Z2, all sizes set), `gusset` (Z2, one size open, its line chosen), `gap` (Z2 with
  *   the finding "not closed" and "Mit einer Linie schließen"),
  * - `strip` (Z3a), `row` (Z3, row edge to edge), `copy` (Z3d, the fourth hole tapped),
  * - `flange` (Z3b, bolt circle with one hole left out), `grid` (Z3c, grid with its check and
- *   two ways out), `check` (the same grid, nothing chosen: the finding over the canvas).
+ *   two ways out), `check` (the same grid, nothing chosen: the finding over the canvas),
+ * - `holes` (Z4, "Nur Löcher"), `help` (Z4 with the front edge chosen), `noref` (Z4 without the
+ *   left edge: no reference yet), `discs` (separate discs: the question "Löcher in ein Teil?").
  */
 export function buildDemo(name: DemoName, s: Sketch): DemoView {
   switch (name) {
@@ -139,5 +173,13 @@ export function buildDemo(name: DemoName, s: Sketch): DemoView {
       return grid(s, true);
     case 'check':
       return grid(s, false);
+    case 'holes':
+      return holeRow(s, 'none');
+    case 'help':
+      return holeRow(s, 'help');
+    case 'noref':
+      return holeRow(s, 'none', false);
+    case 'discs':
+      return discs(s);
   }
 }

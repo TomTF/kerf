@@ -68,6 +68,17 @@ describe('nextStamps', () => {
     expect(nextStamps(loaded(), { kind: 'sheet', key: 'new' }, 'G0 X2', 5000)).toEqual({ ...fresh, loadedAt: 1000 });
   });
 
+  it('never keeps the load time for a hole pattern: other holes want their tour, holes and sheet their own zero', () => {
+    const holes = { kind: 'sheet', key: 'h', holes: 'corner' } as const;
+    // Pattern changed in Zeichnen and taken again: a new job, its tour not done.
+    expect(nextStamps(loaded({ origin: holes }), { ...holes, key: 'h2' }, 'G0 X2', 5000)).toEqual(fresh);
+    // A sheet after a hole pattern and the other way round.
+    expect(nextStamps(loaded({ origin: holes }), SHEET, 'G0 X2', 5000)).toEqual(fresh);
+    expect(nextStamps(loaded(), holes, 'G0 X2', 5000)).toEqual(fresh);
+    // The same pattern again keeps everything.
+    expect(nextStamps(loaded({ origin: holes }), holes, 'G0 X1', 5000)).toBe(done);
+  });
+
   it('starts fresh after the job was started: the next one is a new plate; the same job keeps its preview', () => {
     const started = loaded({ stamps: { ...done, started: true } });
     expect(nextStamps(started, SHEET, 'G0 X1', 5000)).toEqual({ ...fresh, previewSeen: done.previewSeen });

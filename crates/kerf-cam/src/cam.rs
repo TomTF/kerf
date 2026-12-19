@@ -58,6 +58,9 @@ pub struct CamOptions {
     /// Language of the program's comments and of the plan's warnings and default part names
     /// (`"de"` / `"en"`); German when missing.
     pub lang: Lang,
+    /// A hole pattern for a part already on the table ("Nur Löcher"): every part's holes are
+    /// cut, its outline is not (it only stands for the drawing's extent).
+    pub holes_only: bool,
 }
 
 impl Default for CamOptions {
@@ -74,6 +77,7 @@ impl Default for CamOptions {
             plunge_feed: 500.0,
             probe_feed: 1000.0,
             lang: Lang::De,
+            holes_only: false,
         }
     }
 }
@@ -284,7 +288,13 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                 }
             }
         }
-        let outline = match kerf_offset(&s.outer, -k) {
+        // A hole pattern's outline is never cut: the holes are planned around it as drawn.
+        let offset = if o.holes_only {
+            Offset::Done(vec![s.outer.with_ccw(true)])
+        } else {
+            kerf_offset(&s.outer, -k)
+        };
+        let outline = match offset {
             Offset::Done(mut c) => {
                 let outline = c.remove(0).reversed();
                 if !c.is_empty() {
@@ -477,13 +487,15 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             // The last part has no next one: its outline starts at the box corner nearest to
             // where the torch is, which faces away from the part (the torch may be in a hole).
             let towards = to_next.unwrap_or_else(|| nearest_corner(&c.bbox(), at));
-            let (tp, clear) = outer_path(i, &c, towards, cut, o, &others[i]);
-            if !clear {
-                warnings.push(format!("{}: {}", names[i], touches(l)));
+            if !o.holes_only {
+                let (tp, clear) = outer_path(i, &c, towards, cut, o, &others[i]);
+                if !clear {
+                    warnings.push(format!("{}: {}", names[i], touches(l)));
+                }
+                at = tp.end();
+                done.push(c.bbox());
+                out.push(tp);
             }
-            at = tp.end();
-            done.push(c.bbox());
-            out.push(tp);
         }
         let Some(k) = next else { break };
         let (i, mut holes, c) = prepared.swap_remove(k);
@@ -1705,5 +1717,45 @@ mod tests {
             after += rapids(&better);
         }
         println!("rapids: {before:.0} mm before, {after:.0} mm after");
+    }
+
+    #[test]
+    fn holes_only_cuts_the_holes_inside_and_never_the_outline() {
+        let cut = steel3();
+        // Four holes Ø 12 in a row, the reference (work zero) 25/20 from the first one; the
+        // outline is only the drawing's extent.
+        let holes: Vec<Contour> = (0..4)
+            .map(|i| Contour::circle(25.0 + 50.0 * f64::from(i), 20.0, 6.0))
+            .collect();
+        let shape = Shape {
+            outer: square(0.0, 0.0, 200.0),
+            holes: holes.clone(),
+        };
+        let p = Placement {
+            shape,
+            x: 0.0,
+            y: 0.0,
+            rot: 0.0,
+            name: "Lochbild".into(),
+        };
+        let o = CamOptions {
+            holes_only: true,
+            ..CamOptions::default()
+        };
+        let plan = plan(std::slice::from_ref(&p), &cut, &o);
+        assert_eq!(plan.toolpaths.len(), 4);
+        assert!(plan.toolpaths.iter().all(|t| t.kind != PathKind::Outer));
+        // Kerf inside: every path lies within its hole, pierce included.
+        for t in &plan.toolpaths {
+            let h = &holes[t.hole.unwrap()];
+            assert!(t.path.verts.iter().all(|v| h.contains(v.x, v.y)));
+            assert!(h.contains(t.pierce.0, t.pierce.1));
+        }
+        // From the work zero onwards, nearest first.
+        let order: Vec<usize> = plan.toolpaths.iter().map(|t| t.hole.unwrap()).collect();
+        assert_eq!(order, [0, 1, 2, 3]);
+        // Without the flag the same drawing is a part with its outline.
+        let whole = super::plan(&[p], &cut, &CamOptions::default());
+        assert_eq!(whole.toolpaths.len(), 5);
     }
 }

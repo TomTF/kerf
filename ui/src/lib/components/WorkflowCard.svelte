@@ -3,6 +3,7 @@
   import Button from './Button.svelte';
   import Card from './Card.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
+  import PartStep from './PartStep.svelte';
   import SheetStep from './SheetStep.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import StartBox from './StartBox.svelte';
@@ -13,7 +14,8 @@
   import { sheetPlan, sheetReason, takeSheet } from '../job/take-sheet';
   import { num } from '../i18n/format';
   import { dataName, m } from '../i18n/i18n.svelte';
-  import { nextStep, type Setup, type SetupStep, type StepId } from '../setup';
+  import { nextStep, stepName, type Setup, type SetupStep, type StepId } from '../setup';
+  import { holeSetup } from '../hole-setup.svelte';
   import { setup as live } from '../setup-state.svelte';
   import { ring, spot } from '../spot.svelte';
 
@@ -50,6 +52,8 @@
 
   const mt = $derived(m().machine);
   const t = $derived(mt.setup);
+  /** A step's name: "Teil" in place of "Blech" for a hole pattern (6b). */
+  const name = (id: StepId) => stepName(id, holeSetup.active);
   const next = $derived(nextStep(setup));
   let confirming = $state(false);
 
@@ -160,6 +164,7 @@
       const now = setup.sheet.parts.find((p) => p.now);
       if (now?.id === 'corner') ring('zero');
       else if (now?.id === 'surface') ring('zeroZ');
+      else if (now?.id === 'outline') ring('frame');
     }
   }
 
@@ -217,9 +222,9 @@
 
 <!-- A later step, folded: number, name and state (red or amber when so). -->
 {#snippet folded(step: SetupStep, n: number)}
-  <li class="step line later" aria-label={t.stepLabel(n, setup.steps.length, t.steps[step.id], step.state)}>
+  <li class="step line later" aria-label={t.stepLabel(n, setup.steps.length, name(step.id), step.state)}>
     <span class="badge" aria-hidden="true">{n}</span>
-    <span class="name">{t.steps[step.id]}</span>
+    <span class="name">{name(step.id)}</span>
     <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
   </li>
 {/snippet}
@@ -330,14 +335,14 @@
     {#if !confirming}
       <ol class="steps" class:overflows class:below bind:this={list} onscroll={edge}>
         {#each setup.steps as step, i (step.id)}
-          {@const label = t.stepLabel(i + 1, setup.steps.length, t.steps[step.id], step.state)}
+          {@const label = t.stepLabel(i + 1, setup.steps.length, name(step.id), step.state)}
           {@const variant = step.primary ? 'primary' : 'secondary'}
           {#if folded$.includes(step.id)}
             {#if step.id === folded$[0]}
               <!-- No room: the done steps before the open one in one line (Design-Konzept 4a "Platz"). -->
-              <li class="step line done fold" aria-label={folded$.map((id) => t.steps[id]).join(', ')}>
+              <li class="step line done fold" aria-label={folded$.map((id) => name(id)).join(', ')}>
                 <span class="badge" aria-hidden="true">✓</span>
-                <span class="name fold">{t.doneList(folded$.map((id) => t.steps[id]).join(', '))}</span>
+                <span class="name fold">{t.doneList(folded$.map((id) => name(id)).join(', '))}</span>
                 <Button variant="quiet" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
               </li>
             {/if}
@@ -346,7 +351,7 @@
               <!-- Still no room: the steps waiting after the open one in one line, a tap shows them. -->
               <li class="step line laterfold">
                 <span class="badge" aria-hidden="true">{i + 1}</span>
-                <Button variant="quiet" onclick={() => (unfoldLater = true)}>{t.laterList(later$.map((id) => t.steps[id]).join(', '))} ›</Button>
+                <Button variant="quiet" onclick={() => (unfoldLater = true)}>{t.laterList(later$.map((id) => name(id)).join(', '))} ›</Button>
               </li>
             {/if}
           {:else if step.id === 'thc'}
@@ -356,7 +361,7 @@
             <li class="step" class:done={step.done} class:next={step.next} aria-label={label}>
               <span class="badge" aria-hidden="true">{step.done ? '✓' : i + 1}</span>
               <div class="head">
-                <span class="name">{t.steps[step.id]}</span>
+                <span class="name">{name(step.id)}</span>
                 <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
                 {#if !step.next}
                   <Button variant="quiet" onclick={() => toggle(step.id)}>{t.hide}</Button>
@@ -386,6 +391,8 @@
                   </div>
                 {:else if step.id === 'job'}
                   {@render jobBody(step, variant)}
+                {:else if holeSetup.active}
+                  <PartStep sheet={setup.sheet} />
                 {:else}
                   <SheetStep sheet={setup.sheet} {onsheet} />
                 {/if}
@@ -396,7 +403,7 @@
             <li class="step line" class:done={step.done} aria-label={label}>
               <span class="badge" aria-hidden="true">✓</span>
               <span class="two">
-                <span class="name">{t.steps[step.id]}</span>
+                <span class="name">{name(step.id)}</span>
                 <span class="state" class:warn={step.warn}>{step.state}</span>
               </span>
               {#if step.id === 'job'}

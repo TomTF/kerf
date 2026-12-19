@@ -1,7 +1,8 @@
 <script lang="ts">
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, legs, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { edgeOf, reference } from '../sketch/holes';
   import { expand, patternDims, total, type Finding, type XY } from '../sketch/pattern';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
   import { sketch, type SizeTap } from '../sketch/sketch.svelte';
@@ -59,7 +60,8 @@
   export function fit() {
     // Rows and grids put their sizes in a lane outside the part; a bolt circle keeps them inside.
     const lanes = sketch.s.pats.some((p) => p.kind !== 'circle');
-    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes ? PATTERN_ROOM : LABEL_ROOM);
+    // "Nur Löcher" names its helper lines and the reference outside the drawing: room as for lanes.
+    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || sketch.s.holes ? PATTERN_ROOM : LABEL_ROOM);
     untouched = true;
   }
   /** No pan or zoom by hand since the last fit: a new canvas size fits again. */
@@ -457,7 +459,7 @@
     x: number;
     y: number;
     text: string;
-    kind: 'size' | 'mark' | 'tag' | 'sub' | 'ask';
+    kind: 'size' | 'mark' | 'tag' | 'sub' | 'ask' | 'help' | 'ref';
     tone?: Tone;
     on?: boolean;
     tap?: SizeTap;
@@ -478,6 +480,8 @@
     if (i.kind === 'ask') return { w: 68, h: 30 };
     if (i.kind === 'mark') return { w: i.text.length * 9 + 8, h: 22 };
     if (i.kind === 'sub') return { w: i.text.length * 7 + 8, h: 18 };
+    if (i.kind === 'help') return { w: i.text.length * 7.2 + 8, h: 18 };
+    if (i.kind === 'ref') return { w: i.text.length * 8 + 8, h: 18 };
     return { w: i.text.length * 8.4 + 14, h: 22 };
   }
 
@@ -742,6 +746,7 @@
     sizeScene(items);
     askScene(items);
     angleScene(items, strokes);
+    helpScene(items);
     items.push(...pat.filter((i) => i.kind === 'tag'), ...pat.filter((i) => i.kind === 'sub'));
     items.sort((a, b) => (a.optional ? 1 : 0) - (b.optional ? 1 : 0));
     const obstacles: (Obstacle & { key?: string })[] = [];
@@ -763,6 +768,8 @@
     }
     for (const st of strokes) if (st.seg) obstacles.push({ kind: 'seg', a: st.seg[0], b: st.seg[1], key: st.key });
     for (const r of rings) obstacles.push({ kind: 'ring', c: { x: r.cx, y: r.cy }, r: r.r });
+    // The reference cross: no size goes on it.
+    if (refMark) obstacles.push({ kind: 'box', box: { x0: refMark.x - 18, y0: refMark.y - 18, x1: refMark.x + 18, y1: refMark.y + 18 } });
     // The lanes of pattern sizes keep out everything but the pattern sizes themselves.
     for (const box of bands) obstacles.push({ kind: 'box', box, key: 'lane' });
     const placed = place(
@@ -802,6 +809,37 @@
   /** Entities not fully defined yet: drawn dashed. */
   const free = $derived(new Set(sketch.free));
 
+  /** "Nur Löcher": the reference point, an orange cross like the laser crosshair it is found with. */
+  const ref = $derived(sketch.s.holes ? reference(sketch.s) : null);
+  const refMark = $derived(ref ? { x: sx(ref.x), y: sy(ref.y) } : null);
+
+  /**
+   * The name of each helper line ("Hilfslinie · Kante vorne") at its far end, away from the part,
+   * and "Bezug" beside the cross: placed like the sizes, so neither covers the other nor leaves the view.
+   */
+  function helpScene(items: Item[]) {
+    const s = sketch.s;
+    const t = say.holes;
+    for (const e of s.ents) {
+      if (e.kind !== 'line' || !isHelp(e)) continue;
+      const edge = edgeOf(s, e, ref);
+      const text = edge ? `${t.help} · ${t.edge[edge]}` : t.help;
+      const a = point(s, e.a);
+      const b = point(s, e.b);
+      const w = boxOf({ kind: 'help', text }).w;
+      if (edge === 'left') {
+        // Over its upper end, starting at the line: a long text left of it would leave the view.
+        const top = a.y > b.y ? a : b;
+        items.push({ key: `h:${e.id}`, x: sx(top.x) + w / 2 - 4, y: sy(top.y) - 16, text, kind: 'help', dir: { x: 0, y: -1 } });
+      } else {
+        // Under the line, its text ending at the right end.
+        const right = a.x > b.x ? a : b;
+        items.push({ key: `h:${e.id}`, x: sx(right.x) - w / 2, y: sy(right.y) + 16, text, kind: 'help', dir: { x: 0, y: 1 } });
+      }
+    }
+    if (refMark) items.push({ key: 'ref', x: refMark.x - 30, y: refMark.y + 30, text: t.refTag, kind: 'ref', dir: { x: -0.7, y: 0.7 } });
+  }
+
   /** What the current tool would draw with the finger where it is. */
   const preview = $derived.by(() => {
     const p = hover;
@@ -824,6 +862,7 @@
     const h = say.hint;
     const next = pending.length > 0;
     if (sketch.lineFor !== null) return h.pickLine;
+    if (sketch.refFor) return say.holes.pickRef;
     const shown = sketch.s.pats.find((p: Pattern) => active.has(p.id));
     if (sketch.tool === 'select' && shown) return shown.kind === 'row' && shown.spread === 'edges' ? say.pattern.followEdges : say.pattern.followHint;
     return {
@@ -879,8 +918,15 @@
       {/each}
     {/each}
     {#each sketch.s.ents as e (e.id)}
-      <path class="ent" class:sel={sketch.sel.includes(e.id)} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+      <path class="ent" class:help={isHelp(e)} class:sel={sketch.sel.includes(e.id)} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
     {/each}
+    {#if refMark}
+      <!-- The reference: an orange cross like the laser crosshair it is found with at the machine. -->
+      <g class="refmark" aria-hidden="true">
+        <circle cx={refMark.x} cy={refMark.y} r="11" />
+        <path d="M{refMark.x - 18} {refMark.y}H{refMark.x + 18}M{refMark.x} {refMark.y - 18}V{refMark.y + 18}" />
+      </g>
+    {/if}
     {#each scene.rings as r (r.key)}<circle class="ring" cx={r.cx} cy={r.cy} r={r.r} />{/each}
     {#each scene.strokes as st (st.key)}
       <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={st.on} d={st.d} />
@@ -908,6 +954,10 @@
         <!-- A size is a small plate of its own, readable on any line or grid behind it. -->
         <rect class="pill" class:on={l.on} x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="5" />
         <text class="size" class:on={l.on} x={l.x} y={l.y}>{l.text}</text>
+      {:else if l.kind === 'help'}
+        <text class="helptag" x={l.x} y={l.y}>{l.text}</text>
+      {:else if l.kind === 'ref'}
+        <text class="reftag" x={l.x} y={l.y}>{l.text}</text>
       {:else}
         <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
       {/if}
@@ -962,6 +1012,32 @@
     stroke: var(--text);
     stroke-width: 2;
     stroke-linecap: round;
+  }
+  /* A helper line: carries sizes, never cut. */
+  .ent.help {
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+    stroke-dasharray: 10 6;
+  }
+  text.helptag {
+    fill: var(--text-2);
+    font-family: var(--font-ui);
+    font-size: 13px;
+  }
+  .refmark {
+    pointer-events: none;
+  }
+  .refmark circle,
+  .refmark path {
+    fill: none;
+    stroke: var(--arc);
+    stroke-width: 2;
+  }
+  text.reftag {
+    fill: var(--arc);
+    font-family: var(--font-ui);
+    font-size: 13px;
+    font-weight: 700;
   }
   /* Not fully defined yet. */
   .ent.free {

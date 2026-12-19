@@ -67,7 +67,12 @@ export function torchLine(wpos: { x: number; y: number; z: number } | null): str
 }
 
 /** `27 Konturen in 3:12`; without a known start `27 Konturen geschnitten`. */
-export function finishTitle(contours: number, ms: number | null): string {
+export function finishTitle(contours: number, ms: number | null, holes = false): string {
+  // A hole pattern counts holes (rule 4: the operator's word, not "Konturen").
+  if (holes) {
+    const pt = m().machine.part;
+    return ms === null || ms < 0 ? pt.holesCut(contours) : pt.holesIn(contours, minutesText(ms / 1000));
+  }
   const t = m().machine.finished;
   return ms === null || ms < 0 ? m().jobRun.outcome.cut(contours) : t.title(contours, minutesText(ms / 1000));
 }
