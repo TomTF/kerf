@@ -1,6 +1,12 @@
 <script lang="ts" module>
+  /**
+   * The keypad takes the keyboard at once (digits, comma, Enter, Escape). Not right away: the
+   * backdrop around it is moved to the end of <body> (portal) after this runs, and moving a node
+   * drops its focus. So it is taken a frame later, once the keypad sits where it stays.
+   */
   function focus(node: HTMLElement) {
-    node.focus();
+    const id = requestAnimationFrame(() => node.focus({ preventScroll: true }));
+    return { destroy: () => cancelAnimationFrame(id) };
   }
 </script>
 
