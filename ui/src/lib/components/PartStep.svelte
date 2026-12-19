@@ -104,7 +104,7 @@
       {:else}
         <li class="row" class:set={tour.set} class:optional={!tour.set}>
           <span class="mark" aria-hidden="true">{tour.set ? '✓' : '•'}</span>
-          <span class="text"><span class="name">{t.tourName}</span><span class="state" class:warn={!tour.set}>&nbsp;· {tour.state}</span></span>
+          <span class="text"><span class="name">{t.tourName}</span><span class="state">&nbsp;· {tour.state}</span></span>
           <Button variant="quiet" state={holeSetup.tourBlock ? 'locked' : 'ready'} why={holeSetup.tourBlock} onclick={() => void holeSetup.tour()}
             ><span class="moves-dot"></span>{tour.set ? t.tourAgain : t.tourName}</Button
           >
@@ -182,18 +182,23 @@
     font-weight: 600;
     color: var(--warn);
   }
+  /* One grid for all rows with a fixed button column, so every button in the step has the
+     same width; a long label wraps inside its button. */
   .rows {
     margin: 0;
     padding: 0;
     list-style: none;
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: 14px minmax(0, 1fr) 11.5rem;
+    column-gap: var(--space-2);
+  }
+  .rows > li {
+    grid-column: 1 / -1;
   }
   .row {
     display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
+    grid-template-columns: subgrid;
     align-items: center;
-    column-gap: var(--space-2);
     min-height: var(--touch);
     padding: 2px 0;
     border-top: 1px solid var(--border);
@@ -255,10 +260,24 @@
   }
   .part :global(.btn) {
     padding-inline: 12px;
-    white-space: nowrap;
+  }
+  .row :global(.btn) {
+    white-space: normal;
+    line-height: 1.2;
   }
   .btns {
     display: flex;
+    flex-direction: column;
     gap: var(--space-1);
+  }
+  .row > :global(:nth-child(3)) {
+    justify-self: stretch;
+  }
+  .row > :global(:nth-child(3).btn),
+  .row > :global(:nth-child(3) .btn) {
+    width: 100%;
+  }
+  .btns > :global(.btn) {
+    width: 100%;
   }
 </style>
