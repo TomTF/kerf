@@ -1,6 +1,6 @@
 /**
  * The operator's own cut values: changes to the guide values of the cut table, and the mark
- * "checked after a test cut", per torch, material and thickness. They go into the job exactly
+ * "checked after a test cut", per torch, cartridge, material and thickness. They go into the job exactly
  * like the table values (`applyOverride`), so they also change the sheet fingerprint.
  */
 import { m } from '../i18n/i18n.svelte';
@@ -34,11 +34,22 @@ export const CUT_LIMITS: Record<CutField, { min: number; max: number }> = {
   cutHeight: { min: 0.3, max: 9.9 },
 };
 
-/** Pierce height above cut height (mm), as the table keeps it. */
-const HEIGHT_GAP = 0.1;
+/** Pierce height may equal the cut height (FineCut on mild steel: 3,5 / 3,5 mm), never be below it. */
+const HEIGHT_GAP = 0;
 
-export function cutKey(c: { torch: string; material: string; thickness: number }): string {
-  return `${c.torch}|${c.material}|${c.thickness}`;
+/** The cartridges of the cut table, in the order of the switch. Saved data without one is the standard cartridge. */
+export const CARTRIDGES = ['Standard', 'FineCut', 'FineCut langsam'] as const;
+export const STANDARD_CARTRIDGE = CARTRIDGES[0];
+
+export const cartridgeOf = (c: { cartridge?: string }): string => c.cartridge ?? STANDARD_CARTRIDGE;
+
+/**
+ * Key of a cut table entry. The standard cartridge keeps the old key, so stored values from before
+ * the FineCut cartridge still belong to it.
+ */
+export function cutKey(c: { torch: string; cartridge?: string; material: string; thickness: number }): string {
+  const base = `${c.torch}|${c.material}|${c.thickness}`;
+  return cartridgeOf(c) === STANDARD_CARTRIDGE ? base : `${base}|${c.cartridge}`;
 }
 
 /**
@@ -50,7 +61,7 @@ export function applyOverride(base: CutParams, o: CutOverride | undefined): CutP
   const own = Object.keys(o.values).length > 0;
   const c = { ...base, ...o.values, checked: !!o.checkedAt || (!own && base.checked) };
   // Never pierce at or below the cut height: then the table's pair holds.
-  return c.pierceHeight > c.cutHeight ? c : { ...c, pierceHeight: base.pierceHeight, cutHeight: base.cutHeight };
+  return c.pierceHeight >= c.cutHeight ? c : { ...c, pierceHeight: base.pierceHeight, cutHeight: base.cutHeight };
 }
 
 /** Range of one field, given the other values (pierce height stays above cut height). */
@@ -107,7 +118,7 @@ export function readOverrides(raw: unknown): CutOverrides {
       }
     }
     // Heights that crossed over are dropped together; the table's pair is safe.
-    if (kept.pierceHeight !== undefined && kept.cutHeight !== undefined && kept.pierceHeight <= kept.cutHeight) {
+    if (kept.pierceHeight !== undefined && kept.cutHeight !== undefined && kept.pierceHeight < kept.cutHeight) {
       delete kept.pierceHeight;
       delete kept.cutHeight;
     }

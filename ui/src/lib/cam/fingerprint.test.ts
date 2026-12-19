@@ -17,6 +17,7 @@ const DEFAULT_OPTIONS: CamOptions = {
 
 const cut: CutParams = {
   torch: 'Maschinenbrenner',
+  cartridge: 'Standard',
   material: 'Baustahl',
   thickness: 3,
   current: 45,
@@ -80,6 +81,13 @@ describe('hashText', () => {
 
 describe('sheetFingerprint', () => {
   const base = sheetFingerprint(state());
+
+  it('tells the cartridges apart, and keeps the standard one as it was', () => {
+    const fine = { ...cut, cartridge: 'FineCut' };
+    expect(sheetFingerprint(state({ cartridge: 'FineCut', cut: fine }))).not.toBe(base);
+    expect(sheetFingerprint(state({ cartridge: 'FineCut langsam', cut: { ...fine, cartridge: 'FineCut langsam' } }))).not.toBe(sheetFingerprint(state({ cartridge: 'FineCut', cut: fine })));
+    expect(sheetFingerprint(state({ cartridge: undefined }))).toBe(base);
+  });
 
   it('is the same for the same sheet, part ids and the sheet itself aside', () => {
     expect(sheetFingerprint(state())).toBe(base);

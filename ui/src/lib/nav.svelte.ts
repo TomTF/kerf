@@ -7,7 +7,7 @@ import type { CutRating } from './finish';
  */
 export interface CutHelp {
   rating: Exclude<CutRating, 'good'>;
-  entry: { torch: string; material: string; thickness: number } | null;
+  entry: { torch: string; cartridge?: string; material: string; thickness: number } | null;
 }
 
 /**

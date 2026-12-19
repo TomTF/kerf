@@ -129,7 +129,7 @@
 <div class="page">
   <header class="head">
     <Button variant="quiet" onclick={onclose}>‹ {t.back}</Button>
-    <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}</span>{/if}</h2>
+    <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}{#if cut.cartridge !== 'Standard'}&nbsp;· {dataName(cut.cartridge)}{/if}</span>{/if}</h2>
     <span class="spacer"></span>
     <span class="state" class:ok={cut?.checked && plate.cutOverride?.checkedAt}>
       {#if cut?.checked && plate.cutOverride?.checkedAt}✓ {checkedText(plate.cutOverride.checkedAt)}{:else if changed}{t.own(changed)}{:else}{t.guide}{/if}

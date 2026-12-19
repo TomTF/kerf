@@ -22,6 +22,7 @@ afterEach(() => {
 
 const entry = (material: string, thickness: number, torch = 'Maschinenbrenner'): CutParams => ({
   torch,
+  cartridge: 'Standard',
   material,
   thickness,
   current: 45,
@@ -135,17 +136,28 @@ describe('the end of a run', () => {
 
 describe('the feed a run cut with', () => {
   it('reads the cut data from the head of a Kerf job, in either language', () => {
-    expect(jobCut(HEAD_DE)).toEqual({ material: 'Baustahl', thickness: 1.5, torch: 'Maschinenbrenner', feed: 2540 });
-    expect(jobCut(HEAD_EN)).toEqual({ material: 'Baustahl', thickness: 3, torch: 'Maschinenbrenner', feed: 2540 });
+    expect(jobCut(HEAD_DE)).toEqual({ material: 'Baustahl', thickness: 1.5, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 2540 });
+    expect(jobCut(HEAD_EN)).toEqual({ material: 'Baustahl', thickness: 3, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 2540 });
     expect(jobCut('G0 X0\nM3 S1000\n')).toBeNull();
   });
 
+  it('reads the cartridge from the head and takes its table entry', () => {
+    const head = (s: string) => `%\n(THC target: 90 V)\n(Pierces: 1, cut length: 40 mm, time approx. 0:05)\n(Kerf: x)\n${s}\n(Feed 8900 mm/min, F)\n`;
+    expect(jobCut(head('(Material: Baustahl 1 mm, 40 A, Maschinenbrenner, FineCut)'))).toMatchObject({ torch: 'Maschinenbrenner', cartridge: 'FineCut', thickness: 1 });
+    expect(jobCut(head('(Material: Edelstahl 0,5 mm, 30 A, Maschinenbrenner, FineCut langsam, Richtwerte)'))).toMatchObject({ cartridge: 'FineCut langsam', thickness: 0.5 });
+    expect(jobCut(head('(Material: Baustahl 3 mm, 45 A, Maschinenbrenner, Richtwerte)'))).toMatchObject({ torch: 'Maschinenbrenner', cartridge: 'Standard' });
+    const fine = { ...entry('Baustahl', 1), cartridge: 'FineCut' };
+    const table = [entry('Baustahl', 1), fine];
+    expect(tableEntry(table, { material: 'Baustahl', thickness: 1, torch: 'Maschinenbrenner', cartridge: 'FineCut', feed: 1 })).toBe(fine);
+    expect(tableEntry(table, { material: 'Baustahl', thickness: 1, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 1 })).toBe(table[0]);
+  });
+
   it('finds the table entry by torch, material and thickness', () => {
-    expect(tableEntry(TABLE, { material: 'Baustahl', thickness: 1.5, torch: 'Maschinenbrenner', feed: 2540 })).toBe(TABLE[1]);
-    expect(tableEntry(TABLE, { material: 'Baustahl', thickness: 3, torch: 'Handbrenner', feed: 2540 })).toBe(TABLE[3]);
-    expect(tableEntry(TABLE, { material: 'Kupfer', thickness: 3, torch: 'Maschinenbrenner', feed: 2540 })).toBeNull();
+    expect(tableEntry(TABLE, { material: 'Baustahl', thickness: 1.5, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 2540 })).toBe(TABLE[1]);
+    expect(tableEntry(TABLE, { material: 'Baustahl', thickness: 3, torch: 'Handbrenner', cartridge: 'Standard', feed: 2540 })).toBe(TABLE[3]);
+    expect(tableEntry(TABLE, { material: 'Kupfer', thickness: 3, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 2540 })).toBeNull();
     // The head spells umlauts out: a table name with one still matches.
-    expect(tableEntry([entry('Messing hart, gewälzt', 2)], { material: 'Messing hart, gewaelzt', thickness: 2, torch: 'Maschinenbrenner', feed: 1 })).not.toBeNull();
+    expect(tableEntry([entry('Messing hart, gewälzt', 2)], { material: 'Messing hart, gewaelzt', thickness: 2, torch: 'Maschinenbrenner', cartridge: 'Standard', feed: 1 })).not.toBeNull();
   });
 
   it('scales the feed by the override, whole mm/min within the limits of the cut data', () => {

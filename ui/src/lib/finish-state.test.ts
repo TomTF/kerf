@@ -73,6 +73,7 @@ vi.mock('./cam/wasm', () => {
   class CamError extends Error {}
   const entry = (thickness: number): CutParams => ({
     torch: 'Maschinenbrenner',
+    cartridge: 'Standard',
     material: 'Baustahl',
     thickness,
     current: 45,
@@ -536,7 +537,7 @@ describe('Wie war der Schnitt?', () => {
     expect(f.finish.rating).toBe('good');
     f.finish.rate('drossBelow', go);
     expect(go).toHaveBeenCalledOnce();
-    expect(nav.cutHelp).toEqual({ rating: 'drossBelow', entry: { torch: 'Maschinenbrenner', material: 'Baustahl', thickness: 3 } });
+    expect(nav.cutHelp).toEqual({ rating: 'drossBelow', entry: { torch: 'Maschinenbrenner', cartridge: 'Standard', material: 'Baustahl', thickness: 3 } });
   });
 
   it('does not switch the material in Schneiden unasked: a notice says what to choose', async () => {

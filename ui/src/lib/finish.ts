@@ -4,7 +4,7 @@
  * the cut rating, the feed the run cut with, to keep in the material's cut data, and where the
  * torch stands after it.
  */
-import { CUT_LIMITS } from './cam/cut-overrides';
+import { CUT_LIMITS, STANDARD_CARTRIDGE, cartridgeOf } from './cam/cut-overrides';
 import type { CutParams } from './cam/types';
 import { num } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
@@ -86,25 +86,27 @@ export interface JobCut {
   material: string;
   thickness: number;
   torch: string;
+  /** 'Standard' when the head names none. */
+  cartridge: string;
   /** Feed of the cut (mm/min). */
   feed: number;
 }
 
 const NUMBER = String.raw`(\d+(?:[.,]\d+)?)`;
-const MATERIAL = new RegExp(String.raw`^\(Material: (.+?) ${NUMBER} mm, ${NUMBER} A, (.+?)(?:, (?:Richtwerte|guide values))?\)\s*$`, 'm');
+const MATERIAL = new RegExp(String.raw`^\(Material: (.+?) ${NUMBER} mm, ${NUMBER} A, (.+?)(?:, (FineCut langsam|FineCut))?(?:, (?:Richtwerte|guide values))?\)\s*$`, 'm');
 const FEED = new RegExp(String.raw`^\((?:Vorschub|Feed) ${NUMBER} mm\/min`, 'm');
 const toNumber = (s: string) => Number(s.replace(',', '.'));
 
 /**
  * Reads the head of a job Kerf made (kerf-cam gcode.rs writes `(Material: Baustahl 3 mm, 45 A,
- * Maschinenbrenner)` and `(Vorschub 2540 mm/min, …)`, in German or English).
+ * Maschinenbrenner)`, with `, FineCut` after the torch for a FineCut cartridge, and `(Vorschub 2540 mm/min, …)`, in German or English).
  */
 export function jobCut(text: string): JobCut | null {
   const head = text.slice(0, 2000);
   const mat = MATERIAL.exec(head);
   const feed = FEED.exec(head);
   if (!mat || !feed) return null;
-  return { material: mat[1]!, thickness: toNumber(mat[2]!), torch: mat[4]!, feed: toNumber(feed[1]!) };
+  return { material: mat[1]!, thickness: toNumber(mat[2]!), torch: mat[4]!, cartridge: mat[5] ?? STANDARD_CARTRIDGE, feed: toNumber(feed[1]!) };
 }
 
 /** Names as the job head writes them: ASCII only (kerf-cam spells umlauts out). */
@@ -124,7 +126,7 @@ function ascii(s: string): string {
 export function tableEntry(table: readonly CutParams[], c: JobCut): CutParams | null {
   return (
     table.find(
-      (e) => ascii(e.material) === ascii(c.material) && ascii(e.torch) === ascii(c.torch) && Math.abs(e.thickness - c.thickness) < 1e-6,
+      (e) => ascii(e.material) === ascii(c.material) && ascii(e.torch) === ascii(c.torch) && cartridgeOf(e) === c.cartridge && Math.abs(e.thickness - c.thickness) < 1e-6,
     ) ?? null
   );
 }

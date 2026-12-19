@@ -27,6 +27,8 @@ export interface Placement {
 export interface CutParams {
   /** 'Maschinenbrenner' or 'Handbrenner'. */
   torch: string;
+  /** 'Standard' (45 A cartridge), 'FineCut' or 'FineCut langsam'. */
+  cartridge: string;
   material: string;
   thickness: number;
   current: number;

@@ -8,6 +8,7 @@ import { locale } from '../i18n/i18n.svelte';
 
 const base: CutParams = {
   torch: 'Maschinenbrenner',
+  cartridge: 'Standard',
   material: 'Baustahl',
   thickness: 3,
   current: 45,
@@ -36,6 +37,19 @@ describe('cut overrides', () => {
     expect(cutKey(base)).toBe('Maschinenbrenner|Baustahl|3');
     expect(cutKey({ ...base, thickness: 1.5 })).not.toBe(cutKey(base));
     expect(cutKey({ ...base, torch: 'Handbrenner' })).not.toBe(cutKey(base));
+  });
+
+  it('keys the standard cartridge as before and the FineCut ones apart', () => {
+    expect(cutKey({ ...base, cartridge: 'Standard' })).toBe('Maschinenbrenner|Baustahl|3');
+    expect(cutKey({ torch: 'Maschinenbrenner', material: 'Baustahl', thickness: 3 })).toBe('Maschinenbrenner|Baustahl|3');
+    expect(cutKey({ ...base, cartridge: 'FineCut' })).toBe('Maschinenbrenner|Baustahl|3|FineCut');
+    expect(cutKey({ ...base, cartridge: 'FineCut langsam' })).not.toBe(cutKey({ ...base, cartridge: 'FineCut' }));
+  });
+
+  it('reads overrides stored before the cartridge existed as the standard cartridge', () => {
+    const old = readOverrides({ 'Maschinenbrenner|Baustahl|3': { values: { feed: 3000 } } });
+    expect(applyOverride(base, old[cutKey(base)]).feed).toBe(3000);
+    expect(old[cutKey({ ...base, cartridge: 'FineCut' })]).toBeUndefined();
   });
 
   it('leaves the table entry alone without an override', () => {
@@ -97,9 +111,9 @@ describe('cut overrides', () => {
     expect(cam.cutTable().filter((c) => c.feed > MAX_XY_RATE).every((c) => c.thickness <= 1.5)).toBe(true);
   });
 
-  it('keeps the pierce height above the cut height', () => {
-    expect(fieldRange('pierceHeight', base)).toEqual({ min: 1.6, max: 10 });
-    expect(fieldRange('cutHeight', base)).toEqual({ min: 0.3, max: 3.7 });
+  it('keeps the pierce height at or above the cut height', () => {
+    expect(fieldRange('pierceHeight', base)).toEqual({ min: 1.5, max: 10 });
+    expect(fieldRange('cutHeight', base)).toEqual({ min: 0.3, max: 3.8 });
     expect(fieldRange('feed', base)).toEqual({ min: 50, max: MAX_XY_RATE });
     // A stored pair that crossed over falls back to the table's pair.
     const c = applyOverride(base, { values: { pierceHeight: 1.2 } });

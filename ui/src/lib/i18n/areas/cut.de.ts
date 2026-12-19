@@ -71,6 +71,12 @@ export const cutDe = {
     material: {
       title: 'Material',
       torch: 'Brenner',
+      cartridge: 'Kartusche',
+      cartridgeHelp: 'FineCut: schmalere Fuge, für feine Konturen in dünnem Blech. Langsam: für kleine Löcher und langsame Bewegungen.',
+      cartridgeLocked: 'FineCut gibt es nur für Baustahl und Edelstahl bis 4 mm.',
+      /** After a switch: the current differs per row and is set on the Powermax. */
+      cartridgeSet: (name: string, amps: string) => `${name}: am Powermax ${amps} A einstellen.`,
+      currentHint: 'am Powermax einstellen',
       kerfShort: 'Fuge',
       change: 'Ändern',
       /** A cut rated in Fertig (other than "Gut"), at the top of the open cut data. */

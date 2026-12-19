@@ -18,6 +18,7 @@ vi.mock('../cam/wasm', () => {
   class CamError extends Error {}
   const entry = (thickness: number): CutParams => ({
     torch: 'Maschinenbrenner',
+    cartridge: 'Standard',
     material: 'Baustahl',
     thickness,
     current: 45,

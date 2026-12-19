@@ -16,7 +16,7 @@
 use crate::Lang;
 use crate::cam::{CamOptions, PathKind, Plan, Toolpath, estimate_seconds};
 use crate::geom::{Vertex, arc_center};
-use crate::table::CutParams;
+use crate::table::{CARTRIDGES, CutParams};
 use std::fmt::Write;
 
 /// The probe searches this far (mm) below the sheet's underside at the work zero: a sheet a
@@ -305,11 +305,17 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     let _ = writeln!(g, "(Kerf: {})", plain(name));
     let _ = writeln!(
         g,
-        "(Material: {} {} mm, {} A, {}{})",
+        "(Material: {} {} mm, {} A, {}{}{})",
         plain(&cut.material),
         dec(l, cut.thickness),
         num(cut.current),
         plain(&cut.torch),
+        // The standard 45 A cartridge is the default and stays unnamed (older files agree).
+        if cut.cartridge == CARTRIDGES[0] {
+            String::new()
+        } else {
+            format!(", {}", plain(&cut.cartridge))
+        },
         if cut.checked {
             ""
         } else {
@@ -688,6 +694,49 @@ mod tests {
             assert!(!g_en.contains(word), "{word} in {g_en}");
         }
         assert!(g_de.contains("- Teil 2: Aussenkontur)"), "{g_de}");
+    }
+
+    #[test]
+    fn header_names_the_cartridge_and_its_current() {
+        let o = CamOptions::default();
+        let part = Placement {
+            shape: Template::Ring { d: 40.0, d_in: 5.0 }.shape().unwrap(),
+            x: 20.0,
+            y: 20.0,
+            rot: 0.0,
+            name: String::new(),
+        };
+        let head = |cut: &CutParams| {
+            let g = program(
+                "Blech",
+                &plan(std::slice::from_ref(&part), cut, &o),
+                cut,
+                &o,
+            )
+            .unwrap();
+            g.lines()
+                .find(|l| l.starts_with("(Material"))
+                .unwrap()
+                .to_string()
+        };
+        let pick = |cartridge: &str, material: &str, t: f64| {
+            crate::table::builtin()
+                .into_iter()
+                .find(|c| c.cartridge == cartridge && c.material == material && c.thickness == t)
+                .unwrap()
+        };
+        assert_eq!(
+            head(&pick("Standard", "Baustahl", 3.0)),
+            "(Material: Baustahl 3 mm, 45 A, Maschinenbrenner)"
+        );
+        assert_eq!(
+            head(&pick("FineCut", "Baustahl", 1.0)),
+            "(Material: Baustahl 1 mm, 40 A, Maschinenbrenner, FineCut)"
+        );
+        assert_eq!(
+            head(&pick("FineCut langsam", "Edelstahl", 0.5)),
+            "(Material: Edelstahl 0,5 mm, 30 A, Maschinenbrenner, FineCut langsam)"
+        );
     }
 
     #[test]

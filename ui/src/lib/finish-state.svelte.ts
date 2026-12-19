@@ -280,7 +280,7 @@ class FinishState {
       notice.show(t.otherMaterial(materialName(c), materialName(plate)));
       return;
     }
-    nav.cutHelp = { rating: r, entry: { torch: e.torch, material: e.material, thickness: e.thickness } };
+    nav.cutHelp = { rating: r, entry: { torch: e.torch, cartridge: e.cartridge, material: e.material, thickness: e.thickness } };
     go();
   }
 

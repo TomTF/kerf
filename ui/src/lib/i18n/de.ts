@@ -270,6 +270,9 @@ export const de = {
   data: {
     Maschinenbrenner: 'Maschinenbrenner',
     Handbrenner: 'Handbrenner',
+    Standard: 'Standard 45 A',
+    FineCut: 'FineCut',
+    'FineCut langsam': 'FineCut langsam',
     Baustahl: 'Baustahl',
     Edelstahl: 'Edelstahl',
     Aluminium: 'Aluminium',

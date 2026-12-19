@@ -7,6 +7,8 @@ import type { CamOptions, CutParams, Template } from './types';
 export interface SheetState {
   parts: { name: string; template: Template; x: number; y: number; rot: number }[];
   torch: string;
+  /** Absent for the standard cartridge, so its keys stay as they were. */
+  cartridge?: string;
   material: string;
   thickness: number;
   options: CamOptions;
@@ -60,6 +62,7 @@ export function sheetFingerprint(s: SheetState): string {
     stableText({
       parts: s.parts.map((p) => ({ name: p.name, template: p.template, x: p.x, y: p.y, rot: p.rot })),
       torch: s.torch,
+      cartridge: s.cartridge,
       material: s.material,
       thickness: s.thickness,
       options: s.options,

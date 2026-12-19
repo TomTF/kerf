@@ -15,6 +15,10 @@ pub struct CutParams {
     /// "Maschinenbrenner" or "Handbrenner".
     #[serde(default = "machine_torch")]
     pub torch: String,
+    /// "Standard" (45 A cartridge), "FineCut" (High Speed chart) or "FineCut langsam" (Low Speed).
+    /// Saved data without it is the standard cartridge.
+    #[serde(default = "standard_cartridge")]
+    pub cartridge: String,
     /// e.g. "Baustahl".
     pub material: String,
     /// Sheet thickness (mm).
@@ -80,6 +84,57 @@ fn machine_torch() -> String {
     TORCHES[0].into()
 }
 
+fn standard_cartridge() -> String {
+    CARTRIDGES[0].into()
+}
+
+pub const CARTRIDGES: [&str; 3] = ["Standard", "FineCut", "FineCut langsam"];
+
+/// One row of a FineCut chart: thickness, current, cut height, pierce height, pierce delay,
+/// speed, arc voltage, kerf.
+type FineRow = (f64, f64, f64, f64, f64, f64, f64, f64);
+
+const FINE_MILD_FAST: &[FineRow] = &[
+    (0.5, 40.0, 3.5, 3.5, 0.0, 8900.0, 90.0, 0.9),
+    (0.6, 40.0, 3.5, 3.5, 0.0, 8900.0, 91.0, 0.8),
+    (0.8, 40.0, 3.5, 3.5, 0.0, 8900.0, 91.0, 0.7),
+    (1.0, 40.0, 3.5, 3.5, 0.0, 8900.0, 91.0, 0.6),
+    (1.5, 45.0, 3.5, 3.5, 0.2, 6500.0, 87.0, 0.7),
+    (2.0, 45.0, 3.5, 3.5, 0.3, 5200.0, 89.0, 0.6),
+    (3.0, 45.0, 3.5, 3.5, 0.4, 2750.0, 87.0, 0.8),
+    (4.0, 45.0, 3.5, 3.5, 0.6, 2250.0, 91.0, 0.6),
+];
+const FINE_MILD_SLOW: &[FineRow] = &[
+    (0.5, 30.0, 3.5, 3.5, 0.0, 3800.0, 96.0, 1.0),
+    (0.6, 30.0, 3.5, 3.5, 0.0, 3800.0, 95.0, 1.0),
+    (0.8, 35.0, 3.5, 3.5, 0.0, 3800.0, 93.0, 1.0),
+    (1.0, 40.0, 3.5, 3.5, 0.0, 3800.0, 93.0, 1.0),
+    (1.5, 40.0, 3.5, 3.5, 0.2, 3800.0, 89.0, 0.9),
+    (2.0, 40.0, 3.5, 3.5, 0.3, 2370.0, 91.0, 1.1),
+    (3.0, 45.0, 3.5, 3.5, 0.4, 2750.0, 87.0, 0.8),
+    (4.0, 45.0, 3.5, 3.5, 0.6, 2250.0, 91.0, 0.6),
+];
+const FINE_STAINLESS_FAST: &[FineRow] = &[
+    (0.5, 40.0, 0.5, 3.5, 0.0, 8900.0, 69.0, 0.6),
+    (0.6, 40.0, 0.5, 3.5, 0.0, 8900.0, 63.0, 0.6),
+    (0.8, 40.0, 0.5, 3.5, 0.0, 8900.0, 64.0, 0.5),
+    (1.0, 40.0, 0.5, 3.5, 0.1, 8900.0, 64.0, 0.3),
+    (1.5, 45.0, 0.5, 3.5, 0.3, 6300.0, 62.0, 0.4),
+    (2.0, 45.0, 0.5, 3.5, 0.4, 4800.0, 61.0, 0.4),
+    (3.0, 45.0, 0.5, 3.5, 0.5, 2550.0, 66.0, 0.7),
+    (4.0, 45.0, 0.5, 3.5, 0.7, 1050.0, 73.0, 1.2),
+];
+const FINE_STAINLESS_SLOW: &[FineRow] = &[
+    (0.5, 30.0, 0.5, 3.5, 0.0, 3800.0, 74.0, 0.8),
+    (0.6, 30.0, 0.5, 3.5, 0.0, 3800.0, 71.0, 0.7),
+    (0.8, 30.0, 0.5, 3.5, 0.0, 3800.0, 68.0, 0.6),
+    (1.0, 40.0, 0.5, 3.5, 0.1, 3800.0, 68.0, 0.6),
+    (1.5, 40.0, 0.5, 3.5, 0.3, 3600.0, 65.0, 0.5),
+    (2.0, 40.0, 0.5, 3.5, 0.4, 2850.0, 64.0, 0.5),
+    (3.0, 45.0, 0.5, 3.5, 0.5, 2550.0, 66.0, 0.7),
+    (4.0, 45.0, 0.5, 3.5, 0.7, 1050.0, 73.0, 1.2),
+];
+
 pub const TORCHES: [&str; 2] = ["Maschinenbrenner", "Handbrenner"];
 
 /// The built-in table.
@@ -94,6 +149,7 @@ pub fn builtin() -> Vec<CutParams> {
             for &(thickness, pierce_height, pierce_delay, feed, volts, kerf) in rows {
                 out.push(CutParams {
                     torch: torch.into(),
+                    cartridge: CARTRIDGES[0].into(),
                     material: material.into(),
                     thickness,
                     current: 45.0,
@@ -101,6 +157,31 @@ pub fn builtin() -> Vec<CutParams> {
                     pierce_height,
                     pierce_delay,
                     cut_height: CUT_HEIGHT,
+                    kerf,
+                    volts,
+                    checked: true,
+                });
+            }
+        }
+        for (cartridge, material, rows) in [
+            ("FineCut", "Baustahl", FINE_MILD_FAST),
+            ("FineCut langsam", "Baustahl", FINE_MILD_SLOW),
+            ("FineCut", "Edelstahl", FINE_STAINLESS_FAST),
+            ("FineCut langsam", "Edelstahl", FINE_STAINLESS_SLOW),
+        ] {
+            for &(thickness, current, cut_height, pierce_height, pierce_delay, feed, volts, kerf) in
+                rows
+            {
+                out.push(CutParams {
+                    torch: torch.into(),
+                    cartridge: cartridge.into(),
+                    material: material.into(),
+                    thickness,
+                    current,
+                    feed,
+                    pierce_height,
+                    pierce_delay,
+                    cut_height,
                     kerf,
                     volts,
                     checked: true,
@@ -116,9 +197,41 @@ mod tests {
     #[test]
     fn plausible() {
         let t = super::builtin();
-        assert_eq!(t.len(), 54);
+        assert_eq!(t.len(), 54 + 2 * 32);
         for p in &t {
-            assert!(p.pierce_height > p.cut_height && p.feed > 0.0 && p.kerf > 0.3 && p.checked);
+            assert!(p.pierce_height >= p.cut_height && p.feed > 0.0 && p.kerf > 0.2 && p.checked);
+            if p.cartridge == "Standard" {
+                assert!(p.pierce_height > p.cut_height && p.kerf > 0.3 && p.current == 45.0);
+            }
         }
+    }
+
+    #[test]
+    fn finecut_rows_only_for_thin_steel() {
+        let t = super::builtin();
+        let fine: Vec<_> = t.iter().filter(|p| p.cartridge != "Standard").collect();
+        assert_eq!(fine.len(), 64);
+        assert!(
+            fine.iter()
+                .all(|p| p.material != "Aluminium" && p.thickness <= 4.0)
+        );
+        let r = fine
+            .iter()
+            .find(|p| {
+                p.cartridge == "FineCut langsam" && p.material == "Edelstahl" && p.thickness == 0.8
+            })
+            .unwrap();
+        assert_eq!(
+            (r.current, r.feed, r.volts, r.kerf, r.cut_height),
+            (30.0, 3800.0, 68.0, 0.6, 0.5)
+        );
+    }
+
+    #[test]
+    fn saved_data_without_cartridge_is_standard() {
+        let mut v = serde_json::to_value(&super::builtin()[0]).unwrap();
+        v.as_object_mut().unwrap().remove("cartridge");
+        let p: super::CutParams = serde_json::from_value(v).unwrap();
+        assert_eq!(p.cartridge, "Standard");
     }
 }

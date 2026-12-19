@@ -15,7 +15,7 @@
   import CutDataPage from '../lib/components/CutDataPage.svelte';
   import HolePicture from '../lib/components/HolePicture.svelte';
   import { templateSize } from '../lib/cam/catalog';
-  import { checkedText } from '../lib/cam/cut-overrides';
+  import { CARTRIDGES, STANDARD_CARTRIDGE, checkedText } from '../lib/cam/cut-overrides';
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
   import type { Box } from '../lib/cam/layout';
   import { plate, type Removed } from '../lib/cam/plate.svelte';
@@ -140,6 +140,13 @@
   const planned = $derived(sheetPlan());
   const sel = $derived(plate.parts.find((p) => p.id === plate.selected) ?? null);
   const cut = $derived(plate.cut);
+  /** The table has FineCut rows, but not for this material or thickness: the switch says why they are off. */
+  const cartridgeLocked = $derived(plate.table.some((c) => c.cartridge !== STANDARD_CARTRIDGE) && plate.cartridges.length < CARTRIDGES.length);
+  /** Switching the cartridge: the current differs per row and is set on the Powermax. */
+  function pickCartridge(k: string) {
+    plate.setCut(plate.torch, plate.material, plate.thickness, k);
+    if (plate.cut) notice.show(t.material.cartridgeSet(dataName(k), num(plate.cut.current, 0)));
+  }
   const torches = $derived([...new Set(plate.table.map((c) => c.torch))]);
   const groups = $derived(groupParts(plate.parts));
   /** Parts of a kind whose web is too thin for this sheet: marked in the list like a layout fault. */
@@ -376,6 +383,14 @@
             {/each}
           </div>
         {/if}
+        {#if plate.cartridges.length > 1 || cartridgeLocked}
+          <div class="seg cartridge" role="group" aria-label={t.material.cartridge}>
+            {#each CARTRIDGES as k (k)}
+              <button type="button" class:sel={plate.cartridge === k} aria-pressed={plate.cartridge === k} disabled={!plate.cartridges.includes(k)} onclick={() => pickCartridge(k)}>{dataName(k)}</button>
+            {/each}
+          </div>
+          <p class="muted">{cartridgeLocked ? t.material.cartridgeLocked : t.material.cartridgeHelp}</p>
+        {/if}
         <div class="seg" role="group" aria-label={t.material.title}>
           {#each plate.materials as mat (mat)}
             <button type="button" class:sel={plate.material === mat} aria-pressed={plate.material === mat} onclick={() => plate.setCut(plate.torch, mat, plate.thickness)}>{dataName(mat)}</button>
@@ -389,7 +404,7 @@
         </div>
         {#if cut}
           <dl>
-            <dt>{t.material.current}</dt><dd>{n(cut.current)} A</dd>
+            <dt>{t.material.current}</dt><dd>{n(cut.current)} A{#if cut.cartridge !== STANDARD_CARTRIDGE}<small class="muted cur-hint">{t.material.currentHint}</small>{/if}</dd>
             <dt>{t.material.feed}</dt><dd>{n(cut.feed)} mm/min</dd>
             <dt>{t.material.volts}</dt><dd>{n(cut.volts)} V</dd>
             <dt>{t.material.kerf}</dt><dd>{n(cut.kerf)} mm</dd>
@@ -938,6 +953,19 @@
     margin: 0;
     font-family: var(--font-mono);
     text-align: right;
+  }
+  /* Below the amps, so the narrow column never scrolls sideways. */
+  .cur-hint {
+    display: block;
+    font-family: var(--font-ui);
+    font-size: 12px;
+  }
+  /* Three cartridges in the narrow column: a long name wraps inside its button. */
+  .cartridge button {
+    flex: 1 1 0;
+    min-width: 0;
+    white-space: normal;
+    line-height: 1.15;
   }
   .guide {
     margin: 0;

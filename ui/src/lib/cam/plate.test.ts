@@ -13,6 +13,7 @@ vi.stubGlobal('localStorage', {
 
 const entry = (material: string, thickness: number): CutParams => ({
   torch: 'Maschinenbrenner',
+  cartridge: 'Standard',
   material,
   thickness,
   current: 45,
@@ -382,6 +383,49 @@ describe('the stored layout', () => {
     expect(plate.parts).toHaveLength(2);
     expect([...plate.broken]).toEqual([2]);
     expect(plate.blocker).toBe('Ein Teil lässt sich nicht mehr berechnen, bitte entfernen');
+  });
+});
+
+describe('the FineCut cartridge', () => {
+  const fine = (material: string, thickness: number, cartridge = 'FineCut'): CutParams => ({ ...entry(material, thickness), cartridge, current: 40 });
+  beforeEach(() => {
+    fake.table = [entry('Baustahl', 1), entry('Baustahl', 3), entry('Baustahl', 6), entry('Aluminium', 3), fine('Baustahl', 1), fine('Baustahl', 3), fine('Baustahl', 1, 'FineCut langsam')];
+  });
+
+  it('chooses the rows of the cartridge and offers only those that exist for the material and thickness', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3, 'FineCut');
+    expect(plate.cartridge).toBe('FineCut');
+    expect(plate.cut?.current).toBe(40);
+    expect(plate.thicknesses).toEqual([1, 3]);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 1);
+    expect(plate.cartridges).toEqual(['Standard', 'FineCut', 'FineCut langsam']);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3);
+    expect(plate.cartridges).toEqual(['Standard', 'FineCut']);
+  });
+
+  it('locks FineCut for aluminium and above 4 mm, and falls back to the standard cartridge', async () => {
+    const plate = await loaded();
+    plate.setCut('Maschinenbrenner', 'Aluminium', 3);
+    expect(plate.cartridges).toEqual(['Standard']);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 6);
+    expect(plate.cartridges).toEqual(['Standard']);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3, 'FineCut');
+    plate.setCut('Maschinenbrenner', 'Aluminium', 3);
+    expect(plate.cartridge).toBe('Standard');
+  });
+
+  it('keeps the own values per cartridge and takes old stored data as standard', async () => {
+    stored.set('kerf.plate', JSON.stringify({ torch: 'Maschinenbrenner', material: 'Baustahl', thickness: 3 }));
+    const plate = await loaded();
+    expect(plate.cartridge).toBe('Standard');
+    plate.setCutValue('feed', 1234);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3, 'FineCut');
+    expect(plate.cut?.feed).toBe(2500);
+    plate.save();
+    expect(JSON.parse(stored.get('kerf.plate')!).cartridge).toBe('FineCut');
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3, 'Standard');
+    expect(plate.cut?.feed).toBe(1234);
   });
 });
 

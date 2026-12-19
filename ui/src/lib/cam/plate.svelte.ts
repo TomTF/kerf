@@ -6,7 +6,7 @@ import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, shapePath
 import { templateInfo } from './catalog';
 import { centreIn, cutAreas, onArea, readUsed, type UsedArea } from './used-area';
 import { sheetFingerprint } from './fingerprint';
-import { applyOverride, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
+import { CARTRIDGES, STANDARD_CARTRIDGE, applyOverride, cartridgeOf, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
 import { thinWeb, webFor } from './web';
@@ -84,6 +84,8 @@ interface Saved {
   parts: Part[];
   sheet: Sheet;
   torch: string;
+  /** Absent in data saved before the FineCut cartridge: the standard one. */
+  cartridge?: string;
   material: string;
   thickness: number;
   options: CamOptions;
@@ -131,6 +133,7 @@ class Plate {
   parts = $state<Part[]>([]);
   sheet = $state<Sheet>({ ...DEFAULT_SHEET });
   torch = $state('Maschinenbrenner');
+  cartridge = $state<string>(STANDARD_CARTRIDGE);
   material = $state('Baustahl');
   thickness = $state(3);
   options = $state<CamOptions>({ ...DEFAULT_OPTIONS });
@@ -166,6 +169,7 @@ class Plate {
     }
     if (s.sheet) this.sheet = readSheet(s.sheet);
     if (typeof s.torch === 'string') this.torch = s.torch;
+    if (typeof s.cartridge === 'string') this.cartridge = s.cartridge;
     if (typeof s.material === 'string') this.material = s.material;
     if (finite(s.thickness)) this.thickness = s.thickness;
     this.used = readUsed(s.used);
@@ -184,7 +188,7 @@ class Plate {
       this.ready = true;
       // A stored choice the table no longer has falls back to the nearest entry.
       const torch = this.table.some((c) => c.torch === this.torch) ? this.torch : (this.table[0]?.torch ?? this.torch);
-      this.setCut(torch, this.material, this.thickness);
+      this.setCut(torch, this.material, this.thickness, this.cartridge);
     } catch (e) {
       this.loadFailure = e instanceof Error ? e.message : String(e);
     }
@@ -195,6 +199,7 @@ class Plate {
       parts: this.parts,
       sheet: this.sheet,
       torch: this.torch,
+      cartridge: this.cartridge,
       material: this.material,
       thickness: this.thickness,
       options: this.options,
@@ -208,10 +213,17 @@ class Plate {
     }
   }
 
+  /** All materials of the torch, whatever the cartridge: choosing aluminium leaves FineCut (setCut). */
   materials = $derived([...new Set(this.table.filter((c) => c.torch === this.torch).map((c) => c.material))]);
-  thicknesses = $derived(this.table.filter((c) => c.torch === this.torch && c.material === this.material).map((c) => c.thickness));
+  thicknesses = $derived(
+    this.table.filter((c) => c.torch === this.torch && cartridgeOf(c) === this.cartridge && c.material === this.material).map((c) => c.thickness),
+  );
+  /** The cartridges the table has an entry for with this torch, material and thickness (switch of Schneiden). */
+  cartridges = $derived(
+    CARTRIDGES.filter((k) => this.table.some((c) => c.torch === this.torch && cartridgeOf(c) === k && c.material === this.material && c.thickness === this.thickness)),
+  );
   /** The cut table entry (guide values) for torch, material and thickness. */
-  tableCut = $derived(this.table.find((c) => c.torch === this.torch && c.material === this.material && c.thickness === this.thickness) ?? null);
+  tableCut = $derived(this.table.find((c) => c.torch === this.torch && cartridgeOf(c) === this.cartridge && c.material === this.material && c.thickness === this.thickness) ?? null);
   /** The operator's changes to it, if any. */
   cutOverride = $derived(this.tableCut ? this.overrides[cutKey(this.tableCut)] : undefined);
   /** The cut data the job is planned with: the table entry with the operator's values. */
@@ -363,6 +375,7 @@ class Plate {
       parts: this.holes ? [{ ...holePlacement(this.holes), template: { kind: 'custom', shape: this.holes.shape } }] : this.parts,
       holes: this.holes ? true : undefined,
       torch: this.torch,
+      cartridge: this.cartridge === STANDARD_CARTRIDGE ? undefined : this.cartridge,
       material: this.material,
       thickness: this.thickness,
       options: this.options,
@@ -584,11 +597,14 @@ class Plate {
     return r.left.length;
   }
 
-  setCut(torch: string, material: string, thickness: number) {
+  /** FineCut and its slow chart only exist for some materials; without an entry the standard cartridge is chosen. */
+  setCut(torch: string, material: string, thickness: number, cartridge: string = this.cartridge) {
     this.torch = torch;
     const mats = [...new Set(this.table.filter((c) => c.torch === torch).map((c) => c.material))];
     this.material = mats.includes(material) ? material : (mats[0] ?? material);
-    const ts = this.table.filter((c) => c.torch === torch && c.material === this.material).map((c) => c.thickness);
+    const has = this.table.some((c) => c.torch === torch && cartridgeOf(c) === cartridge && c.material === this.material);
+    this.cartridge = has ? cartridge : STANDARD_CARTRIDGE;
+    const ts = this.table.filter((c) => c.torch === torch && cartridgeOf(c) === this.cartridge && c.material === this.material).map((c) => c.thickness);
     // Keep the thickness if it exists, else the nearest one; of two as near the thicker, whose
     // values surely cut through.
     const nearer = (a: number, b: number) => {

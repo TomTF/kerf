@@ -5,6 +5,7 @@ import type { CutParams } from './types';
 
 const table: CutParams = {
   torch: 'Maschinenbrenner',
+  cartridge: 'Standard',
   material: 'Baustahl',
   thickness: 3,
   current: 45,

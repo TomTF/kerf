@@ -241,7 +241,7 @@
       // `&web`: a plate with 6 mm webs on 10 mm sheet, for the web finding in Schneiden.
       if (params.has('web')) {
         plate.add({ kind: 'holePlate', w: 160, h: 80, r: 0, holeD: 12, inset: 12, nx: 4, ny: 2 }, names.holePlate, 1);
-        plate.setCut(plate.torch, plate.material, 10);
+        plate.setCut(plate.torch, plate.material, 10, 'Standard');
       }
       // On the free shape: arranged inside it, as "Anordnen" does (S3).
       if (formParam === 'taken' || formParam === 'reused') plate.arrange();
@@ -262,7 +262,7 @@
     const symptom = params.get('cutdata');
     if (!isTauri && plate.tableCut && (SYMPTOMS as readonly string[]).includes(symptom ?? '')) {
       const e = plate.tableCut;
-      nav.cutHelp = { rating: symptom as Symptom, entry: { torch: e.torch, material: e.material, thickness: e.thickness } };
+      nav.cutHelp = { rating: symptom as Symptom, entry: { torch: e.torch, cartridge: e.cartridge, material: e.material, thickness: e.thickness } };
     }
     if (jobParam === 'sheet' || jobParam === 'stale') {
       plate.ackWarnings();

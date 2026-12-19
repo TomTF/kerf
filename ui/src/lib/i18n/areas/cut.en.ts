@@ -61,6 +61,11 @@ export const cutEn: typeof cutDe = {
     material: {
       title: 'Material',
       torch: 'Torch',
+      cartridge: 'Cartridge',
+      cartridgeHelp: 'FineCut: narrower kerf, for fine contours in thin sheet. Slow: for small holes and slower motion.',
+      cartridgeLocked: 'FineCut only exists for mild steel and stainless steel up to 4 mm.',
+      cartridgeSet: (name: string, amps: string) => `${name}: set ${amps} A on the Powermax.`,
+      currentHint: 'set on the Powermax',
       kerfShort: 'Kerf',
       change: 'Change',
       seen: (what: string) => `Last cut: ${what}`,
