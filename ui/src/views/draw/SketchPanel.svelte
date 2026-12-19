@@ -696,7 +696,7 @@
   .refrow .v {
     flex: 1;
     font-weight: 700;
-    color: var(--arc);
+    color: var(--laser);
   }
   .stage {
     position: relative;

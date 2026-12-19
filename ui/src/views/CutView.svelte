@@ -747,7 +747,7 @@
   dd.ref {
     font-family: inherit;
     font-weight: 700;
-    color: var(--arc);
+    color: var(--laser);
   }
   .empty {
     position: absolute;
