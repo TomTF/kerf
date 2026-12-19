@@ -165,7 +165,8 @@ describe('fixes', () => {
     applyFix(draft, p.id, first!);
     expect(solve(draft, { count: false }).ok).toBe(true);
     expect(check(draft)).toEqual([]);
-  });
+    // About 2000 holes: under a full parallel run this takes longer than the 5 s default.
+  }, 20_000);
 
   it('keeps left-out places by column and row when a grid changes', () => {
     const s = demo('grid');
