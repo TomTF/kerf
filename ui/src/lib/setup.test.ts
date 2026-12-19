@@ -407,9 +407,9 @@ describe('setupSteps: a hole pattern (6b)', () => {
 });
 
 describe('setupSteps: a hole pattern done without its tour', () => {
-  it('says so in amber in the line of the step "Teil"', () => {
+  it('says so plainly in the line of the step "Teil" (a choice, no warning)', () => {
     const s = setupSteps({ ...set, holes: { tour: 'skipped', tourAt: null } }, seen()).steps.find((x) => x.id === 'sheet')!;
-    expect(s).toMatchObject({ done: true, warn: true, state: 'Bezug 10:42 · Löcher nicht abgefahren' });
+    expect(s).toMatchObject({ done: true, warn: false, state: 'Bezug 10:42 · Löcher nicht abgefahren' });
     const toured = setupSteps({ ...set, holes: { tour: 'done', tourAt: at(10, 44) } }, seen()).steps.find((x) => x.id === 'sheet')!;
     expect(toured).toMatchObject({ done: true, warn: false, state: 'Bezug 10:42 · liegt gerade' });
   });

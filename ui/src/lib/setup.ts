@@ -316,7 +316,8 @@ export function setupSteps(f: SetupFacts, j: JobFacts = NO_JOB): Setup {
       done: corner.done && surface.done,
       // Its points say why they are locked or amber; the step itself only waits for its turn.
       reason: null,
-      warn: untoured && corner.done && surface.done,
+      // Skipping the tour is a choice, not a warning (the start dialog still asks for a tick).
+      warn: false,
       done$: f.holes
         ? cornerAt !== null
           ? `${m().machine.part.refAt(clockTime(cornerAt))} · ${untoured ? m().machine.part.notToured : turnText(f.rotation)}`

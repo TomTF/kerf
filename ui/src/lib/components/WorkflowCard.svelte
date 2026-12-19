@@ -536,8 +536,8 @@
     min-height: var(--touch);
     padding: 0;
   }
-  /* The buttons at the end of done lines are all equally wide (11.5). */
-  .step.line > :global(.btn.quiet) {
+  /* The buttons at the end of the lines are all equally wide (11.5), the current step's too. */
+  .step.line > :global(.btn) {
     min-width: 120px;
   }
   /* The folded waiting steps: their names on a quiet button that shows them. */
