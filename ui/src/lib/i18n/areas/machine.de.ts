@@ -412,7 +412,7 @@ export const machineDe = {
       choice: 'Form des Blechs',
       rect: 'Rechteck',
       free: 'Freie Form',
-      how: 'Laserkreuz an die nächste Blechecke fahren, dann „Punkt hier“. Gerade Kanten: nur die Endpunkte.',
+      how: 'Laserkreuz an die nächste Blechecke fahren, dann „Punkt hier“. Gerade Kanten: nur die Endpunkte. Schließen ab 3\u00a0Punkten.',
       pointHere: (n: number) => `Punkt ${n} hier`,
       removeLast: 'Letzten löschen',
       close: 'Form schließen',

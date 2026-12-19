@@ -92,8 +92,9 @@
     {#if !f.crossing}
       <div class="pair even">
         <Button disabled={!n} onclick={() => f.removeLast()}>{t.removeLast}</Button>
-        <!-- Half the width: the reason ("ab 3 Punkten") goes under the label, not cut off beside it. -->
-        <Button stacked state={f.closeBlock ? 'locked' : 'ready'} why={f.closeBlock} onclick={() => f.close()}>{t.close}</Button>
+        <!-- Half the width: the lock alone, one line like its neighbour; that it needs 3 points the
+             hint above says (the crossing hides the pair, so it is the only reason here). -->
+        <Button state={f.closeBlock ? 'locked' : 'ready'} onclick={() => f.close()}>{t.close}</Button>
       </div>
     {/if}
   {:else if !f.taken}
@@ -195,6 +196,10 @@
   }
   .pair.even {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  /* Half-width buttons: a little less room at the sides, so "Form schließen" and its lock fit at 1024 px. */
+  .pair.even > :global(.btn) {
+    padding-inline: var(--space-3);
   }
   /* The shape's line: mark, name and state, "Neu abfahren" at the end. */
   .line {

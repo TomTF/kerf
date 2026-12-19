@@ -320,7 +320,7 @@ export const machineEn: typeof machineDe = {
       choice: 'Sheet shape',
       rect: 'Rectangle',
       free: 'Free shape',
-      how: 'Jog the laser crosshair to the next sheet corner, then "Point here". Straight edges: only their end points.',
+      how: 'Jog the laser crosshair to the next sheet corner, then "Point here". Straight edges: only their end points. Close from 3\u00a0points on.',
       pointHere: (n: number) => `Point ${n} here`,
       removeLast: 'Delete last',
       close: 'Close shape',
