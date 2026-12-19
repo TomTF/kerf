@@ -16,6 +16,13 @@ export interface PictureFacts {
   rotation: number;
   /** Distance of point 2 from point 1 along the front edge (mm); null without the edge points. */
   point2: number | null;
+  /** Locked areas of earlier jobs (sheet mm, unrotated): drawn as blocks. */
+  locked?: readonly Box[];
+  /**
+   * The part of the sheet to show (sheet mm, the zoom rule of 11.4); the whole sheet when null.
+   * Ignored for a turned sheet: its picture shows the angle against the axis, so all of it.
+   */
+  view?: Box | null;
   /** Picture size, the room kept free around the drawing, and below it for labels (px). */
   size: { w: number; h: number; pad: number; foot: number };
 }
@@ -25,6 +32,8 @@ export interface Picture {
   sheet: string;
   /** Polygon points of the job's outline; null without a job. */
   job: string | null;
+  /** Polygon points of each locked area. */
+  locked: string[];
   /** The corner (point 1) in the picture. */
   corner: Pt;
   /** The two short legs along the front and left edge from the corner (an SVG path). */
@@ -61,7 +70,8 @@ export function sheetPicture(f: PictureFacts): Picture {
   // The machine's X axis from the corner, as long as the sheet's front edge.
   const axisEnd: Pt = [f.sheet.w * 0.6, 0];
   // Fit the sheet, the job (it may reach beyond the sheet) and the axis line, keeping the aspect.
-  const all = [...sheet, ...(job ?? []), ...(turned ? [axisEnd] : [])];
+  const cropped = !turned && f.view ? corners(f.view) : null;
+  const all = cropped ?? [...sheet, ...(job ?? []), ...(turned ? [axisEnd] : [])];
   const minX = Math.min(...all.map((p) => p[0]));
   const maxX = Math.max(...all.map((p) => p[0]));
   const minY = Math.min(...all.map((p) => p[1]));
@@ -81,6 +91,7 @@ export function sheetPicture(f: PictureFacts): Picture {
   return {
     sheet: pts(sheet),
     job: job && pts(job),
+    locked: (f.locked ?? []).map((b) => pts(corners(b).map(turn))),
     corner,
     legs: `M${left.join(' ')}L${corner.join(' ')}L${front.join(' ')}`,
     point2,

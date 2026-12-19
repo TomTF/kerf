@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { alarmText, barAlarmed, barState, describeState, formatMm, formatSeconds, messageText, type BarFacts } from './machine-format';
+import { alarmText, barAlarmed, barState, describeState, formatMm, formatSeconds, messageText, stopLook, type BarFacts } from './machine-format';
 
 describe('machine-format', () => {
   it('labels states with a tone', () => {
     expect(describeState(undefined)).toEqual({ label: 'Nicht verbunden', tone: 'neutral' });
     expect(describeState({ kind: 'idle' }).tone).toBe('ok');
-    expect(describeState({ kind: 'hold', code: 0 }).label).toBe('Pausiert');
+    expect(describeState({ kind: 'hold', code: 0 })).toEqual({ label: 'Pause', tone: 'warn' });
+    expect(describeState({ kind: 'run' }).tone).toBe('text'); // a running job is the normal case, not a warning
     expect(describeState({ kind: 'alarm' }).tone).toBe('danger');
   });
 
@@ -64,5 +65,18 @@ describe('status bar state', () => {
     expect(barState(f({ interrupted: true, state: { kind: 'jog' } })).label).toBe('Fährt (Jog)');
     expect(barState(f({ interrupted: true, state: { kind: 'home' } })).label).toBe('Referenzfahrt');
     expect(barState(f({ interrupted: true, reconnecting: true })).label).toBe('Verbindung verloren');
+  });
+});
+
+describe('stopLook', () => {
+  it('is a rim at rest, full while the controller moves or a cycle runs, grey without link', () => {
+    expect(stopLook(false, { kind: 'run' }, true)).toBe('off');
+    expect(stopLook(true, null, false)).toBe('rim');
+    expect(stopLook(true, { kind: 'idle' }, false)).toBe('rim');
+    expect(stopLook(true, { kind: 'alarm' }, false)).toBe('rim');
+    for (const kind of ['run', 'jog', 'home'] as const) expect(stopLook(true, { kind }, false)).toBe('full');
+    expect(stopLook(true, { kind: 'hold', code: 0 }, false)).toBe('full');
+    expect(stopLook(true, { kind: 'door', code: 0 }, false)).toBe('full');
+    expect(stopLook(true, { kind: 'idle' }, true)).toBe('full'); // job or probe cycle between two moves
   });
 });

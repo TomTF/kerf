@@ -263,6 +263,32 @@ describe('homing', () => {
   });
 });
 
+describe('Stopp at rest (11.1)', () => {
+  it('keeps the homing and the zero: a reset while idle is no alarm', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    const wco = { x: 100, y: 50, z: -10 };
+    homed(machine, wco);
+    await machine.setOffset('G10 L20 P1 X0 Y0');
+    const zero = machine.zero;
+    await machine.realtime('reset');
+    expect(fake.sent).toContain('realtime:reset');
+    report(machine, 'idle', null, wco); // FluidNC answers a reset at rest with Idle, not ALARM:3
+    expect(machine.homed).toBe(true);
+    expect(machine.zero).toEqual(zero);
+  });
+
+  it('loses the homing only when the reset hits a movement (alarm)', async () => {
+    const machine = await freshMachine();
+    await machine.connect({ kind: 'simulator' });
+    homed(machine, null);
+    report(machine, 'run');
+    await machine.realtime('reset');
+    report(machine, 'alarm');
+    expect(machine.homed).toBe(false);
+  });
+});
+
 /** Homed, at rest with the work offset `wco`. */
 function homed(machine: { session: number }, wco: MachineStatus['wco']) {
   report(machine, 'home', null, wco);

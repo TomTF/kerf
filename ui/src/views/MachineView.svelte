@@ -320,7 +320,7 @@
     bind:this={sideEl}
     bind:clientWidth={sideWidth}
   >
-    <div class="tabs" role="tablist">
+    <div class="tabs seg" role="tablist">
       {#each tabs as id (id)}
         <button type="button" role="tab" aria-selected={shown === id} class:sel={shown === id} onclick={() => (tab = id)}>
           {t.tabs[id]}{#if id === 'inputs' && activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}
@@ -485,28 +485,6 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-l);
     padding: var(--space-4);
-  }
-  .tabs {
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .tabs button {
-    flex: 1;
-    min-height: var(--touch);
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-    cursor: pointer;
-    outline-offset: -2px;
-  }
-  .tabs button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
   }
   .panel {
     flex: 1;

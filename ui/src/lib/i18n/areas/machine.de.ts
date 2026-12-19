@@ -157,13 +157,15 @@ export const machineDe = {
       showInputs: 'Eingänge zeigen',
       /** The quiet button of a done step. */
       again: 'Nochmal',
+      /** The quiet button of the done step "Blech": the corner is set anew. */
+      setAgain: 'Neu setzen',
       hide: 'Zuklappen',
       /** The job step. */
       openFile: 'Datei öffnen',
       /** To Schneiden, while the sheet there has no parts. */
       arrange: 'Teile anordnen',
       /** Another job, beside the loaded one. */
-      other: 'Anderer',
+      other: 'Anderer Job',
       viewPreview: 'Vorschau ansehen',
       previewOpen: 'Vorschau ansehen',
       previewSeen: 'Vorschau ✓',
@@ -219,7 +221,7 @@ export const machineDe = {
       withoutYes: 'Trotzdem schneiden',
       /** The squeezed done steps (Design-Konzept 4a "Platz"): `Referenzfahrt, Job ✓`. */
       doneList: (names: string) => `${names} ✓`,
-      showDone: 'Öffnen',
+      showDone: 'Aufklappen',
       laterList: (names: string) => `Danach: ${names}`,
       /** Start locked: the file must be fixed first. */
       fileBad: 'Datei hat einen Fehler',
@@ -436,7 +438,7 @@ export const machineDe = {
       takeSub: 'Kerf legt den Nullpunkt an die Form, Schneiden nimmt sie als Blech.',
       checkState: 'Punkt 1 prüfen',
       zeroGone: 'Nullpunkt verstellt – neu übernehmen',
-      takeAgain: 'Neu übernehmen',
+      takeAgain: 'Neu setzen',
       /** The check of a shape taken before the last homing, or reused (Gültigkeit). */
       checkTitle: 'Laser steht auf Punkt 1?',
       checkText:
@@ -463,7 +465,7 @@ export const machineDe = {
       /** M9b: parts of a job from Schneiden over the margin. */
       outsideState: (n: number) => (n === 1 ? '1 Teil ragt über den Rand' : `${n} Teile ragen über den Rand`),
       outsideParts: (n: number) => (n === 1 ? '1 Teil ragt über den Rand.' : `${n} Teile ragen über den Rand.`),
-      rearrange: 'Neu anordnen',
+      rearrange: 'Nochmal anordnen',
       /** M9d: a finished G-code file. */
       fileOutside: 'Die Datei passt so nicht auf diese Form.',
       findFit: 'Passende Lage suchen',
@@ -559,7 +561,7 @@ export const machineDe = {
     lockCut: 'Gesperrt, Schnitt läuft',
     lockJob: 'Gesperrt, Job läuft',
     unreadable: (why: string) => `Einstellungen nicht lesbar: ${why}`,
-    reload: 'Neu lesen',
+    reload: 'Nochmal lesen',
     targetVolts: 'Schneidspannung',
     /** aria-labels of − and +, e.g. "0,5 V weniger". */
     less: (step: string, unit: string) => `${step} ${unit} weniger`,

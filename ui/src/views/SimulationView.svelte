@@ -277,7 +277,7 @@
         </div>
       </div>
       <span class="mono time">{minutesText(t)} / {minutesText(p.duration)}</span>
-      <div class="speeds" role="radiogroup" aria-label={tx.speed}>
+      <div class="speeds seg mono" role="radiogroup" aria-label={tx.speed}>
         {#each SPEEDS as s (s)}
           <button type="button" role="radio" aria-checked={s === speed} class:sel={s === speed} onclick={() => (speed = s)}>{s}×</button>
         {/each}
@@ -629,26 +629,5 @@
   .speeds {
     grid-column: 4;
     grid-row: 2;
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .speeds button {
-    min-width: 48px;
-    min-height: var(--touch);
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-weight: 700;
-    cursor: pointer;
-    outline-offset: -2px;
-  }
-  .speeds button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
   }
 </style>

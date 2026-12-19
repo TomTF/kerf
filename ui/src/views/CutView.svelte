@@ -9,7 +9,9 @@
   import NumberField from '../lib/components/NumberField.svelte';
   import SheetDialog from '../lib/components/SheetDialog.svelte';
   import NewSheetDialog from '../lib/components/NewSheetDialog.svelte';
+  import SheetOverview from '../lib/components/SheetOverview.svelte';
   import SheetView from '../lib/components/SheetView.svelte';
+  import { viewBox } from '../lib/sheet-view-box';
   import CutDataPage from '../lib/components/CutDataPage.svelte';
   import HolePicture from '../lib/components/HolePicture.svelte';
   import { templateSize } from '../lib/cam/catalog';
@@ -113,33 +115,27 @@
 
   /** Show the area with the parts (default) or the whole sheet. */
   let whole = $state(false);
-  // A rest sheet (S1) shows whole: what is left of it counts, not only where the parts lie.
-  let hadUsed = plate.used.length > 0;
-  if (hadUsed) whole = true;
-  $effect(() => {
-    const now = plate.used.length > 0;
-    if (now && !hadUsed) untrack(() => (whole = true));
-    hadUsed = now;
-  });
   /** Bumped when the view should fit the parts again (not after every drag, so it holds still). */
   let refit = $state(0);
   let focus = $state<Box | null>(null);
+  /** Hand zoom of the large picture (11.4): "+" and "−" in the strip, "Alles" shows the whole sheet. */
+  let zoom = $state(1);
   $effect(() => {
-    void [whole, refit, plate.parts.length, plate.used.length, plate.sheet.w, plate.sheet.h, plate.ready];
+    void [whole, zoom, refit, plate.parts.length, plate.used.length, plate.sheet.w, plate.sheet.h, plate.ready];
     untrack(() => {
-      if (whole || plate.boxes.size + plate.used.length === 0) {
-        focus = null;
-        return;
-      }
-      // The parts, the areas cut already and the zero corner, with room to drag a part further out.
-      let b = { minX: 0, minY: 0, maxX: 0, maxY: 0 };
-      for (const x of [...plate.boxes.values(), ...plate.used]) {
-        b = { minX: 0, minY: 0, maxX: Math.max(b.maxX, x.maxX), maxY: Math.max(b.maxY, x.maxY) };
-      }
-      const room = Math.max(b.maxX, b.maxY) * 0.25;
-      focus = { minX: 0, minY: 0, maxX: Math.min(plate.sheet.w, b.maxX + room), maxY: Math.min(plate.sheet.h, b.maxY + room) };
+      // The rule of 11.4: the whole sheet, or only the used area plus 50 mm when that is under a third.
+      const v = viewBox({ sheet: plate.sheet, used: [...plate.boxes.values(), ...plate.used], whole, zoom });
+      focus = v.zoomed ? v.area : null;
     });
   });
+  const zoomBy = (f: number) => {
+    whole = false;
+    zoom = Math.min(8, Math.max(0.25, zoom * f));
+  };
+  function showAll() {
+    whole = true;
+    zoom = 1;
+  }
 
   const planned = $derived(sheetPlan());
   const sel = $derived(plate.parts.find((p) => p.id === plate.selected) ?? null);
@@ -268,8 +264,8 @@
   <section class="board" aria-label={t.board.label} style:--bar-h="{barHeight}px">
     <div class="bar" bind:clientHeight={barHeight}>
       <div class="seg" role="group" aria-label={t.board.view}>
-        <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => (whole = false)}>{t.board.parts}</button>
-        <button type="button" class:sel={whole} aria-pressed={whole} onclick={() => (whole = true)}>{t.board.whole}</button>
+        <button type="button" class:sel={!whole} aria-pressed={!whole} onclick={() => ((whole = false), (zoom = 1))}>{t.board.parts}</button>
+        <button type="button" class:sel={whole} aria-pressed={whole} onclick={showAll}>{t.board.whole}</button>
       </div>
       {#if plate.sheet.outline}
         <!-- The shape's name opens "Neues Blech …" too: on a narrow screen it stands for that button. -->
@@ -308,6 +304,13 @@
         }}
         onmove={moveBy}
       />
+      {#if focus}<div class="overview"><SheetOverview sheet={plate.sheet} area={focus} label={t.board.overview} /></div>{/if}
+      <!-- Zoom only in the large picture: a narrow strip at the right. -->
+      <div class="zoomstrip" role="group" aria-label={t.board.view}>
+        <button type="button" aria-label={t.board.zoomIn} onclick={() => zoomBy(1.5)}>+</button>
+        <button type="button" aria-label={t.board.zoomOut} onclick={() => zoomBy(1 / 1.5)}>−</button>
+        <button type="button" class="all" class:sel={whole} onclick={showAll}>{t.board.zoomAll}</button>
+      </div>
       {#if plate.sheet.outline}<p class="ontable">{t.newSheet.asOnTable}</p>{/if}
       <!-- On a rest sheet the part list says it (with "Dieselben noch einmal"): nothing over the areas. -->
       {#if plate.ready && plate.parts.length === 0 && !plate.used.length}
@@ -379,7 +382,7 @@
           {/each}
         </div>
         <span class="label">{t.material.thickness}</span>
-        <div class="chips" role="group" aria-label={t.material.thicknessLabel}>
+        <div class="chips seg mono" role="group" aria-label={t.material.thicknessLabel}>
           {#each plate.thicknesses as th (th)}
             <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
           {/each}
@@ -669,6 +672,38 @@
     flex: 1;
     min-height: 0;
   }
+  .overview {
+    position: absolute;
+    top: var(--space-2);
+    right: calc(var(--space-2) + 56px + var(--space-2));
+  }
+  .zoomstrip {
+    position: absolute;
+    top: var(--space-2);
+    right: var(--space-2);
+    width: 56px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .zoomstrip button {
+    min-height: var(--touch);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
+    color: var(--text);
+    font: inherit;
+    font-size: 20px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .zoomstrip button.all {
+    font-size: 13px;
+  }
+  .zoomstrip button.sel {
+    border-color: var(--accent);
+    background: var(--accent-bg-strong);
+  }
   .canvas.holes {
     padding: var(--space-4);
   }
@@ -807,28 +842,8 @@
     flex: none;
     white-space: nowrap;
   }
-  .seg,
   .chips {
-    display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .seg button,
-  .chips button {
-    flex: 1;
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font: inherit;
-    font-weight: 600;
-    white-space: nowrap;
-    cursor: pointer;
   }
   .bar .seg {
     flex: 0 0 auto;
@@ -864,11 +879,6 @@
     flex: 0 0 auto;
     min-width: 52px;
     font-family: var(--font-mono);
-  }
-  .seg button.sel,
-  .chips button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
   }
   .label {
     font-size: 13px;

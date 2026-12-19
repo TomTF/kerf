@@ -310,7 +310,7 @@
     </div>
     <div class="draw-stack">
       <span class="label">{t.shape}</span>
-      <div class="draw-seg" role="group" aria-label={t.shape}>
+      <div class="seg" role="group" aria-label={t.shape}>
         <button type="button" class:sel={lettering.mode === 'letters'} aria-pressed={lettering.mode === 'letters'} onclick={() => (lettering.mode = 'letters')}>{t.letters}</button>
         <button type="button" class:sel={lettering.mode === 'plate'} aria-pressed={lettering.mode === 'plate'} onclick={() => (lettering.mode = 'plate')}>{t.sign}</button>
       </div>

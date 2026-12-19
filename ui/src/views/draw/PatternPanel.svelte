@@ -63,7 +63,7 @@
         <p class="web">{t.web(fmt(web))}</p>
       </div>
     {/if}
-    <div class="draw-seg" role="group" aria-label={t.label}>
+    <div class="seg" role="group" aria-label={t.label}>
       {#each KINDS as k (k)}
         <button type="button" class:sel={p.kind === k} aria-pressed={p.kind === k} onclick={() => sketch.setKind(p.id, k)}>{t.kind[k]}</button>
       {/each}
@@ -73,7 +73,7 @@
       {#if p.kind === 'row'}
         <div class="row">
           <span>{t.dir}</span>
-          <div class="draw-seg">
+          <div class="seg">
             <button type="button" class:sel={p.dir === 'x'} aria-pressed={p.dir === 'x'} aria-label="{t.dir} X" onclick={() => sketch.setDir(p.id, 'x')}>→</button>
             <button type="button" class:sel={p.dir === 'y'} aria-pressed={p.dir === 'y'} aria-label="{t.dir} Y" onclick={() => sketch.setDir(p.id, 'y')}>↑</button>
             <button type="button" class:sel={typeof p.dir === 'number' || sketch.lineFor === p.id} aria-pressed={typeof p.dir === 'number'} onclick={() => (sketch.lineFor = p.id)}>{t.alongLine}</button>
@@ -85,7 +85,7 @@
         </div>
         <div class="row">
           <span>{t.spread}</span>
-          <div class="draw-seg wrap">
+          <div class="seg wrap">
             <button type="button" class:sel={p.spread === 'step'} aria-pressed={p.spread === 'step'} onclick={() => sketch.setSpread(p.id, 'step')}>{t.step}</button>
             <button type="button" class:sel={p.spread === 'edges'} aria-pressed={p.spread === 'edges'} onclick={() => sketch.setSpread(p.id, 'edges')}>{t.edges}</button>
           </div>
@@ -131,7 +131,7 @@
         </div>
         <div class="row">
           <span>{t.spread}</span>
-          <div class="draw-seg wrap">
+          <div class="seg wrap">
             <button type="button" class:sel={p.whole} aria-pressed={p.whole} onclick={() => sketch.setPattern(p.id, { whole: true })}>{t.whole}</button>
             <button type="button" class:sel={!p.whole} aria-pressed={!p.whole} onclick={() => sketch.setPattern(p.id, { whole: false })}>{t.range}</button>
           </div>
@@ -185,11 +185,11 @@
     color: var(--text-2);
     font-size: 14px;
   }
-  .row .draw-seg button {
+  .row .seg button {
     padding: 0 var(--space-2);
   }
   /* "Rand zu Rand", "Ganzer Kreis": two lines rather than a cut word. */
-  .draw-seg.wrap button {
+  .seg.wrap button {
     white-space: normal;
     line-height: 1.15;
   }

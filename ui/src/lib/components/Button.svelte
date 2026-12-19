@@ -15,7 +15,7 @@
    * `stacked` puts `why` on a second line under the label, for a fixed-width button that must
    * never wrap its label ("Aufs Blech").
    */
-  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'sim' | 'quiet' | 'link';
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'danger-rim' | 'sim' | 'quiet' | 'link';
   let {
     variant = 'secondary',
     size = 'm',
@@ -123,6 +123,12 @@
   .danger {
     background: var(--danger);
     color: var(--on-danger);
+  }
+  /* Stopp at rest: same size, red rim and red text, filled only while something moves (11.1). */
+  .danger-rim {
+    background: transparent;
+    border: 2px solid var(--danger);
+    color: var(--danger);
   }
   /* Framed like the mockups' quiet buttons, so it never reads as plain text. */
   .quiet {

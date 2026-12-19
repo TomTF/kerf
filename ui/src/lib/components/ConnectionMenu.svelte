@@ -75,7 +75,7 @@
 <style>
   .backdrop {
     position: fixed;
-    inset: 0;
+    inset: 0 0 var(--statusbar-h) 0;
     z-index: 50;
     border: none;
     background: transparent;

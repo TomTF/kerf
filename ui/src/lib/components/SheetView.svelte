@@ -13,6 +13,7 @@
   import { insetPolygon } from '../sheet-shape';
   import { clockTime } from '../job/preflight';
   import { usedLabels, type UsedArea } from '../cam/used-area';
+  import { numbersFit } from '../sheet-view-box';
 
   let {
     sheet,
@@ -116,8 +117,17 @@
 
   const shift = (id: number) => (drag?.id === id ? `translate(${drag.dx} ${drag.dy})` : undefined);
 
-  /** Cut order numbers, moved aside where they would cover each other (screen axes, Y down). */
-  const order = $derived(paths ? placeLabels(paths.map((t) => [t.pierce[0], sheet.h - t.pierce[1]] as const), font) : []);
+  /**
+   * Cut order numbers, moved aside where they would cover each other (screen axes, Y down). Only
+   * where two of them are 18 px apart at least (11.4); else a tap on a part shows its own.
+   */
+  const order = $derived.by(() => {
+    if (!paths) return [];
+    const fit = numbersFit(paths.map((t) => t.pierce as [number, number]), scale);
+    const box = selected !== null ? boxes.get(selected) : undefined;
+    const shown = fit ? paths.map((t, i) => [t, i] as const) : box ? paths.map((t, i) => [t, i] as const).filter(([t]) => t.pierce[0] >= box.minX && t.pierce[0] <= box.maxX && t.pierce[1] >= box.minY && t.pierce[1] <= box.maxY) : [];
+    return placeLabels(shown.map(([t]) => [t.pierce[0], sheet.h - t.pierce[1]] as const), font).map((l) => ({ ...l, n: shown[l.n - 1]![1] + 1 }));
+  });
 
   /**
    * "geschnitten 12:48 · gesperrt" once per cut at the edge of its areas, clear of the parts and

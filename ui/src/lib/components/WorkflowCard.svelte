@@ -434,7 +434,7 @@
               {#if step.id === 'job'}
                 <Button variant="quiet" disabled={!!step.reason} onclick={other}>{t.other}</Button>
               {:else}
-                <Button variant="quiet" onclick={() => toggle(step.id)}>{t.again}</Button>
+                <Button variant="quiet" onclick={() => toggle(step.id)}>{step.id === 'sheet' ? t.setAgain : t.again}</Button>
               {/if}
             </li>
           {:else if !isPinned(step, i)}
@@ -533,6 +533,10 @@
     align-items: center;
     min-height: var(--touch);
     padding: 0;
+  }
+  /* The buttons at the end of done lines are all equally wide (11.5). */
+  .step.line > :global(.btn.quiet) {
+    min-width: 120px;
   }
   /* The folded waiting steps: their names on a quiet button that shows them. */
   .step.line.laterfold {

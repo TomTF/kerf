@@ -266,7 +266,9 @@ describe('confirmText', () => {
     const items = preflight(facts({ homed: true, zero: base.zero }));
     const c = confirmText({ ...base, items });
     expect(c.title).toBe('Job starten?');
-    expect(c.facts).toEqual(['Kerf Baustahl 3 mm.nc', '7 Zündungen · ca. 2:05 min', 'Nullpunkt X 107,9 · Y 85,8, gesetzt 10:42']);
+    expect(c.facts).toEqual(['Kerf Baustahl 3 mm.nc', '7 Zündungen · ca. 2:05 min']);
+    expect(c.sheet).toEqual({ text: 'Ecke links vorne, gesetzt 10:42 · liegt gerade', caution: null });
+    expect(confirmText({ ...base, rotation: -2.4, items }).sheet.text).toBe('Ecke links vorne, gesetzt 10:42 · 2,4° gedreht');
     // The outline is optional: an untraced one is not listed as open.
     expect(c.open).toBe('Offen: Vorschau nicht angesehen.');
     expect(c.start).toBe('Starten');
@@ -275,7 +277,11 @@ describe('confirmText', () => {
   it('says when the zero is from before and leaves the THC to its own lines', () => {
     const items = preflight(facts({ homed: true, previewSeen: true, framedAt: at(10, 35), thc: { job: 127, set: 120 } }));
     const c = confirmText({ ...base, zero: { x: at(9, 0), y: at(9, 0), z: at(9, 0) }, cutAt: at(9, 30), items });
-    expect(c.facts[2]).toBe('Nullpunkt X 107,9 · Y 85,8, von früher');
+    expect(c.sheet).toEqual({ text: 'Ecke von früher, gesetzt 09:00', caution: { tick: 'Das Blech liegt noch so wie heute um 09:00' } });
+    const yesterday = at(9, 0) - 86_400_000;
+    const old = confirmText({ ...base, zero: { x: yesterday, y: yesterday, z: yesterday }, cutAt: at(9, 30), items }).sheet;
+    expect(old.text).toBe('Ecke von früher, gesetzt gestern 09:00');
+    expect(old.caution?.tick).toBe('Das Blech liegt noch so wie gestern um 09:00');
     expect(c.open).toBe('Offen: Nullpunkt von früher, Z-Nullpunkt fehlt.');
   });
 
@@ -290,17 +296,20 @@ describe('confirmText', () => {
 
   it('warns in amber when the job already ran with this zero, not after a new zero', () => {
     const items = preflight(facts({ homed: true, zero: base.zero, doneAt: at(10, 50) }));
-    expect(confirmText({ ...base, doneAt: at(10, 50), items }).again).toBe('Dieser Job wurde mit diesem Nullpunkt schon geschnitten (vor 10 min).');
-    expect(confirmText({ ...base, doneAt: at(10, 50), now: at(10, 50) + 30_000, items }).again).toContain('(gerade eben)');
+    expect(confirmText({ ...base, doneAt: at(10, 50), items }).sheet).toEqual({
+      text: 'Mit dieser Ecke lief dieser Job schon (vor 10 min). Liegt ein neues Blech da?',
+      caution: { tick: 'Ja, hier liegt ein neues Blech' },
+    });
+    expect(confirmText({ ...base, doneAt: at(10, 50), now: at(10, 50) + 30_000, items }).sheet.text).toContain('(gerade eben)');
     const zeroAfter = { x: at(10, 55), y: at(10, 55), z: at(10, 55) };
-    expect(confirmText({ ...base, zero: zeroAfter, doneAt: at(10, 50), items }).again).toBeNull();
-    expect(confirmText({ ...base, items }).again).toBeNull();
+    expect(confirmText({ ...base, zero: zeroAfter, doneAt: at(10, 50), items }).sheet.caution).toBeNull();
+    expect(confirmText({ ...base, items }).sheet.caution).toBeNull();
   });
 
-  it('names a rest job and an unknown zero', () => {
-    const c = confirmText({ ...base, resumedAt: 3, wco: null, items: [] });
+  it('names a rest job and an unknown corner', () => {
+    const c = confirmText({ ...base, resumedAt: 3, zero: { x: null, y: null, z: null }, items: [] });
     expect(c.title).toBe('Ab Kontur 3 starten?');
-    expect(c.facts[2]).toBe('Nullpunkt unbekannt');
+    expect(c.sheet).toEqual({ text: 'Ecke nicht gesetzt', caution: { tick: 'Ich habe die Ecke nicht gesetzt und starte trotzdem' } });
   });
 });
 
@@ -511,7 +520,8 @@ describe('in English', () => {
       items,
     });
     expect(c.title).toBe('Start from contour 3?');
-    expect(c.facts.slice(1)).toEqual(['1 pierce · approx. 2:05 min', 'Zero X 107.9 · Y −85.8, set at 10:42']);
+    expect(c.facts.slice(1)).toEqual(['1 pierce · approx. 2:05 min']);
+    expect(c.sheet.text).toBe('Front left corner, set at 10:42 · lies straight');
     expect(thcStartLabels(true, '127.0', '120.0')).toEqual({ set: 'Set 127.0 V and start in the simulator', keep: 'Start with 120.0 V in the simulator' });
   });
 });

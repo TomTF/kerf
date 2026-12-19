@@ -1,6 +1,6 @@
 <script lang="ts">
   import { drawProgram } from '../job/draw';
-  import type { Program, Vec3 } from '../job/program';
+  import type { Box, Program, Vec3 } from '../job/program';
   import { m } from '../i18n/i18n.svelte';
 
   let {
@@ -15,6 +15,8 @@
     mark = null,
     zeroLocked = false,
     corner = false,
+    locked = [],
+    sheet = null,
     label,
   }: {
     program: Program;
@@ -32,6 +34,10 @@
     zeroLocked?: boolean;
     /** The work zero as the blue corner, always in the picture. */
     corner?: boolean;
+    /** Locked areas of earlier jobs (work mm), hatched. */
+    locked?: Box[];
+    /** The sheet in work mm: the picture follows the zoom rule (11.4). */
+    sheet?: Box | null;
     label?: string;
   } = $props();
 
@@ -47,7 +53,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, lockText: m().jobPreview.zeroLocked });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, locked, sheet, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

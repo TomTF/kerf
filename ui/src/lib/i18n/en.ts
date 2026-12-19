@@ -81,7 +81,7 @@ export const en: Messages = {
       run: 'Running',
       jog: 'Jogging',
       home: 'Homing',
-      paused: 'Paused',
+      paused: 'Pause',
       holding: 'Pausing …',
       door: 'Door open',
       alarm: 'Alarm – locked',

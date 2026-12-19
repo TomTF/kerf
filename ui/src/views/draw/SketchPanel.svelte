@@ -330,7 +330,7 @@
 <div class="draw-grid with-foot sketch">
   <section class="board" aria-label={t.label}>
     <div class="bar">
-      <div class="draw-seg tools" role="group" aria-label={t.toolLabel}>
+      <div class="seg tools" role="group" aria-label={t.toolLabel}>
         {#each TOOLS as tool (tool)}
           <button type="button" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} onclick={() => (sketch.tool = tool)}>{t.tool[tool]}</button>
         {/each}

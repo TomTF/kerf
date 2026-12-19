@@ -13,6 +13,8 @@
   import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
+  import { plate } from '../cam/plate.svelte';
+  import { lockedForJob, sheetForJob } from '../job/locked-areas';
   import { lerp3, snaps, SMOOTH_MS } from '../smooth';
 
   /**
@@ -53,12 +55,13 @@
   const pct = $derived(machine.feedOverride);
   const can = $derived(feedButtons(pct));
   const t = $derived(m().runView);
+  const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation }));
 </script>
 
 {#if p && r}
   <section class="runview" aria-label={t.label}>
     <div class="stage">
-      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} corner label={t.picture} />
+      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} {locked} sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })} mark={current != null ? m().jobPreview.contour(current + 1) : null} corner label={t.picture} />
     </div>
     {#if paused}
       <div class="pause" class:burns={arc === 'on'} role="status">

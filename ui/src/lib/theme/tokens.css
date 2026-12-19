@@ -23,7 +23,8 @@
   --accent-bg: #1e2a38;
   --accent-bg-strong: #1e3a52;
   --on-accent: #04121c;
-  --arc: #ff9f43; /* torch on, lead-ins */
+  --arc: #ff9f43; /* torch on, lead-ins, the contour under the torch */
+  --laser: #ff5ce1; /* laser crosshair, reference cross, "here" target (11.2) */
 
   --ok: #3ddc84;
   --on-ok: #0b1f12;
@@ -55,6 +56,8 @@
   --touch-l: 56px;
   /* Height of the notice line above the status bar (a button and a thin margin). */
   --notice-h: 56px;
+  /* Height of the status bar with Pause and Stopp: veils and dialogs stop above it (11.1). */
+  --statusbar-h: 76px;
 }
 
 *,
@@ -94,6 +97,45 @@ select {
 .mono {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+}
+
+/*
+ * One look for every switch between a few options, tabs and the jog step included (11.7): a dark
+ * band, the chosen one blue-grey with a blue edge, 48 px high. Use `class="seg"` on the row.
+ */
+.seg {
+  display: flex;
+  gap: var(--space-1);
+  padding: 3px;
+  border-radius: var(--radius-m);
+  background: var(--bg);
+}
+.seg > button {
+  flex: 1;
+  min-height: var(--touch);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  outline-offset: -2px;
+}
+.seg > button.sel {
+  border-color: var(--accent);
+  background: var(--accent-bg-strong);
+  color: var(--text);
+}
+.seg > button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.seg.mono > button {
+  font-family: var(--font-mono);
+  font-weight: 700;
 }
 
 /* Marks controls that move the machine (same amber dot as in the console suggestions). */

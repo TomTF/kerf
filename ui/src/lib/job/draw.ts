@@ -5,6 +5,7 @@
 import { arcPoints, positionAt, type Box, type Move, type Program, type Vec3 } from './program';
 import { TRAVEL } from '../machine-limits';
 import { m } from '../i18n/i18n.svelte';
+import { viewBox } from '../sheet-view-box';
 
 export interface DrawOptions {
   /** Simulation time; moves before it count as done. `Infinity` draws everything as done. */
@@ -31,12 +32,20 @@ export interface DrawOptions {
   lockText?: string;
   /** The corner the job is set to (the work zero) in blue, always in the picture (run, Fertig). */
   corner?: boolean;
+  /** Areas of earlier jobs that stay locked (work mm): hatched with a dashed edge (11.3). */
+  locked?: Box[];
+  /**
+   * The sheet in work mm (a sheet job, straight): the picture then follows the zoom rule of 11.4,
+   * the whole sheet or only the used area plus 50 mm, with an overview inset when it shows less.
+   */
+  sheet?: Box | null;
 }
 
 interface Palette {
   bg: string;
   table: string;
   grid: string;
+  strong: string;
   rapid: string;
   open: string;
   done: string;
@@ -52,6 +61,7 @@ function palette(el: Element): Palette {
     bg: v('--canvas'),
     table: v('--surface'),
     grid: v('--border'),
+    strong: v('--border-strong'),
     rapid: v('--text-muted'),
     open: v('--text-2'),
     done: v('--accent'),
@@ -106,6 +116,61 @@ export function labelSpot(at: { x: number; y: number }, size: { w: number; h: nu
   return { x: Math.max(2, Math.min(x, w - size.w - 2)), y: Math.max(2, Math.min(y, h - size.h - 2)), w: size.w, h: size.h };
 }
 
+/** A cut contour: thin and grey, never a band and never the blue of "chosen". */
+const CUT_WIDTH = 1.5;
+
+/** Locked areas: hatched, with a dashed edge (the sheet picture's look, 11.3). */
+function lockedAreas(ctx: CanvasRenderingContext2D, areas: Box[], T: ReturnType<typeof fit>, edge: string, hatch: string) {
+  ctx.save();
+  for (const a of areas) {
+    const x = T.x(a.minX);
+    const y = T.y(a.maxY);
+    const w = (a.maxX - a.minX) * T.s;
+    const h = (a.maxY - a.minY) * T.s;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.strokeStyle = hatch;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let d = -h; d < w; d += 9) {
+      ctx.moveTo(x + d, y + h);
+      ctx.lineTo(x + d + h, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+    ctx.strokeStyle = edge;
+    ctx.setLineDash([4, 3]);
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, w, h);
+  }
+  ctx.restore();
+}
+
+/** The overview of a zoomed picture (11.4): the whole sheet and the frame of what is shown, top right. */
+function overviewInset(ctx: CanvasRenderingContext2D, sheet: Box, shown: Box, w: number, c: Palette) {
+  const k = 64 / Math.max(sheet.maxX - sheet.minX, sheet.maxY - sheet.minY, 1);
+  const sw = (sheet.maxX - sheet.minX) * k;
+  const sh = (sheet.maxY - sheet.minY) * k;
+  const x = w - 12 - sw;
+  const y = 12;
+  ctx.save();
+  ctx.fillStyle = c.bg;
+  ctx.globalAlpha = 0.85;
+  ctx.fillRect(x - 3, y - 3, sw + 6, sh + 6);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = c.table;
+  ctx.strokeStyle = c.rapid;
+  ctx.lineWidth = 1;
+  ctx.fillRect(x, y, sw, sh);
+  ctx.strokeRect(x, y, sw, sh);
+  ctx.strokeStyle = c.done;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + (shown.minX - sheet.minX) * k, y + (sheet.maxY - shown.maxY) * k, (shown.maxX - shown.minX) * k, (shown.maxY - shown.minY) * k);
+  ctx.restore();
+}
+
 /** A small padlock with its top left at (x, y), 10 × 13 px. */
 function padlock(ctx: CanvasRenderingContext2D, x: number, y: number, color: string) {
   ctx.strokeStyle = color;
@@ -158,6 +223,12 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     view.maxX = Math.max(view.maxX, o.ghost.bounds.maxX);
     view.maxY = Math.max(view.maxY, o.ghost.bounds.maxY);
   }
+  for (const a of o.locked ?? []) {
+    view.minX = Math.min(view.minX, a.minX);
+    view.minY = Math.min(view.minY, a.minY);
+    view.maxX = Math.max(view.maxX, a.maxX);
+    view.maxY = Math.max(view.maxY, a.maxY);
+  }
   if (o.corner) {
     view.minX = Math.min(view.minX, 0);
     view.minY = Math.min(view.minY, 0);
@@ -168,7 +239,22 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ? { minX: TRAVEL.x[0] - o.wco[0], minY: TRAVEL.y[0] - o.wco[1], maxX: TRAVEL.x[1] - o.wco[0], maxY: TRAVEL.y[1] - o.wco[1] }
     : null;
   const pad = Math.max(view.maxX - view.minX, view.maxY - view.minY) * 0.08 + 5;
-  const area = { minX: view.minX - pad, minY: view.minY - pad, maxX: view.maxX + pad, maxY: view.maxY + pad };
+  let area = { minX: view.minX - pad, minY: view.minY - pad, maxX: view.maxX + pad, maxY: view.maxY + pad };
+  let overview: Box | null = null;
+  if (o.sheet) {
+    const sheet = { w: o.sheet.maxX - o.sheet.minX, h: o.sheet.maxY - o.sheet.minY };
+    const used = [p.bounds, o.ghost?.bounds, ...(o.locked ?? [])].filter((b): b is Box => !!b);
+    const v = viewBox({ sheet, used });
+    area = { ...v.area };
+    // The torch and the corner are always inside, whatever the rule says.
+    for (const at of [o.torch, o.corner ? ([0, 0] as const) : null]) {
+      if (!at) continue;
+      area = { minX: Math.min(area.minX, at[0] - 15), minY: Math.min(area.minY, at[1] - 15), maxX: Math.max(area.maxX, at[0] + 15), maxY: Math.max(area.maxY, at[1] + 15) };
+    }
+    const room = Math.max(area.maxX - area.minX, area.maxY - area.minY) * 0.03;
+    area = { minX: area.minX - room, minY: area.minY - room, maxX: area.maxX + room, maxY: area.maxY + room };
+    if (v.zoomed && h >= 160) overview = v.area;
+  }
   const T = fit(area, w, h, 12);
 
   if (table) {
@@ -239,13 +325,12 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (o.ghost) {
-    // A wide faint band: clearly not a line that is still to be cut.
+    // Cut already: a thin grey outline, the same as in the sheet picture (11.3).
     ctx.strokeStyle = c.rapid;
-    ctx.lineWidth = 4;
-    ctx.globalAlpha = 0.3;
+    ctx.lineWidth = CUT_WIDTH;
     for (const mv of o.ghost.moves) if (mv.kind === 'cut') path(mv);
-    ctx.globalAlpha = 1;
   }
+  if (o.locked?.length) lockedAreas(ctx, o.locked, T, c.rapid, c.strong);
   for (const mv of p.moves) {
     const zOnly = !mv.arc && Math.hypot(mv.to[0] - mv.from[0], mv.to[1] - mv.from[1]) < 1e-9;
     if (mv.kind === 'probe' || zOnly) continue;
@@ -263,11 +348,9 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       const cur = mv.contour === o.current;
       // Contours before the current one are cut, also when no run of this program says so (after a restart).
       const cut = (mv.t1 <= o.t || mv.contour < o.current) && !cur;
-      ctx.globalAlpha = cut ? 0.3 : 1;
       ctx.strokeStyle = cur ? c.arc : cut ? c.rapid : c.open;
-      ctx.lineWidth = cur ? 3.5 : cut ? 4 : 2;
+      ctx.lineWidth = cur ? 3.5 : cut ? CUT_WIDTH : 2;
       path(mv);
-      ctx.globalAlpha = 1;
       continue;
     }
     const lit = o.highlight != null && mv.contour === o.highlight;
@@ -275,8 +358,8 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.strokeStyle = lit ? c.highlight : c.open;
     path(mv);
     if (mv.t0 < o.t) {
-      ctx.strokeStyle = lit ? c.highlight : mv.t1 <= o.t ? c.done : c.arc;
-      ctx.lineWidth = lit ? 3.5 : 2.5;
+      ctx.strokeStyle = lit ? c.highlight : mv.t1 <= o.t ? c.rapid : c.arc;
+      ctx.lineWidth = lit ? 3.5 : mv.t1 <= o.t ? CUT_WIDTH : 2.5;
       path(mv, o.t);
     }
   }
@@ -286,7 +369,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     const run = o.current != null;
     // On the machine only the current contour's pierce is lit; those before it are done.
     ctx.fillStyle = run ? (ct.index === o.current ? c.arc : ct.index < o.current! ? c.rapid : c.open) : ct.t0 <= o.t ? c.arc : c.open;
-    ctx.globalAlpha = run && ct.index < o.current! ? 0.4 : 1;
+    ctx.globalAlpha = run && ct.index < o.current! ? 0.6 : 1;
     ctx.beginPath();
     ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 3.5, 0, Math.PI * 2);
     ctx.fill();
@@ -347,6 +430,8 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.arc(z.x, z.y, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
+
+  if (overview && o.sheet) overviewInset(ctx, o.sheet, overview, w, c);
 
   const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
   if (at) {

@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * A hole pattern ("Nur Löcher", 6b) as a picture: the holes, the helper lines dashed with the
-   * edge they mark, the part they outline dotted, and the reference point as the orange laser
+   * edge they mark, the part they outline dotted, and the reference point as the magenta laser
    * cross. Front is at the bottom, as the part lies on the table. Drawn in screen pixels, so the
    * words keep the size of the other pictures and a fixed margin, whatever the part's size.
    * `labels`: the edge names, "Bezug" and the reference's distances to the first hole (large
@@ -146,7 +146,7 @@
   .ref circle,
   .ref path {
     fill: none;
-    stroke: var(--arc);
+    stroke: var(--laser);
     stroke-width: 2;
   }
   text {
@@ -160,7 +160,7 @@
     font-size: 12px;
   }
   .reftag {
-    fill: var(--arc);
+    fill: var(--laser);
     font-weight: 700;
   }
 </style>

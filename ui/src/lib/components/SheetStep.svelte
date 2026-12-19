@@ -12,6 +12,8 @@
   import { setup as live } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { zeroing } from '../zeroing.svelte';
+  import { lockedForJob } from '../job/locked-areas';
+  import { smallView } from '../sheet-view-box';
 
   /**
    * The body of the step "Blech" (Design-Konzept M1, M5, M6): the sheet picture, how to find the
@@ -37,6 +39,9 @@
   /** The undo of a corner or surface set here, while it can still be done. */
   const undoOf = (p: SheetPart) =>
     p.id === 'corner' && p.done ? zeroing.inlineUndo(['x', 'y']) : p.id === 'surface' && p.done ? zeroing.inlineUndo(['z']) : null;
+  /** Locked areas of earlier jobs and the part of the sheet to show (small size, 11.4). */
+  const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet' || !job.origin, rotation: job.rotation }));
+  const view = $derived(smallView(plate.sheet, live.jobBounds && !job.rotation ? live.jobBounds : null, locked).view);
   const variant = (p: SheetPart) => (p.primary ? 'primary' : 'secondary');
   const free = $derived(sheetForm.free);
   /** The rows under the shape or the corner: a free shape has its own body for the first point. */
@@ -53,6 +58,8 @@
   <SheetPicture
     sheet={plate.sheet}
     job={live.jobBounds}
+    {locked}
+    {view}
     rotation={ask ? ask.deg : job.rotation}
     point2={ask ? Math.hypot(ask.p2[0] - ask.p1[0], ask.p2[1] - ask.p1[1]) : null}
     width={w}
@@ -81,7 +88,7 @@
     </div>
   {:else if how && !free}
     <div class="row">
-      {@render picture(150, 108)}
+      {@render picture(150, 120)}
       {@render hint()}
     </div>
   {/if}
@@ -194,34 +201,6 @@
     color: var(--text-2);
   }
   /* Rechteck · Freie Form: a segmented choice, 48 px. */
-  .seg {
-    display: flex;
-    gap: var(--space-1);
-    padding: 3px;
-    border-radius: var(--radius-m);
-    background: var(--bg);
-  }
-  .seg button {
-    flex: 1;
-    min-height: var(--touch);
-    outline-offset: -2px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font: inherit;
-    font-size: 15px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .seg button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
-  }
-  .seg button:disabled {
-    cursor: not-allowed;
-    opacity: 0.6;
-  }
   .later {
     margin: 0;
     display: flex;

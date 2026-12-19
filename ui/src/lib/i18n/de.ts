@@ -69,7 +69,7 @@ export const de = {
       run: 'Läuft',
       jog: 'Fährt (Jog)',
       home: 'Referenzfahrt',
-      paused: 'Pausiert',
+      paused: 'Pause',
       holding: 'Hält an …',
       door: 'Tür offen',
       alarm: 'Alarm – gesperrt',

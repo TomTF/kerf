@@ -24,6 +24,8 @@ export class StartConfirm {
   busy = $state(false);
   /** Why the set point was not taken. */
   error = $state<string | null>(null);
+  /** The amber tick of the row "Blech" (the sheet may not lie as the corner says); Starten waits for it. */
+  ticked = $state(false);
   #token = 0;
   /** The machine was ready while the confirmation was open (see follow). */
   #wasReady = false;
@@ -39,6 +41,7 @@ export class StartConfirm {
     this.open = true;
     this.busy = false;
     this.error = null;
+    this.ticked = false;
     this.#wasReady = true;
   }
 
@@ -47,6 +50,7 @@ export class StartConfirm {
     this.#token++;
     this.open = false;
     this.busy = false;
+    this.ticked = false;
     this.#wasReady = false;
   }
 

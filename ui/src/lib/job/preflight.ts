@@ -3,7 +3,7 @@
  * possible under the same conditions as without it, and nothing in it moves the machine.
  */
 import type { MachineState } from '../backend/types';
-import { fixed, minus, num } from '../i18n/format';
+import { num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
 import { sameVolts } from '../thc-format';
 import type { Axis } from '../jog';
@@ -398,17 +398,21 @@ export interface ConfirmFacts {
   restAfter?: number | null;
   /** Now (ms), for "vor N min". */
   now: number;
+  /** Sheet turned by the edge measurement (degrees); 0 straight. */
+  rotation?: number;
   items: PreflightItem[];
 }
 
 export interface ConfirmText {
   title: string;
   note: string;
-  /** The real values: job, pierces, duration, zero. */
+  /** The real values: job, pierces, duration. The zero is in `sheet`, in words (11.8). */
   facts: string[];
+  /** The row "Blech": where the corner is and how the sheet lies; `caution`: a tick Starten waits for. */
+  sheet: SheetRow;
   /** Points of the list still open, or null. The THC has its own lines in the confirmation. */
   open: string | null;
-  /** Amber: the job already ran with this zero, or a rest job's zero moved; null otherwise. */
+  /** Amber: a rest job's zero moved; null otherwise. */
   again: string | null;
   /** The start button: in the simulator it says so. */
   start: string;
@@ -443,28 +447,56 @@ export function durationText(s: number, about = true): string {
   return about ? m().common.about(t) : m().common.took(t);
 }
 
-const mm1 = (v: number) => minus(fixed(Math.round(v * 10) / 10, 1));
+/** The row "Blech" of the start confirmation (11.8). */
+export interface SheetRow {
+  /** Plain words, no coordinates: "Ecke links vorne, gesetzt 12:17 · liegt gerade". */
+  text: string;
+  /** Amber: the sheet may not lie as the corner says; the tick Starten waits for. Null: all fine. */
+  caution: { tick: string } | null;
+}
+
+/** `12:17`, `gestern 16:05`, `17.12. 16:05` (`um`: with "um"/"at" for a sentence). */
+export function whenText(at: number, now: number, um = false): string {
+  const t = m().preflight.when;
+  const day = (ms: number) => new Date(ms).setHours(0, 0, 0, 0);
+  const days = Math.round((day(now) - day(at)) / 86_400_000);
+  const time = clockTime(at);
+  if (days <= 0) return um ? t.todayAt(time) : time;
+  if (days === 1) return um ? t.yesterdayAt(time) : t.yesterday(time);
+  const d = new Date(at);
+  const date = `${d.getDate()}.${d.getMonth() + 1}.`;
+  return um ? t.dayAt(date, time) : t.day(date, time);
+}
+
+/**
+ * Where the corner is and how the sheet lies, in words. A corner from before the job was made and
+ * a job that already ran with this corner each need a tick: the sheet may be another one.
+ */
+export function sheetRow(f: ConfirmFacts): SheetRow {
+  const c = m().preflight.confirm.sheet;
+  const at = xyZeroAt(f.zero);
+  const fresh = xySetSince(f.zero, f.cutAt ?? 0) && at !== null;
+  const turn = f.rotation ? c.turned(num(Math.abs(f.rotation), 1)) : c.straight;
+  if (f.doneAt !== null && cutBefore(f.zero, f.doneAt)) {
+    return { text: c.cutAgain(agoText(f.now - f.doneAt)), caution: { tick: c.cutAgainTick } };
+  }
+  if (at === null) return { text: c.unknown, caution: { tick: c.unknownTick } };
+  if (!fresh) return { text: c.old(whenText(at, f.now)), caution: { tick: c.oldTick(whenText(at, f.now, true)) } };
+  return { text: `${c.corner}, ${m().preflight.zero.setAt(clockTime(at))} · ${turn}`, caution: null };
+}
 
 export function confirmText(f: ConfirmFacts): ConfirmText {
   const t = m().preflight;
   const c = t.confirm;
-  const at = xyZeroAt(f.zero);
-  const zeroWhen = xySetSince(f.zero, f.cutAt ?? 0) && at !== null ? t.zero.setAt(clockTime(at)) : c.zeroOld;
+  const sheet = sheetRow(f);
   const open = f.items.filter((i) => !i.ok && i.id !== 'thc' && (FRAME_REQUIRED || i.id !== 'frame')).map((i) => i.open);
   return {
     title: f.simulated ? c.titleSim : f.resumedAt ? c.titleFrom(f.resumedAt) : c.title,
     note: f.simulated ? c.noteSim : c.note,
-    facts: [
-      f.name,
-      c.pierces(f.pierces, durationText(f.duration)),
-      f.wco ? c.zero(mm1(f.wco[0]), mm1(f.wco[1]), zeroWhen) : c.zeroUnknown,
-    ],
+    facts: [f.name, c.pierces(f.pierces, durationText(f.duration))],
+    sheet,
     open: open.length ? c.open(open.join(', ')) : null,
-    again: restZeroMoved(f.zero, f.restAfter)
-      ? `${t.restZeroMoved}.`
-      : f.doneAt !== null && cutBefore(f.zero, f.doneAt)
-        ? c.cutAgain(agoText(f.now - f.doneAt))
-        : null,
+    again: restZeroMoved(f.zero, f.restAfter) ? `${t.restZeroMoved}.` : null,
     start: f.simulated ? c.startSim : c.start,
   };
 }

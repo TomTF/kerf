@@ -22,6 +22,10 @@ export const cutDe = {
 
     /** The bar above the sheet and the sheet itself. */
     board: {
+      zoomIn: 'Näher',
+      zoomOut: 'Weiter weg',
+      zoomAll: 'Alles',
+      overview: 'Übersicht: Ausschnitt auf dem Blech',
       label: 'Blech',
       view: 'Ausschnitt',
       parts: 'Teile',
@@ -293,7 +297,7 @@ export const cutDe = {
     holesNoRef: 'Dieses Lochbild hat keinen Bezug. In Zeichnen öffnen und einen Bezug wählen.',
     replaceNote: (name: string) => `Was in „Zeichnen“ offen ist, wird durch „${name}“ ersetzt.`,
     replace: 'Ersetzen',
-    edit: 'Bearbeiten',
+    edit: 'Ändern',
     remove: 'Löschen',
     removed: (name: string) => `„${name}“ gelöscht.`,
     dxfNote: (file: string | undefined) =>

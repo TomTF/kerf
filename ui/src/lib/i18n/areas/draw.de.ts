@@ -293,7 +293,7 @@ export const drawDe = {
         skipThis: 'Dieses Loch auslassen',
         keepThis: 'Dieses Loch zurückholen',
         label: 'Muster',
-        edit: 'Bearbeiten ›',
+        edit: 'Ändern ›',
         /** One line about a pattern: "Reihe · 7 · Rand 20". */
         rowEdges: (n: number, mm: string) => `Reihe · ${n} · Rand ${mm}`,
         rowStep: (n: number, mm: string) => `Reihe · ${n} · Abstand ${mm}`,
@@ -390,7 +390,7 @@ export const drawDe = {
       drawing: (file: string) => `Zeichnung ${file}`,
       unit: (unit: string) => `Einheit ${unit}`,
       fromDrawing: 'Aus der Zeichnung',
-      openOther: 'Andere Datei öffnen',
+      openOther: 'Andere Datei',
       countEach: 'Anzahl je Teil',
       lead: 'Eine Zeichnung aus dem CAD-Programm öffnen.',
       about: 'Geschlossene Linien werden zu Teilen. Maßstab und Einheit stehen in der Datei.',

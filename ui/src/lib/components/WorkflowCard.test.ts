@@ -92,7 +92,7 @@ describe('card Einrichten', () => {
   it('shows the loaded job by name with "Anderer", and the preview to look at', () => {
     const body = html(homed, job());
     expect(body).toContain('Testplatte.nc');
-    expect(body).toContain('>Anderer<');
+    expect(body).toContain('>Anderer Job<');
     expect(body).toContain('Schritt 2 von 3: Job, Vorschau ansehen');
     expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Vorschau ansehen</);
   });
@@ -223,7 +223,7 @@ describe('card Einrichten', () => {
     expect(body).toContain('Step 3 of 4: Sheet, now');
     expect(body).toContain('Front left corner');
     expect(body).toContain('Probe surface');
-    expect(body).toContain('>Other<');
+    expect(body).toContain('>Other job<');
     expect(body).toContain('Set 127 V');
     expect(body).toContain('The job wants 127 V. That way the THC holds the height.');
     expect(body).not.toMatch(/Referenzfahrt|Blech|Schneidspannung|Nochmal|Einrichten/);

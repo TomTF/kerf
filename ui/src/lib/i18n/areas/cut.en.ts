@@ -20,6 +20,10 @@ export const cutEn: typeof cutDe = {
     },
 
     board: {
+      zoomIn: 'Closer',
+      zoomOut: 'Further away',
+      zoomAll: 'All',
+      overview: 'Overview: the part of the sheet shown',
       label: 'Sheet',
       view: 'View',
       parts: 'Parts',
@@ -258,7 +262,7 @@ export const cutEn: typeof cutDe = {
     holesNoRef: 'This hole pattern has no reference. Open it in Draw and choose one.',
     replaceNote: (name: string) => `What is open in "Draw" is replaced by "${name}".`,
     replace: 'Replace',
-    edit: 'Edit',
+    edit: 'Change',
     remove: 'Delete',
     removed: (name: string) => `"${name}" deleted.`,
     dxfNote: (file: string | undefined) => `Parts from a DXF file cannot be changed here: open the file${file ? ` "${file}"` : ''} again in "Draw".`,

@@ -25,27 +25,4 @@
     gap: var(--space-2);
   }
   /* As the target choice in Maschine › Verbindung. */
-  .seg {
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .seg button {
-    min-width: 104px;
-    min-height: var(--touch);
-    padding: 0 var(--space-3);
-    outline-offset: -2px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .seg button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
-  }
 </style>

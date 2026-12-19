@@ -6,7 +6,7 @@
   import { nav } from '../nav.svelte';
   import { notice } from '../notice.svelte';
   import { phase } from '../phase-state.svelte';
-  import { barAlarmed, barState, formatMm, type BarFacts } from '../machine-format';
+  import { barAlarmed, barState, formatMm, stopLook, type BarFacts } from '../machine-format';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
@@ -30,6 +30,8 @@
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
   const connected = $derived(machine.link === 'connected');
+  /** Stopp is filled only while something moves (11.1); at rest it keeps a red rim and stays tappable. */
+  const stop = $derived(stopLook(connected, st?.state, job.busy));
   // Red bar only for real faults: an alarm code or reports lost. The start lock stays calm.
   const alarmed = $derived(barAlarmed(bar));
   /** Every state reads "Simulator · …" there, so the simulator is never taken for the machine. */
@@ -101,9 +103,9 @@
     {#if held}
       <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>{m().status.resume}</Button>
     {:else}
-      <Button variant="warn" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
+      <Button variant="quiet" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
     {/if}
-    <Button variant="danger" size="l" disabled={!connected} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
+    <Button variant={stop === 'full' ? 'danger' : 'danger-rim'} size="l" disabled={stop === 'off'} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
   </div>
 </footer>
 
@@ -139,7 +141,7 @@
     border-color: color-mix(in srgb, var(--warn) 55%, transparent);
   }
   footer {
-    min-height: 76px;
+    min-height: var(--statusbar-h);
     padding: 10px var(--space-6);
     border-top: 1px solid var(--border);
     background: var(--bg-rail);
@@ -238,6 +240,9 @@
   .danger {
     color: var(--danger);
   }
+  .text {
+    color: var(--text);
+  }
   .neutral {
     color: var(--text-muted);
   }
@@ -286,7 +291,8 @@
     margin-right: 0;
   }
   /* Keep Stopp distinct from the red alarm background. */
-  footer.alarmed :global(.btn.danger:not(:disabled)) {
+  footer.alarmed :global(.btn.danger:not(:disabled)),
+  footer.alarmed :global(.btn.danger-rim:not(:disabled)) {
     box-shadow: 0 0 0 2px var(--text);
   }
   /*

@@ -15,6 +15,7 @@
   import { phase } from '../phase-state.svelte';
   import { setup } from '../setup-state.svelte';
   import { torchLine } from '../finish';
+  import { lockedForJob, sheetForJob } from '../job/locked-areas';
 
   /**
    * Maschine › Job: the loaded job itself, to look at. Its preview, one line of facts, what the
@@ -142,6 +143,8 @@
           current={stop ? (stop.index ?? 0) : null}
           mark={stop ? m().jobPreview.contour(stop.from) : null}
           zeroLocked={!!stop}
+          sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })}
+          locked={finished ? [] : lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })}
           corner={finished}
         />
       </button>

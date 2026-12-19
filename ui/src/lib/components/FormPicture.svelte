@@ -182,7 +182,7 @@
   .laser circle,
   .laser path {
     fill: none;
-    stroke: var(--arc);
+    stroke: var(--laser);
     stroke-width: 1.5;
   }
   text {
@@ -203,7 +203,7 @@
     fill: var(--accent);
   }
   .lasername {
-    fill: var(--arc);
+    fill: var(--laser);
   }
   .warn {
     fill: var(--warn);

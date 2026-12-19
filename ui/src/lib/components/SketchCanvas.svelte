@@ -809,7 +809,7 @@
   /** Entities not fully defined yet: drawn dashed. */
   const free = $derived(new Set(sketch.free));
 
-  /** "Nur Löcher": the reference point, an orange cross like the laser crosshair it is found with. */
+  /** "Nur Löcher": the reference point, a magenta cross like the laser crosshair it is found with. */
   const ref = $derived(sketch.s.holes ? reference(sketch.s) : null);
   const refMark = $derived(ref ? { x: sx(ref.x), y: sy(ref.y) } : null);
 
@@ -921,7 +921,7 @@
       <path class="ent" class:help={isHelp(e)} class:sel={sketch.sel.includes(e.id)} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
     {/each}
     {#if refMark}
-      <!-- The reference: an orange cross like the laser crosshair it is found with at the machine. -->
+      <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
       <g class="refmark" aria-hidden="true">
         <circle cx={refMark.x} cy={refMark.y} r="11" />
         <path d="M{refMark.x - 18} {refMark.y}H{refMark.x + 18}M{refMark.x} {refMark.y - 18}V{refMark.y + 18}" />
@@ -1030,11 +1030,11 @@
   .refmark circle,
   .refmark path {
     fill: none;
-    stroke: var(--arc);
+    stroke: var(--laser);
     stroke-width: 2;
   }
   text.reftag {
-    fill: var(--arc);
+    fill: var(--laser);
     font-family: var(--font-ui);
     font-size: 13px;
     font-weight: 700;

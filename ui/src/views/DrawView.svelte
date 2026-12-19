@@ -17,7 +17,7 @@
 
 <div class="draw">
   <div class="top">
-    <div class="draw-seg" role="group" aria-label={m().draw.modes.label}>
+    <div class="seg" role="group" aria-label={m().draw.modes.label}>
       {#each MODES as mode (mode)}
         <button type="button" class:sel={draw.mode === mode} aria-pressed={draw.mode === mode} onclick={() => (draw.mode = mode)}>{m().draw.modes[mode]}</button>
       {/each}
@@ -26,7 +26,7 @@
       <!-- What the sketch cuts (6b): a part with its outline, or only holes in a part on the table. -->
       <div class="cuts">
         <span>{th.cuts}</span>
-        <div class="draw-seg" role="group" aria-label={th.cuts}>
+        <div class="seg" role="group" aria-label={th.cuts}>
           <button type="button" class:sel={!sketch.s.holes} aria-pressed={!sketch.s.holes} onclick={() => sketch.setHoles(false)}>{th.part}</button>
           <button type="button" class:sel={!!sketch.s.holes} aria-pressed={!!sketch.s.holes} onclick={() => sketch.setHoles(true)}>{th.holes}</button>
         </div>
@@ -70,10 +70,10 @@
     flex: 0 0 auto;
     padding: 0 var(--space-3);
   }
-  .top .draw-seg {
+  .top .seg {
     width: fit-content;
   }
-  .top .draw-seg button {
+  .top .seg button {
     flex: 0 0 auto;
     min-width: 120px;
   }

@@ -4,7 +4,11 @@
   import Button from './Button.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
   import RunResult from './RunResult.svelte';
+  import SheetPicture from './SheetPicture.svelte';
   import SpotTarget from './SpotTarget.svelte';
+  import { plate } from '../cam/plate.svelte';
+  import { lockedForJob } from '../job/locked-areas';
+  import { smallView } from '../sheet-view-box';
   import { isTauri } from '../backend';
   import { job } from '../job/job.svelte';
   import { confirmText, thcStartLabels } from '../job/preflight';
@@ -110,6 +114,7 @@
           doneAt: setup.rest.doneAt,
           restAfter: setup.rest.restAfter,
           now: Date.now(),
+          rotation: job.rotation,
           items: setup.items ?? [],
         })
       : null,
@@ -133,6 +138,14 @@
         : thcStartLabels(simulated, formatVolts(jobTarget), formatVolts(thc.status.target))
       : null,
   );
+
+  /** The amber tick: a corner or sheet that may not match, or holes not traced (Starten waits for it). */
+  const caution = $derived(confirmation?.sheet.caution ?? (untoured && !simulated ? { tick: m().preflight.confirm.sheet.notTouredTick } : null));
+  const waitsTick = $derived(!!caution && !confirm.ticked);
+  /** The job's outline on the small sheet picture; a turned job is drawn by its angle only. */
+  const outline = $derived(p?.bounds && !job.rotation ? p.bounds : null);
+  const lockedBoxes = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation }));
+  const small = $derived(smallView(plate.sheet, outline, lockedBoxes));
 
   function start() {
     confirm.start(() => void job.start());
@@ -163,6 +176,16 @@
       <ul class="values">
         {#each confirmation.facts as f, i (i)}<li>{f}</li>{/each}
       </ul>
+      <div class="sheetrow" class:caution>
+        <SheetPicture sheet={plate.sheet} job={outline} rotation={job.rotation} locked={lockedBoxes} view={small.view} width={132} height={small.height} plain />
+        <p class="sheettext"><span class="rowname">{m().preflight.confirm.sheet.name}</span>{confirmation.sheet.text}</p>
+      </div>
+      {#if caution}
+        <label class="tick">
+          <input type="checkbox" checked={confirm.ticked} onchange={(e) => (confirm.ticked = e.currentTarget.checked)} />
+          <span>{caution.tick}</span>
+        </label>
+      {/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}
       {#if untoured}
         <p class="openline strong">{pt.notToured}</p>
@@ -195,17 +218,17 @@
         </div>
       {/if}
       {#if offerSet && thcLabels}
-        <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={confirm.busy || !thc.editable || !canStart} onclick={setAndStart}>
+        <Button variant={simulated ? 'sim' : 'ok'} size="l" disabled={confirm.busy || !thc.editable || !canStart || waitsTick} onclick={setAndStart}>
           {confirm.busy ? t.thc.setting : thcLabels.set}
         </Button>
         <div class="pair apart">
           <Button autofocus onclick={() => confirm.cancel()}>{m().common.cancel}</Button>
-          <Button disabled={!canStart} onclick={start}>{thcLabels.keep}</Button>
+          <Button disabled={!canStart || waitsTick} onclick={start}>{thcLabels.keep}</Button>
         </div>
       {:else}
         <div class="pair">
           <Button autofocus onclick={() => confirm.cancel()}>{m().common.cancel}</Button>
-          <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart} onclick={start}>{startLabel}</Button>
+          <Button variant={simulated ? 'sim' : 'ok'} disabled={!canStart || waitsTick} onclick={start}>{startLabel}</Button>
         </div>
       {/if}
     </ConfirmBox>
@@ -264,6 +287,47 @@
   }
   .openline {
     color: var(--warn);
+  }
+  /* The row "Blech": a small picture and the corner in words; amber while a tick is needed. */
+  .sheetrow {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .sheetrow.caution .sheettext {
+    color: var(--warn);
+  }
+  .sheettext {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1.4;
+  }
+  .rowname {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .tick {
+    min-height: var(--touch);
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-m);
+    border: 1px solid color-mix(in srgb, var(--warn) 55%, transparent);
+    font-size: 14px;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .tick input {
+    flex: none;
+    width: 24px;
+    height: 24px;
+    accent-color: var(--warn);
   }
   .openline.strong {
     font-weight: 600;

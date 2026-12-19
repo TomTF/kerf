@@ -2,7 +2,8 @@ import type { MachineState, Message } from './backend/types';
 import { decimalSign, fixed, minus } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
 
-export type Tone = 'ok' | 'warn' | 'danger' | 'neutral';
+/** `text`: the normal case in the text colour (a running job is not a warning, 11.2); `neutral`: muted. */
+export type Tone = 'ok' | 'warn' | 'danger' | 'neutral' | 'text';
 
 /** Label (in the UI language) and colour tone for the status bar. */
 export function describeState(state: MachineState | undefined): { label: string; tone: Tone } {
@@ -13,11 +14,11 @@ export function describeState(state: MachineState | undefined): { label: string;
     case 'idle':
       return { label: t.idle, tone: 'ok' };
     case 'run':
-      return { label: t.run, tone: 'warn' };
+      return { label: t.run, tone: 'text' };
     case 'jog':
-      return { label: t.jog, tone: 'warn' };
+      return { label: t.jog, tone: 'text' };
     case 'home':
-      return { label: t.home, tone: 'warn' };
+      return { label: t.home, tone: 'text' };
     case 'hold':
       return { label: state.code === 0 ? t.paused : t.holding, tone: 'warn' };
     case 'door':
@@ -121,4 +122,27 @@ export function barState(f: BarFacts): { label: string; tone: Tone } {
 /** The red status bar: a real fault, an alarm code or reports lost. The start lock stays calm. */
 export function barAlarmed(f: BarFacts): boolean {
   return f.alarm !== null || (f.link === 'connected' && f.silentMs >= DATA_LOST_MS);
+}
+
+/** How Stopp looks (11.1): same place and size always, filled only while something moves. */
+export type StopLook = 'off' | 'rim' | 'full';
+
+/**
+ * Stopp from what the controller reports, not from the screen: full red while FluidNC runs, jogs,
+ * homes, holds or has the door open, or a job or probe cycle runs; red rim only at rest (idle,
+ * alarm); grey and not tappable without a link.
+ */
+export function stopLook(connected: boolean, state: MachineState | null | undefined, cycleRunning: boolean): StopLook {
+  if (!connected) return 'off';
+  if (cycleRunning) return 'full';
+  switch (state?.kind) {
+    case 'run':
+    case 'jog':
+    case 'home':
+    case 'hold':
+    case 'door':
+      return 'full';
+    default:
+      return 'rim';
+  }
 }

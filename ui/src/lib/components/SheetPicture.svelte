@@ -15,13 +15,29 @@
     job,
     rotation,
     point2 = null,
+    locked = [],
+    view = null,
+    plain = false,
     width,
     height,
-  }: { sheet: { w: number; h: number }; job: Box | null; rotation: number; point2?: number | null; width: number; height: number } = $props();
+  }: {
+    sheet: { w: number; h: number };
+    job: Box | null;
+    rotation: number;
+    point2?: number | null;
+    /** Locked areas of earlier jobs, as hatched blocks. */
+    locked?: Box[];
+    /** The part of the sheet shown (zoom rule, 11.4); the whole sheet when null. */
+    view?: Box | null;
+    /** The small picture of the start dialog: no text, only the drawing. */
+    plain?: boolean;
+    width: number;
+    height: number;
+  } = $props();
 
   const t = $derived(m().machine);
-  const foot = 15;
-  const p = $derived(sheetPicture({ sheet, job, rotation, point2, size: { w: width, h: height, pad: 6, foot } }));
+  const foot = $derived(plain ? 0 : 15);
+  const p = $derived(sheetPicture({ sheet, job, rotation, point2, locked, view, size: { w: width, h: height, pad: 6, foot } }));
   /** The corner's name under the picture; a narrow picture says only "Ecke" (the hint beside it names which). */
   const cornerText = $derived(point2 !== null ? t.edge.p1 : width < 180 ? t.setup.pictureZeroShort : t.setup.pictureZero);
   /** From the corner on, moved left as far as it needs to fit (about 6 px a letter). */
@@ -29,7 +45,13 @@
 </script>
 
 <svg class="pic" viewBox="0 0 {width} {height}" {width} {height} role="img" aria-label={t.setup.picture}>
+  <defs>
+    <pattern id="pic-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <path d="M0 0V6" class="hatch" />
+    </pattern>
+  </defs>
   <polygon class="sheet" points={p.sheet} />
+  {#each p.locked as l, i (i)}<polygon class="locked" points={l} />{/each}
   {#if p.job}<polygon class="job" points={p.job} />{/if}
   {#if p.angle}
     <path class="axis" d={p.angle.axis} />
@@ -42,7 +64,7 @@
     <circle class="corner" cx={p.point2[0]} cy={p.point2[1]} r="3.5" />
     <text class="name" x={p.point2[0]} y={p.point2[1] - 7} text-anchor="middle">{t.edge.p2}</text>
   {/if}
-  <text class="name zero" x={labelX} y={height - 4}>{cornerText}</text>
+  {#if !plain}<text class="name zero" x={labelX} y={height - 4}>{cornerText}</text>{/if}
 </svg>
 
 <style>
@@ -58,6 +80,17 @@
     fill: var(--surface-3);
     stroke: var(--text-muted);
     stroke-width: 1.5;
+  }
+  /* Locked: hatched with a dashed edge, as in Schneiden. */
+  .locked {
+    fill: url(#pic-hatch);
+    stroke: var(--text-muted);
+    stroke-width: 1;
+    stroke-dasharray: 3 2;
+  }
+  .hatch {
+    stroke: var(--border-strong);
+    stroke-width: 1;
   }
   .job {
     fill: none;

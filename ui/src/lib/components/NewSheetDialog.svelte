@@ -82,7 +82,7 @@
 <style>
   .backdrop {
     position: fixed;
-    inset: 0;
+    inset: 0 0 var(--statusbar-h) 0;
     z-index: 9;
     border: none;
     background: rgb(0 0 0 / 55%);
@@ -90,12 +90,12 @@
   }
   .dialog {
     position: fixed;
-    top: 50%;
+    top: calc((100vh - var(--statusbar-h)) / 2);
     left: 50%;
     z-index: 10;
     transform: translate(-50%, -50%);
     width: min(560px, calc(100vw - 2 * var(--space-4)));
-    max-height: calc(100vh - 2 * var(--space-4));
+    max-height: calc(100vh - var(--statusbar-h) - 2 * var(--space-4));
     overflow-y: auto;
     padding: var(--space-5);
     border-radius: var(--radius-l);

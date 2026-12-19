@@ -11,7 +11,7 @@
 </script>
 
 <div class="picker">
-  <div class="tabs" role="tablist" aria-label={t.groupsLabel}>
+  <div class="tabs seg" role="tablist" aria-label={t.groupsLabel}>
     {#each GROUPS as g (g)}
       <button type="button" role="tab" aria-selected={g === group} class:sel={g === group} onclick={() => (group = g)}>{t.groups[g]}</button>
     {/each}
@@ -36,28 +36,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-  }
-  .tabs {
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .tabs button {
-    flex: 1;
-    min-height: var(--touch);
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-    cursor: pointer;
-    outline-offset: -2px;
-  }
-  .tabs button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
   }
   .panel {
     flex: 1;

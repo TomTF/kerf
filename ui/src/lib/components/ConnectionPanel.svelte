@@ -166,28 +166,6 @@
     font-size: 13px;
     color: var(--text-muted);
   }
-  .seg {
-    display: flex;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .seg button {
-    flex: 1;
-    min-height: var(--touch);
-    outline-offset: -2px;
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .seg button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
-  }
   .two {
     display: grid;
     grid-template-columns: 1fr 1fr;

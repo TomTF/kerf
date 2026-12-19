@@ -91,7 +91,7 @@
 </script>
 
 <div class="jog" class:tight>
-  <div class="steps" role="radiogroup" aria-label={m().machine.jog.steps}>
+  <div class="seg mono" role="radiogroup" aria-label={m().machine.jog.steps}>
     {#each STEPS as s (s)}
       <button type="button" role="radio" aria-checked={s === step} class:sel={s === step} onclick={() => (step = s)}>
         {num(s, 3)}
@@ -132,30 +132,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-  }
-  .steps {
-    display: flex;
-    align-items: center;
-    gap: var(--space-1);
-    background: var(--bg);
-    border-radius: var(--radius-m);
-    padding: 3px;
-  }
-  .steps button {
-    flex: 1;
-    min-height: var(--touch);
-    border: none;
-    border-radius: 9px;
-    background: transparent;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-weight: 700;
-    cursor: pointer;
-    outline-offset: -2px;
-  }
-  .steps button.sel {
-    background: var(--accent-bg-strong);
-    color: var(--text);
   }
   .unit {
     padding: 0 var(--space-2);
