@@ -194,7 +194,7 @@
     padding: 0;
     list-style: none;
     display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) 11.5rem;
+    grid-template-columns: 14px minmax(0, 1fr) clamp(8.5rem, 42%, 11.5rem);
     column-gap: var(--space-2);
   }
   .rows > li {
@@ -205,7 +205,8 @@
     grid-template-columns: subgrid;
     align-items: center;
     min-height: var(--touch);
-    padding: 2px 0;
+    /* Same space to the rules as the lines of the setup list. */
+    padding: var(--space-2) 0;
     border-top: 1px solid var(--border);
   }
   .row:first-child {
@@ -273,6 +274,11 @@
   /* The ring that marks a moving button stays on the label's first line. */
   .lbl {
     display: inline;
+  }
+  .lbl :global(.moves-dot) {
+    display: inline-block;
+    vertical-align: -1px;
+    margin-right: 8px;
   }
   .btns {
     display: flex;

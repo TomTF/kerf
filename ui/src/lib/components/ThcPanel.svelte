@@ -82,7 +82,7 @@
       </div>
       <!-- Whether the arc stands, the big line above says (volts or "kein Lichtbogen"). -->
       <dl>
-        <div><dt>{t.target}</dt><dd class="mono">{formatVolts(st?.target)} V</dd></div>
+        <div><dt>{t.target}</dt><dd>{formatVolts(st?.target)} V</dd></div>
         <div><dt>{t.offset}</dt><dd>{formatOffset(st?.offset)}</dd></div>
         <div><dt>{t.enable}</dt><dd>{st ? (st.enable ? t.on : t.off) : '–'}</dd></div>
         {#if !simulated}<div><dt>{t.wifi}</dt><dd>{st ? signalText(st.rssi) : '–'}</dd></div>{/if}
@@ -192,12 +192,11 @@
     text-transform: uppercase;
     color: var(--text-muted);
   }
-  /* The volts column has a fixed width: the values beside it stay put when the arc comes or goes. */
+  /* One column: the reading on top, below it name and value per row, like the settings. */
   .live {
-    display: grid;
-    grid-template-columns: 170px minmax(0, 1fr);
-    gap: var(--space-5);
-    align-items: start;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
   }
   .big {
     display: flex;
@@ -209,19 +208,22 @@
     font-weight: 700;
     line-height: 1.1;
   }
+  /* No arc: words in place of the volts, plain, as high as the volts line so nothing jumps. */
   .volts.none {
     font-size: 20px;
-    font-weight: 600;
-    line-height: 1.6;
+    font-weight: 400;
+    line-height: 44px;
+    white-space: nowrap;
     color: var(--text-2);
   }
   .volts small {
     font-size: 18px;
     color: var(--text-2);
   }
+  /* One text size below the headings (14 px), names muted, values in the text colour: no bold. */
   .phase {
-    font-size: 15px;
-    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-2);
   }
   dl {
     margin: 0;
@@ -231,16 +233,16 @@
   }
   dl div {
     display: flex;
-    flex-wrap: wrap;
+    white-space: nowrap;
     justify-content: space-between;
     gap: 0 var(--space-3);
   }
   dt {
-    color: var(--text-muted);
+    color: var(--text-2);
   }
   dd {
     margin: 0;
-    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
   .fault {
     padding: var(--space-2) var(--space-3);
@@ -260,6 +262,7 @@
     justify-content: space-between;
     gap: var(--space-3);
     font-size: 14px;
+    color: var(--text-2);
   }
   .step {
     display: grid;
@@ -268,8 +271,8 @@
     gap: var(--space-2);
   }
   .val {
-    font-size: 18px;
-    font-weight: 700;
+    font-size: 16px;
+    font-weight: 600;
   }
   .val.pending :global(.value) {
     color: var(--warn);
