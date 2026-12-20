@@ -55,7 +55,9 @@ class Zeroing {
     // Placed on a position: it is "already there" when the offset is that position.
     const wpos = at && st?.wco && st.wpos ? { ...st.wpos, x: st.wco.x - at.x, y: st.wco.y - at.y } : st?.wpos;
     const u = st?.wco && wpos ? takeUndo(axes, st.wco, wpos, $state.snapshot(machine.zero), sheet, job.starts, session) : null;
-    const sent = machine.setOffset(at ? `G10 L2 P1 X${fmt(at.x)} Y${fmt(at.y)}` : zeroHere(axes));
+    // The offset the line gives: the place itself (L2), or work 0 where the torch stands (L20).
+    const expected = at ? { x: at.x, y: at.y } : st?.mpos ? Object.fromEntries(axes.map((a) => [a, st.mpos![a]])) : undefined;
+    const sent = machine.setOffset(at ? `G10 L2 P1 X${fmt(at.x)} Y${fmt(at.y)}` : zeroHere(axes), expected);
     const wco = await machine.whenOffsetSettled();
     await sent;
     if (!u || seq !== this.#seq || session !== machine.session) return false;

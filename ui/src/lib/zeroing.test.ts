@@ -256,6 +256,17 @@ describe('zero with undo', () => {
     expect(job.rotation).toBe(1.5);
   });
 
+  it('"Ecke hier" where the old zero already was is done with the ok, not after the wait', async () => {
+    const { machine, zeroing, report } = await fresh();
+    await report({ x: MPOS.x, y: MPOS.y, z: OLD.z }); // the old corner is where the torch stands
+    let done = false;
+    void zeroing.zero(['x', 'y'], true).then((ok) => (done = ok));
+    await answers();
+    expect(done).toBe(true);
+    expect(machine.offsetPending).toBe(false);
+    expect(machine.zero.x).not.toBeNull(); // stamped now (counts once homed)
+  });
+
   it('says so when the controller did not take the zero, and nothing when it had nothing to change', async () => {
     const { notice, zeroing, report } = await fresh();
     void zeroing.zero(['x']);

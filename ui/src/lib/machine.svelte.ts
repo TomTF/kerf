@@ -42,6 +42,11 @@ const LOG_LIMIT = 200;
 /** Status is polled every 200 ms; older than this and the shown values are not trustworthy. */
 const STALE_AFTER_MS = 1500;
 
+/** Whether `wco` already has the offset `expected` asks for, on the axes it names. */
+function sameOffset(wco: Position, expected: Partial<Position>): boolean {
+  return (['x', 'y', 'z'] as const).every((a) => expected[a] === undefined || Math.abs(wco[a] - expected[a]) < 0.0005);
+}
+
 /** Longest wait for a new work offset to show in the status (ms). */
 const OFFSET_WAIT_MS = 6000;
 /** Waits between reconnect attempts after the link dropped (s); the last one repeats. */
@@ -382,12 +387,17 @@ class MachineStore {
   }
 
   /** Sends a line that changes the work offset (zero here) and holds checks until it shows. */
-  async setOffset(line: string) {
+  async setOffset(line: string, expected?: Partial<Position>) {
     this.#holdChecks(zeroAxes(line));
     if (!(await this.send(line))) {
       this.#zeroAxes = [];
       this.#offsetSettled();
+      return;
     }
+    // The controller took it (`ok`) and the offset it reports is already the new one ("Ecke hier"
+    // where the old zero was): no report will show a change, so do not wait the full time.
+    const wco = this.status?.wco;
+    if (this.offsetPending && expected && wco && sameOffset(wco, expected)) this.#offsetSettled();
   }
 
   /**
