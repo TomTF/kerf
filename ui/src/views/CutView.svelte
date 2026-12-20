@@ -1047,11 +1047,10 @@
     color: var(--text);
   }
   .pname,
+  /* The sizes may take a second line where the column is narrow: never "⌀ 220, 8 × ⌀ …". */
   .psize {
     max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    overflow-wrap: break-word;
   }
   .psize {
     font-family: var(--font-mono);
@@ -1068,8 +1067,12 @@
     flex-wrap: wrap;
     gap: var(--space-2);
   }
+  /* Side by side while both labels fit on one line; where they do not, one under the other
+     (a label never wraps inside its button, "Alle / entfernen"). */
   .actions > :global(*) {
-    flex: 1;
+    flex: 1 1 auto;
+    white-space: nowrap;
+    padding-inline: var(--space-3);
   }
   .two {
     display: grid;

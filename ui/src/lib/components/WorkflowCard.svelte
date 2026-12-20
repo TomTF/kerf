@@ -587,10 +587,11 @@
   .pair.even {
     grid-template-columns: 1fr 1fr;
   }
-  /* The folded done steps: their names in one line, "Öffnen" at the end. */
+  /* The folded done steps: their names, "Aufklappen" at the end. Where the column is narrow the
+     names take a second line rather than being cut off ("Referenzfahrt, Jo…"). */
   .name.fold {
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    overflow-wrap: break-word;
     color: var(--text-2);
   }
   /* No room even folded: what the steps do gives way (the open step's buttons say it). */

@@ -67,8 +67,13 @@
     if (!p) return '';
     const n = job.fullProgram ? t.facts.contoursOf(p.contours.length, job.fullProgram.contours.length) : String(p.contours.length);
     const b = job.fullProgram?.bounds ?? p.bounds;
-    const size = b ? ` · ${Math.round(b.maxX - b.minX)} × ${Math.round(b.maxY - b.minY)} mm` : '';
-    return `${t.facts.contourCount(n, p.contours.length)} · ${durationText(p.duration)}${size}`;
+    const size = b ? `${Math.round(b.maxX - b.minX)} × ${Math.round(b.maxY - b.minY)} mm` : '';
+    // Each fact holds together ("52 × 50 mm", "ca. 0:13 min"): the line breaks only at a "·".
+    const keep = (part: string) => part.replace(/ /g, '\u00a0');
+    return [t.facts.contourCount(n, p.contours.length), durationText(p.duration), size]
+      .filter(Boolean)
+      .map(keep)
+      .join(' · ');
   });
   /** How the job reaches the machine; noise while a job is interrupted (nothing goes out then). */
   const transfer = $derived(

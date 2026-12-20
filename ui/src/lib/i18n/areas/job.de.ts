@@ -275,7 +275,7 @@ export const jobDe = {
         notTouredTick: 'Ich starte, ohne die Löcher abgefahren zu haben',
       },
       open: (list: string) => `Offen: ${list}.`,
-      startSim: 'Im Simulator starten',
+      startSim: 'Simulieren',
       start: 'Starten',
     },
   },

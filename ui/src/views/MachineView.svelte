@@ -334,10 +334,11 @@
        height, so its Start button never slides below the status bar. */
     overflow: hidden;
   }
-  /* Wide screens: the job panel takes the extra room, the number cards stay compact. */
+  /* Wide screens: the number cards stay compact, set-up and job panel share the extra room (the
+     set-up column at 500 px wrapped its texts into three lines beside an empty job preview). */
   @media (min-width: 1600px) {
     .grid {
-      grid-template-columns: minmax(340px, 500px) minmax(290px, 420px) minmax(360px, 1fr);
+      grid-template-columns: minmax(420px, 1.1fr) minmax(290px, 420px) minmax(360px, 1fr);
     }
   }
   /* Low screens (1280 × 720), or a banner above: tighter, so the cards fit without scrolling. */

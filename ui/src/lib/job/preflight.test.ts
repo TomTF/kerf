@@ -312,7 +312,7 @@ describe('confirmText', () => {
     expect(c.open).toBeNull();
     expect(c.title).toBe('Im Simulator starten?');
     expect(c.facts[1]).toBe('1 Zündung · ca. 2:05 min');
-    expect(c.start).toBe('Im Simulator starten');
+    expect(c.start).toBe('Simulieren');
   });
 
   it('warns in amber when the job already ran with this zero, not after a new zero', () => {

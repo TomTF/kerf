@@ -241,7 +241,7 @@ export const jobEn: typeof jobDe = {
         notTouredTick: 'I start without having traced the holes',
       },
       open: (list: string) => `Open: ${list}.`,
-      startSim: 'Start in the simulator',
+      startSim: 'Simulate',
       start: 'Start',
     },
   },
