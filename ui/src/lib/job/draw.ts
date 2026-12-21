@@ -335,7 +335,13 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
         ctx.translate(b.label.x, b.label.y);
         // Left and right: up along the edge, so the words stay out of the parts.
         if (b.label.turned) ctx.rotate(-Math.PI / 2);
-        ctx.fillText(m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10), b.label.turned), 0, 0);
+        const words = m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10), b.label.turned);
+        // A dark halo, so the words stay readable where they lie on a part.
+        ctx.strokeStyle = c.bg;
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+        ctx.strokeText(words, 0, 0);
+        ctx.fillText(words, 0, 0);
         ctx.restore();
       }
     }

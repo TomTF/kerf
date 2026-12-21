@@ -124,13 +124,29 @@
   /** Bumped when the view should fit the parts again (not after every drag, so it holds still). */
   let refit = $state(0);
   let focus = $state<Box | null>(null);
+  /**
+   * The sheet sides where a way from the sheet edge starts (thick sheet), as `left,bottom`: the
+   * view fits again when that changes, not on every drag (Nachreview Kanten-Anschnitt, Sollte 3).
+   */
+  const edgeSides = $derived.by(() => {
+    const p = plate.planned;
+    if (!p || 'error' in p) return '';
+    const { w, h } = plate.sheet;
+    const side = ([x, y]: [number, number]) => (x < 1 ? 'left' : x > w - 1 ? 'right' : y < 1 ? 'bottom' : y > h - 1 ? 'top' : 'inside');
+    return [...new Set(p.toolpaths.filter((tp) => tp.start === 'edge').map((tp) => side(tp.pierce)))].sort().join(',');
+  });
   /** Hand zoom of the large picture (11.4): "+" and "−" in the strip, "Alles" shows the whole sheet. */
   let zoom = $state(1);
   $effect(() => {
-    void [whole, zoom, refit, plate.parts.length, plate.used.length, plate.sheet.w, plate.sheet.h, plate.ready];
+    void [whole, zoom, refit, plate.parts.length, plate.used.length, plate.sheet.w, plate.sheet.h, plate.ready, plate.thickness, edgeSides];
     untrack(() => {
       // The rule of 11.4: the whole sheet, or only the used area plus 50 mm when that is under a third.
-      const v = viewBox({ sheet: plate.sheet, used: [...plate.boxes.values(), ...plate.used], whole, zoom });
+      // A thick sheet: also the edge where a way from the sheet edge starts, so the picture never
+      // shows it ending at a break line (Nachreview Kanten-Anschnitt, Sollte 3).
+      const p = plate.planned;
+      const edges: Box[] =
+        p && !('error' in p) ? p.toolpaths.filter((tp) => tp.start === 'edge').map(({ pierce: [x, y] }) => ({ minX: x, minY: y, maxX: x, maxY: y })) : [];
+      const v = viewBox({ sheet: plate.sheet, used: [...plate.boxes.values(), ...plate.used, ...edges], whole, zoom });
       focus = v.zoomed ? v.area : null;
     });
   });
@@ -1315,7 +1331,7 @@
     font-family: var(--font-mono);
   }
   .warn {
-    color: var(--warn);
+    color: var(--text);
     font-size: 14px;
   }
   .warn .mark {

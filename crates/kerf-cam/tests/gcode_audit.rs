@@ -3029,7 +3029,7 @@ fn thick_sheet_part_far_from_the_edge_warns() {
     });
     let sheet = vec![(0.0, 0.0), (500.0, 0.0), (500.0, 500.0), (0.0, 500.0)];
     let a = audit(
-        &[at(ring, 200.0, 200.0, 0.0, "Ring")],
+        &[at(ring.clone(), 200.0, 200.0, 0.0, "Ring")],
         &cut,
         &edge_options(&sheet, EdgeHoles::Drill),
     );
@@ -3041,6 +3041,27 @@ fn thick_sheet_part_far_from_the_edge_warns() {
             .any(|w| w.starts_with("Ring:") && w.contains("näher an die Kante")),
         "{:?}",
         a.plan.warnings
+    );
+    // Two such rings: one warning naming both lengths.
+    let a = audit(
+        &[
+            at(ring.clone(), 200.0, 200.0, 0.0, "Ring"),
+            at(ring, 320.0, 300.0, 0.0, "Ring"),
+        ],
+        &cut,
+        &edge_options(&sheet, EdgeHoles::Drill),
+    );
+    a.assert_clean();
+    let long: Vec<&String> = a
+        .plan
+        .warnings
+        .iter()
+        .filter(|w| w.contains("Blechkante"))
+        .collect();
+    assert_eq!(long.len(), 1, "{:?}", a.plan.warnings);
+    assert!(
+        long[0].starts_with("2 × Ring: Weg von der Blechkante ") && long[0].contains(" und "),
+        "{long:?}"
     );
 }
 

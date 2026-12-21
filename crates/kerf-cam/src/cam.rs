@@ -279,6 +279,8 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     // Warnings and default names in the program's language: everything a plan says goes with it.
     let l = o.lang;
     let mut warnings = Vec::new();
+    // Parts whose way from the sheet edge is long, by name: one warning each, after the loop.
+    let mut long_leads: Vec<(String, Vec<f64>)> = Vec::new();
     let names: Vec<String> = parts
         .iter()
         .enumerate()
@@ -628,18 +630,11 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                         let len = (tp.pierce.0 - tp.path.verts[0].x)
                             .hypot(tp.pierce.1 - tp.path.verts[0].y);
                         if len > EDGE_LEAD_WARN {
-                            warnings.push(l.pick(
-                                format!(
-                                    "{}: Weg von der Blechkante {} mm lang, Teil näher an die Kante legen",
-                                    names[i],
-                                    len.round()
-                                ),
-                                format!(
-                                    "{}: way from the sheet edge {} mm long, move the part nearer the edge",
-                                    names[i],
-                                    len.round()
-                                ),
-                            ));
+                            // One warning per part name, with all its lengths (Nachreview: "2 × Ring: … 293 und 109 mm").
+                            match long_leads.iter_mut().find(|(n, _)| *n == names[i]) {
+                                Some((_, lens)) => lens.push(len),
+                                None => long_leads.push((names[i].clone(), vec![len])),
+                            }
                         }
                         at = tp.end();
                         done.push(c.bbox());
@@ -678,6 +673,30 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             out.push(h);
         }
         open = Some((i, c));
+    }
+    for (name, lens) in &long_leads {
+        let mm: Vec<String> = lens.iter().map(|v| format!("{}", v.round())).collect();
+        warnings.push(if lens.len() == 1 {
+            l.pick(
+                format!("{name}: Weg von der Blechkante {} mm lang, Teil näher an die Kante legen", mm[0]),
+                format!("{name}: way from the sheet edge {} mm long, move the part nearer the edge", mm[0]),
+            )
+        } else {
+            let n = lens.len();
+            let last = mm.len() - 1;
+            l.pick(
+                format!(
+                    "{n} × {name}: Weg von der Blechkante {} und {} mm lang, Teile näher an die Kante legen",
+                    mm[..last].join(", "),
+                    mm[last]
+                ),
+                format!(
+                    "{n} × {name}: way from the sheet edge {} and {} mm long, move the parts nearer the edge",
+                    mm[..last].join(", "),
+                    mm[last]
+                ),
+            )
+        });
     }
     let out = if improve {
         shorter_rapids(out, &shapes)

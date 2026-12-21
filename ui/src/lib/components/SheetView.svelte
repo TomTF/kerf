@@ -314,7 +314,8 @@
       text-anchor={b.label.anchor}
       dominant-baseline={b.label.hang ? 'hanging' : undefined}
       transform={b.label.turned ? `rotate(-90 ${b.label.x} ${b.label.y})` : undefined}
-      font-size={font}>{m().cut.board.beyond(b.side, num(Math.round(b.hidden / 10) * 10), b.label.turned)}</text
+      font-size={font}
+      stroke-width={4 / scale}>{m().cut.board.beyond(b.side, num(Math.round(b.hidden / 10) * 10), b.label.turned)}</text
     >
   {/each}
   {#if !outline}
@@ -336,9 +337,12 @@
     fill: var(--bg);
     pointer-events: none;
   }
+  /* On a dark halo: where the words lie on a part, they stay readable and the part's line yields. */
   .beyondlabel {
     fill: var(--text-muted);
     pointer-events: none;
+    paint-order: stroke;
+    stroke: var(--canvas);
   }
   .break {
     fill: none;
