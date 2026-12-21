@@ -326,6 +326,14 @@ describe('the rest sheet (S1)', () => {
 });
 
 describe('the stored layout', () => {
+  it('turns a sheet saved before X became the long axis, which only fits turned', async () => {
+    stored.set('kerf.plate', JSON.stringify({ parts: [], sheet: { w: 1000, h: 1500, margin: 10, gap: 10 } }));
+    expect((await fresh()).sheet).toEqual({ w: 1500, h: 1000, margin: 10, gap: 10 });
+    // One that fits as it lies stays.
+    stored.set('kerf.plate', JSON.stringify({ parts: [], sheet: { w: 600, h: 900, margin: 10, gap: 10 } }));
+    expect((await fresh()).sheet).toEqual({ w: 600, h: 900, margin: 10, gap: 10 });
+  });
+
   it('keeps the parts that are complete and drops the rest', async () => {
     stored.set(
       'kerf.plate',

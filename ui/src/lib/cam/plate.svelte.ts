@@ -14,6 +14,7 @@ import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
 import { holePlacement, readHolePattern, type HolePattern } from '../sketch/holes';
 import { num } from '../i18n/format';
 import { joinWarnings } from './warnings';
+import { turnToTable } from '../machine-limits';
 
 export interface Part {
   id: number;
@@ -173,7 +174,11 @@ class Plate {
         .filter((p) => p && typeof p.template === 'object' && p.template !== null && finite(p.x) && finite(p.y))
         .map((p) => ({ ...p, id: id++, name: String(p.name ?? ''), rot: finite(p.rot) ? p.rot : 0 }));
     }
-    if (s.sheet) this.sheet = readSheet(s.sheet);
+    // A rectangle saved before X became the long axis (1000 × 1500) only fits turned.
+    if (s.sheet) {
+      const sh = readSheet(s.sheet);
+      this.sheet = sh.outline ? sh : turnToTable(sh);
+    }
     if (typeof s.torch === 'string') this.torch = s.torch;
     if (typeof s.cartridge === 'string') this.cartridge = s.cartridge;
     if (typeof s.material === 'string') this.material = s.material;

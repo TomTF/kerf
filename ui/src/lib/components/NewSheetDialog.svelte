@@ -7,7 +7,7 @@
   import { clockTime } from '../job/preflight';
   import { m } from '../i18n/i18n.svelte';
   import { sheetForm } from '../sheet-form.svelte';
-  import { TRAVEL } from '../machine-limits';
+  import { TRAVEL, turnToTable } from '../machine-limits';
 
   /**
    * "Neues Blech …" in Schneiden (Design-Konzept 4, 4a, S4): a rectangle W × H, a free shape to
@@ -19,8 +19,9 @@
   const t = $derived(m().cut.newSheet);
   type Way = 'rect' | 'free' | 'last';
   let way = $state<Way>(sheetForm.free && sheetForm.last ? 'last' : 'rect');
-  let w = $state(plate.sheet.outline ? (sheetForm.rect?.w ?? TRAVEL.x[1]) : plate.sheet.w);
-  let h = $state(plate.sheet.outline ? (sheetForm.rect?.h ?? TRAVEL.y[1]) : plate.sheet.h);
+  const lastRect = sheetForm.rect ? turnToTable(sheetForm.rect) : null;
+  let w = $state(plate.sheet.outline ? (lastRect?.w ?? TRAVEL.x[1]) : plate.sheet.w);
+  let h = $state(plate.sheet.outline ? (lastRect?.h ?? TRAVEL.y[1]) : plate.sheet.h);
   const last = $derived(sheetForm.last);
 
   /**

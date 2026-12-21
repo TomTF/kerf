@@ -30,3 +30,14 @@ export const ACCEL_Z = 250;
 
 /** junction_deviation_mm in Corgi/config.yaml: how fast the planner takes a corner. */
 export const JUNCTION_DEVIATION = 0.01;
+
+/**
+ * A rectangle that only fits the table turned, as `w × h` (a sheet saved before X became the
+ * long axis, 1000 × 1500): turned to fit, anything else as it is.
+ */
+export function turnToTable<T extends { w: number; h: number }>(r: T): T {
+  const tw = TRAVEL.x[1] - TRAVEL.x[0];
+  const th = TRAVEL.y[1] - TRAVEL.y[0];
+  const fits = r.w <= tw && r.h <= th;
+  return !fits && r.h <= tw && r.w <= th ? { ...r, w: r.h, h: r.w } : r;
+}
