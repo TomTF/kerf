@@ -130,7 +130,7 @@ export const cutEn: typeof cutDe = {
       allMaterials: 'holds for all materials',
       resetValue: (name: string, value: string, unit: string) => `${name} back to the table value ${value} ${unit}`,
       valueReset: (name: string) => `${name} back to the table value.`,
-      machineNote: 'Lead-in, probing and switch travel are in Cut under "Lead-ins and small holes".',
+      machineNote: 'Lead-in, probing and switch travel are in Cut under "Lead-ins, holes, rapids".',
       help: {
         title: 'How was the cut?',
         pick: 'Tap what the edge looks like.',
@@ -169,7 +169,7 @@ export const cutEn: typeof cutDe = {
     },
 
     options: {
-      title: 'Lead-ins and small holes',
+      title: 'Lead-ins, holes, rapids',
       leadIn: 'Lead-in radius',
       leadOut: 'Lead-out radius',
       holeFactor: 'Small hole: Ø below × thickness',
@@ -177,6 +177,10 @@ export const cutEn: typeof cutDe = {
       overburn: 'Overburn',
       probeOffset: 'Float switch travel',
       probeStart: 'Probe start height',
+      rapidClearance: 'Air around cut parts',
+      torchDiameter: 'Torch diameter with holder',
+      slatSpacing: 'Slat spacing',
+      rapidNote: 'Rapids keep this much air to the torch edge around parts already cut free (0 = straight). Where there is no room they go closer, but never over a part. Holes wider than the slat spacing count too, as the slug can stay standing. Measure the torch and slats once at the machine.',
     },
 
     /** "Holes only" (6b): a hole pattern is its own job, shown instead of the sheet. */

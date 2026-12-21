@@ -9,6 +9,7 @@ pub mod geom;
 pub mod motion;
 pub mod nest;
 mod order;
+mod route;
 pub mod sketch;
 pub mod table;
 pub mod templates;

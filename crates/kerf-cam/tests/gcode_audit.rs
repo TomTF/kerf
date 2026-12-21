@@ -2034,10 +2034,18 @@ fn demo_sheet() -> Vec<Placement> {
 }
 
 /// Rapid length of an order of toolpaths, from the work zero.
-fn rapid_len(order: &[&kerf_cam::cam::Toolpath]) -> f64 {
+/// Rapid length in this order; `via`: through the planned ways around cut parts (only right in
+/// the plan's own order).
+fn rapid_len(order: &[&kerf_cam::cam::Toolpath], via: bool) -> f64 {
     let mut at = (0.0, 0.0);
     let mut len = 0.0;
     for t in order {
+        if via {
+            for &v in &t.via {
+                len += dist(at, v);
+                at = v;
+            }
+        }
         len += dist(at, t.pierce);
         at = t.end();
     }
@@ -2064,7 +2072,7 @@ fn greedy(plan: &Plan) -> f64 {
         at = t.end();
         order.push(t);
     }
-    rapid_len(&order)
+    rapid_len(&order, false)
 }
 
 #[test]
@@ -2073,7 +2081,7 @@ fn demo_sheet_numbers() {
     a.assert_clean();
     let rapid_g: f64 = a.read.rapids.iter().map(|(p, q)| dist(*p, *q)).sum();
     let planned: Vec<_> = a.plan.toolpaths.iter().collect();
-    let kerf_order = rapid_len(&planned);
+    let kerf_order = rapid_len(&planned, true);
     let nn = greedy(&a.plan);
     let cut_len: f64 = a.plan.toolpaths.iter().map(|t| t.length()).sum();
     let secs = kerf_cam::cam::estimate_seconds(&a.plan, &steel(3.0), &CamOptions::default());

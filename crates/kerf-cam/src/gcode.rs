@@ -413,6 +413,23 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             format!("(Probe from Z{from} to Z{to}, F{probe_feed}, switch travel {travel} mm)"),
         )
     );
+    // Whether rapids go round parts already cut (Entwurf M13); the check in the app reads this
+    // line to tell "no room" from "switched off".
+    let _ = if o.rapid_clearance > 0.0 {
+        writeln!(
+            g,
+            "({}: {} {} mm)",
+            l.pick("Eilgaenge", "Rapids"),
+            l.pick("um geschnittene Teile, Luft", "round cut parts, air"),
+            dec(l, o.rapid_clearance)
+        )
+    } else {
+        writeln!(
+            g,
+            "({})",
+            l.pick("Eilgaenge: gerade, Luft 0", "Rapids: straight, air 0")
+        )
+    };
     let (lead_in, lead_out, overburn) = (dec(l, o.lead_in), dec(l, o.lead_out), dec(l, o.overburn));
     let _ = writeln!(
         g,
@@ -451,7 +468,7 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     );
     out.rapid(&safe);
 
-    for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut, l)) {
+    for (n, (tp, label)) in plan.toolpaths.iter().zip(labels(plan, cut, l)).enumerate() {
         out.line(format_args!(""));
         out.line(format_args!("({label})"));
         let pierce = tp.start == Start::Pierce;
@@ -466,6 +483,22 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             Start::Pierce => l.pick("zum Einstich", "to pierce point"),
             _ => l.pick("zum Antasten", "to probe point"),
         };
+        // Around the parts cut already (Entwurf M13): first out of the one just cut, then round.
+        if let Some(k) = tp.around {
+            for (i, &w) in tp.via.iter().enumerate() {
+                let note = match (i, k + 1 == n) {
+                    (0, true) => l.pick(
+                        format!("aus Kontur {} heraus", k + 1),
+                        format!("out of contour {}", k + 1),
+                    ),
+                    _ => l.pick(
+                        format!("um Kontur {} herum", k + 1),
+                        format!("around contour {}", k + 1),
+                    ),
+                };
+                out.rapid_to(w, None, &note);
+            }
+        }
         out.rapid_to(probe_at, None, to);
         if probe_from < o.safe_z {
             out.rapid(&format!(

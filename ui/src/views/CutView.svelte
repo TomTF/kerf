@@ -624,7 +624,12 @@
         <NumberField label={t.options.overburn} value={plate.options.overburn} min={0} max={10} onchange={(v) => plate.setOptions({ overburn: v })} />
         <NumberField label={t.options.probeOffset} value={plate.options.probeOffset} min={0} max={10} onchange={(v) => plate.setOptions({ probeOffset: v })} />
         <NumberField label={t.options.probeStart} value={plate.options.probeStart} min={3} max={plate.options.safeZ} onchange={(v) => plate.setOptions({ probeStart: v })} />
+        <!-- Measured as a diameter in the workshop; the CAM keeps the radius. -->
+        <NumberField label={t.options.torchDiameter} value={plate.options.torchRadius * 2} min={10} max={200} onchange={(v) => plate.setOptions({ torchRadius: v / 2 })} />
+        <NumberField label={t.options.slatSpacing} value={plate.options.slatSpacing} min={0} max={500} onchange={(v) => plate.setOptions({ slatSpacing: v })} />
+        <NumberField label={t.options.rapidClearance} value={plate.options.rapidClearance} min={0} max={100} onchange={(v) => plate.setOptions({ rapidClearance: v })} />
       </div>
+      <p class="optnote">{t.options.rapidNote}</p>
     </details>
   </aside>
 
@@ -736,6 +741,13 @@
   }
   .shape strong {
     color: var(--text);
+  }
+  /* What the rapid values do, under the options: quiet text, no frame. */
+  .optnote {
+    margin: var(--space-2) 0 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-muted);
   }
   .shapenote {
     margin: 0;

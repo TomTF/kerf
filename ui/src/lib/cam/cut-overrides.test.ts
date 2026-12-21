@@ -30,7 +30,7 @@ beforeAll(async () => {
   loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
 });
 
-const OPTIONS: CamOptions = { leadIn: 4, leadOut: 2, holeFactor: 2.5, holeFeedPct: 60, overburn: 1.5, probeOffset: 1.5, safeZ: 15, probeStart: 6, plungeFeed: 500, probeFeed: 1000 };
+const OPTIONS: CamOptions = { leadIn: 4, leadOut: 2, holeFactor: 2.5, holeFeedPct: 60, overburn: 1.5, probeOffset: 1.5, safeZ: 15, probeStart: 6, plungeFeed: 500, probeFeed: 1000, rapidClearance: 10, torchRadius: 18, slatSpacing: 60 };
 
 describe('cut overrides', () => {
   it('keys by torch, material and thickness', () => {

@@ -307,7 +307,18 @@ export const jobDe = {
     zTooLow: (lo: string, room: string) => `Z-Nullpunkt liegt zu tief: Der Job fährt hinunter bis Z ${lo} mm, unter dem Nullpunkt ist nur Platz bis Z ${room} mm.`,
     innerLate: (inner: number, outer: number) =>
       `Kontur ${inner} liegt innerhalb von Kontur ${outer}, wird aber danach geschnitten. Das Teil kann sich vorher lösen.`,
-    rapidOverPart: (n: number) => `Ein Eilgang nach Kontur ${n} führt über das schon geschnittene Teil. Kippt es hoch, kann der Brenner hängen bleiben.`,
+    /**
+     * A rapid over a part cut free (M13). `round`: Kerf's job goes round where there is room, here
+     * there was none; `off`: Kerf's job with the detours switched off; `other`: a file from elsewhere.
+     */
+    rapidOverPart: (n: number, z: string, mode: 'round' | 'off' | 'other') =>
+      `Ein Eilgang fährt auf ${z} mm über das Teil von Kontur ${n}, das schon frei ist${mode === 'round' ? ', für einen Umweg ist kein Platz' : ''}. Kippt es hoch, bleibt der Brenner hängen. ${
+        mode === 'round'
+          ? 'Teile weiter auseinander legen oder beim Lauf hinsehen.'
+          : mode === 'off'
+            ? 'Umwege sind aus: Schneiden › „Luft um geschnittene Teile“.'
+            : 'Beim Lauf hinsehen.'
+      }`,
     /** The checklist in the preview. */
     summary: {
       travel: 'Alle Bahnen im Verfahrweg',

@@ -55,6 +55,12 @@ export interface CamOptions {
   probeStart: number;
   plungeFeed: number;
   probeFeed: number;
+  /** Air between a part already cut and the torch's edge on a rapid (mm, M13); 0: straight rapids. */
+  rapidClearance: number;
+  /** Radius of the torch with its holder (mm), a machine value: rapids keep the air plus this. */
+  torchRadius: number;
+  /** Distance of the table slats (mm), a machine value: a hole wider than this counts as a part for rapids. */
+  slatSpacing: number;
   /**
    * Language of the G-code comments, plan warnings, default part names and errors. Not stored
    * with the other options and not part of the sheet's fingerprint: a switch changes no job.
@@ -96,6 +102,10 @@ export interface Toolpath {
   start?: 'edge' | 'drill';
   /** Where the sheet is probed before an edge or start-hole start. */
   probe?: [number, number];
+  /** The rapid to this path goes through these points, around parts already cut (M13). */
+  via?: [number, number][];
+  /** With `via`: the path (index in the job) the rapid goes around. */
+  around?: number;
 }
 
 export interface PlannedJob {

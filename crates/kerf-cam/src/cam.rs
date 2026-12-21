@@ -11,6 +11,7 @@ use crate::geom::{
 };
 use crate::motion::Planner;
 use crate::order::{self, Node};
+use crate::route;
 use crate::table::CutParams;
 use crate::{Lang, Placement, Shape};
 use cavalier_contours::core::math::Vector2;
@@ -81,6 +82,15 @@ pub struct CamOptions {
     /// Areas of the sheet cut away before (min x, min y, max x, max y): a lead from the sheet
     /// edge must not cross one, the arc would go out over the gap.
     pub avoid: Vec<(f64, f64, f64, f64)>,
+    /// Air between a part already cut and the torch's edge on a rapid (mm, Entwurf M13); 0: rapids
+    /// go straight as before.
+    pub rapid_clearance: f64,
+    /// Radius of the torch with its holder (mm), a machine value: rapids keep the air plus this
+    /// from parts already cut.
+    pub torch_radius: f64,
+    /// Distance of the table slats (mm), a machine value: a slug wider than this can stay
+    /// standing, so a hole that wide counts as a part for the rapids; 0: none does.
+    pub slat_spacing: f64,
 }
 
 /// Holes in a sheet too thick to pierce (Entwurf Kanten-Anschnitt, decided 21.12.2026).
@@ -129,6 +139,9 @@ impl Default for CamOptions {
             sheet: None,
             edge_holes: EdgeHoles::Drill,
             avoid: Vec::new(),
+            rapid_clearance: 10.0,
+            torch_radius: 18.0,
+            slat_spacing: 60.0,
         }
     }
 }
@@ -190,6 +203,13 @@ pub struct Toolpath {
     /// last probe's zero holds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub probe: Option<(f64, f64)>,
+    /// The rapid to this path goes through these points, around parts already cut (Entwurf
+    /// M13); empty: straight.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub via: Vec<(f64, f64)>,
+    /// With `via`: the path (index in the job) the rapid goes around.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub around: Option<usize>,
 }
 
 impl Toolpath {
@@ -698,16 +718,90 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             )
         });
     }
-    let out = if improve {
+    let mut out = if improve {
         shorter_rapids(out, &shapes)
     } else {
         out
     };
+    rapids_around(&mut out, cut, o);
     Plan {
         toolpaths: out,
         warnings,
         parts: names,
     }
+}
+
+/// Rapids around parts already cut (Entwurf M13): from the end of each path to where the next one
+/// starts (its probe point, or its pierce), past every outline cut before and every hole wider
+/// than the slats. See [`route`].
+fn rapids_around(tps: &mut [Toolpath], cut: &CutParams, o: &CamOptions) {
+    if o.rapid_clearance <= 0.0 || tps.len() < 2 {
+        return;
+    }
+    let hard = 2.0 + cut.kerf / 2.0;
+    let rules = route::Rules {
+        hard,
+        want: (o.rapid_clearance + o.torch_radius + cut.kerf / 2.0).max(hard),
+        region: reach(tps, o),
+    };
+    let mut free: Vec<route::Obstacle> = Vec::new();
+    for i in 0..tps.len() {
+        if i > 0 {
+            let from = tps[i - 1].end();
+            let to = if tps[i].start == Start::Pierce {
+                tps[i].pierce
+            } else {
+                tps[i].probe.unwrap_or(tps[i].pierce)
+            };
+            let obs: Vec<&route::Obstacle> = free.iter().collect();
+            if let route::Way::Around(via, id) = route::route(from, to, &obs, &rules) {
+                tps[i].via = via;
+                tps[i].around = Some(id);
+            }
+        }
+        let tp = &tps[i];
+        let wide = |c: &Contour| {
+            let b = c.bbox();
+            o.slat_spacing > 0.0 && b.width().min(b.height()) > o.slat_spacing
+        };
+        if tp.kind == PathKind::Outer || wide(&tp.path) {
+            free.push(route::Obstacle::new(i, &tp.path));
+        }
+    }
+}
+
+/// Where rapids may go: as far as the cuts, their leads, pierce and probe points reach, and the
+/// sheet when it is known. A way around a part leaves the sheet no further than a lead from its
+/// edge does.
+fn reach(tps: &[Toolpath], o: &CamOptions) -> BBox {
+    let mut b = BBox {
+        min_x: f64::INFINITY,
+        min_y: f64::INFINITY,
+        max_x: f64::NEG_INFINITY,
+        max_y: f64::NEG_INFINITY,
+    };
+    let mut add = |p: (f64, f64)| {
+        b.min_x = b.min_x.min(p.0);
+        b.min_y = b.min_y.min(p.1);
+        b.max_x = b.max_x.max(p.0);
+        b.max_y = b.max_y.max(p.1);
+    };
+    for tp in tps {
+        let pb = tp.path.bbox();
+        add((pb.min_x, pb.min_y));
+        add((pb.max_x, pb.max_y));
+        add(tp.pierce);
+        if let Some(p) = tp.probe {
+            add(p);
+        }
+        for v in tp.lead_in.iter().chain(&tp.lead_out) {
+            add((v.x, v.y));
+        }
+    }
+    for &p in o.sheet.iter().flatten() {
+        add(p);
+    }
+    b
 }
 
 /// The toolpaths reordered for shorter rapids ([`order::improve`]). A part's holes stay before
@@ -1231,6 +1325,8 @@ fn outer_path(
         hole: None,
         start: Start::Pierce,
         probe: None,
+        via: Vec::new(),
+        around: None,
     };
     (tp, apart)
 }
@@ -1334,6 +1430,8 @@ fn edge_outer(
             hole: None,
             start: Start::Edge,
             probe: Some(probe),
+            via: Vec::new(),
+            around: None,
         });
     }
     None
@@ -1571,6 +1669,8 @@ fn hole_path(
         hole: None,
         start: Start::Pierce,
         probe: None,
+        via: Vec::new(),
+        around: None,
     };
     (tp, note)
 }
@@ -1670,6 +1770,8 @@ fn hole_with_lead_in(
             hole: None,
             start: Start::Pierce,
             probe: None,
+            via: Vec::new(),
+            around: None,
         })
     })
 }
@@ -1784,6 +1886,10 @@ pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
         } else {
             tp.probe.unwrap_or(tp.pierce)
         };
+        // Around the parts cut already (Entwurf M13).
+        for &(wx, wy) in &tp.via {
+            m.line([wx, wy, o.safe_z], f64::INFINITY);
+        }
         m.line([px, py, o.safe_z], f64::INFINITY);
         m.line([px, py, probe_from.min(o.safe_z)], f64::INFINITY);
         m.sync();
@@ -1839,6 +1945,111 @@ mod tests {
             .into_iter()
             .find(|c| c.material == "Baustahl" && c.thickness == 3.0)
             .unwrap()
+    }
+
+    /// The demo job of 20 mm steel (Entwurf M13): two base plates and two rings along the sheet
+    /// edge, every outline started from the edge. No rapid passes over a part cut before it,
+    /// none leaves the sheet further than the edge leads, and the program says where it goes
+    /// round.
+    #[test]
+    fn rapids_go_round_parts_cut_before() {
+        let cut = builtin()
+            .into_iter()
+            .find(|c| c.material == "Baustahl" && c.thickness == 20.0 && c.cartridge == "Standard")
+            .unwrap();
+        assert!(cut.edge_start);
+        let plate = Template::HolePlate {
+            w: 300.0,
+            h: 160.0,
+            r: 10.0,
+            hole_d: 30.0,
+            inset: 60.0,
+            nx: 2,
+            ny: 1,
+        };
+        let ring = Template::Ring {
+            d: 220.0,
+            d_in: 80.0,
+        };
+        let parts = [
+            part(plate.clone(), 10.0, 10.0),
+            part(plate, 320.0, 10.0),
+            part(ring.clone(), 630.0, 10.0),
+            part(ring, 860.0, 10.0),
+        ];
+        let o = CamOptions {
+            sheet: Some(vec![
+                (0.0, 0.0),
+                (1500.0, 0.0),
+                (1500.0, 1000.0),
+                (0.0, 1000.0),
+            ]),
+            ..CamOptions::default()
+        };
+        let plan = plan(&parts, &cut, &o);
+        let tps = &plan.toolpaths;
+        let around = tps.iter().filter(|t| !t.via.is_empty()).count();
+        assert!(around >= 3, "{around} rapids go round");
+        for i in 1..tps.len() {
+            let to = if tps[i].start == Start::Pierce {
+                tps[i].pierce
+            } else {
+                tps[i].probe.unwrap_or(tps[i].pierce)
+            };
+            let mut way = vec![tps[i - 1].end()];
+            way.extend(&tps[i].via);
+            way.push(to);
+            for w in way.windows(2) {
+                let n = ((w[0].0 - w[1].0).hypot(w[0].1 - w[1].1) / 0.5)
+                    .ceil()
+                    .max(1.0) as usize;
+                for k in 0..=n {
+                    let t = k as f64 / n as f64;
+                    let p = (
+                        w[0].0 + (w[1].0 - w[0].0) * t,
+                        w[0].1 + (w[1].1 - w[0].1) * t,
+                    );
+                    assert!(p.1 >= -1e-6, "rapid to {} leaves the sheet at {p:?}", i + 1);
+                    for (j, cutp) in tps[..i]
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| t.kind == PathKind::Outer)
+                    {
+                        let d = route::Obstacle::new(j, &cutp.path);
+                        let end = (p.0 - way[0].0).hypot(p.1 - way[0].1) < 0.6;
+                        assert!(
+                            end || d.dist_for_test(p) >= 1.0,
+                            "rapid to contour {} over contour {} at {p:?}",
+                            i + 1,
+                            j + 1
+                        );
+                    }
+                }
+            }
+        }
+        let g = crate::gcode::program("Demo", &plan, &cut, &o).unwrap();
+        assert!(
+            g.contains("um Kontur 3 herum") || g.contains("aus Kontur 3 heraus"),
+            "{g}"
+        );
+        assert!(g.contains("(Eilgaenge: um geschnittene Teile, Luft 10 mm)"));
+        // Without air the rapids are straight as before.
+        let straight = plan_with(
+            &parts,
+            &cut,
+            &CamOptions {
+                rapid_clearance: 0.0,
+                ..o.clone()
+            },
+            true,
+        );
+        assert!(straight.toolpaths.iter().all(|t| t.via.is_empty()));
+        let off = CamOptions {
+            rapid_clearance: 0.0,
+            ..o.clone()
+        };
+        let g = crate::gcode::program("Demo", &straight, &cut, &off).unwrap();
+        assert!(g.contains("(Eilgaenge: gerade, Luft 0)"));
     }
 
     fn part(t: Template, x: f64, y: f64) -> Placement {

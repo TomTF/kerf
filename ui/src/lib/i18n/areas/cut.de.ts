@@ -152,7 +152,7 @@ export const cutDe = {
       /** The button under a changed value: back to the guide value. */
       resetValue: (name: string, value: string, unit: string) => `${name} zurück auf Tabellenwert ${value} ${unit}`,
       valueReset: (name: string) => `${name} zurück auf den Tabellenwert.`,
-      machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte und kleine Löcher“.',
+      machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte, Löcher, Eilgänge“.',
       help: {
         /** The same words as in Fertig, where the same help is offered. */
         title: 'Wie war der Schnitt?',
@@ -196,9 +196,9 @@ export const cutDe = {
       toDraw: 'Zu Zeichnen ›',
     },
 
-    /** "Anschnitte und kleine Löcher": the CAM options. */
+    /** "Anschnitte, Löcher, Eilgänge": the CAM options. */
     options: {
-      title: 'Anschnitte und kleine Löcher',
+      title: 'Anschnitte, Löcher, Eilgänge',
       leadIn: 'Anschnitt Radius',
       leadOut: 'Abfahrt Radius',
       holeFactor: 'Kleines Loch unter × Dicke',
@@ -206,6 +206,10 @@ export const cutDe = {
       overburn: 'Overburn',
       probeOffset: 'Schaltweg Antasten',
       probeStart: 'Antasten ab',
+      rapidClearance: 'Luft um geschnittene Teile',
+      torchDiameter: 'Brennerdurchmesser mit Halter',
+      slatSpacing: 'Abstand der Auflageleisten',
+      rapidNote: 'Eilgänge fahren mit dieser Luft bis zum Brennerrand um Teile, die schon frei sind (0 = gerade). Wo der Platz fehlt, fahren sie enger, aber nie über ein Teil. Löcher, die breiter sind als der Leistenabstand, zählen mit, weil der Butzen stehen bleiben kann. Brenner und Leisten einmal an der Maschine messen.',
     },
 
     /** The footer: what the job holds, warnings, and the way to the machine. */

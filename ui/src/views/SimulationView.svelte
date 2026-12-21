@@ -139,11 +139,12 @@
     if (!resumeError) onmachine();
   }
 
-  function jumpTo(c: number | undefined) {
+  /** To a finding: its contour lit, the playhead at the contour's start or where the finding is (`at`). */
+  function jumpTo(c: number | undefined, at?: number) {
     if (!p || c === undefined) return;
     highlight = c;
     playing = false;
-    job.playhead = p.contours[c]?.t0 ?? job.playhead;
+    job.playhead = at ?? p.contours[c]?.t0 ?? job.playhead;
   }
 </script>
 
@@ -222,7 +223,7 @@
             {/each}
           </ul>
           {#each listFindings(job.findings) as f, i (i)}
-            <button type="button" class="finding {f.tone === 'bad' ? 'error' : 'hint'}" onclick={() => jumpTo(f.contour)} disabled={f.contour === undefined}>
+            <button type="button" class="finding {f.tone === 'bad' ? 'error' : 'hint'}" onclick={() => jumpTo(f.contour, f.at)} disabled={f.contour === undefined}>
               {f.text}{#if f.line}{' '}<span class="line">{tx.line(f.line)}</span>{/if}
             </button>
           {/each}

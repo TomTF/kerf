@@ -35,6 +35,8 @@ export interface Finding {
   contour?: number;
   /** Set for errors. */
   fix?: Fix;
+  /** Where in the run the finding is (s), when not at the start of its contour: e.g. a rapid after it. */
+  at?: number;
   /** A line that cannot be turned with the sheet (fixed by measuring the corner straight again). */
   turn?: true;
   /** A pierce without a probe before it ("Antasten einfügen" fixes it). */
@@ -195,10 +197,11 @@ function inPolygon(x: number, y: number, poly: [number, number][]): boolean {
 
 /** Does the rapid pass over the part? Its first and last 2 mm do not count (start and end beside it). */
 function rapidOverPart(p: Program, part: Contour, from: Vec3, to: Vec3): boolean {
-  const poly = outline(p, part);
-  if (!poly) return segmentCrossesBox(from, to, shrink(part.bbox, LEAD_MARGIN));
+  // Straight up or down, or hardly moved: over nothing new.
   const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
   if (len < 4) return false;
+  const poly = outline(p, part);
+  if (!poly) return segmentCrossesBox(from, to, shrink(part.bbox, LEAD_MARGIN));
   const steps = Math.ceil(len);
   for (let k = 0; k <= steps; k++) {
     const f = (2 + ((len - 4) * k) / steps) / len;
@@ -211,6 +214,12 @@ function checkRapidsOverParts(p: Program): Finding[] {
   // Only outer contours are parts; holes inside them are not.
   const parts = p.contours.filter((c) => !p.contours.some((o) => o !== c && contains(o.bbox, c.bbox)));
   const out: Finding[] = [];
+  // A job from Kerf says in its head whether its rapids go round cut parts (M13): then what is left
+  // had no room; or they were switched off; or the file is from elsewhere.
+  const first = p.lines.findIndex((l) => /^[GMT]/i.test(l.trim()));
+  const head = (first < 0 ? p.lines : p.lines.slice(0, first)).map((l) => l.trim());
+  const said = head.find((l) => /^\((Eilgaenge|Rapids):/.test(l));
+  const mode = !said ? 'other' : /(Luft|air) 0\)$/.test(said) ? 'off' : 'round';
   for (const part of parts) {
     const crossing = p.moves.find(
       (mv) => mv.kind === 'rapid' && mv.t0 >= part.t1 && rapidOverPart(p, part, mv.from, mv.to),
@@ -218,9 +227,10 @@ function checkRapidsOverParts(p: Program): Finding[] {
     if (crossing) {
       out.push({
         level: 'hint',
-        text: m().checks.rapidOverPart(part.index + 1),
+        text: m().checks.rapidOverPart(part.index + 1, num(Math.min(crossing.from[2], crossing.to[2]), 1), mode),
         line: crossing.line,
         contour: part.index,
+        at: crossing.t0,
       });
     }
   }
@@ -266,6 +276,8 @@ export interface ListedFinding {
   text: string;
   line?: number;
   contour?: number;
+  /** See [`Finding.at`]. */
+  at?: number;
   /** Red for a fault, amber for a hint or what Kerf can fix itself. */
   tone: 'bad' | 'warn';
 }
@@ -282,7 +294,7 @@ export function listFindings(findings: Finding[]): ListedFinding[] {
       if (f === unprobed[0]) out.push({ text: m().checks.unprobedAll(unprobed.length), line: f.line, contour: f.contour, tone: 'warn' });
       continue;
     }
-    out.push({ text: f.text, line: f.line, contour: f.contour, tone: f.level === 'error' ? 'bad' : 'warn' });
+    out.push({ text: f.text, line: f.line, contour: f.contour, at: f.at, tone: f.level === 'error' ? 'bad' : 'warn' });
   }
   return out;
 }

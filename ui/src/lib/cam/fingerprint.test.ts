@@ -13,6 +13,9 @@ const DEFAULT_OPTIONS: CamOptions = {
   probeStart: 6,
   plungeFeed: 500,
   probeFeed: 1000,
+  rapidClearance: 10,
+  torchRadius: 18,
+  slatSpacing: 60,
 };
 
 const cut: CutParams = {

@@ -270,7 +270,14 @@ export const jobEn: typeof jobDe = {
     zTooLow: (lo: string, room: string) => `Z zero too low: the job goes down to Z ${lo} mm, below the zero there is only room down to Z ${room} mm.`,
     innerLate: (inner: number, outer: number) =>
       `Contour ${inner} lies inside contour ${outer} but is cut after it. The part may come loose first.`,
-    rapidOverPart: (n: number) => `A rapid after contour ${n} passes over the part already cut. If it tips up, the torch can catch on it.`,
+    rapidOverPart: (n: number, z: string, mode: 'round' | 'off' | 'other') =>
+      `A rapid at ${z} mm passes over the part of contour ${n}, which is already cut free${mode === 'round' ? '; there is no room to go round' : ''}. If it tips up, the torch catches on it. ${
+        mode === 'round'
+          ? 'Move the parts further apart or watch the run.'
+          : mode === 'off'
+            ? 'Detours are off: Cut › "Air around cut parts".'
+            : 'Watch the run.'
+      }`,
     summary: {
       travel: 'All paths inside the travel limits',
       travelXY: 'All paths inside the X/Y travel limits (Z once the surface is probed)',

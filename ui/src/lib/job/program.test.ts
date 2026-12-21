@@ -285,18 +285,33 @@ describe('checkProgram', () => {
     const p = readProgram([square(0, 100), square(40, 10), 'G0 X200 Y200', 'G0 X-20 Y50'].join('\n'));
     const hints = checkProgram(p, null).findings.filter((f) => f.level === 'hint').map((f) => f.text);
     expect(hints.some((t) => t.includes('Kontur 2 liegt innerhalb von Kontur 1'))).toBe(true);
-    expect(hints.some((t) => t.includes('Eilgang nach Kontur 1'))).toBe(true);
+    expect(hints.some((t) => t.includes('über das Teil von Kontur 1'))).toBe(true);
   });
 
   it('checks rapids against the outline cut with THC on, not its box', () => {
     // Round part r 50 around (100, 100), lead-out ends just outside it at the upper right.
     const disc = 'G0 X150 Y96\nG38.2 Z-5 F500\nM3\nG1 X150 Y100 F1000\nM62 P0\nG2 X150 Y100 I-50 J0\nM63 P0\nG1 X138 Y138\nM5';
     const hint = (rapid: string) =>
-      checkProgram(readProgram(`G21 G90\n${disc}\n${rapid}`), null).findings.some((f) => f.text.includes('Eilgang nach Kontur 1'));
+      checkProgram(readProgram(`G21 G90\n${disc}\n${rapid}`), null).findings.some((f) => f.text.includes('über das Teil von Kontur 1'));
     // Away from the disc through the empty corner of its box: fine.
     expect(hint('G0 X300 Y140')).toBe(false);
     // Over the disc: hint.
     expect(hint('G0 X60 Y60')).toBe(true);
+  });
+
+  it('says there was no room to go round, that detours are off, or only to watch (M13)', () => {
+    const disc = 'G0 X150 Y96 Z15\nG38.2 Z-5 F500\nM3\nG1 X150 Y100 F1000\nG2 X150 Y100 I-50 J0\nG1 X138 Y138\nM5';
+    const text = (head: string) =>
+      checkProgram(readProgram(`${head}G21 G90\n${disc}\nG0 Z15\nG0 X60 Y60`), null).findings.find((f) => f.text.includes('über das Teil von Kontur 1'))?.text;
+    expect(text('(Kerf: Demo)\n(Eilgaenge: um geschnittene Teile, Luft 10 mm)\n')).toContain('für einen Umweg ist kein Platz');
+    expect(text('(Kerf: Demo)\n(Eilgaenge: um geschnittene Teile, Luft 10 mm)\n')).toContain('auf 15 mm');
+    expect(text('(Kerf: Demo)\n(Eilgaenge: gerade, Luft 0)\n')).toContain('Umwege sind aus');
+    expect(text('(Fusion)\n')).not.toContain('kein Platz');
+    expect(text('(Fusion)\n')).toContain('Beim Lauf hinsehen.');
+    // A tap on it goes to the rapid, not to the start of the contour.
+    const p = readProgram(`G21 G90\n${disc}\nG0 Z15\nG0 X60 Y60`);
+    const f = checkProgram(p, null).findings.find((x) => x.text.includes('über das Teil von Kontur 1'));
+    expect(f?.at).toBe(p.moves.find((mv) => mv.kind === 'rapid' && mv.to[0] === 60)?.t0);
   });
 
   it('reports codes it does not model', () => {
