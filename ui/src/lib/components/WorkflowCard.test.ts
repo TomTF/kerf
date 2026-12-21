@@ -79,13 +79,14 @@ describe('card Einrichten', () => {
     expect(body).not.toContain('Schwimmer prüfen');
   });
 
-  it('opens the job once homed, the homing folded with "Nochmal"', () => {
+  it('opens the job once homed, the homing folded to a line that opens it (12.7)', () => {
     const body = html(homed);
     expect(body).toContain('Eine G-Code-Datei öffnen oder Teile in Schneiden anordnen');
     expect(body).toContain('>Datei öffnen<');
     expect(body).toContain('>Teile anordnen<');
     expect(body).toContain('Fertige Programme, etwa aus Fusion (Plasma-Post)');
-    expect(body).toContain('>Nochmal<');
+    expect(body).toMatch(/<button type="button" class="toggle[^"]*" aria-expanded="false"><span class="two[^"]*"><span class="name[^"]*">Referenzfahrt</);
+    expect(body).not.toContain('>Nochmal<');
     expect(body).not.toContain('Tisch frei?');
   });
 
@@ -136,14 +137,15 @@ describe('card Einrichten', () => {
     expect(body).toContain('liegt gerade');
     expect(body).toMatch(/class="btn primary[^"]*"[^>]*><span class="moves-dot[^"]*"><\/span>Antasten</);
     expect(body).toMatch(/class="btn quiet[^"]*"[^>]*><span class="moves-dot[^"]*"><\/span>Abfahren</);
-    expect(body).toContain('>Ausrichten<');
+    // Aligning again is a text action now, not a button with a frame (12.7).
+    expect(body).toMatch(/class="btn text[^"]*"[^>]*><!---->Ausrichten ›</);
     // Home, job and the corner ticked.
     expect(ticks(body)).toBe(3);
     expect(accents(body)).toBe(1);
   });
 
   it('recommends the outline when the sheet lies turned', () => {
-    expect(html({ ...corner, rotation: 22.4 }, seen())).toMatch(/class="state[^"]*rec[^"]*">\s· empfohlen bei schiefem Blech</);
+    expect(html({ ...corner, rotation: 22.4 }, seen())).toMatch(/class="state[^"]*rec[^"]*">empfohlen bei schiefem Blech</);
   });
 
   it('says when the job does not fit the travel from the corner', () => {
@@ -229,7 +231,8 @@ describe('card Einrichten', () => {
     expect(body).toContain('Step 3 of 4: Sheet, now');
     expect(body).toContain('Front left corner');
     expect(body).toContain('Probe surface');
-    expect(body).toContain('>Other job<');
+    // The loaded job folds to a line that opens it; the ways to another job are inside.
+    expect(body).toContain('Step 2 of 4: Job, Testplatte.nc · preview ✓');
     expect(body).toContain('Set 127 V');
     expect(body).toContain('The job wants 127 V. That way the THC holds the height.');
     expect(body).not.toMatch(/Referenzfahrt|Blech|Schneidspannung|Nochmal|Einrichten/);

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { DOT_DWELL, MARK_HEIGHT, dotLines, jobProbe, laserTarget, tourStep, turned } from './drill-marks';
+import { DOT_DWELL, MARK_HEIGHT, dotAt, dotLines, jobAmps, jobProbe, laserTarget, tourStep, turned } from './drill-marks';
 import type { CamOptions } from './cam/types';
 import { cam, loadCamSync } from './cam/wasm';
 import { startHoles } from './job/start-holes';
@@ -63,5 +63,27 @@ describe('Bohrpunkte markieren', () => {
 
   it('goes up first and then slowly sideways', () => {
     expect(tourStep([190, 115], -1)).toEqual(['G90 G21', 'G53 G0 Z-1', 'G53 G1 X190 Y115 F2000']);
+  });
+});
+
+describe('the marking run in the panel', () => {
+  const probe = { from: 5, to: -5, feed: 300, setZ: 0 };
+  const three: [number, number][] = [[10, 10], [20, 10], [30, 10]];
+
+  it('counts the point the controller is at from the lines it took', () => {
+    const g = dotLines(three, probe);
+    // Each point starts with its rapid "G0 X… Y…" on a line of its own.
+    const starts = g.flatMap((l, i) => (/^G0 X[\d.-]+ Y[\d.-]+$/.test(l) ? [i] : []));
+    expect(starts).toHaveLength(3);
+    expect(dotAt(0, 3)).toBe(1);
+    expect(dotAt(starts[1]!, 3)).toBe(2);
+    expect(dotAt(starts[2]!, 3)).toBe(3);
+    expect(dotAt(g.length, 3)).toBe(3);
+  });
+
+  it('reads the current from the job header, null without one', () => {
+    expect(jobAmps(['(Kerf)', '(Material: Baustahl 16 mm, 45 A, Standard)'])).toBe('45');
+    expect(jobAmps(['(Material: Edelstahl 3 mm, 30 A, FineCut, 428926)'])).toBe('30');
+    expect(jobAmps(['G90', 'G0 X0'])).toBeNull();
   });
 });

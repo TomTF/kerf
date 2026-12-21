@@ -3,6 +3,7 @@
   import DrillMarks from './DrillMarks.svelte';
   import EdgeAlign from './EdgeAlign.svelte';
   import FormStep from './FormStep.svelte';
+  import Icon from './Icon.svelte';
   import SheetPicture from './SheetPicture.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import { plate } from '../cam/plate.svelte';
@@ -16,8 +17,6 @@
   import { sheetForm } from '../sheet-form.svelte';
   import { zeroing } from '../zeroing.svelte';
   import { drillMarks } from '../drill-marks.svelte';
-  import { DRILL_DIAMETER } from '../cam/types';
-  import { num as fmt } from '../i18n/format';
 
   /**
    * The body of the step "Blech" (Design-Konzept M1, M6, 12/D1): the handgrip as one large
@@ -47,6 +46,9 @@
   /** Surface on a free shape: the torch goes to the probe spot first when it is not over the sheet. */
   const toProbe = (p: SheetPart) => free && p.id === 'surface' && p.now && !sheetForm.torchInside && !!sheetForm.probeSpot;
   const fm = $derived(m().machine.form);
+  /** Whether the row has a button in the button column; without, its text actions take that place too. */
+  const hasBtn = (p: SheetPart) =>
+    p.id === 'corner' ? p.now && !live.aligning : p.id === 'surface' ? toProbe(p) || p.now || p.done : corner.set && !live.aligning;
   /**
    * Below 1180 px the large picture is behind the tab "Job": the sentence gets a small one beside
    * it, sheet, job and corner (Review-D1 13). Hidden by CSS where the large one stands beside.
@@ -59,15 +61,13 @@
   const drillN = $derived(drillMarks.points.length);
   const drillsDone = $derived(drillMarks.marked || (drillN > 0 && drillMarks.punched.length === drillN));
   const drillState = $derived(
-    drillMarks.open
-      ? drillMarks.way === 'plasma'
-        ? dt.withPlasma
-        : dt.withLaser(drillMarks.punched.length, drillN)
+    drillMarks.marking
+      ? dt.rowRunning
       : drillMarks.marked
-        ? dt.plasmaDone
+        ? dt.rowMarked(drillN)
         : drillMarks.punched.length > 0
-          ? dt.withLaser(drillMarks.punched.length, drillN)
-          : dt.offer(drillN, fmt(DRILL_DIAMETER)),
+          ? dt.rowLaser(drillMarks.punched.length, drillN)
+          : dt.rowOffer(drillN),
   );
   const view = $derived(smallView(plate.sheet, live.jobBounds && !job.rotation ? live.jobBounds : null, locked).view);
 </script>
@@ -105,21 +105,25 @@
         <li class="part" class:now={p.now} class:set={p.set} class:warned={p.warn && p.set} class:optional={p.optional}>
           <span class="mark" aria-hidden="true">{p.warn && p.set ? '!' : p.set ? '✓' : '•'}</span>
           <span class="text">
-            <span class="name">{t.parts[p.id]}</span>{#if p.state}<span class="state" class:warn={p.warn} class:rec={p.recommended && !p.done}
-                >&nbsp;· {p.state}</span
-              >{/if}
+            <span class="name">{t.parts[p.id]}</span>
+            {#if p.state}<span class="state" class:warn={p.warn} class:rec={p.recommended && !p.done}>{p.state}</span>{/if}
             {#if p.id === 'surface' && p.now && !p.busy && !p.warn}<span class="sub">{t.sub.surface}</span>{/if}
           </span>
+          <!-- What does not move the machine: text with a sign (Design-Konzept 12.7). -->
+          <span class="tacts" class:wide={!hasBtn(p)}>
+            {#if undo}<Button variant="text" size="s" disabled={!undo.ready} onclick={undo.run}><Icon name="undo" size={16} />{m().common.undo}</Button>{/if}
+            {#if p.id === 'corner' && p.set && !p.now && !live.aligning}
+              <Button variant="text" size="s" disabled={!!p.reason} onclick={() => live.alignOpen()}>{t.align} ›</Button>
+            {/if}
+          </span>
+          <!-- What moves the machine or is to do now: one column, so the buttons stand in one width. -->
+          {#if hasBtn(p)}
           <span class="btns">
-            <!-- Just set here: undone with a 48 px button beside the row's own (rule 8). -->
-            {#if undo}<Button variant="quiet" disabled={!undo.ready} onclick={undo.run}>{m().common.undo}</Button>{/if}
             {#if p.id === 'corner'}
               {#if p.now && !live.aligning}
                 <SpotTarget id="zero">
-                  <Button variant={variant(p)} disabled={!!p.reason} onclick={() => live.zeroXY()}>{t.cornerHere}</Button>
+                  <Button variant={variant(p)} size="s" disabled={!!p.reason} onclick={() => live.zeroXY()}>{t.cornerHere}</Button>
                 </SpotTarget>
-              {:else if p.set && !live.aligning}
-                <Button variant="quiet" disabled={!!p.reason} onclick={() => live.alignOpen()}>{t.align}</Button>
               {/if}
             {:else if p.id === 'surface'}
               {#if toProbe(p)}
@@ -127,6 +131,7 @@
                 <SpotTarget id="zeroZ">
                   <Button
                     variant={variant(p)}
+                    size="s"
                     disabled={!!p.reason || p.busy}
                     state={sheetForm.moveBlock ? 'locked' : 'ready'}
                     why={sheetForm.moveBlock}
@@ -136,18 +141,19 @@
                 </SpotTarget>
               {:else if p.now}
                 <SpotTarget id="zeroZ">
-                  <Button variant={variant(p)} disabled={!!p.reason || p.busy} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
+                  <Button variant={variant(p)} size="s" disabled={!!p.reason || p.busy} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.probe}</Button>
                 </SpotTarget>
               {:else if p.done}
-                <Button variant="quiet" disabled={!!p.reason} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
+                <Button variant="quiet" size="s" state={p.reason ? 'locked' : 'ready'} onclick={() => void live.probeZ()}><span class="moves-dot"></span>{t.again}</Button>
               {/if}
             {:else if corner.set && !live.aligning}
               <!-- Offered once the corner is there: the outline runs around the job from it. -->
               <SpotTarget id="frame">
-                <Button variant="quiet" disabled={!!p.reason} onclick={() => job.frame(sheetForm.traceWithLaser ? sheetForm.laser : null)}><span class="moves-dot"></span>{t.trace}</Button>
+                <Button variant="quiet" size="s" state={p.reason ? 'locked' : 'ready'} onclick={() => job.frame(sheetForm.traceWithLaser ? sheetForm.laser : null)}><span class="moves-dot"></span>{t.trace}</Button>
               </SpotTarget>
             {/if}
           </span>
+          {/if}
         </li>
         {#if p.id === 'corner' && (live.aligning || sheet.note)}
           <!-- The edge flow and the travel check belong to the corner: right below it (rule 3). -->
@@ -158,13 +164,19 @@
         {/if}
       {/each}
       {#if drillMarks.offered && corner.set && !live.aligning}
-        <!-- Optional, locks nothing (M11): only for a job with start holes, once the corner is there. -->
+        <!-- Optional, locks nothing (M11): the whole row opens and closes it, a chevron at the end. -->
         <li class="part optional" class:set={drillsDone}>
-          <span class="mark" aria-hidden="true">{drillsDone ? '✓' : '•'}</span>
-          <span class="text"><span class="name">{dt.name}</span><span class="state">&nbsp;· {drillState}</span></span>
-          <span class="btns">
-            <Button variant="quiet" disabled={drillMarks.marking || drillMarks.going !== null} onclick={() => drillMarks.toggle()}>{drillMarks.open ? dt.close : dt.open}</Button>
-          </span>
+          <button
+            type="button"
+            class="rowbtn"
+            aria-expanded={drillMarks.open}
+            disabled={drillMarks.marking || drillMarks.going !== null}
+            onclick={() => drillMarks.toggle()}
+          >
+            <span class="mark" aria-hidden="true">{drillsDone ? '✓' : '•'}</span>
+            <span class="text"><span class="name">{dt.name}</span><span class="state">{drillState}</span></span>
+            <span class="chev" aria-hidden="true"><Icon name={drillMarks.open ? 'chevron-up' : 'chevron-down'} size={18} /></span>
+          </button>
         </li>
         {#if drillMarks.open}<li class="below"><DrillMarks /></li>{/if}
       {/if}
@@ -317,7 +329,7 @@
     padding: 0;
     list-style: none;
     display: grid;
-    grid-template-columns: 14px minmax(0, 1fr) auto;
+    grid-template-columns: 14px minmax(0, 1fr) auto auto;
   }
   /* One point a line: mark, name and state, its button at the end. */
   .part {
@@ -326,16 +338,14 @@
     grid-template-columns: subgrid;
     align-items: center;
     column-gap: var(--space-2);
-    min-height: 36px;
-    padding: 2px 0;
+    min-height: 52px;
+    padding: var(--space-1) 0;
     border-top: 1px solid var(--border);
   }
   .part:first-child {
     border-top: none;
   }
-  .part:has(:global(.btn)) {
-    min-height: var(--touch);
-  }
+
   /* A plain list mark: a dot, blue for the point to do now, a tick once set. */
   .mark {
     font-size: 16px;
@@ -367,6 +377,11 @@
   .optional .name {
     font-weight: 500;
     color: var(--text-2);
+  }
+  /* Name above, state below (12.7): the state never squeezes beside the buttons. */
+  .name,
+  .state {
+    display: block;
   }
   .state {
     font-size: 13px;
@@ -400,11 +415,50 @@
     font-weight: 600;
     color: var(--warn);
   }
+  .tacts.wide {
+    grid-column: 3 / -1;
+  }
+  .tacts {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--space-2);
+  }
+  .tacts :global(.btn) {
+    padding-inline: var(--space-2);
+    gap: var(--space-1);
+  }
   .btns {
     display: flex;
     gap: var(--space-1);
   }
   .btns > :global(*) {
     flex: 1 1 auto;
+  }
+  /* A row that opens something: the whole row is the button, a chevron at the end. */
+  .parts .rowbtn {
+    grid-column: 1 / -1;
+    display: grid;
+    /* Mark and text where the other rows have them (measured: the mark 10 px, the text 18 px in). */
+    grid-template-columns: 10px minmax(0, 1fr) auto;
+    align-items: center;
+    min-height: var(--touch);
+    column-gap: var(--space-2);
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .rowbtn:disabled {
+    cursor: not-allowed;
+  }
+  .chev {
+    justify-self: end;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    color: var(--text-2);
   }
 </style>

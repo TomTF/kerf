@@ -17,7 +17,7 @@ import { phase } from './phase-state.svelte';
 import { MOVE_Z, type Pt } from './sheet-shape';
 import { sheetForm } from './sheet-form.svelte';
 import { setup } from './setup-state.svelte';
-import { dotLines, jobProbe, laserTarget, tourStep, turned, type DrillWay } from './drill-marks';
+import { dotAt, dotLines, jobAmps, jobProbe, laserTarget, tourStep, turned, type DrillWay } from './drill-marks';
 
 const WAY_KEY = 'kerf.drill.way';
 
@@ -66,6 +66,10 @@ class DrillMarks {
   going = $derived(this.tour?.going ?? null);
   punched = $derived(this.tour?.punched ?? []);
   /** Plasma marks were made for the loaded job: put the standard cartridge back. */
+  /** The job's current from its header, for "Powermax zurück auf 45 A". */
+  amps = $derived(job.program ? jobAmps(job.program.lines) : null);
+  /** While the dots run: the point (1-based) the machine is at. */
+  markingAt = $derived(this.marking ? dotAt(job.acked, this.points.length) : 0);
   marked = $derived(this.markedFor !== null && this.markedFor === job.stamps.loadedAt);
 
   /** The probe of the job: plasma dots probe as the cut does. */
@@ -135,7 +139,7 @@ class DrillMarks {
     this.ticked = false;
     this.again = false;
     if (why) notice.show(`${m().machine.drills.stopped}: ${why}`, null, 'warn');
-    else notice.show(m().machine.drills.marked(this.points.length));
+    else notice.show(m().machine.drills.marked(this.points.length, STANDARD_PART, this.amps));
   }
 
   /** The crosshair to point `i`: Z up first, then slowly sideways. The point it leaves counts as punched when going on. */

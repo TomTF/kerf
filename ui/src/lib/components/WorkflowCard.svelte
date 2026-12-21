@@ -5,6 +5,7 @@
   import Button from './Button.svelte';
   import Card from './Card.svelte';
   import ConfirmBox from './ConfirmBox.svelte';
+  import Icon from './Icon.svelte';
   import PartStep from './PartStep.svelte';
   import SheetStep from './SheetStep.svelte';
   import SpotTarget from './SpotTarget.svelte';
@@ -211,7 +212,30 @@
       .filter(({ st, i }) => i > at && st.id !== 'thc' && !st.done && !isOpen(st.id) && !isPinned(st, i))
       .map(({ st }) => st.id);
   });
-  const toggle = (id: StepId) => (opened = opened.includes(id) ? opened.filter((o) => o !== id) : [...opened, id]);
+  /**
+   * A step with something half done that must stay in view (Design-Konzept 12.7): a drill tour
+   * standing at a point, the marking run, the edge flow.
+   */
+  const busy = (id: StepId) =>
+    id === 'sheet' && (drillMarks.at !== null || drillMarks.going !== null || drillMarks.marking || live.aligning);
+  /** While the machine moves for a step, the other heads stay as they are. */
+  const headsLocked = $derived(job.run === 'running' || drillMarks.going !== null);
+  /**
+   * Opens or closes a step by hand. Only one done step is open at a time: opening one folds the
+   * other done ones, except one with something half done (12.7). The step to do now stays open.
+   */
+  function toggle(id: StepId) {
+    if (opened.includes(id)) {
+      opened = opened.filter((o) => o !== id);
+      return;
+    }
+    const doneIds = new Set(setup.steps.filter((st) => st.done && !st.next).map((st) => st.id));
+    opened = [...opened.filter((o) => !doneIds.has(o) || busy(o)), id];
+  }
+  // The drill area belongs to the open Blech step: folded, its marks leave the picture too.
+  $effect(() => {
+    if (drillMarks.open && !isOpen('sheet') && !busy('sheet')) untrack(() => (drillMarks.open = false));
+  });
 
   function showInputs() {
     live.inputsOpen = true;
@@ -226,11 +250,6 @@
   const takeBlock = $derived(sheetReason());
   function take() {
     if (takeSheet()) onsimulate();
-  }
-  /** "Anderer" on the done job line: the step opens with the ways to load another. */
-  function other() {
-    choosing = true;
-    if (next?.id !== 'job' && !opened.includes('job')) opened = [...opened, 'job'];
   }
   /** The first error of the file itself, for the job step (the preview shows where it is). */
   const firstError = $derived(job.errors.find((f) => (f.fix ?? 'sheet') === 'sheet' && !f.unprobed)?.text ?? null);
@@ -272,7 +291,7 @@
     </span>
     {#if v?.offerSet && v.job !== null}
       <!-- Before its turn a quiet button (Review-D1 5): the step that is open has the one strong one. -->
-      <Button variant={step.primary ? 'primary' : step.next ? 'secondary' : 'quiet'} state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
+      <Button variant={step.primary ? 'primary' : step.next ? 'secondary' : 'quiet'} size="s" state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
         >{t.thcSet(volts(v.job))}</Button
       >
     {:else if v?.offerWithout && !askWithout}
@@ -299,7 +318,20 @@
 {/snippet}
 
 <!-- The job step's body: the ways to load one, or the loaded job with its check and preview. -->
-{#snippet jobBody(step: SetupStep, variant: 'primary' | 'secondary')}
+<!--
+  A done step's state. The loaded job says "Name · Vorschau ✓ · 3 Hinweise": only the hints are amber,
+  the name and the preview stay grey (Review M12 gebaut 4).
+-->
+{#snippet stateText(step: SetupStep)}
+  {@const parts = step.id === 'job' && step.warn && !step.bad ? step.state.split(' · ') : []}
+  {#if parts.length > 1}
+    <span class="state">{parts.slice(0, -1).join(' · ')} · <span class="warn">{parts.at(-1)}</span></span>
+  {:else}
+    <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
+  {/if}
+{/snippet}
+
+{#snippet jobBody(step: SetupStep, variant: 'primary' | 'secondary' | 'quiet')}
   {#if setup.job.name === null || choosing}
     <p class="sub">{plate.parts.length ? sheetSummary : t.sub.job}</p>
     <!-- From the sheet in Schneiden when it has parts, else a file; the other way beside it. -->
@@ -320,6 +352,17 @@
         <Button variant="quiet" onclick={() => plate.ackWarnings()}>{m().jobPanel.seen}</Button>
       </div>
     {/if}
+  {:else if step.done && !step.next}
+    <!-- Done, opened by hand: the ways to another job as text (12.7); the loaded one is in the head. -->
+    <div class="textacts">
+      {#if plate.parts.length}
+        <Button variant="text" size="s" disabled={!!takeBlock || !!step.reason} onclick={take}>{m().jobPanel.fromSheet} ›</Button>
+      {:else}
+        <Button variant="text" size="s" disabled={!!step.reason} onclick={onsheet}>{t.arrange} ›</Button>
+      {/if}
+      <Button variant="text" size="s" disabled={!!step.reason} onclick={() => live.pickFile()}>{t.openFile} ›</Button>
+    </div>
+    {#if takeBlock && plate.parts.length}<p class="why">{takeBlock}</p>{/if}
   {:else}
     <div class="jobrow">
       <strong class="jobname" title={setup.job.name}>{setup.job.name}</strong>
@@ -371,14 +414,16 @@
       <ol class="steps" class:overflows class:below bind:this={list} onscroll={edge} in:fade={{ duration: motion(160) }}>
         {#each setup.steps as step, i (step.id)}
           {@const label = t.stepLabel(i + 1, setup.steps.length, name(step.id), step.state)}
-          {@const variant = step.primary ? 'primary' : 'secondary'}
+          {@const variant = step.primary ? 'primary' : step.done && !step.next ? 'quiet' : 'secondary'}
           {#if folded$.includes(step.id)}
             {#if step.id === folded$[0]}
               <!-- No room: the done steps before the open one in one line (Design-Konzept 4a "Platz"). -->
               <li class="step line done fold" aria-label={folded$.map((id) => name(id)).join(', ')}>
                 <span class="badge" aria-hidden="true">✓</span>
-                <span class="name fold">{t.doneList(folded$.map((id) => name(id)).join(', '))}</span>
-                <Button variant="text" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
+                <button type="button" class="toggle" aria-expanded="false" aria-label={t.showDone} onclick={() => (unfold = true)}>
+                  <span class="name fold">{t.doneList(folded$.map((id) => name(id)).join(', '))}</span>
+                  <span class="chev" aria-hidden="true"><Icon name="chevron-down" size={18} /></span>
+                </button>
               </li>
             {/if}
           {:else if later$.includes(step.id)}
@@ -395,14 +440,22 @@
           {:else if isOpen(step.id)}
             <li class="step" class:done={step.done} class:next={step.next} aria-label={label}>
               <span class="badge" aria-hidden="true">{step.done ? '✓' : i + 1}</span>
-              <div class="head">
-                <span class="name">{name(step.id)}</span>
-                <!-- The step to do now is the one surface: "jetzt dran" need not say it (Design-Konzept 12). -->
-                <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.next && !step.warn && !step.bad ? '' : step.state}</span>
-                {#if !step.next}
-                  <Button variant="quiet" onclick={() => toggle(step.id)}>{t.hide}</Button>
-                {/if}
-              </div>
+              {#if step.next}
+                <div class="head">
+                  <span class="name">{name(step.id)}</span>
+                  <!-- The step to do now is the one surface: "jetzt dran" need not say it (Design-Konzept 12). -->
+                  <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.warn || step.bad ? step.state : ''}</span>
+                </div>
+              {:else}
+                <!-- Opened by hand: the head is the switch, a chevron at the end (12.7). -->
+                <button type="button" class="head toggle" aria-expanded="true" disabled={headsLocked} onclick={() => toggle(step.id)}>
+                  <span class="two">
+                    <span class="name">{name(step.id)}</span>
+                    {@render stateText(step)}
+                  </span>
+                  <span class="chev" aria-hidden="true"><Icon name="chevron-up" size={18} /></span>
+                </button>
+              {/if}
               <div class="body" class:full={step.id !== 'home'}>
                 {#if step.id === 'home'}
                   {#if step.note}
@@ -415,9 +468,9 @@
                   {:else}
                     <p class="sub">{step.done ? t.sub.home : t.sub.homeFirst}</p>
                   {/if}
-                  <div class="pair" class:solo={setup.unlock === 'hidden'}>
+                  <div class="pair" class:solo={setup.unlock === 'hidden'} class:again={step.done && !step.next}>
                     <SpotTarget id="home">
-                      <Button {variant} disabled={!!step.reason} onclick={() => live.home()}>
+                      <Button {variant} size={step.done && !step.next ? 's' : 'm'} disabled={!!step.reason} onclick={() => live.home()}>
                         <span class="moves-dot"></span>{mt.home}
                       </Button>
                     </SpotTarget>
@@ -435,29 +488,32 @@
               </div>
             </li>
           {:else if step.done}
-            <!-- Done: one line, its quiet button at the end. -->
+            <!-- Done: one line; the whole line opens it, a chevron at the end (12.7). -->
             <li class="step line" class:done={step.done} aria-label={label}>
               <span class="badge" aria-hidden="true">✓</span>
-              <span class="two">
-                <span class="name">{name(step.id)}</span>
-                <span class="state" class:warn={step.warn}>{step.state}</span>
-                {#if step.id === 'sheet' && drillMarks.offered}
-                  <!-- Optional help for start holes (M11): opens the step with the drill row open. -->
-                  <button
-                    type="button"
-                    class="drills-link"
-                    onclick={() => {
-                      drillMarks.open = true;
-                      toggle(step.id);
-                    }}
-                    >{#if !drillMarks.marked}<span class="q">{m().machine.drills.closedAsk}</span>{' '}{/if}<span class="go">{drillMarks.marked ? m().machine.drills.closedDone : m().machine.drills.closedGo}</span></button
-                  >
-                {/if}
-              </span>
-              {#if step.id === 'job'}
-                <Button variant="quiet" disabled={!!step.reason} onclick={other}>{t.other}</Button>
-              {:else}
-                <Button variant="quiet" onclick={() => toggle(step.id)}>{step.id === 'sheet' ? t.setAgain : t.again}</Button>
+              <button type="button" class="toggle" aria-expanded="false" disabled={headsLocked} onclick={() => toggle(step.id)}>
+                <span class="two">
+                  <span class="name">{name(step.id)}</span>
+                  {@render stateText(step)}
+                </span>
+                <span class="chev" aria-hidden="true"><Icon name="chevron-down" size={18} /></span>
+              </button>
+              {#if step.id === 'sheet' && drillMarks.offered}
+                <!-- Optional help for start holes (M11): opens the step with the drill row open. -->
+                {@const dt = m().machine.drills}
+                <button
+                  type="button"
+                  class="drills-link"
+                  disabled={headsLocked}
+                  onclick={() => {
+                    drillMarks.open = true;
+                    toggle(step.id);
+                  }}
+                  >{#if drillMarks.at !== null}<span class="go">{dt.name}: {dt.where(drillMarks.at + 1, drillMarks.points.length)} ›</span
+                    >{:else}{#if !drillMarks.marked}<span class="q">{dt.closedAsk}</span>{' '}{/if}<span class="go"
+                      >{drillMarks.marked ? dt.closedDone : dt.closedGo}</span
+                    >{/if}</button
+                >
               {/if}
             </li>
           {:else if !isPinned(step, i)}
@@ -484,9 +540,83 @@
 </div>
 
 <style>
-  /* "Bohrpunkte markieren Markieren ›" under a done Blech: quiet text, no button look (M11). */
+  /* A head that opens or closes its step (12.7): the whole line, a chevron at the end, no button look. */
+  .toggle {
+    min-height: var(--touch);
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .toggle:disabled {
+    cursor: not-allowed;
+  }
+  .step.line > .toggle {
+    grid-column: 2 / -1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-2);
+    padding-inline: 0;
+  }
+  .head.toggle {
+    width: 100%;
+    min-height: var(--touch);
+    padding-inline: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* Name over state, as in the folded line, so opening a step does not move its words. */
+  .toggle .two .state {
+    text-align: left;
+  }
+  .head.toggle .name {
+    font-size: 15px;
+  }
+  /* What a done step offers stands under its name, not under the badge. */
+  .textacts,
+  .textacts + .why {
+    margin-left: calc(28px + var(--space-3));
+  }
+  .pair.again {
+    justify-items: start;
+  }
+  .chev {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 32px;
+    color: var(--text-2);
+  }
+  /* Locked while the machine moves: the chevron fades, so the head does not look tappable. */
+  .toggle:disabled .chev {
+    color: var(--text-muted);
+    opacity: 0.45;
+  }
+  .state .warn {
+    color: var(--warn);
+    font-weight: 600;
+  }
+  .toggle:active:not(:disabled) .chev {
+    color: var(--text);
+  }
+  /* The ways to another job, as text under the opened done step. */
+  .textacts {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: var(--space-4);
+  }
+  .body .textacts :global(button) {
+    padding-inline: 0;
+  }
+  /* "Startbohrungen? Bohrpunkte markieren ›" under a done Blech: quiet text, no button look (M11). */
   /* .line :global(button) pads every button of a done line; this one is text. */
   .line .drills-link {
+    grid-column: 2 / -1;
     display: block;
     min-height: var(--touch);
     margin: 0;
@@ -616,6 +746,14 @@
   /* The cut voltage: what it does under its line. */
   .step.line.thc {
     row-gap: 0;
+  }
+  /* Its turn: the same surface as every step that is due (12.2 rule 2), not only a blue button. */
+  .step.line.thc.next:not(.locked) {
+    margin: var(--space-1) 0;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-m);
+    background: var(--surface-2);
   }
   .thc .why {
     margin-top: 2px;

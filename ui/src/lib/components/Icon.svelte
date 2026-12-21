@@ -17,6 +17,9 @@
     plus: 'M12 5v14M5 12h14',
     undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
     redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
+    /** Opens and closes a step or row (Design-Konzept 12.7). */
+    'chevron-down': 'M6 9l6 6 6-6',
+    'chevron-up': 'M6 15l6-6 6 6',
     /** Four corners: fit the drawing into the view ("Einpassen"). */
     fit: 'M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5',
     /** Two boxes, one behind the other: choose several. */

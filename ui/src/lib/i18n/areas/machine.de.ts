@@ -166,11 +166,8 @@ export const machineDe = {
       check: 'prüfen',
       limits: (axes: string) => `Endschalter ${axes} ausgelöst – Verkabelung prüfen`,
       showInputs: 'Eingänge zeigen',
-      /** The quiet button of a done step. */
+      /** The quiet button of a done row (Nochmal antasten). */
       again: 'Nochmal',
-      /** The quiet button of the done step "Blech": the corner is set anew. */
-      setAgain: 'Neu setzen',
-      hide: 'Zuklappen',
       /** The job step. */
       openFile: 'Datei öffnen',
       /** To Schneiden, while the sheet there has no parts. */
@@ -665,36 +662,43 @@ export const machineDe = {
     /** "Bohrpunkte markieren" (Entwurf M11): an optional help for the start holes of a thick sheet. */
     drills: {
       name: 'Bohrpunkte markieren',
-      offer: (n: number, dia: string) => (n === 1 ? `wahlweise, B1 für die Startbohrung ⌀ ${dia} mm` : `wahlweise, B1–B${n} für Startbohrungen ⌀ ${dia} mm`),
-      withPlasma: 'mit Plasma',
-      plasmaDone: 'mit Plasma markiert',
+      /** The row's state (Design-Konzept 12.7: name above, state below). */
+      rowOffer: (n: number) => (n === 1 ? 'wahlweise · B1' : n === 2 ? 'wahlweise · B1, B2' : `wahlweise · B1–B${n}`),
+      rowMarked: (n: number) => (n === 1 ? 'wahlweise · B1 mit Plasma markiert' : `wahlweise · B1–B${n} mit Plasma markiert`),
+      rowLaser: (done: number, n: number) => `wahlweise · ${done} von ${n} gekörnt`,
+      rowRunning: 'läuft',
       /** Under the folded Blech step. */
       closedAsk: 'Startbohrungen?',
       closedGo: 'Bohrpunkte markieren ›',
       closedDone: 'Bohrpunkte mit Plasma markiert ›',
-      /** After the plasma run. */
-      doneSay: (n: number, part: string) => `${n === 1 ? 'B1 ist' : `B1–B${n} sind`} markiert. Jetzt die Standard-Kartusche ${part} einsetzen und am Powermax den Strom des Jobs einstellen.`,
-      again: 'Nochmal markieren',
-      keyMarked: 'markiert',
-      withLaser: (done: number, n: number) => (done > 0 ? `mit dem Laserkreuz, ${done} von ${n} gekörnt` : 'mit dem Laserkreuz'),
-      open: 'Markieren ›',
-      close: 'Schließen',
       plasma: 'Plasma',
       laser: 'Laserkreuz',
-      noLaser: 'Für das Laserkreuz erst unter Optionen den Laserversatz eintragen.',
-      plasmaSay: 'Kerf setzt an jedem Bohrpunkt einen Plasmapunkt ins Blech. Die Maschine fährt dabei selbst, Hände weg vom Tisch.',
-      plasmaValues: (amps: string, height: string, time: string) => `Markieren nach Hypertherm: FineCut, ${amps}\u00a0A, ${height}\u00a0mm über dem Blech · etwa ${time}`,
-      tick: (part: string, amps: string) => `FineCut-Kartusche ${part} eingesetzt, Powermax auf ${amps}\u00a0A`,
-      markAll: (n: number) => (n === 1 ? 'B1 markieren' : `B1–B${n} markieren`),
-      after: (part: string) => `Danach wieder die Standard-Kartusche ${part} einsetzen und den Strom des Jobs einstellen. Der Start-Dialog fragt danach.`,
+      /** No laser offset yet: one quiet line at the foot, with the way to Optionen. */
+      noLaser: 'Laserkreuz statt Plasma: erst den Laserversatz eintragen,',
+      toOptions: 'Optionen ›',
+      plasmaSay: (n: number) =>
+        n === 1
+          ? 'Kerf fährt B1 an und setzt einen Plasmapunkt. Hände weg vom Tisch.'
+          : `Kerf fährt ${n === 2 ? 'B1 und B2' : `B1 bis B${n}`} an und setzt je einen Plasmapunkt. Hände weg vom Tisch.`,
+      plasmaValues: (amps: string, height: string, time: string) => `FineCut · ${amps}\u00a0A · ${height}\u00a0mm über dem Blech · etwa ${time}`,
+      tick: (part: string, amps: string) => `FineCut-Kartusche ${part} drin, Powermax auf ${amps}\u00a0A`,
+      markAll: (n: number) => (n === 1 ? 'B1 markieren' : n === 2 ? 'B1 und B2 markieren' : `B1–B${n} markieren`),
+      running: (i: number, n: number) => `Markiert B${i} von ${n}. Hände weg vom Tisch.`,
+      runningKeys: 'Pause und Stopp unten rechts, wie bei jedem Job.',
+      doneHead: 'Jetzt vor dem Schneiden:',
+      doneCartridge: (part: string) => `Standard-Kartusche ${part} einsetzen`,
+      doneAmps: (amps: string | null) => (amps ? `Powermax zurück auf ${amps}\u00a0A` : 'Powermax zurück auf den Strom des Jobs'),
+      moved: 'Blech zum Bohren abnehmen? Danach die Ecke neu setzen.',
+      again: 'Nochmal markieren ›',
       marking: 'Bohrpunkte werden markiert …',
-      marked: (n: number) => `${n === 1 ? 'Bohrpunkt' : `${n} Bohrpunkte`} markiert. Jetzt wieder die Standard-Kartusche einsetzen und den Strom zurückstellen.`,
+      marked: (n: number, part: string, amps: string | null) =>
+        `${n === 1 ? 'B1' : `B1–B${n}`} markiert. Jetzt Standard-Kartusche ${part} einsetzen, Powermax zurück auf ${amps ? `${amps}\u00a0A` : 'den Strom des Jobs'}.`,
       stopped: 'Markieren gestoppt',
       needTick: 'Erst Kartusche und Strom bestätigen.',
       needSurface: 'Erst die Oberfläche antasten.',
       noProbe: 'Dieser Job tastet nicht an: markieren nur mit dem Laserkreuz.',
       outside: (name: string) => `${name} liegt außerhalb des Verfahrwegs.`,
-      where: (i: number, n: number) => `B${i} von ${n} · Kopf ganz oben`,
+      where: (i: number, n: number) => `B${i} von ${n}`,
       first: (i: number) => `Das Laserkreuz fährt zu B${i}: erst ganz nach oben, dann langsam seitlich.`,
       there: (i: number) => `Das Laserkreuz steht über B${i}. Ankörnen, dann weiter.`,
       goTo: (i: number) => `Zu B${i} fahren`,
@@ -703,12 +707,13 @@ export const machineDe = {
       last: 'Fertig',
       halt: 'Anhalten',
       moving: (i: number) => `Fährt zu B${i} …`,
-      slow: '„Weiter“ fährt langsam, erst hoch, dann seitlich. Während der Fahrt wird der Knopf zu „Anhalten“.',
-      end: 'Beenden',
+      slow: '„Weiter“ fährt langsam: erst ganz nach oben, dann seitlich.',
+      end: 'Beenden ›',
       allShown: (n: number) => `Alle ${n} Bohrpunkte gezeigt.`,
-      moved: 'Blech bewegt, zum Beispiel zum Bohren abgenommen? Danach die Ecke neu setzen.',
+      allPunched: (n: number) => (n === 1 ? 'B1 ist gekörnt.' : `B1–B${n} sind gekörnt.`),
       keyDrill: (dia: string) => `Bohrpunkt (⌀ ${dia} mm)`,
       keyDone: 'gekörnt',
+      keyMarked: 'markiert',
       keyNext: 'nächster',
     },
     /** machine.error when the backend reports the link closed. */

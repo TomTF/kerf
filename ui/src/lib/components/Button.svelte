@@ -30,7 +30,8 @@
     children,
   }: {
     variant?: Variant;
-    size?: 'm' | 'l';
+    /** `s`: 40 px to see, still 48 px to tap (rows in a list, Design-Konzept 12.7). */
+    size?: 's' | 'm' | 'l';
     disabled?: boolean;
     /** Accessible name when the content is only an icon. */
     label?: string;
@@ -98,6 +99,16 @@
   }
   .btn:disabled :global(.moves-dot) {
     border-color: var(--text-muted);
+  }
+  /* Compact: 40 px to see, so a row keeps air above and below; the tap area stays 48 px. */
+  .s {
+    position: relative;
+    min-height: 40px;
+  }
+  .s::after {
+    content: '';
+    position: absolute;
+    inset: -4px 0;
   }
   .l {
     min-height: var(--touch-l);

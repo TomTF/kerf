@@ -88,6 +88,24 @@ export function dotLines(points: readonly Pt[], probe: Probe, dwell = DOT_DWELL)
 /** Rough time for the dots (s). */
 export const dotSeconds = (n: number): number => n * DOT_SECONDS;
 
+/** Lines of dotLines before the first point, and per point. */
+const DOT_HEAD = 2;
+const DOT_PER_POINT = 9;
+
+/** The point (1-based) a dot run of `n` points is at, from the lines the controller took. */
+export function dotAt(acked: number, n: number): number {
+  return Math.min(n, Math.max(1, Math.floor((acked - DOT_HEAD) / DOT_PER_POINT) + 1));
+}
+
+/** The job's current from its header "(Material: Baustahl 16 mm, 45 A, …)", as written; null without. */
+export function jobAmps(lines: readonly string[]): string | null {
+  for (const l of lines.slice(0, 40)) {
+    const m = /^\(Material:[^)]*?,\s*([\d.,]+)\s*A\b/.exec(l.trim());
+    if (m) return m[1]!;
+  }
+  return null;
+}
+
 /** Where the torch stands for the crosshair on a point (machine X/Y): the point minus the laser offset. */
 export function laserTarget(p: Pt, wco: { x: number; y: number }, laser: { x: number; y: number }): Pt {
   const r = (v: number) => Math.round(v * 1000) / 1000;
