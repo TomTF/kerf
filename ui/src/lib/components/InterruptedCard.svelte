@@ -232,16 +232,15 @@
   .keeps {
     display: flex;
     flex-direction: column;
-    padding: var(--space-3) 14px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-m);
+    /* No frame (Design-Konzept 12): the lock icons and the lines between the rows carry it. */
+    padding: 0;
   }
   .keeps.one {
     margin: 0;
     flex-direction: row;
     align-items: center;
     gap: var(--space-3);
-    padding: var(--space-2) 14px;
+    padding: var(--space-2) 0;
     font-size: 14px;
     line-height: 1.35;
     color: var(--text-muted);
@@ -257,8 +256,6 @@
     margin-bottom: var(--space-1);
     font-size: 13px;
     font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   .row {

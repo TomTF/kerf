@@ -128,7 +128,7 @@
 
 <div class="page">
   <header class="head">
-    <Button variant="quiet" onclick={onclose}>‹ {t.back}</Button>
+    <Button variant="text" onclick={onclose}>‹ {t.back}</Button>
     <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}{#if cut.cartridge !== 'Standard'}&nbsp;· {dataName(cut.cartridge)}{/if}</span>{/if}</h2>
     <span class="spacer"></span>
     <span class="state" class:ok={cut?.checked && plate.cutOverride?.checkedAt}>
@@ -264,8 +264,6 @@
     margin: var(--space-2) 0 0;
     font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   .row {

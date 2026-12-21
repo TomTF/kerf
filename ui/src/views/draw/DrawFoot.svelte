@@ -74,10 +74,9 @@
     flex-direction: column;
     gap: var(--space-2);
     min-width: 0;
-    padding: var(--space-3);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
+    /* No frame (Design-Konzept 12): a line above it separates it from the fields. */
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
   }
   /* The count across the column: its name left, − n + at the right like the size fields. */
   .foot :global(.stepper.inline) {

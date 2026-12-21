@@ -54,6 +54,8 @@
   const still = $derived(machine.status?.state.kind === 'hold' && machine.status.state.code === 0);
   const pct = $derived(machine.feedOverride);
   const can = $derived(feedButtons(pct));
+  /** `showArc`: off while the THC page stands beside it, which shows the voltage itself (each value once). */
+  let { showArc = true }: { showArc?: boolean } = $props();
   const t = $derived(m().runView);
   /** Hand zoom of the picture as in Schneiden: "+" and "−", "Alles" shows the whole sheet. */
   let zoom = $state(1);
@@ -100,6 +102,7 @@
         <span class="sub">{t.left} <span class="mono">{minutesText(r.remaining)}</span> min · {r.percent} %</span>
         <span class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></span>
       </div>
+      {#if showArc}
       <div class="fact" aria-label="THC">
         <span class="k">{t.arc}</span>
         {#if st}
@@ -112,33 +115,36 @@
           <span class="sub">{m().status.thcOff}</span>
         {/if}
       </div>
-      <div class="fact">
+      {/if}
+      <!-- The feed with its keys either side (D1). "100 %" keeps its place under the value, shown
+           only when the feed differs: a finger that slips off −10 or +10 never lands on it. -->
+      <div class="fact feed" role="group" aria-label={t.feed}>
         <span class="k">{t.feed}</span>
-        <strong class="v mono" class:changed={pct !== 100}>{pct} %</strong>
-        <span class="sub">{feedSince(finish.feed)}</span>
+        <div class="feedrow">
+          <Button label={t.feedMinus} disabled={!can.minus} onclick={() => machine.realtime('feedMinus10')}>{t.feedMinusShort}</Button>
+          <strong class="v mono" class:changed={pct !== 100}>{pct} %</strong>
+          <Button label={t.feedPlus} disabled={!can.plus} onclick={() => machine.realtime('feedPlus10')}>{t.feedPlusShort}</Button>
+          <span class="reset" class:hidden={!can.reset}>
+            <Button variant="quiet" label={t.feedReset} disabled={!can.reset} onclick={() => machine.realtime('feedReset')}>100 %</Button>
+          </span>
+          <span class="sub since">{feedSince(finish.feed)}</span>
+        </div>
       </div>
     </div>
     {#each faults as f (f)}<p class="fault">{f}</p>{/each}
-    <div class="three" role="group" aria-label={t.feed}>
-      <Button label={t.feedMinus} disabled={!can.minus} onclick={() => machine.realtime('feedMinus10')}>{t.feedMinusShort}</Button>
-      <Button label={t.feedReset} disabled={!can.reset} onclick={() => machine.realtime('feedReset')}>100 %</Button>
-      <Button label={t.feedPlus} disabled={!can.plus} onclick={() => machine.realtime('feedPlus10')}>{t.feedPlusShort}</Button>
-    </div>
     {#if paused && arc !== 'on'}<p class="note">{t.pause.resumeNote(r.contour)}</p>{/if}
   </section>
 {/if}
 
 <style>
+  /* No frame (D1): the picture over the whole width, the facts below it. */
   .runview {
+    container-type: inline-size;
     height: 100%;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-4);
-    padding: var(--space-4);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
+    gap: var(--space-5);
   }
   /* The picture takes what is left: it gives way first on a low screen. */
   .stage {
@@ -157,9 +163,9 @@
   .zoomstrip button {
     min-width: 56px;
     min-height: var(--touch);
-    border: 1px solid var(--border-strong);
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
-    background: var(--surface-2);
+    background: var(--surface-3);
     color: var(--text);
     font: inherit;
     font-size: 20px;
@@ -218,7 +224,7 @@
   /* Where the job stands, the arc and the feed side by side; the contour gets the most room. */
   .facts {
     display: grid;
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
     gap: var(--space-3) var(--space-5);
   }
   .fact {
@@ -228,10 +234,7 @@
     gap: 2px;
   }
   .k {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 14px;
     color: var(--text-muted);
     white-space: nowrap;
     overflow: hidden;
@@ -239,7 +242,7 @@
   }
   .v {
     font-family: var(--font-display);
-    font-size: 26px;
+    font-size: 34px;
     font-weight: 700;
     line-height: 1.2;
   }
@@ -274,15 +277,42 @@
     font-size: 14px;
     color: var(--warn);
   }
-  /* Glove size: three wide buttons, a full touch target each. */
-  .three {
+  /* Glove size: the keys either side of the value, a full touch target each. */
+  .feedrow {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: auto auto auto minmax(0, 1fr);
+    align-items: center;
     gap: var(--space-3);
   }
-  .three :global(.btn) {
-    min-width: 0;
+  .reset {
+    grid-column: 2;
+    display: flex;
+    justify-content: center;
+  }
+  /* Beside "100 %" in its row: the row keeps its height while "100 %" is hidden. */
+  .since {
+    grid-column: 3 / -1;
+    white-space: nowrap;
+  }
+  .feedrow :global(.btn) {
+    min-width: 64px;
     font-size: 16px;
+  }
+  .feedrow .v {
+    min-width: 4.5ch;
+    text-align: center;
+  }
+  .reset.hidden {
+    visibility: hidden;
+  }
+  /* The run display beside the tools page (or at 1024 px): the feed gets its own row. */
+  @container (max-width: 860px) {
+    .facts {
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+    }
+    .fact.feed {
+      grid-column: 1 / -1;
+    }
   }
   .note {
     margin: 0;
@@ -309,14 +339,14 @@
       column-gap: var(--space-3);
     }
     .v {
-      font-size: 22px;
+      font-size: 26px;
     }
-    .three {
+    .feedrow {
       gap: var(--space-2);
     }
-    .three :global(.btn) {
+    .feedrow :global(.btn) {
+      min-width: 52px;
       padding-inline: var(--space-2);
-      font-size: 15px;
     }
   }
 </style>

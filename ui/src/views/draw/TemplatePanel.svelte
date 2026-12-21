@@ -180,7 +180,7 @@
     text-align: center;
     hyphens: manual;
     background: var(--surface-2);
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
     color: var(--text-2);
     font: inherit;

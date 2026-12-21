@@ -1,6 +1,8 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import ConnectionMenu from './ConnectionMenu.svelte';
   import NoticeBar from './NoticeBar.svelte';
+  import { chipLabel } from '../connection';
   import { job } from '../job/job.svelte';
   import { barShort, barText, endWord } from '../job/run';
   import { machine } from '../machine.svelte';
@@ -14,6 +16,19 @@
   import { num } from '../i18n/format';
   import { setup } from '../setup-state.svelte';
 
+  /**
+   * `inMachine`: Maschine is open. It shows the position large beside the jog pad, and while a job
+   * runs the progress and the arc voltage large: the bar leaves them out ("each value once", D1).
+   * `onaddress`: the connection menu's "Adresse ändern".
+   */
+  let { inMachine = false, onaddress = () => {} }: { inMachine?: boolean; onaddress?: () => void } = $props();
+  const runShown = $derived(inMachine && job.runDisplay);
+  /* Maschine shows the run, and how the job ended, in its own left column. */
+  const noteShown = $derived(!inMachine || (!job.runDisplay && !(job.outcome && !job.progress)));
+  /** The state opens the connection menu (there is no head line with a chip any more, D1). */
+  let menuOpen = $state(false);
+  /** Who is connected, for the state's name: the machine's name or "Simulator". */
+  const chip = $derived(chipLabel(machine));
   const st = $derived(machine.status);
   /** No X/Y zero yet (setup.noXY): X and Y read "–,––". */
   const noXY = $derived(setup.noXY);
@@ -27,7 +42,7 @@
     alarm: machine.alarm,
     interrupted,
   });
-  const state = $derived(barState(bar));
+  const shown = $derived(barState(bar));
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
   const connected = $derived(machine.link === 'connected');
@@ -70,16 +85,28 @@
 <footer class:alarmed class:sim={simulated} class:withjob={!!jobNote}>
   <!-- One row: what does not fit is left out (see .info), so Pause and Stopp never wrap. -->
   <div class="info" class:noticed={!!notice.current}>
-    <span class="state {state.tone}" role="status">
-      <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{state.label}
-    </span>
-    {#if jobNote}
+    <button
+      type="button"
+      class="state {shown.tone}"
+      aria-live="polite"
+      aria-haspopup="dialog"
+      aria-expanded={menuOpen}
+      aria-label="{chip.text} · {shown.label}"
+      onclick={() => (menuOpen = !menuOpen)}
+    >
+      <span class="dot"></span>{#if simulated}<span class="simtag">{m().status.simTag}</span>{/if}{shown.label}
+    </button>
+    {#if jobNote && noteShown}
       <button type="button" class="job {jobNote.tone}" onclick={openJob}>
         {#if jobNote.tone === 'run'}<span class="bar" style:--pct="{job.progress?.percent ?? 0}%"></span>{/if}
         {#if 'short' in jobNote}<span class="long">{jobNote.text}</span><span class="short">{jobNote.short}</span><span class="tiny">{jobNote.tiny}</span>{:else}{jobNote.text}{/if}
       </button>
     {/if}
-    {#if thc.link === 'connected' && thc.status && !thc.stale}
+    {#if runShown}
+      <!-- The run display shows the arc voltage large. -->
+    {:else if inMachine && thc.status && !thc.stale && !thc.status.arcOk && thc.status.code === 0 && !thc.status.enable && thcFaults(thc.status).length === 0}
+      <!-- At rest in Maschine the step "Schneidspannung" says the set point: not twice. -->
+    {:else if thc.link === 'connected' && thc.status && !thc.stale}
       <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
         {#if thc.status.arcOk}
           <!-- Cutting: what the THC measures, then its set point: `THC 127,4 V · soll 127 V`. -->
@@ -94,7 +121,7 @@
     {:else if machine.link === 'connected'}
       <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
     {/if}
-    {#if st?.wpos && !machine.stale}
+    {#if !inMachine && st?.wpos && !machine.stale}
       <span class="mono pos">
         X <span class="num">{formatMm(noXY ? undefined : st.wpos.x)}</span> Y <span class="num">{formatMm(noXY ? undefined : st.wpos.y)}</span> Z <span class="num">{formatMm(st.wpos.z)}</span>
       </span>
@@ -105,11 +132,12 @@
     {#if held}
       <Button variant="ok" size="l" disabled={!connected} onclick={() => machine.realtime('cycleStart')}>{m().status.resume}</Button>
     {:else}
-      <Button variant="quiet" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
+      <Button variant="secondary" size="l" disabled={!connected || !moving} onclick={() => machine.realtime('feedHold')}>{m().status.pause}</Button>
     {/if}
     <Button variant={stop === 'full' ? 'danger' : 'danger-rim'} size="l" disabled={stop === 'off'} onclick={() => machine.realtime('reset')}>{m().status.stop}</Button>
   </div>
 </footer>
+{#if menuOpen}<ConnectionMenu onclose={() => (menuOpen = false)} {onaddress} />{/if}
 
 <style>
   /* Tappable, so it needs the full touch height; the line under it fills with the progress. */
@@ -223,9 +251,19 @@
   .thc.warn {
     color: var(--warn);
   }
-  /* Always there and a touch high: the row's height, so the others centre on it. */
+  /* Always there and a touch high: the row's height, so the others centre on it. A tap opens the
+     connection menu above it. */
+  .state[aria-expanded='true'] {
+    background: var(--surface-2);
+  }
   .state {
     min-height: var(--touch);
+    margin-left: calc(-1 * var(--space-2));
+    padding: 0 var(--space-2);
+    border: none;
+    border-radius: var(--radius-s);
+    background: transparent;
+    cursor: pointer;
     white-space: nowrap;
     display: inline-flex;
     align-items: center;

@@ -1019,7 +1019,6 @@
     min-height: 0;
     width: 100%;
     background: var(--canvas);
-    border: 1px solid var(--border);
     border-radius: var(--radius-l);
     touch-action: none;
     user-select: none;

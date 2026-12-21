@@ -15,7 +15,7 @@
    * `stacked` puts `why` on a second line under the label, for a fixed-width button that must
    * never wrap its label ("Aufs Blech"); with no `why` it is a plain button (a lock alone stays beside the label).
    */
-  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'danger-rim' | 'sim' | 'quiet' | 'link';
+  type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'danger-rim' | 'sim' | 'quiet' | 'text' | 'link';
   let {
     variant = 'secondary',
     size = 'm',
@@ -91,7 +91,7 @@
   /* Disabled looks neutral in every variant, so "not available" never reads as a dimmed colour. */
   .btn:disabled {
     background: var(--surface-2);
-    border-color: var(--border-strong);
+    border-color: transparent;
     color: var(--text-muted);
     opacity: 0.55;
     cursor: not-allowed;
@@ -106,10 +106,10 @@
     font-weight: 700;
     border-radius: 14px;
   }
+  /* A surface without a rim (Design-Konzept 12): one step lighter than coloured actions. */
   .secondary {
-    font-weight: 600; /* one step lighter than coloured actions */
-    background: var(--surface-2);
-    border-color: var(--border-strong);
+    font-weight: 600;
+    background: var(--surface-3);
     color: var(--text);
   }
   .primary {
@@ -134,16 +134,30 @@
     border: 2px solid var(--danger);
     color: var(--danger);
   }
-  /* Framed like the mockups' quiet buttons, so it never reads as plain text. */
+  /* The quiet button (Design-Konzept 12.2 rule 3): a light surface, no rim, for a button in a row
+     or under fields ("Auf 137 V", "Nochmal", "Muster auflösen"). */
   .quiet {
     font-weight: 600;
-    background: transparent;
-    border-color: var(--border-strong);
-    color: var(--text-2);
+    background: var(--surface-2);
+    color: var(--text);
   }
   .quiet:disabled {
+    border-color: transparent;
+  }
+  /* The text button (rule 3): no rim, no surface, only at fixed places and always with a sign
+     (› leads on, ▾ opens, + adds, … asks). Light and bold, never grey; a surface shows while it is
+     pressed. Still a full touch target. */
+  .text {
+    font-weight: 600;
     background: transparent;
-    border-color: var(--border);
+    color: var(--text);
+  }
+  .text:active:not(:disabled) {
+    background: var(--surface-2);
+  }
+  .text:disabled {
+    background: transparent;
+    border-color: transparent;
   }
   .sim {
     background: var(--sim-bg);

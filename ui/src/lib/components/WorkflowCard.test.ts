@@ -110,10 +110,14 @@ describe('card Einrichten', () => {
     expect(accents(body)).toBe(1);
   });
 
-  it('the sheet: picture, how to find the corner, "Ausrichten", and its points', () => {
+  it('the sheet: how to find the corner, "Ausrichten", its points and the free shape as a line', () => {
     const body = html(homed, seen());
     expect(body).toContain('Schritt 3 von 3: Blech, jetzt dran');
-    expect(body).toContain('aria-label="Blech mit Job, Ecke links vorne markiert"');
+    // D1: the picture is the middle column's, the step keeps no small copy; "jetzt dran" only for screen readers.
+    expect(body).not.toContain('aria-label="Blech mit Job, Ecke links vorne markiert"');
+    expect(body).toMatch(/class="state[^"]*"><\/span>/);
+    expect(body).toContain('Kein Rechteck?');
+    expect(body).toContain('Freie Form abfahren ›');
     expect(body).toMatch(/Brenner über die <strong[^>]*>Ecke links vorne<\/strong> fahren\./);
     expect(body).toContain('Liegt das Blech schief?');
     expect(body).toContain('Ausrichten ›');

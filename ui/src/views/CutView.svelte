@@ -285,7 +285,7 @@
           <span class="long">{(plate.used.length ? t.board.restSize : t.board.size)(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
         </button>
       {/if}
-      <span class="newsheet" title={newBlock ?? undefined}><Button state={newBlock ? 'locked' : 'ready'} why={newBlockShort} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
+      <span class="newsheet" title={newBlock ?? undefined}><Button variant="text" state={newBlock ? 'locked' : 'ready'} why={newBlockShort} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
       <span class="spacer"></span>
       <button type="button" class="toggle" aria-pressed={showPaths} aria-label={t.board.showPaths} onclick={() => (showPaths = !showPaths)}>
         <span class="box" aria-hidden="true">{showPaths ? '✓' : ''}</span>{t.board.paths}
@@ -474,17 +474,18 @@
                   <span class="pname">{g.name}</span>
                   <span class="psize">{g.variant ? t.parts.variant(g.variant) : ''}{broken ? t.parts.broken : templateSize(g.template)}</span>
                 </span>
-                <span class="pcount">×{g.ids.length}</span>
               </button>
+              <!-- − ×2 + (D1): the count between its keys, the keys apart enough for a glove. -->
               <button type="button" class="step" aria-label={t.parts.less(g.name)} onclick={() => less(g)}><Icon name="minus" size={22} /></button>
+              <span class="pcount">×{g.ids.length}</span>
               <button type="button" class="step" aria-label={t.parts.more(g.name)} disabled={broken} onclick={() => more(g)}><Icon name="plus" size={22} /></button>
             </li>
           {/each}
         </ul>
       {/if}
       <div class="actions">
-        <Button onclick={ondraw}>{t.board.drawPart}</Button>
-        {#if plate.parts.length}<Button onclick={clearAll}>{t.parts.removeAll}</Button>{/if}
+        <Button variant="text" onclick={ondraw}>+ {t.board.drawPart}</Button>
+        {#if plate.parts.length}<Button variant="quiet" onclick={clearAll}>{t.parts.removeAll}</Button>{/if}
       </div>
     </Card>
     </div>
@@ -560,10 +561,6 @@
     gap: var(--space-3);
     min-height: 0;
     min-width: 0;
-    background: var(--canvas);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
-    padding: var(--space-3);
   }
   /* One row (S3): the sheet's name gives way first, Arrange never wraps. */
   .bar {
@@ -634,6 +631,17 @@
     .dims .long {
       display: none;
     }
+    /* A locked "Neues Blech …" keeps its lock, the reason is in the dialog and the tooltip. */
+    .newsheet :global(.why) {
+      max-width: 16px;
+      text-overflow: clip;
+    }
+    .newsheet :global(.btn) {
+      padding-inline: var(--space-2);
+    }
+    .bar {
+      column-gap: var(--space-2);
+    }
     .dims .short {
       display: inline;
     }
@@ -659,8 +667,21 @@
       display: inline;
     }
   }
-  /* A locked "Neues Blech …" keeps to a few words in the bar, never wider than it. */
+  /* A locked "Neues Blech …" keeps to a few words in the bar and gives way first: the bar never
+     reaches into the side column (Review-D1 1). */
+  .bar > .newsheet {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .newsheet :global(.btn) {
+    max-width: 100%;
+    min-width: 0;
+  }
   .newsheet :global(.why) {
+    flex: 0 1 auto;
+    /* The lock always stays, the reason shortens. */
+    min-width: 22px;
     max-width: 140px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -669,16 +690,18 @@
   .spacer {
     flex: 1;
   }
+  /* The sheet's size is the board's heading (D1), a tap changes it. */
   .dims {
     min-height: var(--touch);
-    padding: 0 var(--space-3);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-m);
-    color: var(--text-2);
+    padding: 0 var(--space-2);
+    background: none;
+    border: none;
+    border-radius: var(--radius-s);
+    color: var(--text);
     font: inherit;
-    font-family: var(--font-mono);
-    font-size: 14px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 600;
     white-space: nowrap;
     cursor: pointer;
   }
@@ -703,9 +726,9 @@
   }
   .zoomstrip button {
     min-height: var(--touch);
-    border: 1px solid var(--border-strong);
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
-    background: var(--surface-2);
+    background: var(--surface-3);
     color: var(--text);
     font: inherit;
     font-size: 20px;
@@ -874,7 +897,7 @@
     gap: var(--space-2);
     padding: 0 var(--space-3);
     background: none;
-    border: 1px solid var(--border);
+    border: none;
     border-radius: var(--radius-m);
     color: var(--text);
     font: inherit;
@@ -905,9 +928,9 @@
     align-items: center;
     gap: var(--space-1) var(--space-3);
     min-height: var(--touch);
-    padding: var(--space-3);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+    padding: 0;
+    background: none;
+    border: none;
     border-radius: var(--radius-s);
     color: var(--text-2);
     font: inherit;
@@ -932,10 +955,8 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--touch);
-    padding: 0 var(--space-4);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-m);
-    color: var(--text);
+    padding: 0 var(--space-2);
+    color: var(--accent);
     font-size: 15px;
     font-weight: 600;
   }
@@ -970,9 +991,12 @@
   .guide {
     margin: 0;
     font-size: 13px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
+  .guide strong {
+    font-weight: 600;
     color: var(--text-2);
-    border-left: 3px solid var(--warn);
-    padding-left: var(--space-2);
   }
   .muted {
     margin: 0;
@@ -985,12 +1009,18 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
   }
-  /* One row per kind: the name selects a piece on the sheet, [−] and [+] change the count. */
+  /* One row per kind, a line between rows (D1): the name selects a piece on the sheet, [−] and [+]
+     change the count. */
   .parts li {
     display: flex;
-    gap: var(--space-1);
+    align-items: center;
+    gap: var(--space-2);
+    padding: var(--space-1) 0;
+    border-top: 1px solid var(--border);
+  }
+  .parts li:first-child {
+    border-top: none;
   }
   .pick {
     flex: 1;
@@ -999,18 +1029,19 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    padding: var(--space-1) var(--space-3);
-    background: var(--surface-2);
+    padding: var(--space-1) var(--space-2);
+    margin-left: calc(-1 * var(--space-2));
+    background: none;
     border: 1px solid transparent;
     border-radius: var(--radius-s);
-    color: var(--text-2);
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
   }
   .pick.sel {
+    background: var(--accent-bg);
     border-color: var(--accent);
-    color: var(--text);
   }
   .pick.clash {
     border-left: 3px solid var(--danger);
@@ -1024,8 +1055,8 @@
     min-height: var(--touch);
     display: grid;
     place-items: center;
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+    background: var(--surface-3);
+    border: none;
     border-radius: var(--radius-s);
     color: var(--text);
     cursor: pointer;
@@ -1042,9 +1073,14 @@
   }
   .pcount {
     flex: none;
+    min-width: 3ch;
+    text-align: center;
     font-family: var(--font-mono);
     font-weight: 600;
     color: var(--text);
+  }
+  .pname {
+    font-weight: 600;
   }
   .pname,
   /* The sizes may take a second line where the column is narrow: never "⌀ 220, 8 × ⌀ …". */
@@ -1069,10 +1105,13 @@
   }
   /* Side by side while both labels fit on one line; where they do not, one under the other
      (a label never wraps inside its button, "Alle / entfernen"). */
+  .actions {
+    justify-content: space-between;
+  }
   .actions > :global(*) {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     white-space: nowrap;
-    padding-inline: var(--space-3);
+    padding-inline: var(--space-2);
   }
   .two {
     display: grid;
@@ -1080,17 +1119,27 @@
     gap: var(--space-2);
   }
   .more {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
-    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--border);
   }
+  /* A text button with its sign (Design-Konzept 12.2 rule 3): ▾ opens, ▴ closes. */
   .more summary {
     min-height: var(--touch);
     display: flex;
     align-items: center;
+    gap: var(--space-2);
     font-weight: 600;
     cursor: pointer;
+    list-style: none;
+  }
+  .more summary::-webkit-details-marker {
+    display: none;
+  }
+  .more summary::after {
+    content: '▾';
+    color: var(--text-2);
+  }
+  .more[open] summary::after {
+    content: '▴';
   }
   .go {
     grid-column: 1 / -1;

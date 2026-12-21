@@ -10,6 +10,13 @@ export const machineDe = {
     startLockText: 'Die Maschine kennt ihre Position noch nicht: Referenzfahrt an die Endschalter, oder entsperren ohne.',
     limits: (axes: string) => `Endschalter ${axes} melden „ausgelöst“: Referenzfahrt so nicht möglich, Verdrahtung prüfen.`,
     position: 'Position',
+    /**
+     * The tools for checking and fault finding (D1): one quiet button above the position opens them
+     * as a page over the steps (while a job runs, beside the run display).
+     */
+    tools: { open: 'THC · Eingänge · Konsole', title: 'THC, Eingänge und Konsole', close: 'Schließen' },
+    /** Under the large position values: what they are. */
+    workUnit: 'mm · Werkstück',
     /** Column heads of the position card. */
     work: 'Werkstück',
     mach: 'Maschine',
@@ -412,6 +419,10 @@ export const machineDe = {
       choice: 'Form des Blechs',
       rect: 'Rechteck',
       free: 'Freie Form',
+      /** The rectangle is the usual sheet (D1): the free shape is a line under the step, not a switch above it. */
+      toFree: 'Kein Rechteck?',
+      toFreeLink: 'Freie Form abfahren ›',
+      toRect: 'Doch ein Rechteck ›',
       how: 'Laserkreuz an die nächste Blechecke fahren, dann „Punkt hier“. Gerade Kanten: nur die Endpunkte. Schließen ab 3\u00a0Punkten.',
       pointHere: (n: number) => `Punkt ${n} hier`,
       removeLast: 'Letzten löschen',

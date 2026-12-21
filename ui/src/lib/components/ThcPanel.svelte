@@ -187,8 +187,6 @@
   .label {
     font-size: 13px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   /* One column: the reading on top, below it name and value per row, like the settings. */

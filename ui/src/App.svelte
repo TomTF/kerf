@@ -21,10 +21,8 @@
   import { holePattern } from './lib/sketch/holes';
   import { cutSegments } from './lib/sketch/pattern';
   import { cam } from './lib/cam/wasm';
-  import ConnectionMenu from './lib/components/ConnectionMenu.svelte';
-  import LinkState from './lib/components/LinkState.svelte';
   import { nav } from './lib/nav.svelte';
-  import { chipLabel, DEFAULT_URL } from './lib/connection';
+  import { DEFAULT_URL } from './lib/connection';
   import { restoreSheetJob, sheetPlan, takeSheet } from './lib/job/take-sheet';
   import { lockCut } from './lib/finish-state.svelte';
   import { SYMPTOMS, type Symptom } from './lib/cam/cut-help';
@@ -320,10 +318,8 @@
     if (job.run !== 'detached' || machine.link !== 'connected') return;
     job.detachedReport(machine.target, machine.status);
   });
-  const chip = $derived(chipLabel(machine));
   /** The torch may burn while Kerf cannot reach the machine: red on every view. */
   const arc = $derived(arcAlarm({ machineLink: machine.link, machineSilentMs: machine.silentMs, thc }));
-  let menuOpen = $state(false);
 </script>
 
 <div class="app">
@@ -338,19 +334,10 @@
     }}
   />
   <div class="main">
-    <header>
-      <h1>{view === 'machine' && simulating ? m().nav.preview : view === 'settings' ? m().nav.settingsTitle : m().nav[view]}</h1>
-      <button type="button" class="chip {chip.tone}" aria-haspopup="dialog" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
-        <LinkState text={chip.text} tone={chip.tone} />
-      </button>
-    </header>
+    <!-- No head line (Design-Konzept 12, D1): the rail names the view, the status bar the connection
+         (its state opens the connection menu). The view's name stays for the screen reader. -->
+    <h1 class="sr">{view === 'machine' && simulating ? m().nav.preview : view === 'settings' ? m().nav.settingsTitle : m().nav[view]}</h1>
     {#if arc}<p class="arc k-down {arc.tone}" role="alert">{arc.text}</p>{/if}
-    {#if menuOpen}
-      <ConnectionMenu
-        onclose={() => (menuOpen = false)}
-        onaddress={() => (nav.settings = 'address')}
-      />
-    {/if}
     <main>
     {#if view === 'machine' && simulating}
       <SimulationView
@@ -394,7 +381,8 @@
       <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
     {/if}
     </main>
-    <StatusBar />
+    <!-- In Maschine the bar repeats nothing the view shows large (position, run progress, arc voltage). -->
+    <StatusBar inMachine={view === 'machine' && !simulating} onaddress={() => (nav.settings = 'address')} />
   </div>
 </div>
 
@@ -415,13 +403,13 @@
   main > :global(*) {
     animation: k-enter 220ms var(--ease-out);
   }
-  header {
-    min-height: 64px;
-    padding: 0 var(--space-6);
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    border-bottom: 1px solid var(--border);
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
   .arc {
     margin: 0;
@@ -437,32 +425,5 @@
   }
   h1 {
     margin: 0;
-    flex: 1;
-    font-family: var(--font-display);
-    font-size: 24px;
-    font-weight: 600;
-  }
-  /* Tappable: opens the connection menu. Each target has its own tone, the simulator a calm violet. */
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-2);
-    min-height: var(--touch);
-    max-width: 46vw;
-    padding: 0 var(--space-4);
-    border: 1px solid transparent;
-    border-radius: 999px;
-    background: var(--chip);
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--text-2);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .chip[aria-expanded='true'] {
-    border-color: var(--border-strong);
-  }
-  .chip.sim {
-    background: var(--sim-bg);
   }
 </style>

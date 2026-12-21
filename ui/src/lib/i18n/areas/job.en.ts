@@ -81,8 +81,8 @@ export const jobEn: typeof jobDe = {
     feedMinus: 'Feed minus 10 percent',
     feedReset: 'Feed back to 100 percent',
     feedPlus: 'Feed plus 10 percent',
-    feedMinusShort: 'Feed −10',
-    feedPlusShort: 'Feed +10',
+    feedMinusShort: '−10',
+    feedPlusShort: '+10',
     progress: 'Progress',
     feedSince: (n: number) => `from contour ${n}`,
     feedAsJob: 'as in the job',
@@ -132,6 +132,7 @@ export const jobEn: typeof jobDe = {
       checkOk: 'Check: OK',
     },
     preview: 'View preview',
+    cornerHere: 'Blue: the front left corner, move the torch there. The ring is the torch.',
     confirmLabel: 'Confirm start',
     thc: {
       off: 'THC not connected. It still controls height on its own, but Kerf sees no voltage and no fault.',

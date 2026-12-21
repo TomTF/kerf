@@ -96,8 +96,8 @@ export const jobDe = {
     feedReset: 'Vorschub zurück auf 100 Prozent',
     feedPlus: 'Vorschub plus 10 Prozent',
     /** The three override buttons (glove size, M7). */
-    feedMinusShort: 'Vorschub −10',
-    feedPlusShort: 'Vorschub +10',
+    feedMinusShort: '−10',
+    feedPlusShort: '+10',
     progress: 'Fortschritt',
     /** Under the override: since which contour it stands, or that it is the job's own feed. */
     feedSince: (n: number) => `ab Kontur ${n}`,
@@ -159,6 +159,8 @@ export const jobDe = {
       checkOk: 'Prüfung: in Ordnung',
     },
     preview: 'Vorschau ansehen',
+    /** Under the picture while the corner is to set (Design-Konzept 12.2 rule 9). */
+    cornerHere: 'Blau: Ecke links vorne, dorthin den Brenner fahren. Der Ring ist der Brenner.',
     confirmLabel: 'Start bestätigen',
     thc: {
       off: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.',

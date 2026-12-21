@@ -1,7 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
-  import Card from '../lib/components/Card.svelte';
   import ConsolePanel from '../lib/components/ConsolePanel.svelte';
   import JobPanel from '../lib/components/JobPanel.svelte';
   import ProbeFlow from '../lib/components/ProbeFlow.svelte';
@@ -36,17 +35,21 @@
 
   let { onsimulate, ondraw, onsheet }: { onsimulate: () => void; ondraw: () => void; onsheet: () => void } = $props();
 
-  type Tab = 'flow' | 'job' | 'thc' | 'inputs' | 'console';
   /**
-   * Wide screens (M1): the side panel is the right column, "Einrichten" has its own; the inputs are
-   * a tab, so they never push the steps down.
+   * Direction D1 (Design-Konzept 12): wide screens show three zones without frames, the steps (or
+   * the phase card), the picture of the step and position with the jog pad. Narrow screens
+   * (1024 × 768, M5) show the steps and the picture as two tabs at the left, position and jog pad
+   * fixed at the right.
    */
-  const SIDE_TABS: Tab[] = ['job', 'thc', 'inputs', 'console'];
+  type Tab = 'flow' | 'job';
+  const SPLIT_TABS: Tab[] = ['flow', 'job'];
   /**
-   * Narrow screens (1024 × 768, M5): the side panel is the left column, "Ablauf" (or the phase
-   * card) first; position and jog pad stay beside it. The connection is set in Einstellungen (E8).
+   * THC, inputs and console: for checking and fault finding, not part of a normal cut. One quiet
+   * button above the position opens them as a page over the steps (over the run display's side
+   * while a job runs).
    */
-  const SPLIT_TABS: Tab[] = ['flow', 'job', 'thc', 'inputs', 'console'];
+  type Tool = 'thc' | 'inputs' | 'console';
+  const TOOLS: Tool[] = ['thc', 'inputs', 'console'];
   const NARROW = '(max-width: 1180px)';
   const t = $derived(m().machine);
   const narrowAtStart = typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches;
@@ -60,8 +63,10 @@
     return () => q.removeEventListener('change', on);
   });
   // Browser preview only: `?tab=console` opens a tab (screenshots).
-  const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab') as Tab | null;
-  let tab = $state<Tab>(previewTab ?? (job.runDisplay ? 'thc' : narrowAtStart ? 'flow' : 'job'));
+  const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab');
+  let tab = $state<Tab>(previewTab === 'job' ? 'job' : 'flow');
+  /** The tools page, open on one of its tabs, or closed. */
+  let tools = $state<Tool | null>(TOOLS.includes(previewTab as Tool) ? (previewTab as Tool) : null);
   /** The operator asked for the page without a connection (a preview tab): no start card. */
   let manual = $state(previewTab !== null);
   let wasConnected = machine.link === 'connected';
@@ -74,31 +79,17 @@
 
   /** The start card's "Mit Maschine verbinden …": the address is typed in Einstellungen. */
   const askAddress = () => (nav.settings = 'address');
-  // While a job runs, the arc voltage and its correction matter more than the job's facts: the side
-  // panel turns to THC when the run starts (also when Maschine opens during one), and back when it
-  // ends if the operator left it there.
-  let wasRunning = job.runDisplay;
-  $effect(() => {
-    const now = job.runDisplay;
-    if (now && !wasRunning) tab = 'thc';
-    else if (!now && wasRunning && tab === 'thc') tab = narrow ? 'flow' : 'job';
-    wasRunning = now;
-  });
-  // The job progress in the status bar was tapped.
+  // The job progress in the status bar was tapped: the job's picture (always in view on a wide screen).
   $effect(() => {
     if (!nav.jobTab) return;
     nav.jobTab = false;
     manual = true;
     tab = 'job';
+    tools = null;
   });
 
-  /** Narrow and no run display: the side panel with "Ablauf" at the left, position and jog pad at the right. */
+  /** Narrow and no run display: steps and picture as tabs at the left, position and jog pad at the right. */
   const split = $derived(narrow && !job.runDisplay);
-  const tabs = $derived.by<Tab[]>(() => {
-    return split ? SPLIT_TABS : SIDE_TABS;
-  });
-  /** The tab shown: one the layout has no room for (e.g. "Ablauf" on a wide screen) falls back. */
-  const shown = $derived<Tab>(tabs.includes(tab) ? tab : split ? 'flow' : 'job');
 
   const st = $derived(machine.status);
   /** A job may run on the controller; a detached SD job goes on after a reconnect, too. */
@@ -113,10 +104,10 @@
   $effect(() => {
     if ((isInterrupted || isFinished) && untrack(() => narrow)) tab = 'flow';
   });
-  // Step 1 shows the inputs for triggered limit switches: they are a tab.
+  // Step 1 shows the inputs for triggered limit switches: the tools page opens on them.
   $effect(() => {
     if (!setup.inputsOpen) return;
-    tab = 'inputs';
+    tools = 'inputs';
     setup.inputsOpen = false;
   });
   /**
@@ -172,7 +163,7 @@
    * up and at Fertig, never a sheet corner.
    */
   const holesView = $derived(holeSetup.active && (phase.current === 'setup' || phase.current === 'finished') && !job.runDisplay);
-  /** Inputs that are on: a dot on their tab. */
+  /** Inputs that are on: a dot on the tools button and on their tab. */
   const activeInputs = $derived(inputs.filter((i) => i.on).map((i) => i.short));
 </script>
 
@@ -241,20 +232,67 @@
     </button>
   {/if}
 {/snippet}
+{#snippet toolsLink()}
+  <button
+    type="button"
+    class="toolslink"
+    aria-expanded={!!tools}
+    onclick={() => (tools = tools ? null : activeInputs.length ? 'inputs' : 'thc')}
+  >
+    {#if activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}{t.tools.open}<span aria-hidden="true">›</span>
+  </button>
+{/snippet}
+{#snippet toolsPage(open: Tool)}
+  <section class="tools" aria-label={t.tools.title}>
+    <div class="toolshead">
+      <div class="tabs seg" role="tablist">
+        {#each TOOLS as id (id)}
+          <button type="button" role="tab" aria-selected={open === id} class:sel={open === id} onclick={() => (tools = id)}>
+            {t.tabs[id]}{#if id === 'inputs' && activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}
+          </button>
+        {/each}
+      </div>
+      <Button variant="quiet" onclick={() => (tools = null)}>{t.tools.close}</Button>
+    </div>
+    <div class="panel" role="tabpanel" aria-label={t.tabs[open]}>
+      {#if open === 'inputs'}
+        <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
+      {:else if open === 'thc'}
+        <ThcPanel />
+      {:else}
+        <ConsolePanel locked={busy} />
+      {/if}
+    </div>
+  </section>
+{/snippet}
+<!-- The picture of the step: the job on the sheet, the free shape, the hole pattern or the test hole. -->
+{#snippet picture()}
+  {#if probeHole.flow}
+    <ProbePanel />
+  {:else if formView}
+    <FormPanel />
+  {:else if holesView}
+    <HoleJobPanel />
+  {:else}
+    <JobPanel {onsimulate} />
+  {/if}
+{/snippet}
 {#snippet positionAndJog()}
-  <Card title={t.position} aside={manualToggle}>
-    <!-- One grid for heading and rows, so the columns line up. -->
+  <section class="posjog" aria-label={t.position}>
+    {@render toolsLink()}
+    <!-- Work values large; machine values and the per-axis zero only under "Achsen einzeln nullen". -->
     <div class="dro" class:offsets>
-      <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">{t.work}</span><span class="head" aria-hidden="true">{t.mach}</span>
-      {#if offsets}<span class="head" aria-hidden="true"></span>{/if}
+      {#if offsets}
+        <span class="head" aria-hidden="true"></span><span class="head" aria-hidden="true">{t.work}</span><span class="head" aria-hidden="true">{t.mach}</span><span class="head" aria-hidden="true"></span>
+      {/if}
       {#each axes as ax (ax.name)}
         <span class="name">{ax.name}</span>
         <span class="mono work" class:none={ax.work === undefined || machine.stale}>{formatMm(ax.work)}</span>
-        <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
         {#if offsets}
+          <span class="mono mach" class:none={ax.mach === undefined || machine.stale}>{formatMm(ax.mach)}</span>
           <!-- One axis alone: an expert action. A wrong tap offers "Rückgängig" in the notice bar. -->
           <Button
-            variant="quiet"
+            variant="secondary"
             disabled={!zeroOk || (ax.id !== 'z' && !!phase.cornerLock)}
             label={t.zeroAxis(ax.name)}
             onclick={() => zeroing.zero([ax.id])}>{t.zero}</Button
@@ -262,58 +300,45 @@
         {/if}
       {/each}
     </div>
-  </Card>
-  <Card title={t.jogCard}>
-    <JogPad enabled={ready} reason={jogReason ?? ''} tight={bannered} />
-  </Card>
+    <div class="drofoot">
+      {#if !offsets}<span class="unit">{t.workUnit}</span>{/if}
+      {@render manualToggle()}
+    </div>
+    <div class="jog"><JogPad enabled={ready} reason={jogReason ?? ''} tight={bannered} /></div>
+  </section>
 {/snippet}
 
-<div class="grid" class:running={job.runDisplay} class:split class:tight={bannered}>
+<div class="grid" class:running={job.runDisplay} class:split class:tight={bannered} class:withtools={!!tools}>
   {#if job.runDisplay}
-    <!-- While the job runs, jogging and zeroing are locked: the run display takes their place. -->
-    <div class="runarea"><RunView /></div>
-  {:else if !split}
-    <!-- The phase card reaches down to the status bar: Start or the way on sits at the bottom. -->
-    <div class="col fill">{@render phaseCard()}</div>
-    <div class="col">{@render positionAndJog()}</div>
-  {/if}
-
-  <!-- `short`: the job tab shrinks to name and facts while the job runs (see JobPanel). -->
-  <section
-    class="side"
-    class:short={job.runDisplay && shown === 'job'}
-    aria-label={tabs.map((id) => t.tabs[id]).join(', ')}
-  >
-    <div class="tabs seg" role="tablist">
-      {#each tabs as id (id)}
-        <button type="button" role="tab" aria-selected={shown === id} class:sel={shown === id} onclick={() => (tab = id)}>
-          {t.tabs[id]}{#if id === 'inputs' && activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}
-        </button>
-      {/each}
-    </div>
-    <div class="panel" role="tabpanel" aria-label={t.tabs[shown]}>
-      {#if shown === 'flow'}
-        {@render phaseCard()}
-      {:else if shown === 'inputs'}
-        <SpotTarget id="inputs">{@render inputList()}</SpotTarget>
-      {:else if shown === 'job' && probeHole.flow}
-        <ProbePanel />
-      {:else if shown === 'job' && formView}
-        <FormPanel />
-      {:else if shown === 'job' && holesView}
-        <HoleJobPanel />
-      {:else if shown === 'job'}
-        <JobPanel {onsimulate} />
-      {:else if shown === 'thc'}
-        <ThcPanel />
+    <!-- While the job runs, jogging and zeroing are locked: the run display takes the whole width. -->
+    <div class="runarea"><RunView showArc={tools !== 'thc'} /></div>
+    {#if tools}
+      <div class="col">{@render toolsPage(tools)}</div>
+    {:else}
+      <div class="runlink">{@render toolsLink()}</div>
+    {/if}
+  {:else if split}
+    <section class="side" aria-label={tools ? t.tools.title : SPLIT_TABS.map((id) => t.tabs[id]).join(', ')}>
+      {#if tools}
+        {@render toolsPage(tools)}
       {:else}
-        <ConsolePanel locked={busy} />
+        <div class="tabs seg" role="tablist">
+          {#each SPLIT_TABS as id (id)}
+            <button type="button" role="tab" aria-selected={tab === id} class:sel={tab === id} onclick={() => (tab = id)}>{t.tabs[id]}</button>
+          {/each}
+        </div>
+        <div class="panel" role="tabpanel" aria-label={t.tabs[tab]}>
+          {#if tab === 'flow'}{@render phaseCard()}{:else}{@render picture()}{/if}
+        </div>
       {/if}
-    </div>
-  </section>
-  {#if split}
+    </section>
     <!-- Beside the panel, fixed: nothing scrolls under the jog pad. -->
     <div class="col fixed">{@render positionAndJog()}</div>
+  {:else}
+    <!-- The phase card reaches down to the status bar: Start or the way on sits at the bottom. -->
+    <div class="col fill">{#if tools}{@render toolsPage(tools)}{:else}{@render phaseCard()}{/if}</div>
+    <section class="picture" aria-label={t.tabs.job}>{@render picture()}</section>
+    <div class="col">{@render positionAndJog()}</div>
   {/if}
 </div>
 <!-- "Nächstes Blech" from Fertig: its start dialog over the Fertig card (M8). -->
@@ -321,73 +346,139 @@
 {/if}
 
 <style>
+  /* Three zones without frames (D1): steps, the picture of the step, position and jog pad. */
   .grid {
+    position: relative;
     flex: 1;
     padding: var(--space-5) var(--space-6);
     display: grid;
-    grid-template-columns: minmax(340px, 1.05fr) minmax(300px, 0.95fr) minmax(360px, 1.1fr);
+    grid-template-columns: minmax(340px, 1.05fr) minmax(280px, 1fr) minmax(300px, 330px);
     grid-template-rows: minmax(0, 1fr);
     align-items: start;
-    gap: var(--space-5);
+    gap: var(--space-6);
     min-height: 0;
-    /* Each column scrolls on its own when banners take room: the job panel keeps its full
-       height, so its Start button never slides below the status bar. */
+    /* Each column scrolls on its own when banners take room: Start never slides below the status bar. */
     overflow: hidden;
   }
-  /* Wide screens: the number cards stay compact, set-up and job panel share the extra room (the
-     set-up column at 500 px wrapped its texts into three lines beside an empty job preview). */
   @media (min-width: 1600px) {
     .grid {
-      grid-template-columns: minmax(420px, 1.1fr) minmax(290px, 420px) minmax(360px, 1fr);
+      grid-template-columns: minmax(420px, 1.1fr) minmax(360px, 1.2fr) minmax(320px, 380px);
     }
   }
-  /* Low screens (1280 × 720), or a banner above: tighter, so the cards fit without scrolling. */
+  /* Low screens (1280 × 720), or a banner above: tighter, so everything fits without scrolling. */
   @media (max-height: 760px) {
-    .col > :global(.card) {
-      padding: var(--space-3) var(--space-4);
-      gap: var(--space-2);
-    }
     .grid {
       padding-top: var(--space-3);
       padding-bottom: var(--space-3);
-      row-gap: var(--space-3);
     }
-    .col {
-      gap: var(--space-3);
-    }
-  }
-  .grid.tight .col > :global(.card) {
-    padding: var(--space-3) var(--space-4);
-    gap: var(--space-2);
   }
   .grid.tight {
     padding-top: var(--space-3);
     padding-bottom: var(--space-3);
-    row-gap: var(--space-3);
-  }
-  .grid.tight .col {
-    gap: var(--space-3);
   }
   .grid.tight .dro {
-    row-gap: var(--space-1);
+    row-gap: 0;
   }
-  .grid.tight .inputs {
-    gap: 2px;
+  .col,
+  .picture {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    min-height: 0;
+    max-height: 100%;
+    align-self: stretch;
+    overflow-x: hidden;
+    overflow-y: auto;
+    /* Thin, without arrow keys: a column that lacks a few pixels shows no heavy bar (Review-D1 14);
+       on the touch screen it scrolls with a swipe. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  .col > :global(*),
+  .picture > :global(*) {
+    flex: none;
+  }
+  /* The phase card, the picture and the tools page fill their zone. */
+  .col > :global(.workflow),
+  .col > :global(.interrupted),
+  .col > :global(.finished),
+  .col > :global(.tools),
+  .picture > :global(*) {
+    flex: 1 1 auto;
+  }
+  /* A tab, another phase card or the tools page appears (concept 11.11). */
+  .panel > :global(*),
+  .col.fill > :global(*),
+  .picture > :global(*) {
+    animation: k-enter 220ms var(--ease-out);
+  }
+  /* Position and jog pad: never scroll, the jog pad keeps its place. */
+  .posjog {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  /* "THC · Eingänge · Konsole ›": a text button at the top right, a full touch target. */
+  .toolslink {
+    align-self: flex-end;
+    min-height: var(--touch);
+    margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0 0;
+    padding: 0 var(--space-2);
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    border: none;
+    border-radius: var(--radius-s);
+    background: transparent;
+    color: var(--text-2);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .toolslink[aria-expanded='true'],
+  .toolslink:active {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  /* While a job runs: at the top left, over the run display's corner (the overview sits top right). */
+  .runlink {
+    position: absolute;
+    top: var(--space-3);
+    left: var(--space-6);
+    z-index: 2;
+  }
+  .runlink .toolslink {
+    margin: var(--space-2) 0 0 var(--space-2);
+    background: color-mix(in srgb, var(--bg) 80%, transparent);
   }
   .dro {
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) 84px;
-    align-items: center;
+    grid-template-columns: 24px minmax(0, 1fr);
+    align-items: baseline;
     column-gap: var(--space-3);
-    row-gap: var(--space-2);
+    row-gap: var(--space-1);
   }
   .dro.offsets {
-    grid-template-columns: 20px minmax(0, 1fr) 84px auto;
+    grid-template-columns: 20px minmax(0, 1fr) 76px auto;
+    align-items: center;
   }
-  /* "Von Hand" in the card head: quiet, a full touch target. */
+  .drofoot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin-top: calc(-1 * var(--space-2));
+  }
+  .drofoot .unit {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  /* "Achsen einzeln nullen": a text button, a full touch target. */
   .manual {
     min-height: var(--touch);
-    margin: calc(-1 * var(--space-3)) calc(-1 * var(--space-2)) calc(-1 * var(--space-3)) 0;
+    margin-right: calc(-1 * var(--space-2));
+    margin-left: auto;
     padding: 0 var(--space-2);
     display: flex;
     align-items: center;
@@ -395,10 +486,13 @@
     border: none;
     border-radius: var(--radius-s);
     background: transparent;
-    color: var(--text-muted);
+    color: var(--text-2);
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;
+  }
+  .manual[aria-expanded='true'] {
+    color: var(--text);
   }
   .manual .chev {
     font-size: 16px;
@@ -406,7 +500,7 @@
   /* In place of "Achsen einzeln nullen" while a job is interrupted: the lock in amber, the words calm. */
   .zlock {
     min-height: var(--touch);
-    margin: calc(-1 * var(--space-3)) 0;
+    margin-left: auto;
     display: flex;
     align-items: center;
     gap: var(--space-2);
@@ -417,8 +511,71 @@
   .zlock :global(svg) {
     color: var(--warn);
   }
-  /* "Schwimmer prüfen" under the float switch line. */
-  /* The button, its note below it. */
+  .jog {
+    margin-top: var(--space-2);
+  }
+  .name {
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .dro :global(.btn) {
+    padding-inline: var(--space-3);
+  }
+  .dro .head {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: right;
+  }
+  .work {
+    font-size: 36px;
+    line-height: 1.15;
+    font-weight: 700;
+    text-align: right;
+  }
+  @media (max-height: 780px) {
+    .work {
+      font-size: 30px;
+    }
+  }
+  /* With the per-axis zero open the row has four columns: the work value gets smaller. */
+  .dro.offsets .work {
+    font-size: 24px;
+  }
+  .none {
+    color: var(--text-muted);
+  }
+  .mach {
+    font-size: 15px;
+    color: var(--text-2);
+    text-align: right;
+  }
+  /* The tools page: its tabs and "Schließen" on one line, the tab below. */
+  .tools {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    min-height: 0;
+  }
+  .toolshead {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .toolshead .tabs {
+    flex: 1;
+  }
+  .panel {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .panel > :global(.spot:has(.inputs)) {
+    overflow-y: auto;
+  }
+  /* "Schwimmer prüfen" under the float switch line: the button, its note beside it. */
   .inputs li.test {
     gap: var(--space-3);
     padding-left: calc(14px + var(--space-3));
@@ -436,27 +593,95 @@
     line-height: 1.3;
     color: var(--text-muted);
   }
+  .inputs {
+    list-style: none;
+    margin: 0;
+    /* Room for the ring of an active LED: the scrolling panel clips what reaches past its edge. */
+    padding: 0 0 0 3px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    font-size: 15px;
+    line-height: 1.35;
+  }
+  .inputs li {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 36px;
+  }
+  /* Colour only on the LED and the word, so the rows don't outshout the banner. */
+  .inputs li.on {
+    color: var(--text);
+    font-weight: 600;
+  }
+  .inputs li.on .val {
+    color: var(--warn);
+  }
+  .led {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: var(--border-strong);
+  }
+  .on .led {
+    background: var(--warn);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 35%, transparent);
+  }
+  .val {
+    margin-left: auto;
+    color: var(--text-muted);
+  }
+  /* Active inputs: a dot on the tools button and on their tab. */
+  .dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--warn);
+    vertical-align: middle;
+  }
+  .tabs .dot {
+    margin-left: var(--space-2);
+  }
+  /* While a job runs, the run display takes the whole width; the tools page, when open, beside it. */
+  .grid.running {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .grid.running.withtools {
+    grid-template-columns: minmax(0, 1fr) minmax(340px, 400px);
+  }
+  .runarea {
+    align-self: stretch;
+    min-height: 0;
+  }
+  /* Narrow screens (1024 × 768, M5): steps and picture as tabs at the left, position and jog pad
+     fixed at the right. */
   .side {
     align-self: stretch;
     min-height: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
-    padding: var(--space-4);
   }
-  /* A tab or another phase card appears (concept 11.11). */
-  .panel > :global(*),
-  .col.fill > :global(*) {
-    animation: k-enter 220ms var(--ease-out);
+  @media (max-width: 1180px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr) 300px;
+      padding: var(--space-4) var(--space-5);
+      gap: var(--space-5);
+    }
+    .grid.running.withtools {
+      grid-template-columns: minmax(0, 1fr) 340px;
+    }
+    .work {
+      font-size: 30px;
+    }
   }
-  .panel {
-    flex: 1;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
+  /* "Ablauf", "Unterbrochen" or "Fertig" in the panel. */
+  .panel > :global(.workflow),
+  .panel > :global(.interrupted),
+  .panel > :global(.finished) {
+    flex: 1 1 auto;
   }
   /* A flex column, so the banners keep their margins. */
   .banners {
@@ -465,13 +690,11 @@
     flex-direction: column;
   }
   /* Calm by default (start lock is a normal state); red only for a real alarm. */
-  /* Compact: every line here is a line less for the job panel on low screens. */
   .banner {
     margin: var(--space-3) var(--space-6) 0;
     padding: var(--space-2) var(--space-4);
     border-radius: var(--radius-m);
     background: var(--surface);
-    border: 1px solid var(--border-strong);
     border-left: 4px solid var(--warn);
     display: flex;
     gap: var(--space-2) var(--space-3);
@@ -486,7 +709,7 @@
   }
   .banner.severe {
     background: var(--danger-bg);
-    border-color: var(--danger);
+    border-left-color: var(--danger);
   }
   .banner.severe strong {
     color: var(--danger);
@@ -516,174 +739,5 @@
     align-items: center;
     gap: var(--space-2);
     color: var(--text-muted);
-  }
-  .col {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-    min-width: 0;
-    max-height: 100%;
-    overflow-y: auto;
-    scrollbar-color: var(--border-strong) transparent;
-  }
-  .col > :global(*) {
-    flex: none;
-  }
-  /* Every column reaches down to the status bar, like the side panel. The last card (Fahren) takes
-     the room left over; the jog pad stays at its top. */
-  .col {
-    align-self: stretch;
-  }
-  .col:not(.fill) > :global(.card:last-child) {
-    flex: 1 1 auto;
-  }
-  /* The phase card: Start or the way on sits at the bottom; its steps scroll inside on a low screen. */
-  .col > :global(.workflow),
-  .col > :global(.interrupted),
-  .col > :global(.finished) {
-    flex: 1 1 auto;
-  }
-  .name {
-    font-family: var(--font-display);
-    font-size: 22px;
-    font-weight: 700;
-    color: var(--accent);
-  }
-  /* The quiet "Null": narrow, so the large work value keeps its room. */
-  .dro :global(.btn) {
-    padding-inline: var(--space-3);
-  }
-  .dro .head {
-    font-size: 14px;
-    color: var(--text-muted);
-    text-align: right;
-  }
-  .work {
-    font-size: 30px;
-    line-height: 1.2;
-    font-weight: 700;
-    text-align: right;
-  }
-  /* Low screens: the rows a little closer, so the whole jog pad fits below. */
-  @media (max-height: 780px) {
-    .dro {
-      row-gap: 0;
-    }
-    .work {
-      font-size: 28px;
-    }
-  }
-  /* With the per-axis zero open the row has a fourth column: the work value gets smaller. */
-  .dro.offsets .work {
-    font-size: 24px;
-  }
-  .none {
-    color: var(--text-muted);
-  }
-  .mach {
-    font-size: 16px;
-    color: var(--text-2);
-    min-width: 84px;
-    text-align: right;
-  }
-  /* While a job runs, the run display takes the room the job panel does not need. */
-  .grid.running {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(360px, 0.6fr);
-  }
-  .side.short {
-    align-self: start;
-  }
-  .runarea {
-    grid-column: 1 / span 2;
-    align-self: stretch;
-    min-height: 0;
-  }
-  .inputs {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 14px;
-    line-height: 1.35;
-  }
-  /* Colour only on the LED and the word, so the rows don't outshout the banner. */
-  .inputs li.on {
-    color: var(--text);
-    font-weight: 600;
-  }
-  .inputs li.on .val {
-    color: var(--warn);
-  }
-  .inputs li {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .led {
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: var(--border-strong);
-  }
-  .on .led {
-    background: var(--warn);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 35%, transparent);
-  }
-  .val {
-    margin-left: auto;
-    color: var(--text-muted);
-  }
-  /* Narrow screens (1024 × 768, M5): the side panel with "Ablauf" first at the left, position and
-     jog pad fixed at the right; the notice line lies under the panel only. */
-  @media (max-width: 1180px) {
-    .grid {
-      grid-template-columns: minmax(0, 1fr) 300px;
-      padding: var(--space-4) var(--space-5);
-      gap: var(--space-4);
-    }
-    /* The run display needs the room more than the job panel beside it. */
-    .grid.running {
-      grid-template-columns: minmax(380px, 1.4fr) minmax(340px, 1fr);
-    }
-    .runarea {
-      grid-column: 1;
-    }
-  }
-  /* "Ablauf", "Unterbrochen" or "Fertig" in the panel: the panel is their frame, no second card inside. */
-  .panel > :global(.workflow),
-  .panel > :global(.interrupted),
-  .panel > :global(.finished) {
-    flex: 1 1 auto;
-  }
-  .panel > :global(.workflow > .card),
-  .panel > :global(.interrupted > .card),
-  .panel > :global(.finished > .card) {
-    padding: 0;
-    border: none;
-    background: transparent;
-  }
-  .panel > :global(.spot:has(.inputs)) {
-    overflow-y: auto;
-  }
-  .panel .inputs {
-    gap: var(--space-2);
-    font-size: 15px;
-    /* Room for the ring of an active LED: the scrolling panel clips what reaches past its edge. */
-    padding-left: 3px;
-  }
-  .panel .inputs li {
-    min-height: 36px;
-  }
-  /* Active inputs: a dot on their tab. */
-  .tabs .dot {
-    display: inline-block;
-    width: 8px;
-    height: 8px;
-    margin-left: var(--space-2);
-    border-radius: 50%;
-    background: var(--warn);
-    vertical-align: middle;
   }
 </style>

@@ -65,8 +65,6 @@
     margin: 0;
     font-size: 14px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   .two {

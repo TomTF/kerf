@@ -15,6 +15,7 @@
   import { m } from '../i18n/i18n.svelte';
   import { phase } from '../phase-state.svelte';
   import { setup } from '../setup-state.svelte';
+  import { sheetForm } from '../sheet-form.svelte';
   import { torchLine } from '../finish';
   import { lockedForJob, sheetForJob } from '../job/locked-areas';
 
@@ -29,10 +30,18 @@
   const p = $derived(job.program);
   /** Fertig (M3): the corner in blue, and where the torch stands, under the picture. */
   const finished = $derived(phase.current === 'finished');
+  /** The corner is the point to do now (rectangle): the picture shows it and the torch (rule 9). */
+  const cornerOpen = $derived.by(() => {
+    if (finished || phase.interruption || sheetForm.free) return false;
+    const c = setup.current.sheet.parts.find((x) => x.id === 'corner');
+    return !!c?.now && !c.set;
+  });
+  const torchNow = $derived.by((): [number, number, number] | null => {
+    const w = cornerOpen && !machine.stale ? machine.status?.wpos : null;
+    return w ? [w.x, w.y, w.z] : null;
+  });
   const torchAt = $derived(finished && !machine.stale ? torchLine(machine.status?.wpos ?? null) : null);
   const running = $derived(job.run === 'running');
-  /** Connected to the simulator: no real transfer. */
-  const simulated = $derived(machine.targetKind === 'simulator');
   const t = $derived(m().jobPanel);
   const rotationText = (deg: number) => t.facts.rotation(num(Math.abs(deg), 2), deg > 0);
   /** SD job after a reconnect: progress straight from the controller's report. */
@@ -75,16 +84,6 @@
       .map(keep)
       .join(' · ');
   });
-  /** How the job reaches the machine; noise while a job is interrupted (nothing goes out then). */
-  const transfer = $derived(
-    machine.link === 'connected' && machine.sd !== 'unknown' && !phase.interruption
-      ? simulated
-        ? t.facts.transferSim
-        : machine.sd === 'ready'
-          ? t.facts.transferSd
-          : t.facts.transferWifi
-      : null,
-  );
 </script>
 
 <!-- A job found running after a reload: Kerf did not start it and only shows that it runs. -->
@@ -105,14 +104,10 @@
       <!-- A calm placeholder: loading a job is step 2 of "Ablauf". -->
       {#if !job.busy}<p class="placeholder">{t.noJob}</p>{/if}
     </div>
-    <!-- Like with a job loaded: a normal row at the bottom, not centred with the hint. -->
-    {#if machine.link === 'connected'}<LaserRow />{/if}
   </div>
 {:else}
   <div class="job">
-    <div class="head">
-      <span class="name" title={job.name}>{job.name}</span>
-    </div>
+    <!-- The name is in the step "Job" (D1): the picture comes first here. -->
     {#if stale}
       <div class="strip">
         <div>
@@ -155,10 +150,11 @@
           zeroLocked={!!stop}
           sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })}
           locked={finished ? [] : lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })}
-          corner={finished}
+          corner={finished || cornerOpen}
+          torch={torchNow}
         />
       </button>
-      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{/if}
+      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen}<p class="legend">{t.cornerHere}</p>{/if}
     {/if}
     <p class="facts mono">{factLine}</p>
     {#if torchAt}<p class="muted">{torchAt}</p>{/if}
@@ -174,9 +170,8 @@
           </li>
         {/each}
       </ul>
-    {:else}
-      <p class="ok">{t.facts.checkOk}</p>
     {/if}
+    <!-- A check without findings says nothing here: Start says it is ready (Design-Konzept 12). -->
 
     <!-- An outline run or probe shows here while it runs. -->
     {@render adoptedBox()}
@@ -189,9 +184,10 @@
         </div>
       {/if}
     {/if}
-    {#if transfer}<p class="muted transfer">{t.facts.transfer}: {transfer}</p>{/if}
-    <!-- Not after the cut: the row would sit below the fold of the finished card; the check stays in Maschine. -->
-    {#if machine.link === 'connected' && !finished}<LaserRow />{/if}
+    <!-- How the job reaches the machine is said in the start dialog, not here (Design-Konzept 12). -->
+    <!-- The laser offset only where this job relies on the crosshair (a free shape traced with it);
+         otherwise its check is in Optionen (Design-Konzept 12: no amber line that does not matter now). -->
+    {#if machine.link === 'connected' && !finished && sheetForm.free}<LaserRow />{/if}
   </div>
 {/if}
 
@@ -269,29 +265,15 @@
   .job > * {
     flex: none;
   }
-  .head {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: var(--touch);
-  }
-  .name {
-    flex: 1;
-    min-width: 0;
-    font-weight: 600;
-    font-size: 17px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   /* Takes the room left over, never less than a readable picture. */
+  /* No frame: the sheet in the picture is the surface (D1). */
   .job > .preview {
     flex: 1 1 220px;
     min-height: 180px;
     padding: 0;
-    border: 1px solid var(--border);
+    border: none;
     border-radius: var(--radius-m);
-    background: var(--surface-2);
+    background: transparent;
     cursor: pointer;
     overflow: hidden;
   }
@@ -302,8 +284,8 @@
   }
   .facts {
     margin: 0;
-    font-size: 16px;
-    font-weight: 600;
+    font-size: 14px;
+    color: var(--text-2);
   }
   .findings {
     margin: 0;
@@ -333,19 +315,11 @@
   .findings .line {
     color: var(--text-muted);
   }
-  .ok {
-    margin: 0;
-    font-size: 14px;
-    color: var(--text-2);
-  }
   .bad {
     color: var(--danger);
   }
   .warn {
     color: var(--warn);
-  }
-  .transfer {
-    font-size: 13px;
   }
   .legend {
     margin: 0;

@@ -17,11 +17,9 @@
 </section>
 
 <style>
+  /* No frame and no surface (Design-Konzept 12, direction D1): a group is made by space and type
+     size. Only what can be tapped, and the step to do now, get a surface. */
   .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
-    padding: var(--space-4);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
@@ -37,8 +35,6 @@
     margin: 0;
     font-size: 14px;
     font-weight: 600;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   h2.name {

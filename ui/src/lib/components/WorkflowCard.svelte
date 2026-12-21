@@ -374,7 +374,7 @@
               <li class="step line done fold" aria-label={folded$.map((id) => name(id)).join(', ')}>
                 <span class="badge" aria-hidden="true">✓</span>
                 <span class="name fold">{t.doneList(folded$.map((id) => name(id)).join(', '))}</span>
-                <Button variant="quiet" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
+                <Button variant="text" onclick={() => (unfold = true)}>{t.showDone} ▾</Button>
               </li>
             {/if}
           {:else if later$.includes(step.id)}
@@ -382,7 +382,7 @@
               <!-- Still no room: the steps waiting after the open one in one line, a tap shows them. -->
               <li class="step line laterfold">
                 <span class="badge" aria-hidden="true">{i + 1}</span>
-                <Button variant="quiet" onclick={() => (unfoldLater = true)}>{t.laterList(later$.map((id) => name(id)).join(', '))} ›</Button>
+                <Button variant="text" onclick={() => (unfoldLater = true)}>{t.laterList(later$.map((id) => name(id)).join(', '))} ›</Button>
               </li>
             {/if}
           {:else if step.id === 'thc'}
@@ -393,7 +393,8 @@
               <span class="badge" aria-hidden="true">{step.done ? '✓' : i + 1}</span>
               <div class="head">
                 <span class="name">{name(step.id)}</span>
-                <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.state}</span>
+                <!-- The step to do now is the one surface: "jetzt dran" need not say it (Design-Konzept 12). -->
+                <span class="state" class:warn={step.warn} class:bad={step.bad}>{step.next && !step.warn && !step.bad ? '' : step.state}</span>
                 {#if !step.next}
                   <Button variant="quiet" onclick={() => toggle(step.id)}>{t.hide}</Button>
                 {/if}
@@ -501,8 +502,8 @@
   /* A shade at the edge where more steps lie out of view (it scrolls away at the end). */
   .steps.overflows {
     background:
-      linear-gradient(var(--surface) 30%, transparent) top / 100% 24px no-repeat local,
-      linear-gradient(transparent, var(--surface) 70%) bottom / 100% 24px no-repeat local,
+      linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
+      linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
       radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.5), transparent) top / 100% 10px no-repeat scroll,
       radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.5), transparent) bottom / 100% 10px no-repeat scroll;
   }
@@ -538,7 +539,7 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    background: var(--surface);
+    background: var(--bg);
   }
   /* A folded step: one line; a done one has its quiet button (48 px) at the end. */
   .step.line {

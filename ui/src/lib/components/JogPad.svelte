@@ -154,10 +154,11 @@
       grid-template-rows: repeat(3, 56px);
     }
   }
+  /* Tiles without a rim (Design-Konzept 12): a surface is enough to read as a key. */
   .key {
     border-radius: var(--radius-m);
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
+    border: 1px solid transparent;
+    background: var(--surface-3);
     font-family: var(--font-display);
     font-size: 20px;
     font-weight: 700;
@@ -175,7 +176,7 @@
   }
   .key:disabled {
     color: var(--text-muted);
-    border-color: var(--border);
+    border-color: transparent;
     opacity: 0.5;
     cursor: not-allowed;
   }

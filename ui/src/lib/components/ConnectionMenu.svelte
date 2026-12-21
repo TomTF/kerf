@@ -81,10 +81,11 @@
     background: transparent;
     cursor: default;
   }
+  /* Opens above the state in the status bar, at the left (the rail is 84 px wide). */
   .menu {
     position: fixed;
-    top: 68px;
-    right: var(--space-6);
+    bottom: calc(var(--statusbar-h) + var(--space-2));
+    left: calc(84px + var(--space-4));
     z-index: 51;
     width: min(380px, calc(100vw - 2 * var(--space-6)));
     padding: var(--space-4);

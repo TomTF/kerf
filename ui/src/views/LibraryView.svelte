@@ -216,7 +216,7 @@
     gap: var(--space-1);
     padding: var(--space-3);
     background: var(--surface);
-    border: 1px solid var(--border);
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
     color: var(--text);
     font: inherit;
@@ -292,9 +292,6 @@
     gap: var(--space-3);
     padding: var(--space-6);
     text-align: center;
-    background: var(--canvas);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
   }
   .empty p {
     margin: 0;

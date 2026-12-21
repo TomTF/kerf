@@ -557,10 +557,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-    padding: var(--space-1);
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-l);
+    /* No frame (Design-Konzept 12): the chosen tool is the one surface. */
+    padding: 0;
     overflow-y: auto;
   }
   .tool {
@@ -781,8 +779,6 @@
     margin: var(--space-1) 0 0;
     font-size: 13px;
     font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
     color: var(--text-muted);
   }
   .hint {
