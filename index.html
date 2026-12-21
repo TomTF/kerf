@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kerf</title>
+    <!--
+      Start screen, painted with the very first frame: a spark cuts the logo and the letters
+      KERF, the cut glows and cools down, then the app fades in (main.ts removes it).
+    -->
+    <style>html,body{background:#0e1116;margin:0}#splash{z-index:1000;background:#0e1116;place-content:center;justify-items:center;gap:18px;transition:opacity .3s;display:grid;position:fixed;inset:0}#splash.gone{opacity:0;pointer-events:none}#splash svg{width:min(440px,60vw);overflow:visible}#splash .cut{fill:none;stroke:#ff9f43;stroke-width:6px;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px #ff9f43);animation:.6s ease-out 1.25s forwards cool}#splash .seg{stroke-dasharray:1 1;stroke-dashoffset:1px}#splash .bolt{fill:#ff9f43;opacity:0;animation:.35s ease-out 1.2s forwards show}#splash .spark{fill:#fff;opacity:0;transform-box:view-box;offset-rotate:0deg;filter:drop-shadow(0 0 4px #ffe2c2)drop-shadow(0 0 12px #ff9f43);animation:1.1s linear .15s forwards spark,.15s linear 1.25s forwards out}#splash p{color:#8b96a5;letter-spacing:.08em;opacity:0;margin:0;font:600 15px/1.4 system-ui,sans-serif;animation:.4s ease-out 1.3s forwards show}@keyframes cut{to{stroke-dashoffset:0}}@keyframes cool{to{stroke:#e6edf3;filter:drop-shadow(0 0 #0000)}}@keyframes spark{0%{opacity:1;offset-distance:0%}to{opacity:1;offset-distance:100%}}@keyframes out{to{opacity:0}}@keyframes show{to{opacity:1}}@media (prefers-reduced-motion:reduce){#splash .cut,#splash .seg{stroke:#e6edf3;stroke-dashoffset:0;filter:none;animation:none}#splash .spark{display:none}#splash .bolt,#splash p{opacity:1;animation:none}}</style>
+    <script type="module" crossorigin src="./assets/index-Cz4MXUF2.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-DFsYEd0D.css">
+  </head>
+  <body>
+    <div id="splash" aria-hidden="true">
+      <svg viewBox="-6 24 294 72" xmlns="http://www.w3.org/2000/svg">
+        <!-- The same outline twice: cut stroke by stroke (splash.js) and followed by the spark. -->
+        <path
+          id="cut"
+          class="cut"
+          d="M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z M92 32V88 M126 32 92 66 M105 53 128 88 M178 32H144V88H178 M144 60H172 M194 88V32H214A14 14 0 0 1 214 60H194 M212 60 230 88 M280 32H246V88 M246 60H274"
+        />
+        <path class="bolt" d="M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z" />
+        <circle
+          class="spark"
+          r="4"
+          style="offset-path: path('M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z M92 32V88 M126 32 92 66 M105 53 128 88 M178 32H144V88H178 M144 60H172 M194 88V32H214A14 14 0 0 1 214 60H194 M212 60 230 88 M280 32H246V88 M246 60H274')"
+        />
+      </svg>
+      <!-- German here; splash.js swaps in data-en for English (the bundle with the messages is not loaded yet). -->
+      <p id="splash-words" data-en="PLASMA · DRAW · CUT">PLASMA · ZEICHNEN · SCHNEIDEN</p>
+    </div>
+    <div id="app"></div>
+    <script src="./splash.js"></script>
+  </body>
+</html>
