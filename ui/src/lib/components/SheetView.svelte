@@ -286,6 +286,7 @@
   {#each breaks as b, i (i)}
     <polygon class="beyond" points={b.cover.map((p) => p.join(',')).join(' ')} />
     <polyline class="break" points={b.line.map((p) => p.join(',')).join(' ')} />
+    <text class="beyondlabel" x={b.label.x} y={b.label.y} text-anchor={b.label.anchor} font-size={font}>{m().cut.board.beyond(b.side, num(Math.round(b.hidden / 10) * 10))}</text>
   {/each}
   {#if !outline}
     <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
@@ -306,9 +307,13 @@
     fill: var(--bg);
     pointer-events: none;
   }
+  .beyondlabel {
+    fill: var(--text-muted);
+    pointer-events: none;
+  }
   .break {
     fill: none;
-    stroke: var(--border-strong);
+    stroke: var(--text-muted);
     stroke-width: 1.5px;
     stroke-linejoin: round;
     vector-effect: non-scaling-stroke;

@@ -4,6 +4,7 @@
  */
 import { arcPoints, positionAt, type Box, type Move, type Program, type Vec3 } from './program';
 import { TRAVEL } from '../machine-limits';
+import { num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
 import { sheetBreaks, viewBox } from '../sheet-view-box';
 
@@ -257,6 +258,17 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     const room = Math.max(area.maxX - area.minX, area.maxY - area.minY) * 0.03;
     area = { minX: area.minX - room, minY: area.minY - room, maxX: area.maxX + room, maxY: area.maxY + room };
     if (v.zoomed && h >= 160) overview = v.area;
+    // A picture with room to spare shows more of the sheet behind and to the right, up to its
+    // edges, instead of an empty band (Review-D1 Runde 2, 1): the corner stays at the bottom left,
+    // and a break line is drawn only where the sheet still runs out.
+    const s = Math.min((w - 24) / (area.maxX - area.minX), (h - 24) / (area.maxY - area.minY));
+    const spareH = (h - 24) / s - (area.maxY - area.minY);
+    const spareW = (w - 24) / s - (area.maxX - area.minX);
+    const top = o.sheet.maxY + room;
+    const right = o.sheet.maxX + room;
+    if (spareH > 0 && area.maxY < top) area = { ...area, maxY: Math.min(top, area.maxY + spareH) };
+    if (spareW > 0 && area.maxX < right) area = { ...area, maxX: Math.min(right, area.maxX + spareW) };
+    if (overview && area.maxY >= o.sheet.maxY && area.maxX >= o.sheet.maxX) overview = null;
   }
   const T = fit(area, w, h, 12);
 
@@ -308,11 +320,19 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       b.cover.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = c.strong;
+      ctx.strokeStyle = c.rapid;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       b.line.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
       ctx.stroke();
+      // How much is beyond it, only where the picture has room for words (not the small one).
+      if (h >= 160) {
+        ctx.font = `13px ${getComputedStyle(canvas).fontFamily}`;
+        ctx.fillStyle = c.rapid;
+        ctx.textAlign = b.label.anchor === 'end' ? 'right' : 'left';
+        ctx.fillText(m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10)), b.label.x, b.label.y);
+        ctx.textAlign = 'start';
+      }
     }
   }
   // Work zero cross.

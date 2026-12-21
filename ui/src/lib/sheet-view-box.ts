@@ -125,12 +125,20 @@ export interface Area {
 
 /** One break line: the zigzag and the area beyond it that hides the rest of the sheet. */
 export interface SheetBreak {
+  side: 'top' | 'bottom' | 'left' | 'right';
   line: Pt[];
   cover: Pt[];
+  /** How much of the sheet is hidden beyond the line, in the units of `sheet`. */
+  hidden: number;
+  /** Where "noch 760 mm" goes: beside the kink, inside the picture. */
+  label: { x: number; y: number; anchor: 'start' | 'end' };
 }
 
-/** Inset of the break line from the picture edge, height and width of its kink (screen px). */
-const BREAK = { inset: 12, amp: 9, width: 7 };
+/**
+ * Inset of the break line from the picture edge, height and width of its kink, and how far it runs
+ * past the sheet's own edges (screen px; Review-D1 Runde 2, 2).
+ */
+const BREAK = { inset: 14, amp: 9, width: 12, over: 8 };
 
 /**
  * Break lines where the sheet runs past the picture (Nutzer 21.12.): the technical drawing's sign
@@ -141,6 +149,7 @@ export function sheetBreaks(view: Area, sheet: Area, px: number): SheetBreak[] {
   const inset = BREAK.inset * px;
   const amp = BREAK.amp * px;
   const kw = BREAK.width * px;
+  const over = BREAK.over * px;
   const vx1 = view.x + view.w;
   const vy1 = view.y + view.h;
   const sx1 = sheet.x + sheet.w;
@@ -168,10 +177,10 @@ export function sheetBreaks(view: Area, sheet: Area, px: number): SheetBreak[] {
     right: sx1 > vx1 && sheet.x < vx1 - 2 * inset,
   };
   // Two break lines meet at their corner: neither runs past the other (Nutzer 21.12.).
-  const xa = cut.left ? view.x + inset : Math.max(view.x, sheet.x) - px;
-  const xb = cut.right ? vx1 - inset : Math.min(vx1, sx1) + px;
-  const ya = cut.top ? view.y + inset : Math.max(view.y, sheet.y) - px;
-  const yb = cut.bottom ? vy1 - inset : Math.min(vy1, sy1) + px;
+  const xa = cut.left ? view.x + inset : Math.max(view.x, sheet.x - over);
+  const xb = cut.right ? vx1 - inset : Math.min(vx1, sx1 + over);
+  const ya = cut.top ? view.y + inset : Math.max(view.y, sheet.y - over);
+  const yb = cut.bottom ? vy1 - inset : Math.min(vy1, sy1 + over);
   // The covers reach the picture's corners, so a corner between two breaks is hidden too.
   const xaE = cut.left ? view.x - px : xa;
   const xbE = cut.right ? vx1 + px : xb;
@@ -180,22 +189,26 @@ export function sheetBreaks(view: Area, sheet: Area, px: number): SheetBreak[] {
   if (xb > xa && cut.top) {
     const line = zig(xa, xb, view.y + inset, false);
     const at = view.y + inset;
-    out.push({ line, cover: [...line, [xbE, at], [xbE, view.y - px], [xaE, view.y - px], [xaE, at]] });
+    const label = { x: (xa + xb) / 2 + kw + 6 * px, y: at + 18 * px, anchor: 'start' as const };
+    out.push({ side: 'top', line, cover: [...line, [xbE, at], [xbE, view.y - px], [xaE, view.y - px], [xaE, at]], hidden: at - sheet.y, label });
   }
   if (xb > xa && cut.bottom) {
     const line = zig(xa, xb, vy1 - inset, false);
     const at = vy1 - inset;
-    out.push({ line, cover: [...line, [xbE, at], [xbE, vy1 + px], [xaE, vy1 + px], [xaE, at]] });
+    const label = { x: (xa + xb) / 2 + kw + 6 * px, y: at - 8 * px, anchor: 'start' as const };
+    out.push({ side: 'bottom', line, cover: [...line, [xbE, at], [xbE, vy1 + px], [xaE, vy1 + px], [xaE, at]], hidden: sy1 - at, label });
   }
   if (yb > ya && cut.left) {
     const line = zig(ya, yb, view.x + inset, true);
     const at = view.x + inset;
-    out.push({ line, cover: [...line, [at, ybE], [view.x - px, ybE], [view.x - px, yaE], [at, yaE]] });
+    const label = { x: at + 8 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'start' as const };
+    out.push({ side: 'left', line, cover: [...line, [at, ybE], [view.x - px, ybE], [view.x - px, yaE], [at, yaE]], hidden: at - sheet.x, label });
   }
   if (yb > ya && cut.right) {
     const line = zig(ya, yb, vx1 - inset, true);
     const at = vx1 - inset;
-    out.push({ line, cover: [...line, [at, ybE], [vx1 + px, ybE], [vx1 + px, yaE], [at, yaE]] });
+    const label = { x: at - 8 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'end' as const };
+    out.push({ side: 'right', line, cover: [...line, [at, ybE], [vx1 + px, ybE], [vx1 + px, yaE], [at, yaE]], hidden: sx1 - at, label });
   }
   return out;
 }
