@@ -1,7 +1,7 @@
 # UI language (German / English)
 
-Kerf speaks German or English. The operator picks one on the start card or under Maschine ›
-Verbindung; the choice is kept in `localStorage['kerf.lang']`. Without a choice a German system
+Kerf speaks German or English. The operator picks one on the start card or under Einstellungen
+(Settings); the choice is kept in `localStorage['kerf.lang']`. Without a choice a German system
 gets German, every other system English. In the browser preview `?lang=en` or `?lang=de` sets it
 for that load only (screenshots).
 

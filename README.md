@@ -2,9 +2,9 @@
 
 # Kerf
 
-Kerf is CAD, CAM and control panel in one desktop app (Tauri 2, Rust, Svelte 5) for a self-built CNC plasma table. You draw a part or open a DXF file, lay the parts out on the sheet, check the job in the preview and cut it, all from the same touch laptop. The machine behind it: FluidNC on the Elecrow Corgi, a Hypertherm Powermax 45 SYNC and a self-built torch height control (THC) with an ESP32. A built-in simulator lets you try everything without a machine.
+Kerf is CAD, CAM and control panel in one desktop app (Tauri 2, Rust, Svelte 5) for a self-built CNC plasma table. You draw a part or open a DXF file, lay the parts out on the sheet, check the job in the preview and cut it, all from the same touch laptop. The machine behind it: FluidNC on the Elecrow Corgi, a Hypertherm Powermax 45 SYNC, a self-built torch height control (THC) with an ESP32 and a laser crosshair beside the torch. A built-in simulator lets you try everything without a machine.
 
-> **Language:** the user interface is in English and German. Switch it on the start screen or under Machine › Connection; by default it follows the system language. This README uses the English labels; the German UI shows the German names.
+> **Language:** the user interface is in English and German. Switch it on the start screen or under Settings; by default it follows the system language. This README uses the English labels; the German UI shows the German names.
 
 ![Cut view: eight parts on the sheet, with pierce points and cut order](docs/screenshots/cut-sheet.png)
 
@@ -25,29 +25,38 @@ Kerf is CAD, CAM and control panel in one desktop app (Tauri 2, Rust, Svelte 5) 
 
 | | |
 |---|---|
-| ![Draw: sketch with dimensions and constraints](docs/screenshots/draw-sketch.png) | ![Preview: the finished G-code is played back, with height profile and timeline](docs/screenshots/preview.png) |
-| **Draw:** free sketch with dimensions, angle and constraints | **Preview:** plays back the program the machine will get |
-| ![Machine: position, jog pad, job loaded, "Before you start" checklist done](docs/screenshots/machine-ready.png) | ![Machine: run display with contour 7 of 27, arc voltage and feed rate](docs/screenshots/machine-job-running.png) |
-| **Machine:** work zero set, Z probed, job ready | **Running job:** contour, time left, arc voltage, feed ±10 % |
+| ![Draw: flange with a bolt circle pattern](docs/screenshots/draw-sketch.png) | ![Draw: holes only, with helper lines and the reference](docs/screenshots/draw-holes.png) |
+| **Draw:** sketch with sizes and a bolt circle pattern | **Holes only:** holes for a part already on the table |
+| ![Preview: the finished G-code is played back, with height profile and timeline](docs/screenshots/preview.png) | ![Machine: sheet step with a free shape taken with the laser crosshair](docs/screenshots/machine-free-shape.png) |
+| **Preview:** plays back the program the machine will get | **Free sheet shape:** corners taken with the laser crosshair |
+| ![Machine: all four set-up steps done, Start ready](docs/screenshots/machine-ready.png) | ![Machine: run display with contour 7 of 27, arc voltage and feed rate](docs/screenshots/machine-job-running.png) |
+| **Machine:** set-up done, Start ready | **Running job:** contour, time left, arc voltage, feed ±10 % |
 
 All screenshots were taken in the simulator (1280 × 800), with the UI in English.
 
 ## What Kerf does
 
-The app has four areas in the left rail: **Draw**, **Cut**, **Machine** and **Library**. The status bar at the bottom is always visible, with state, THC values, position, **Pause** and **Stop**. The UI is built for touch on 12–14 inch screens (buttons at least 48 px), with a dark theme.
+The app has four areas in the left rail: **Draw**, **Cut**, **Machine** and **Library**, and **Settings** at its foot. The status bar at the bottom is always visible, with state, THC values, position, **Pause** and **Stop**. The UI is built for touch on 12–14 inch screens (buttons at least 48 px), with a dark theme. Colour carries one meaning each (red only for real faults, amber for things to look at, magenta for the laser). Views, dialogs and notices move in briefly (120–240 ms); position, jog, run display and Stop never wait for an animation, and "reduce motion" in the system turns it off.
 
 ### Draw
 
 - **Templates**: rectangle with corner radius, disc, ring, flange with bolt circle, plate with holes, slot, gusset plate, angle bracket. Tap a dimension, use the number pad, the part updates right away.
-- **Sketch**: polyline, rectangle, circle, arc through three points. Snapping to existing points and to the grid. Dimensions (length, diameter, radius, angle, distance) and constraints (horizontal, vertical, equal, parallel, perpendicular, tangent). Solved by a small solver of its own in TypeScript (Gauss-Newton with Levenberg-Marquardt damping), no third-party code. Elements that are not fully defined are dashed; "n dimensions still open" shows what is missing. Undo and redo.
+- **Sketch**: the tools stand in a rail beside the drawing: select, line, rectangle, circle, arc through three points, **Dimension** and **Several**. Snapping to existing points and to the grid. Sizes (length, diameter, radius, angle, distance) and constraints (horizontal, vertical, equal, parallel, perpendicular, tangent). With **Dimension**, a tap on one element and a second tap on it opens its own size; a tap on another element opens the size between the two. Solved by a small solver of its own in TypeScript (Gauss-Newton with Levenberg-Marquardt damping), no third-party code. Elements that are not fully defined are dashed; the note under the drawing names the open size or the open outline and offers the fix. Undo and redo.
+- **Patterns** from a circle, rectangle or slot: **Row** (spacing or edge to edge, along an axis or a line), **Grid** (also with offset rows) and **Bolt circle** (whole or part, start angle). The first element is the original, the copies follow it; single copies can be left out, **Dissolve pattern** turns them into plain elements. A check finds holes over the edge, webs under 5 mm and enclosed holes and offers fixes. Up to 2000 holes per pattern.
+- **Holes only** ("Cutting: Part with outline · Holes only"): for holes in a part that already lies on the table. Every closed shape is a hole, lines can be helper lines (dashed, carry sizes, never cut), and the reference (front left corner) is the point you set with the laser crosshair at the machine.
 - **Text:** system fonts or your own TTF/OTF file. As single letters or as a sign (plate with the text cut out, inner shapes as in "A" or "O" held by bridges). Warns about letters too close together, inner shapes too small and bridges too narrow.
 - **DXF import:** lines, circles, arcs, polylines with arcs, splines and ellipses. The unit comes from `$INSUNITS`, gaps up to 0.1 mm are closed, holes are detected. Open contours and entities that were not read (text, dimensions) are reported. Parts from Onshape come in as DXF export for now.
+- Name, quantity, **library** (folder symbol) and **Add to sheet** sit at the foot of the right column in every mode.
 - **Library:** save parts from templates, sketches, text and DXF under a name, and place them on the sheet with a quantity. Parts from templates, sketches and text can be edited again later.
 
 ### Cut
 
 - **Sheet:** size adjustable, drag and rotate parts, identical parts as one row with ×n. **Arrange** places the parts automatically in rows with spacing and margin. This is simple row packing, not nesting of free shapes; you can always push parts around by hand.
-- **Cut table** for the Powermax 45 SYNC, hand torch and machine torch, mild steel, stainless steel and aluminum: feed rate, pierce height, pierce delay, cut height, kerf width, target voltage. These are **starting values**, and the app says so. The values can be adjusted per material and thickness and marked as **Checked with a test cut**.
+- **Free sheet shape:** a sheet can also be a polygon measured at the machine (see [Machine](#machine)). Arrange then places the parts inside it, with a 10 mm margin.
+- **New sheet …** asks for a rectangle, a free shape or the last shape. **More parts from this sheet** (after a job) keeps sheet, corner and angle and locks every cut area plus a safety distance; cut areas are hatched, a tap frees one, **Same parts again** places the same parts beside the cut ones.
+- **Webs** between holes and edges are checked against the sheet: at least 5 mm or the sheet thickness. A thin web holds the job and leads back to Draw.
+- **Cut table** for the Powermax 45 SYNC, machine torch and hand torch, mild steel, stainless steel and aluminium: feed rate, pierce height, pierce delay, cut height, kerf width, arc voltage. The values come from the Hypertherm cut charts (810500MU rev. 4, 45 A, air, best-quality speed), plus the **FineCut** cartridge for thin mild and stainless steel up to 4 mm. Hypertherm calls them a starting point, so the app does too. Sheets that need an edge start are left out.
+- **Cut data page:** every value of the cut in cut order with what it does, changed values marked, **Test cut good** and reset. After a job, **How was the cut?** shows four edge pictures; the matching suggestion (for example feed +10 %) is one tap **Apply**, with undo, saved for the material.
 - **Kerf compensation** in the app; true arcs stay arcs (no G41/G42). Outer contours clockwise, holes counterclockwise.
 - **Lead-in and lead-out** as a quarter arc toward the scrap side, only at outer corners or on edges, never at inner corners. Lead-ins avoid neighboring parts.
 - **Small holes** (under 2.5 × sheet thickness): lead-in from the center, lower feed rate, THC off, overburn.
@@ -60,6 +69,7 @@ Kerf writes the sequence of the Fusion 360 plasma post V1.0.49, which the contro
 
 ```
 G0 X.. Y..          to the pierce point
+G0 Z6               probe start
 G38.2 Z.. F..       probe the sheet (floating head)
 G10 L20 P1 Z-1.5    Z0 = sheet surface (switch travel subtracted)
 G0 X.. Y.. Z..      pierce height, X/Y set again
@@ -81,7 +91,7 @@ G0 Z15              safe height
 - The header is readable: material, thickness, current, torch, kerf, cut values, probing, lead-in, where the work zero is, number of pierces, cut length and time. Each contour has a comment such as `(Contour 3/27 - Flange DN80: round hole 2, D14)`. The comments follow the UI language: the same program made in German says `(Kontur 3/27 - Flansch DN80: Bohrung 2, D14)`.
 - **ASCII only.** FluidNC reads every byte from 0x80 up as a realtime command, even inside a comment. Umlauts are spelled out (`Zuendhoehe`), control characters removed.
 - The **time estimate** treats every move as a trapezoid with the accelerations and rapid rates from the config and the corner speed from junction deviation, plus the pierce delays. The G-code header and the display use the same calculation.
-- G-code from Fusion (plasma post) can be opened, checked and cut the same way.
+- G-code from Fusion (plasma post) can be opened, checked and cut the same way. A file that pierces without probing gets **Add probing**, which puts Kerf's probe sequence in front of each pierce. A file that does not fit on the measured sheet gets **Find a place** (turned by 0/90/180/270° and shifted, shown dashed first).
 
 How this is tested:
 
@@ -93,7 +103,7 @@ How this is tested:
 
 Before every real run you can play back the finished G-code, your own jobs as well as Fusion files: torch head, rapids, pierce points, Z profile, THC on/off, speed 1–50×, timeline with pierce marks. Automatic checks:
 
-- all paths within travel (with the current work zero), Z zero plausible,
+- all paths within travel (with the current work zero), Z zero plausible; while Z0 is still at the top of travel (the surface not probed yet), only X/Y are checked,
 - probed before every pierce, THC off before `M5`, torch off at the end,
 - inner contours before outer contours (hint),
 - no rapid over cut parts (hint).
@@ -102,19 +112,49 @@ Errors block the start and take you to where they can be fixed: to the machine (
 
 ### Machine
 
-- **Connect** to the controller over Wi-Fi (WebSocket), with a search for devices on the network, or to the simulator. Connecting never moves the machine and sends no `$X`, no reset and no feed hold.
-- **Home** (homing), **Unlock**, display of the inputs (limit switches X/Y/Z, float switch, feed hold button).
-- **Jog pad:** tap = one step (0.1 / 1 / 10 / 100 mm), hold = continuous jog, release = jog cancel. Continuous jogs target at most the end of travel, so a lost "release" does not drive past it.
-- **Work zero** per axis (**Zero**) or **Zero X/Y** at the sheet corner, each with **Undo** in the notice line, which restores the old offset with `G10 L2`, without moving.
-- **Align sheet**: jog to two points on the sheet edge (at least 50 mm apart, at most 15° skew). The rotation is applied in the G-code.
-- **Probe Z** sets Z0 on the sheet; **Test float switch** checks the float.
-- **Trace outline**: runs the job's bounding rectangle at safe height, torch off.
-- **Before you start**: checklist with homing, zero for this sheet, preview viewed, outline traced, THC target same as in the job. It only informs; the start confirmation names the open items and the actual values. If the THC target differs from the job, it offers **Set … V and start**. If the same job has already been cut with the same zero, it warns.
+The machine view is one set-up list with four steps, then **Start**. Only the next step is open; done steps fold into one line with **Again** or **Undo**.
+
+1. **Home machine** (homing). **Unlock** after an alarm.
+2. **Job**: the job from Cut or a G-code file, with **View preview**.
+3. **Sheet**, with a picture of the sheet:
+   - **Rectangle**: jog to the front left corner and tap **Corner here**. **Align** takes two points on the sheet edge (at least 50 mm apart); the rotation goes into the G-code. Over 15° asks first, over 45° is refused.
+   - **Free shape**: jog the laser crosshair to each corner of an irregular sheet and tap **Point n here**, then **Close shape** (or come back to point 1). Crossing edges are flagged. **Use this shape** sets the work zero on its lower left corner.
+   - **Probe surface** sets Z0 on the sheet. **Trace outline** runs the job's outline at safe height, torch off (optional).
+   - For a hole pattern the step is **Part**: **Reference here** with the laser crosshair, then trace the holes with the laser (recommended) or go on without; the surface is probed at the first hole.
+4. **Cut voltage**: **Set 137 V** puts the job's arc voltage on the THC. Without a THC link the step stays open, and cutting anyway asks first.
+
+**Start** is green when all is done. Otherwise it names what is still open and jumps there, or it says why it is locked. Before the job runs, the set-up card asks once in plain words and names anything unusual (a skipped tour, a THC value that differs). If the same job was already cut with the same zero, it warns.
+
+A zero counts only if it was set after homing and no run has used it since. A zero the controller still keeps from before (FluidNC stores it across power-off) shows as "old controller zero – set again". Each zero has **Undo**, which sets the old offset back with `G10 L2`, without moving.
+
+Beside the list:
+
+- **Position** (work and machine) with **Zero one axis**, and the **jog pad**: tap = one step (0.1 / 1 / 10 / 100 mm), hold = continuous jog, release = jog cancel. Continuous jogs target at most the end of travel, so a lost "release" does not drive past it.
+- Tabs **Job** (large preview, one facts line, findings, laser offset state), **THC**, **Inputs** (limit switches X/Y/Z, float switch with **Test float switch**, feed hold button) and **Console**. While a job runs, the panel turns to THC on its own.
+- **Laser offset check:** a test hole on a free spot of the sheet. The torch cuts it, the laser crosshair is moved onto it, and the offset is stored with the sheet thickness. Only on the real machine.
+
+Running a job:
+
 - **Transfer:** if the controller has a readable SD card, Kerf uploads the job (deletes the old file, checks the size after upload) and starts it there. A Wi-Fi dropout then does not stop the cut. Without an SD card, Kerf streams line by line over the WebSocket, each line waits for its `ok`. That is the fallback: if the connection drops, the job ends.
-- **Run display:** contour n of m, time left, arc voltage, THC correction, feed override in 10 % steps, progress also in the status bar.
-- **Resume from contour n:** after a stop or abort (for example arc loss), Kerf creates a remaining job from this contour, with lift, approach, modal state and the full probe and pierce sequence. For SD jobs, Kerf starts one contour earlier when in doubt. Programs with `G91` cannot be resumed this way.
-- **THC tab:** arc voltage, state, correction, faults. Target voltage and the delay after piercing can be changed, but only while the THC is off and no job is running. The THC connects together with the machine.
+- **Run display:** preview with the current contour, contour n of m, time left, arc voltage, THC correction, feed override in 10 % steps, progress also in the status bar.
+- **Pause** says what the machine does ("torch off · axes stopped · do not move the sheet"), read from the THC; amber if the torch is still enabled, red while an arc is seen.
+- **Done:** **Next sheet, same stop** (asks for the same stop before Start), **More parts from this sheet**, **How was the cut?**, and **Keep for** *material* when the feed ran below 100 %. For hole patterns, **Next part** for a series.
+- **Interrupted** (after Stop, an alarm or a lost connection): what is kept for resuming, **Resume from contour n** or another contour, homing or unlock first if needed, and **End job …** as the only way out. Work zero and sheet rotation stay locked meanwhile, also from the console. Kerf creates the remaining job with lift, approach, modal state and the full probe and pierce sequence; for SD jobs it starts one contour earlier when in doubt. Programs with `G91` cannot be resumed this way. The stop point survives a restart.
+- **THC tab:** arc voltage, state, correction, faults. Cut voltage and the delay after piercing can be changed while the THC is off and no job runs; during a job they are shown as plain rows.
 - **Console** for special cases: `$` commands and G-code directly, with history, a command picker and an explanation of each line in the UI language. `M3` (torch on) is left out of the picker on purpose. While a job runs, the console is display only.
+
+![Connection lost while the THC still reports an arc](docs/screenshots/connection-lost-arc.png)
+
+### Settings
+
+The gear at the foot of the rail opens **Settings**, reachable connected or not:
+
+- **Machine:** simulator or Corgi, the controller's address, **Search network**, **Connect**. Connecting never moves the machine and sends no `$X`, no reset and no feed hold.
+- **THC:** its address (default `ws://thc-plasma.local:81/`). The THC connects together with the machine.
+- **Laser crosshair on the torch:** offset X/Y between torch and crosshair, with **Check offset** (the test hole).
+- **Language:** Deutsch or English.
+
+![Settings: machine, THC, laser offset and language](docs/screenshots/settings.png)
 
 ### Behavior on errors
 
@@ -123,8 +163,6 @@ Errors block the start and take you to where they can be fixed: to the machine (
 - **Connection lost:** Kerf reconnects (after 1, 2, 4, 8, 15 s) and takes over a running SD job; afterwards it reports whether the file was read to the end. Disconnecting during an SD job asks: **Stop job and disconnect** or **Disconnect, job keeps running**. Kerf only reports "stopped" if the reset really went out.
 - Reloading the window (F5, Ctrl+R) is blocked in the app, so a running job does not drop out of sight.
 - **Arc alarm:** if the THC reports an arc (or reported one last) while the machine cannot be reached (connection gone or no message for 5 s), every view shows a red bar "THC reports arc ON – hit the E-stop at the machine". Shorter gaps of 3–5 s are only yellow; they happen on Wi-Fi while cutting.
-
-![Connection lost while the THC still reports an arc](docs/screenshots/connection-lost-arc.png)
 
 ## Hardware
 
@@ -136,6 +174,7 @@ Kerf is written for exactly this machine. If you build a different one, you have
 | Plasma | Hypertherm Powermax 45 SYNC, hand torch in a holder, machine torch planned |
 | Height control | self-built THC with ESP32, separate repo: [TomTF/thc](https://github.com/TomTF/thc) |
 | Height sensing | floating head with a switch on the probe input |
+| Laser | cross-line laser module (650 nm, 5 V) on the Z carriage beside the torch, for corners, free sheet shapes and hole references. Not fitted yet; the offset is entered under Settings |
 | Operation | Windows touch laptop, 1280 × 800 (also works with 1024 × 768 and 1920 × 1080) |
 
 ### FluidNC config
@@ -154,6 +193,7 @@ The machine's config is in [`docs/fluidnc/config.yaml`](docs/fluidnc/config.yaml
 | THC on/off | `user_outputs: digital0_pin: gpio.4` | `M62 P0` = THC regulates, `M63 P0` = THC holds the height |
 | Arcs | `arc_tolerance_mm: 0.002` | Kerf writes arcs so they pass the arc check |
 | Feed hold button | not in the template yet | Kerf shows the input as soon as it is assigned (`control: feed_hold_pin`) |
+| Laser on/off | not in the template yet | planned on the Corgi's second MOSFET output `gpio.12` (`user_outputs: digital1_pin`, `M62 P1` / `M63 P1`). Kerf does not switch it yet; until then a switch |
 
 Connection to the controller:
 
@@ -230,20 +270,21 @@ npx vitest run ui/src/lib/job   # only one part
 | `crates/kerf-cam` | CAM core: geometry, templates, text, DXF import, cut table, kerf compensation, lead-ins, order, arranging, G-code, time estimate |
 | `crates/kerf-wasm` | `kerf-cam` as WebAssembly for the UI (JSON in and out) |
 | `src-tauri` | Tauri app: commands between UI and Rust core, machine and THC session, system fonts |
-| `ui/src/views` | the views Draw, Cut, Machine, Preview, Library |
+| `ui/src/views` | the views Draw, Cut, Machine, Preview, Library, Settings |
 | `ui/src/lib` | UI logic (job, preview, checks, sketch solver, connection, THC) and components; design tokens in `ui/src/lib/theme/tokens.css` |
 | `assets` | app icon |
 | `docs` | images for this README and the FluidNC config as a template |
 
 ## Status
 
-Kerf has been tested against the built-in simulator and on the Corgi controller without mechanics attached (connection, status, commands, read only). **Nothing has been cut on a fully built machine yet.** The cut table holds starting values that have not yet been checked against the manual and test cuts.
+Kerf has been tested against the built-in simulator and on the Corgi controller without mechanics attached (connection, status, commands, read only). **Nothing has been cut on a fully built machine yet.** The cut table holds Hypertherm's values from the cut charts; none of them has been checked with a test cut on this machine.
 
 Checked only in the simulator, still open on the real controller:
 
 - upload to the SD card and `$SD/Delete` on real FluidNC,
 - some assumptions about FluidNC (responses on `G4`, `M3` and `G38.2`, position after probing),
-- the Wi-Fi part of the THC firmware has so far only run in a test on the PC, not yet on the ESP32.
+- the Wi-Fi part of the THC firmware has so far only run in a test on the PC, not yet on the ESP32,
+- the laser crosshair: module, mount and offset check (test hole) are not tried on the machine yet.
 
 Not in yet:
 
