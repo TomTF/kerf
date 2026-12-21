@@ -487,13 +487,37 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   if (overview && o.sheet) overviewInset(ctx, o.sheet, overview, w, c);
 
   const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
-  if (at) {
-    ctx.strokeStyle = c.head;
-    ctx.lineWidth = 2;
+  if (at) torchMark(ctx, T.x(at[0]), T.y(at[1]), c);
+}
+
+/**
+ * The torch: an orange ring with four ticks outside it, like a sight, on a dark halo. A plain ring
+ * read as a small hole (orange = torch, 11.2; the same orange as the torch target in Antasten).
+ */
+function torchMark(ctx: CanvasRenderingContext2D, x: number, y: number, c: Palette) {
+  const shape = () => {
     ctx.beginPath();
-    ctx.arc(T.x(at[0]), T.y(at[1]), 8, 0, Math.PI * 2);
-    ctx.stroke();
-  }
+    ctx.arc(x, y, 8, 0, Math.PI * 2);
+    for (const [dx, dy] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      ctx.moveTo(x + dx * 11, y + dy * 11);
+      ctx.lineTo(x + dx * 17, y + dy * 17);
+    }
+  };
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = c.bg;
+  ctx.lineWidth = 5;
+  shape();
+  ctx.stroke();
+  ctx.strokeStyle = c.arc;
+  ctx.lineWidth = 2.5;
+  shape();
+  ctx.stroke();
+  ctx.lineCap = 'butt';
 }
 
 /** Torch position at time `t`; during a pause between moves (dwell, probe offset) it stays where the last move ended. */

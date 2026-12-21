@@ -160,9 +160,9 @@ export const jobDe = {
     },
     preview: 'Vorschau ansehen',
     /** Under the picture while the corner is to set (Design-Konzept 12.2 rule 9). */
-    cornerHere: 'Blau: Ecke links vorne, dorthin den Brenner fahren. Der Ring ist der Brenner.',
+    cornerHere: 'Blau: Ecke links vorne, dorthin den Brenner fahren. Das orange Fadenkreuz zeigt die Brennerposition.',
     /** Under the picture once the torch is shown outside the corner step. */
-    torchHere: 'Der Ring ist der Brenner.',
+    torchHere: 'Das orange Fadenkreuz zeigt die Brennerposition.',
     confirmLabel: 'Start bestätigen',
     thc: {
       off: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.',
