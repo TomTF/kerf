@@ -584,7 +584,8 @@
         <span class="sum"><strong>{plate.placed.size}</strong> {t.go.parts(plate.placed.size)} · <strong>{summary.pierces}</strong> {t.go.contours(summary.pierces)} · <strong>{summary.length}</strong> {t.go.metres} · <strong>{durationText(summary.duration)}</strong></span>
       {/if}
       {#if plate.warnText}
-        <span class="warn">{plate.warnText}</span>
+        <!-- A mark before the yellow text: the colour alone does not carry it (11.2), next to orange leads. -->
+        <span class="warn"><span class="mark" aria-hidden="true">!</span>{plate.warnText}</span>
         {#if plate.needsAck}<Button onclick={() => plate.ackWarnings()}>{t.go.seen}</Button>{/if}
       {/if}
       <span class="reason">{step?.kind === 'open' ? '' : (startReason ?? '')}</span>
@@ -1201,7 +1202,8 @@
   }
   /* Chosen: a surface without a rim (Design-Konzept 12.2). No negative margin: the list scrolls
      and would cut the surface off at its left edge (Nutzer 21.12.). */
-  .pick.sel {
+  /* The chosen part: the surface lies under the whole row, − ×2 + included (Review Kanten-Anschnitt, Kann 3). */
+  .parts li:has(> .pick.sel) {
     background: var(--surface-3);
   }
   .pick.clash {
@@ -1315,6 +1317,19 @@
   .warn {
     color: var(--warn);
     font-size: 14px;
+  }
+  .warn .mark {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: var(--warn);
+    color: var(--bg);
+    font-weight: 700;
+    font-size: 11px;
+    vertical-align: 1px;
   }
   .reason {
     flex: 1;

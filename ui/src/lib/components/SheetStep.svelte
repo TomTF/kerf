@@ -6,6 +6,7 @@
   import SpotTarget from './SpotTarget.svelte';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
+  import { isEdgeStart } from '../job/start-holes';
   import { lockedForJob } from '../job/locked-areas';
   import { smallView } from '../sheet-view-box';
   import { m } from '../i18n/i18n.svelte';
@@ -45,13 +46,18 @@
    * it, sheet, job and corner (Review-D1 13). Hidden by CSS where the large one stands beside.
    */
   const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet' || !job.origin, rotation: job.rotation }));
+  /** A job that starts at the sheet edge: the torch fires over the edge, so the corner must sit exactly (Review Kanten-Anschnitt 7). */
+  const edge = $derived(!!job.program && isEdgeStart(job.program.lines));
   const view = $derived(smallView(plate.sheet, live.jobBounds && !job.rotation ? live.jobBounds : null, locked).view);
 </script>
 
 {#snippet hint()}
   <div class="how">
     <!-- The handgrip in one large sentence (D1): the picture of the corner is the large one beside the steps. -->
-    <p class="say">{t.how.a}<strong>{t.how.b}</strong>{t.how.c}</p>
+    <div class="words">
+      <p class="say">{t.how.a}<strong>{t.how.b}</strong>{t.how.c}</p>
+      {#if edge}<p class="edge">{t.edgeCorner}</p>{/if}
+    </div>
     <div class="small" aria-hidden="true">
       <SheetPicture sheet={plate.sheet} job={live.jobBounds} {locked} {view} rotation={job.rotation} width={170} height={110} />
     </div>
@@ -216,7 +222,7 @@
       align-items: center;
       gap: var(--space-4);
     }
-    .how .say {
+    .how .words {
       flex: 1;
     }
     .small {
@@ -229,6 +235,10 @@
     font-size: 20px;
     line-height: 1.3;
     color: var(--text);
+  }
+  /* Edge start: why the corner must sit exactly, in the grey of the step's text. */
+  .how .edge {
+    margin-top: var(--space-1);
   }
   /* "Kein Rechteck? Freie Form abfahren ›" under the points. */
   .mode {

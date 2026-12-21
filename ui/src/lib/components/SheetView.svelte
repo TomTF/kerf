@@ -307,7 +307,15 @@
   {#each breaks as b, i (i)}
     <polygon class="beyond" points={b.cover.map((p) => p.join(',')).join(' ')} />
     <polyline class="break" points={b.line.map((p) => p.join(',')).join(' ')} />
-    <text class="beyondlabel" x={b.label.x} y={b.label.y} text-anchor={b.label.anchor} font-size={font}>{m().cut.board.beyond(b.side, num(Math.round(b.hidden / 10) * 10))}</text>
+    <text
+      class="beyondlabel"
+      x={b.label.x}
+      y={b.label.y}
+      text-anchor={b.label.anchor}
+      dominant-baseline={b.label.hang ? 'hanging' : undefined}
+      transform={b.label.turned ? `rotate(-90 ${b.label.x} ${b.label.y})` : undefined}
+      font-size={font}>{m().cut.board.beyond(b.side, num(Math.round(b.hidden / 10) * 10), b.label.turned)}</text
+    >
   {/each}
   {#if !outline}
     <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>

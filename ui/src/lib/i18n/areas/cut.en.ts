@@ -42,7 +42,8 @@ export const cutEn: typeof cutDe = {
       remove: 'Remove',
       image: (w: string, h: string, n: number) => `Sheet ${w} × ${h} mm with ${n === 1 ? '1 part' : `${n} parts`}`,
       zero: 'Front left corner',
-      beyond: (side: 'top' | 'bottom' | 'left' | 'right', mm: string) => `${{ top: '↑', bottom: '↓', left: '←', right: '→' }[side]} ${mm} mm more`,
+      beyond: (side: 'top' | 'bottom' | 'left' | 'right', mm: string, turned = false) =>
+        `${(turned ? { top: '↑', bottom: '↓', left: '↑', right: '↓' } : { top: '↑', bottom: '↓', left: '←', right: '→' })[side]} ${mm} mm more`,
       usedLabel: (time: string) => `cut ${time} · locked`,
       usedLabelShort: (time: string) => `${time} locked`,
       probeLabel: (time: string) => `Test hole ${time}`,

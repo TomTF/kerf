@@ -150,6 +150,8 @@ export const machineEn: typeof machineDe = {
           `Probing added before ${n === 1 ? '1 pierce' : `${n} pierces`}; it searches down to ${mm} mm below the zero. The file itself is unchanged.`,
       },
       how: { a: 'Move the torch over the ', b: 'front left corner', c: '.' },
+      /** Under the sentence for a job that starts at the sheet edge. */
+      edgeCorner: 'The torch fires over the sheet edge: hit the corner exactly; the edges must be straight and clean.',
       tilted: 'Sheet crooked?',
       alignLink: 'Align ›',
       align: 'Align',

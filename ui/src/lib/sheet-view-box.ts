@@ -130,8 +130,12 @@ export interface SheetBreak {
   cover: Pt[];
   /** How much of the sheet is hidden beyond the line, in the units of `sheet`. */
   hidden: number;
-  /** Where "noch 760 mm" goes: beside the kink, inside the picture. */
-  label: { x: number; y: number; anchor: 'start' | 'end' };
+  /**
+   * Where "noch 760 mm" goes: beside the kink, inside the picture. At the left and right edge
+   * `turned`: it runs up along the edge (turned −90°), so it does not reach into the parts;
+   * `x` is then its baseline, `hang` puts the letters on the side of the baseline away from the line.
+   */
+  label: { x: number; y: number; anchor: 'start' | 'end'; turned?: boolean; hang?: boolean };
 }
 
 /**
@@ -201,13 +205,13 @@ export function sheetBreaks(view: Area, sheet: Area, px: number): SheetBreak[] {
   if (yb > ya && cut.left) {
     const line = zig(ya, yb, view.x + inset, true);
     const at = view.x + inset;
-    const label = { x: at + 8 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'start' as const };
+    const label = { x: at + 6 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'start' as const, turned: true, hang: true };
     out.push({ side: 'left', line, cover: [...line, [at, ybE], [view.x - px, ybE], [view.x - px, yaE], [at, yaE]], hidden: at - sheet.x, label });
   }
   if (yb > ya && cut.right) {
     const line = zig(ya, yb, vx1 - inset, true);
     const at = vx1 - inset;
-    const label = { x: at - 8 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'end' as const };
+    const label = { x: at - 6 * px, y: (ya + yb) / 2 - kw - 8 * px, anchor: 'start' as const, turned: true };
     out.push({ side: 'right', line, cover: [...line, [at, ybE], [vx1 + px, ybE], [vx1 + px, yaE], [at, yaE]], hidden: sx1 - at, label });
   }
   return out;

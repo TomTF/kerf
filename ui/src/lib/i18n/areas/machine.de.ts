@@ -198,6 +198,8 @@ export const machineDe = {
       },
       /** The sheet step: how to find the corner, in three parts (the middle one bold). */
       how: { a: 'Brenner über die ', b: 'Ecke links vorne', c: ' fahren.' },
+      /** Under the sentence for a job that starts at the sheet edge. */
+      edgeCorner: 'Der Brenner zündet über der Blechkante: die Ecke genau treffen, die Kanten müssen gerade und sauber sein.',
       tilted: 'Liegt das Blech schief?',
       alignLink: 'Ausrichten ›',
       align: 'Ausrichten',

@@ -329,9 +329,14 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       if (h >= 160) {
         ctx.font = `13px ${getComputedStyle(canvas).fontFamily}`;
         ctx.fillStyle = c.rapid;
+        ctx.save();
         ctx.textAlign = b.label.anchor === 'end' ? 'right' : 'left';
-        ctx.fillText(m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10)), b.label.x, b.label.y);
-        ctx.textAlign = 'start';
+        if (b.label.hang) ctx.textBaseline = 'top';
+        ctx.translate(b.label.x, b.label.y);
+        // Left and right: up along the edge, so the words stay out of the parts.
+        if (b.label.turned) ctx.rotate(-Math.PI / 2);
+        ctx.fillText(m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10), b.label.turned), 0, 0);
+        ctx.restore();
       }
     }
   }

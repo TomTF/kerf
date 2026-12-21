@@ -13,6 +13,7 @@ import { thinWeb, webFor } from './web';
 import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
 import { holePlacement, readHolePattern, type HolePattern } from '../sketch/holes';
 import { num } from '../i18n/format';
+import { joinWarnings } from './warnings';
 
 export interface Part {
   id: number;
@@ -419,8 +420,11 @@ class Plate {
     }),
   );
 
-  /** Planner warnings (a hole left out …) joined; they must be seen once before the job goes on. */
-  warnText = $derived(this.planned && !('error' in this.planned) ? this.planned.warnings.join(' · ') : '');
+  /**
+   * Planner warnings (a hole left out …) joined, the same text once with its count
+   * (`2 × Ring: …`); they must be seen once before the job goes on.
+   */
+  warnText = $derived(this.planned && !('error' in this.planned) ? joinWarnings(this.planned.warnings) : '');
   /**
    * The warnings in German, whatever the UI shows: "Gesehen" is kept by them, so a language
    * switch does not ask again. In English the layout is planned a second time, only while there
@@ -429,7 +433,7 @@ class Plate {
   warnKey = $derived.by(() => {
     if (!this.warnText || locale.lang === 'de') return this.warnText;
     const de = this.#plan('de');
-    return de && !('error' in de) ? de.warnings.join(' · ') : this.warnText;
+    return de && !('error' in de) ? joinWarnings(de.warnings) : this.warnText;
   });
   /** The warnings the operator confirmed with "Gesehen" (their `warnKey`). */
   warningsSeen = $state('');

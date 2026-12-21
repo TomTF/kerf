@@ -46,8 +46,12 @@ export const cutDe = {
       /** The sheet drawing (SheetView). */
       image: (w: string, h: string, n: number) => `Blech ${w} × ${h} mm mit ${n === 1 ? '1 Teil' : `${n} Teilen`}`,
       zero: 'Ecke links vorne',
-      /** Beside a break line: how much of the sheet is beyond it. */
-      beyond: (side: 'top' | 'bottom' | 'left' | 'right', mm: string) => `${{ top: '↑', bottom: '↓', left: '←', right: '→' }[side]} noch ${mm} mm`,
+      /**
+       * Beside a break line: how much of the sheet is beyond it. `turned`: the words run up along
+       * a side edge, so the arrow that points out of the picture there is ↓ (right) or ↑ (left).
+       */
+      beyond: (side: 'top' | 'bottom' | 'left' | 'right', mm: string, turned = false) =>
+        `${(turned ? { top: '↑', bottom: '↓', left: '↑', right: '↓' } : { top: '↑', bottom: '↓', left: '←', right: '→' })[side]} noch ${mm} mm`,
       /** At the edge of the areas cut already (S1); the short one where the long one has no room. */
       usedLabel: (time: string) => `geschnitten ${time} · gesperrt`,
       usedLabelShort: (time: string) => `${time} gesperrt`,

@@ -17,3 +17,13 @@ export function startHoles(lines: readonly string[]): [number, number][] {
   }
   return out;
 }
+
+/** True if `lines` start at the sheet edge (Kerf's header for a sheet too thick to pierce). */
+export function isEdgeStart(lines: readonly string[]): boolean {
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (l !== '' && l !== '%' && !l.startsWith('(')) return false;
+    if (/kein Einstechen: Anschnitt an der Blechkante|no pierce: edge start/.test(l)) return true;
+  }
+  return false;
+}
