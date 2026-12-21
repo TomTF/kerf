@@ -55,10 +55,10 @@ describe('who can fix a check error', () => {
   const p = readProgram(PLATE_WITH_HOLE);
 
   it('a job that fits the table but not at this zero: the zero', () => {
-    const errors = checkProgram(p, [990, 10, -15]).findings.filter((f) => f.level === 'error');
+    const errors = checkProgram(p, [1490, 10, -15]).findings.filter((f) => f.level === 'error');
     expect(errors.length).toBeGreaterThan(0);
     expect(errors.every((f) => f.fix === 'zero')).toBe(true);
-    expect(errors[0]!.text).toMatch(/^X verlässt den Verfahrweg \(988 … 1040 mm/);
+    expect(errors[0]!.text).toMatch(/^X verlässt den Verfahrweg \(1488 … 1540 mm/);
   });
 
   it('a Z out of travel: the Z zero', () => {
@@ -73,7 +73,7 @@ describe('who can fix a check error', () => {
   });
 
   it('a job larger than the table: the program, with or without a zero', () => {
-    const big = readProgram('G0 X0 Y0\nG0 X1200 Y0\n');
+    const big = readProgram('G0 X0 Y0\nG0 X1700 Y0\n');
     expect(checkProgram(big, null).findings.map((f) => f.fix)).toEqual(['sheet']);
     expect(checkProgram(big, [0, 10, 0]).findings.map((f) => f.fix)).toEqual(['sheet']);
   });
@@ -86,8 +86,8 @@ describe('who can fix a check error', () => {
   });
 
   it('decimal comma in the travel message', () => {
-    const errors = checkProgram(p, [990.25, 10, -15]).findings.filter((f) => f.level === 'error');
-    expect(errors[0]!.text).toContain('988,3 … 1040,3');
+    const errors = checkProgram(p, [1490.25, 10, -15]).findings.filter((f) => f.level === 'error');
+    expect(errors[0]!.text).toContain('1488,3 … 1540,3');
   });
 });
 

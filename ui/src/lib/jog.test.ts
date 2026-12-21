@@ -9,10 +9,10 @@ describe('jog', () => {
   });
 
   it('holds towards the soft limit, never beyond', () => {
-    expect(holdJog('x', 1, { x: 900, y: 0, z: 0 })).toBe('$J=G91 G21 X99.5 F3000');
+    expect(holdJog('x', 1, { x: 1400, y: 0, z: 0 })).toBe('$J=G91 G21 X99.5 F3000');
     expect(holdJog('z', -1, { x: 0, y: 0, z: -40 })).toBe('$J=G91 G21 Z-59.5 F800');
     expect(holdJog('y', -1, { x: 0, y: 0.2, z: 0 })).toBeNull();
-    expect(holdJog('y', 1, null)).toBe('$J=G91 G21 Y1500 F3000');
+    expect(holdJog('y', 1, null)).toBe('$J=G91 G21 Y1000 F3000');
   });
 
   it('probes at most 30 mm and never below the soft limit', () => {

@@ -687,7 +687,7 @@
     line-height: 1.45;
     color: var(--text-2);
   }
-  /* Below 1400 px the size button says only the numbers ("1000 × 1500"), never cut off. */
+  /* Below 1400 px the size button says only the numbers ("1500 × 1000"), never cut off. */
   @media (max-width: 1400px) {
     .dims .long {
       display: none;

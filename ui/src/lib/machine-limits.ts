@@ -1,13 +1,17 @@
-/** Machine travel in machine coordinates (mm), as in Corgi/config.yaml and kerf-sim. */
+/**
+ * Machine travel in machine coordinates (mm), as in Corgi/config.yaml and kerf-sim: X the long
+ * axis with two motors (to the right as the operator stands at the long side), Y the gantry (to
+ * the back), zero at the front left (Hardware-ToDo H21).
+ */
 export const TRAVEL = {
-  x: [0, 1000],
-  y: [0, 1500],
+  x: [0, 1500],
+  y: [0, 1000],
   z: [-100, 0],
 } as const;
 
 /**
- * Highest XY rate (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: Y, the slower
- * axis (X 10000, Y 8000). FluidNC caps every move at it, so a higher cut feed would only be a
+ * Highest XY rate (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: X, the long
+ * axis with two motors, the slower one (X 8000, Y 10000). FluidNC caps every move at it, so a higher cut feed would only be a
  * number on paper. Also the XY rapid rate for time estimates (kerf-cam's `RAPID_RATE_XY`).
  */
 export const MAX_XY_RATE = 8000;
@@ -16,8 +20,8 @@ export const MAX_XY_RATE = 8000;
 export const MAX_Z_RATE = 2500;
 
 /**
- * XY acceleration (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: Y, the
- * slower axis (X 500, Y 400), stands for both (kerf-cam's `ACCEL_XY`).
+ * XY acceleration (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: X, the
+ * long axis, the slower one (X 400, Y 500), stands for both (kerf-cam's `ACCEL_XY`).
  */
 export const ACCEL_XY = 400;
 

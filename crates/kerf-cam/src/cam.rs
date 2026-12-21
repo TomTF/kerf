@@ -1733,13 +1733,13 @@ fn overburn(path: &Contour, mut len: f64) -> Vec<Vertex> {
     out
 }
 
-/// Rapid rate of X and Y (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: Y has
-/// 8000, X 10000; the slower one stands for both (the UI's `MAX_XY_RATE`).
+/// Rapid rate of X and Y (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: X (the
+/// long axis) has 8000, Y 10000; the slower one stands for both (the UI's `MAX_XY_RATE`).
 pub const RAPID_RATE_XY: f64 = 8000.0;
 /// Rapid rate of Z (mm/min), max_rate_mm_per_min in Corgi/config.yaml (the UI's `MAX_Z_RATE`).
 pub const RAPID_RATE_Z: f64 = 2500.0;
-/// Acceleration of X and Y (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: Y
-/// has 400, X 500; the slower one stands for both (the UI's `ACCEL_XY`).
+/// Acceleration of X and Y (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: X
+/// has 400, Y 500; the slower one stands for both (the UI's `ACCEL_XY`).
 pub const ACCEL_XY: f64 = 400.0;
 /// Acceleration of Z (mm/s²), acceleration_mm_per_sec2 in Corgi/config.yaml (the UI's `ACCEL_Z`).
 pub const ACCEL_Z: f64 = 250.0;

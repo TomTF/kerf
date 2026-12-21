@@ -66,7 +66,8 @@ export const DEFAULT_OPTIONS: CamOptions = {
 const KEY = 'kerf.plate';
 /** The operator's own cut values, apart from the sheet: they hold for every sheet. */
 const CUTS_KEY = 'kerf.cuts';
-const DEFAULT_SHEET: Sheet = { w: 1000, h: 1500, margin: 10, gap: 10 };
+/** A full sheet on the table: X 1500 to the right, Y 1000 to the back. */
+const DEFAULT_SHEET: Sheet = { w: 1500, h: 1000, margin: 10, gap: 10 };
 /** Why the layout holds the job back; "Anordnen" next to it fixes all four. */
 export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number>; used?: Set<number> }, clearance: number): string {
   const t = m().cut.blocker;

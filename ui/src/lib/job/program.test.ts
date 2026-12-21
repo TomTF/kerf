@@ -216,25 +216,25 @@ describe('checkProgram', () => {
         .map((f) => f.text);
 
     it('takes the travel edges themselves', () => {
-      expect(travel('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100', [0, 0, 0])).toEqual([]);
-      const r = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-100'), [0, 0, 0]);
+      expect(travel('G0 X0 Y0 Z0\nG0 X1500 Y1000 Z-100', [0, 0, 0])).toEqual([]);
+      const r = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1500 Y1000 Z-100'), [0, 0, 0]);
       // Z0 at the top here (as after homing): the summary names X/Y, Z follows the probing.
       expect(r.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg X/Y (Z erst nach dem Antasten)', ok: true, level: 'error' });
-      const set = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1000 Y1500 Z-50'), [0, 0, -40]);
+      const set = checkProgram(readProgram('G0 X0 Y0 Z0\nG0 X1500 Y1000 Z-50'), [0, 0, -40]);
       expect(set.summary[0]).toEqual({ label: 'Alle Bahnen im Verfahrweg', ok: true, level: 'error' });
     });
 
     it('names each axis that leaves it, a thousandth beyond the edge', () => {
-      expect(travel('G0 X1000.001', [0, 0, 0])).toEqual(['X verlässt den Verfahrweg (0 … 1000 mm, erlaubt 0 … 1000). Der Job ist größer als der Tisch.']);
-      expect(travel('G0 Y1500.01', [0, 0, 0])).toEqual(['Y verlässt den Verfahrweg (0 … 1500 mm, erlaubt 0 … 1500). Der Job ist größer als der Tisch.']);
+      expect(travel('G0 X1500.001', [0, 0, 0])).toEqual(['X verlässt den Verfahrweg (0 … 1500 mm, erlaubt 0 … 1500). Der Job ist größer als der Tisch.']);
+      expect(travel('G0 Y1000.01', [0, 0, 0])).toEqual(['Y verlässt den Verfahrweg (0 … 1000 mm, erlaubt 0 … 1000). Der Job ist größer als der Tisch.']);
       // In machine coordinates: the work offset moves the job on the table.
-      expect(travel('G0 X10 Y10', [-20, 0, 0])).toEqual(['X verlässt den Verfahrweg (−20 … −10 mm, erlaubt 0 … 1000). Nullpunkt X/Y neu setzen.']);
-      const r = checkProgram(readProgram('G0 X1000.001'), [0, 0, 0]);
+      expect(travel('G0 X10 Y10', [-20, 0, 0])).toEqual(['X verlässt den Verfahrweg (−20 … −10 mm, erlaubt 0 … 1500). Nullpunkt X/Y neu setzen.']);
+      const r = checkProgram(readProgram('G0 X1500.001'), [0, 0, 0]);
       expect(r.summary[0]!.ok).toBe(false);
       // Wider than the table: only another program helps.
       expect(r.findings[0]!.fix).toBe('sheet');
       // A job that fits the table needs another zero.
-      expect(checkProgram(readProgram('G0 X500'), [600, 0, 0]).findings[0]!.fix).toBe('zero');
+      expect(checkProgram(readProgram('G0 X500'), [1100, 0, 0]).findings[0]!.fix).toBe('zero');
     });
 
     it('names the Z zero, in work coordinates, and leads to "Z antasten"', () => {
@@ -264,17 +264,17 @@ describe('checkProgram', () => {
     });
 
     it('without a zero only asks whether the job fits on the table', () => {
-      expect(travel('G0 X-500 Y0\nG0 X501 Y10', null)).toEqual(['Der Job ist 1001 × 10 mm groß und passt nicht auf den Tisch.']);
-      expect(travel('G0 X-500 Y0\nG0 X400 Y1500', null)).toEqual([]);
-      const r = checkProgram(readProgram('G0 X-500 Y0\nG0 X501 Y10'), null);
+      expect(travel('G0 X-500 Y0\nG0 X1001 Y10', null)).toEqual(['Der Job ist 1501 × 10 mm groß und passt nicht auf den Tisch.']);
+      expect(travel('G0 X-500 Y0\nG0 X1000 Y1000', null)).toEqual([]);
+      const r = checkProgram(readProgram('G0 X-500 Y0\nG0 X1001 Y10'), null);
       expect(r.summary[0]).toMatchObject({ label: 'Job passt auf den Tisch (Nullpunkt noch nicht gesetzt)', ok: false });
       expect(r.findings[0]!.fix).toBe('sheet');
     });
 
     it('counts an arc’s bulge, not only its ends', () => {
-      // Ends at Y 1495, the arc reaches Y 1505 at its top.
-      expect(travel('G0 X500 Y1495\nG2 X520 Y1495 I10 J0 F3000', [0, 0, 0])).toEqual([
-        'Y verlässt den Verfahrweg (0 … 1505 mm, erlaubt 0 … 1500). Der Job ist größer als der Tisch.',
+      // Ends at Y 995, the arc reaches Y 1005 at its top.
+      expect(travel('G0 X500 Y995\nG2 X520 Y995 I10 J0 F3000', [0, 0, 0])).toEqual([
+        'Y verlässt den Verfahrweg (0 … 1005 mm, erlaubt 0 … 1000). Der Job ist größer als der Tisch.',
       ]);
     });
   });
@@ -362,7 +362,7 @@ describe('findings in English', () => {
     const texts = checkProgram(readProgram('G0 X-50.3 Y0\nM3\nG1 X10 F1000\nG4 G28\nM5'), [0, 0, 0]).findings.map((f) => f.text);
     expect(texts).toContain('G28 is not supported');
     expect(texts).toContain('Contour 1: pierce without probing first.');
-    expect(texts).toContain('X goes outside the travel limits (−50.3 … 10 mm, allowed 0 … 1000). Set the X/Y zero again.');
+    expect(texts).toContain('X goes outside the travel limits (−50.3 … 10 mm, allowed 0 … 1500). Set the X/Y zero again.');
     const arc = readProgram('G0 X0 Y0\nG2 X10 Y0.5 I5 J0 F500').problems.map((pr) => pr.text);
     expect(arc[0]).toMatch(/^Arc move \(G2\/G3\) does not end on the circle \(0\.\d{3} mm off\)/);
   });

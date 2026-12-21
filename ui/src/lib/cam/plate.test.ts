@@ -144,14 +144,14 @@ describe('parts too close', () => {
     plate.move(a, 7, 20);
     expect(plate.clashes.size).toBe(0);
     // And at the far edge.
-    plate.move(a, 1000 - 7 - 49, 20);
+    plate.move(a, 1500 - 7 - 49, 20);
     expect([...plate.clashes]).toEqual([a]);
     expect(plate.blocker).toBe('Teile zu nah am Rand (mindestens 7 mm). Anordnen?');
   });
 
   it('says so when a part reaches beyond the sheet', async () => {
     const { plate, a } = await two(200);
-    plate.move(a, 980, 20);
+    plate.move(a, 1480, 20);
     expect(plate.blocker).toBe('Teile ragen über das Blech. Anordnen?');
     expect(plate.arrangeHelps).toBe(true);
     plate.move(a, 10, 20);
@@ -179,8 +179,8 @@ describe('a free sheet shape', () => {
     const plate = await loaded();
     plate.setShape(triangle);
     expect(plate.sheet).toEqual({ w: 600, h: 600, margin: 10, gap: 10, outline: triangle });
-    plate.setShape(null, { w: 1000, h: 1500 });
-    expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+    plate.setShape(null, { w: 1500, h: 1000 });
+    expect(plate.sheet).toEqual({ w: 1500, h: 1000, margin: 10, gap: 10 });
   });
 
   it('checks the parts against the slanted edge, not the box', async () => {
@@ -342,7 +342,7 @@ describe('the stored layout', () => {
       { id: 2, x: 30, y: 40, rot: 90, name: 'B' },
     ]);
     // A sheet or options with one bad value fall back as a whole.
-    expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+    expect(plate.sheet).toEqual({ w: 1500, h: 1000, margin: 10, gap: 10 });
     expect(plate.options.leadIn).toBe(4);
     expect(plate.thickness).toBe(3);
     // New parts get fresh ids.
@@ -372,7 +372,7 @@ describe('the stored layout', () => {
       const plate = await fresh();
       expect(plate.parts).toEqual([]);
       expect(plate.overrides).toEqual({});
-      expect(plate.sheet).toEqual({ w: 1000, h: 1500, margin: 10, gap: 10 });
+      expect(plate.sheet).toEqual({ w: 1500, h: 1000, margin: 10, gap: 10 });
     }
     stored.set('kerf.plate', JSON.stringify({ parts: [{ template: null, x: 1, y: 2 }, { template: square(10), x: 5, y: 5 }] }));
     expect((await fresh()).parts.map((p) => p.x)).toEqual([5]);
@@ -647,7 +647,7 @@ describe('a sheet too thick to pierce (edge start)', () => {
     expect(plate.blocker).toBeNull();
     expect(plate.planned).not.toBeNull();
     const o = fake.options as EdgeOptions;
-    expect(o.sheet).toEqual([[0, 0], [1000, 0], [1000, 1500], [0, 1500]]);
+    expect(o.sheet).toEqual([[0, 0], [1500, 0], [1500, 1000], [0, 1000]]);
     expect(o.edgeHoles).toBe('drill');
     expect(o.avoid).toEqual([]);
   });

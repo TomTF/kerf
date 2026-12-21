@@ -845,8 +845,8 @@ describe('frame', () => {
   it('is refused when the job leaves the travel', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });
-    // The reference job is 52 mm wide: from X 990 it runs off the table.
-    report(machine.session, 'idle', { x: 990, y: 100, z: -15 });
+    // The reference job is 52 mm wide: from X 1490 it runs off the table.
+    report(machine.session, 'idle', { x: 1490, y: 100, z: -15 });
     job.load('a.nc', PLATE_WITH_HOLE);
     expect(job.checks!.summary[0]!.ok).toBe(false);
     await job.frame();

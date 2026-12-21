@@ -65,7 +65,7 @@ describe('spotProblem', () => {
   });
 
   it('refuses a target outside the travel, also when only the crosshair move would leave it', () => {
-    expect(spotProblem(facts({ target: [1010, 600] }))).toBe('travel');
+    expect(spotProblem(facts({ target: [1510, 600] }))).toBe('travel');
     expect(spotProblem(facts({ target: [30, 600] }))).toBe('travel');
   });
 

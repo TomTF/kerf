@@ -30,9 +30,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// Machine coordinate range per axis (see `Corgi/config.yaml`): X/Y home at their minimum
-/// (`mpos_mm: 0`), Z homes at the top, so Z runs from -100 to 0.
+/// (`mpos_mm: 0`), Z homes at the top, so Z runs from -100 to 0. X is the long axis with the two
+/// motors (1500 mm, to the right as the operator stands at the long side), Y the gantry (1000 mm,
+/// to the back): right-handed with Z up (Hardware-ToDo H21, 21.12.2026).
 pub const MIN: [f64; 3] = [0.0, 0.0, -100.0];
-pub const MAX: [f64; 3] = [1000.0, 1500.0, 0.0];
+pub const MAX: [f64; 3] = [1500.0, 1000.0, 0.0];
 /// Machine Z where the floating head touches the sheet when probing.
 pub const SHEET_Z: f64 = -80.0;
 const RAPID_MM_MIN: f64 = 8000.0;
@@ -272,7 +274,7 @@ impl Machine {
             ("I", None) | ("Build/Info", None) => vec![
                 "[VER:4.0 FluidNC v4.0.3 (kerf-sim) :]".into(),
                 "[OPT:PHS]".into(),
-                "[MSG:Machine: CNC-Plasma 1000x1500 (Simulator)]".into(),
+                "[MSG:Machine: CNC-Plasma 1500x1000 (Simulator)]".into(),
                 "ok".into(),
             ],
             ("G", None) => vec![self.gc_state(), "ok".into()],
@@ -1473,17 +1475,17 @@ mod tests {
     #[test]
     fn arcs_are_checked_against_the_travel_over_their_sweep() {
         let mut m = unlocked();
-        m.execute("G0 X500 Y1495");
+        m.execute("G0 X500 Y995");
         settle(&mut m);
-        // Clockwise from the left of the centre: over the top, apex Y 1505.
-        assert!(m.execute("G2 X520 Y1495 I10 J0 F3000").is_empty());
+        // Clockwise from the left of the centre: over the top, apex Y 1005.
+        assert!(m.execute("G2 X520 Y995 I10 J0 F3000").is_empty());
         assert_eq!(m.state, State::Alarm);
         assert_eq!(m.tick(0.01)[0], "ALARM:2");
-        assert_eq!(m.mpos, [500.0, 1495.0, 0.0]);
+        assert_eq!(m.mpos, [500.0, 995.0, 0.0]);
         // Counter-clockwise the same arc goes below the centre: fine.
         let mut m = unlocked();
-        m.execute("G0 X500 Y1495");
-        assert_eq!(m.execute("G3 X520 Y1495 I10 J0 F3000"), vec!["ok"]);
+        m.execute("G0 X500 Y995");
+        assert_eq!(m.execute("G3 X520 Y995 I10 J0 F3000"), vec!["ok"]);
         settle(&mut m);
         assert_eq!(m.state, State::Idle);
         assert!((m.mpos[0] - 520.0).abs() < 1e-9);
@@ -1495,7 +1497,7 @@ mod tests {
         m.execute("G1 X100 F6000");
         run(&mut m, 0.2);
         let x = m.mpos[0];
-        assert!(m.execute("G0 Y1600").is_empty());
+        assert!(m.execute("G0 Y1100").is_empty());
         let said = m.tick(0.01);
         assert_eq!(said[0], "ALARM:2", "{said:?}");
         assert_eq!(m.mpos[0], x, "the move before stops too");
@@ -1503,7 +1505,7 @@ mod tests {
         // Without soft limits (today's Corgi config) the controller takes it.
         let mut m = unlocked();
         m.soft_limits = false;
-        assert_eq!(m.execute("G0 Y1600"), vec!["ok"]);
+        assert_eq!(m.execute("G0 Y1100"), vec!["ok"]);
     }
 
     #[test]
@@ -1511,18 +1513,18 @@ mod tests {
         let mut m = unlocked();
         assert_eq!(m.execute("$J=G91 X-5 F1000"), vec!["ok"]);
         assert_eq!(m.state, State::Idle, "nothing to move");
-        assert_eq!(m.execute("$J=G90 X1200 F60000"), vec!["ok"]);
+        assert_eq!(m.execute("$J=G90 X1700 F60000"), vec!["ok"]);
         settle(&mut m);
-        assert_eq!(m.mpos[0], 1000.0);
+        assert_eq!(m.mpos[0], 1500.0);
         assert_eq!(m.state, State::Idle);
         // Outside the travel (soft limits switched on late) a jog may only go back in.
         let mut m = unlocked();
-        m.mpos = [1010.0, 0.0, 0.0];
+        m.mpos = [1510.0, 0.0, 0.0];
         m.execute("$J=G91 X5 F1000");
         assert_eq!(m.state, State::Idle);
         m.execute("$J=G91 X-20 F60000");
         settle(&mut m);
-        assert_eq!(m.mpos[0], 990.0);
+        assert_eq!(m.mpos[0], 1490.0);
     }
 
     #[test]

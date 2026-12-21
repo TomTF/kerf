@@ -1,4 +1,4 @@
-name: CNC-Plasma 1000x1500
+name: CNC-Plasma 1500x1000
 board: Corgi CNC Controller
 kinematics:
   Cartesian: {}
@@ -27,7 +27,7 @@ i2so:
 axes:
   shared_stepper_disable_pin: NO_PIN
   homing_runs: 2
-  y:
+  x:
     steps_per_mm: 13.333
     max_rate_mm_per_min: 8000
     acceleration_mm_per_sec2: 400
@@ -64,7 +64,7 @@ axes:
       settle_ms: 250
       seek_scaler: 1.1
       feed_scaler: 1.1
-  x:
+  y:
     steps_per_mm: 13.333
     max_rate_mm_per_min: 10000
     acceleration_mm_per_sec2: 500

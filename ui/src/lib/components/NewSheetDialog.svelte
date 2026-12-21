@@ -19,8 +19,8 @@
   const t = $derived(m().cut.newSheet);
   type Way = 'rect' | 'free' | 'last';
   let way = $state<Way>(sheetForm.free && sheetForm.last ? 'last' : 'rect');
-  let w = $state(plate.sheet.outline ? (sheetForm.rect?.w ?? 1000) : plate.sheet.w);
-  let h = $state(plate.sheet.outline ? (sheetForm.rect?.h ?? 1500) : plate.sheet.h);
+  let w = $state(plate.sheet.outline ? (sheetForm.rect?.w ?? TRAVEL.x[1]) : plate.sheet.w);
+  let h = $state(plate.sheet.outline ? (sheetForm.rect?.h ?? TRAVEL.y[1]) : plate.sheet.h);
   const last = $derived(sheetForm.last);
 
   /**
