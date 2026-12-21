@@ -36,12 +36,13 @@
     return !!c?.now && !c.set;
   });
   /**
-   * The torch as a ring wherever the machine knows where it is: after the homing (or while the
-   * corner is set), with a fresh report, and not while a job runs (then the picture follows the job).
+   * The torch as a ring where the machine reports it, once it knows where it is: after the homing
+   * (or while the corner is set) and with a fresh report; also while it probes, traces the outline
+   * or cuts: the ring is where the torch really is.
    */
   const torchNow = $derived.by((): [number, number, number] | null => {
     const known = cornerOpen || machine.homed;
-    const w = known && !machine.stale && job.run === 'idle' ? machine.status?.wpos : null;
+    const w = known && !machine.stale ? machine.status?.wpos : null;
     return w ? [w.x, w.y, w.z] : null;
   });
   const running = $derived(job.run === 'running');
