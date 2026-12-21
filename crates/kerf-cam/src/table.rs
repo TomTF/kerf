@@ -17,7 +17,8 @@ pub struct CutParams {
     /// "Maschinenbrenner" or "Handbrenner".
     #[serde(default = "machine_torch")]
     pub torch: String,
-    /// "Standard" (45 A cartridge), "FineCut" (High Speed chart) or "FineCut langsam" (Low Speed).
+    /// "Standard" (cartridge 428925), "FineCut" (cartridge 428926, High Speed chart) or
+    /// "FineCut langsam" (same FineCut cartridge, Low Speed chart).
     /// Saved data without it is the standard cartridge.
     #[serde(default = "standard_cartridge")]
     pub cartridge: String,

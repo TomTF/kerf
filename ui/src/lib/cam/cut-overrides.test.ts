@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { applyOverride, checkedText, cutKey, fieldRange, markChecked, readOverrides, setValue } from './cut-overrides';
+import { KINDS, PART_NO, applyOverride, checkedText, cutKey, fieldRange, kindOf, markChecked, readOverrides, setValue } from './cut-overrides';
 import { sheetFingerprint, type SheetState } from './fingerprint';
 import type { CamOptions, CutParams } from './types';
 import { cam, loadCamSync } from './wasm';
@@ -37,6 +37,13 @@ describe('cut overrides', () => {
     expect(cutKey(base)).toBe('Maschinenbrenner|Baustahl|3');
     expect(cutKey({ ...base, thickness: 1.5 })).not.toBe(cutKey(base));
     expect(cutKey({ ...base, torch: 'Handbrenner' })).not.toBe(cutKey(base));
+  });
+
+  it('knows two cartridges: both FineCut charts need the FineCut cartridge 428926', () => {
+    expect(KINDS.map((k) => PART_NO[k])).toEqual(['428925', '428926']);
+    expect(kindOf('Standard')).toBe('Standard');
+    expect(kindOf('FineCut')).toBe('FineCut');
+    expect(kindOf('FineCut langsam')).toBe('FineCut');
   });
 
   it('keys the standard cartridge as before and the FineCut ones apart', () => {

@@ -37,9 +37,20 @@ export const CUT_LIMITS: Record<CutField, { min: number; max: number }> = {
 /** Pierce height may equal the cut height (FineCut on mild steel: 3,5 / 3,5 mm), never be below it. */
 const HEIGHT_GAP = 0;
 
-/** The cartridges of the cut table, in the order of the switch. Saved data without one is the standard cartridge. */
+/**
+ * The cut table keys: the standard cartridge and the two FineCut charts (Hypertherm "High Speed" and
+ * "Low Speed"). Saved data without one is the standard cartridge.
+ */
 export const CARTRIDGES = ['Standard', 'FineCut', 'FineCut langsam'] as const;
 export const STANDARD_CARTRIDGE = CARTRIDGES[0];
+export const FINECUT = CARTRIDGES[1];
+export const FINECUT_SLOW = CARTRIDGES[2];
+/** The two cartridges that exist for the Powermax45 SYNC machine torch, in the order of the switch. */
+export const KINDS = [STANDARD_CARTRIDGE, FINECUT] as const;
+/** Hypertherm part numbers of the two cartridges. */
+export const PART_NO: Record<string, string> = { [STANDARD_CARTRIDGE]: '428925', [FINECUT]: '428926' };
+/** The cartridge a table key needs: both FineCut charts use the FineCut cartridge. */
+export const kindOf = (k: string): string => (k === STANDARD_CARTRIDGE ? STANDARD_CARTRIDGE : FINECUT);
 
 export const cartridgeOf = (c: { cartridge?: string }): string => c.cartridge ?? STANDARD_CARTRIDGE;
 

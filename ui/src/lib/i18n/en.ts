@@ -272,9 +272,9 @@ export const en: Messages = {
 
   data: {
     Maschinenbrenner: 'Machine torch',
-    Standard: 'Standard 45 A',
+    Standard: 'Standard',
     FineCut: 'FineCut',
-    'FineCut langsam': 'FineCut slow',
+    'FineCut langsam': 'FineCut, slow',
     Handbrenner: 'Hand torch',
     Baustahl: 'Mild steel',
     Edelstahl: 'Stainless steel',

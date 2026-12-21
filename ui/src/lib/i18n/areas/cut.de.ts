@@ -78,10 +78,16 @@ export const cutDe = {
       title: 'Material',
       torch: 'Brenner',
       cartridge: 'Kartusche',
-      cartridgeHelp: 'FineCut: schmalere Fuge, für feine Konturen in dünnem Blech. Langsam: für kleine Löcher und langsame Bewegungen.',
+      cartridgeHelp: 'FineCut: für feine Konturen in dünnem Blech bis 4 mm.',
       cartridgeLocked: 'FineCut gibt es nur für Baustahl und Edelstahl bis 4 mm.',
-      /** After a switch: the current differs per row and is set on the Powermax. */
-      cartridgeSet: (name: string, amps: string) => `${name}: am Powermax ${amps} A einstellen.`,
+      /** After a switch: another cartridge at the torch, and the current set on the Powermax. */
+      cartridgeSet: (name: string, part: string, amps: string) => `${name}-Kartusche${part ? ` ${part}` : ''} einsetzen, am Powermax ${amps} A einstellen.`,
+      /** FineCut has a fast and a slow chart (Hypertherm "High Speed" / "Low Speed"), same cartridge. */
+      speed: 'Tempo',
+      speedFast: 'Schnell',
+      speedSlow: 'Langsam',
+      speedHelp: 'Gleiche Kartusche. Langsam: für kleine Löcher und enge Bögen.',
+      speedSet: (amps: string) => `Am Powermax ${amps} A einstellen.`,
       currentHint: 'am Powermax einstellen',
       kerfShort: 'Fuge',
       change: 'Ändern',
