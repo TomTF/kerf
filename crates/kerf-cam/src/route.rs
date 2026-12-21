@@ -13,8 +13,9 @@
 //! straight, and the job check in the UI names it.
 
 use crate::geom::{BBox, Contour, arc_center};
+use crate::order::{Legs, Node};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BinaryHeap, HashMap};
 
 type P = (f64, f64);
 
@@ -23,10 +24,10 @@ type P = (f64, f64);
 const WEIGHT: f64 = 4.0;
 /// Moves are checked at points this far apart (mm).
 const STEP: f64 = 0.5;
-/// The grid has at most about this many cells along the diagonal of the area searched.
-const CELLS: f64 = 500.0;
-/// Finest grid (mm).
-const MIN_CELL: f64 = 1.0;
+/// The grids searched, coarse first: at most about this many cells along the diagonal of the
+/// area, none finer than the second number (mm). The fine one only when the coarse one finds no
+/// way (a narrow gap between parts).
+const GRIDS: [(f64, f64); 2] = [(200.0, 2.0), (500.0, 1.0)];
 /// The search gives up after this many cells.
 const MAX_NODES: usize = 1_500_000;
 
@@ -36,7 +37,15 @@ pub(crate) struct Obstacle {
     pub id: usize,
     pts: Vec<P>,
     bbox: BBox,
+    /// The edges (index of their first point) by bands of [`BAND`] mm from the bottom of the box,
+    /// so that a point asks only the edges near it.
+    rows: Vec<Vec<u32>>,
 }
+
+/// Height of the bands the edges of an obstacle are sorted into.
+const BAND: f64 = 10.0;
+/// How far a chord may lie inside its arc when a contour is flattened.
+const CHORD: f64 = 0.05;
 
 impl Obstacle {
     pub fn new(id: usize, c: &Contour) -> Self {
@@ -49,25 +58,89 @@ impl Obstacle {
                 let sweep = 4.0 * a.b.atan();
                 let (ctr, r) = arc_center(a, b);
                 let a0 = (a.y - ctr.1).atan2(a.x - ctr.0);
-                // About 1 mm per piece: on a radius of 10 mm the chord stays 0.01 mm inside.
-                let k = ((sweep.abs() * r).ceil() as usize).clamp(2, 720);
+                // Pieces of the length whose chord lies [`CHORD`] inside the arc.
+                let piece = (8.0 * r * CHORD).sqrt().max(0.2);
+                let k = ((sweep.abs() * r / piece).ceil() as usize).clamp(2, 720);
                 for j in 1..k {
                     let t = a0 + sweep * j as f64 / k as f64;
                     pts.push((ctr.0 + r * t.cos(), ctr.1 + r * t.sin()));
                 }
             }
         }
+        let bbox = c.bbox();
+        let band = |y: f64| (((y - bbox.min_y) / BAND).floor().max(0.0)) as usize;
+        let mut rows = vec![Vec::new(); band(bbox.max_y) + 1];
+        let m = pts.len();
+        for i in 0..m {
+            let (a, b) = (pts[i], pts[(i + 1) % m]);
+            let top = band(a.1.max(b.1)).min(rows.len() - 1);
+            for row in &mut rows[band(a.1.min(b.1)).min(top)..=top] {
+                row.push(i as u32);
+            }
+        }
         Self {
             id,
             pts,
-            bbox: c.bbox(),
+            bbox,
+            rows,
         }
+    }
+
+    /// Distance from the contour, negative inside, when it is less than `reach`; else a value of
+    /// at least `reach` with the right sign. Asks only the edges near `p`.
+    fn near(&self, p: P, reach: f64) -> f64 {
+        let m = self.pts.len();
+        let edge = |i: u32| (self.pts[i as usize], self.pts[(i as usize + 1) % m]);
+        let row = |y: f64| ((y - self.bbox.min_y) / BAND).floor();
+        let last = self.rows.len() as f64 - 1.0;
+        // Inside: the edges crossing the line through `p` to its right, all in its band.
+        let mut inside = false;
+        let r = row(p.1);
+        if (0.0..=last).contains(&r) {
+            for &i in &self.rows[r as usize] {
+                let (a, b) = edge(i);
+                if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0
+                {
+                    inside = !inside;
+                }
+            }
+        }
+        let mut best = reach;
+        let (lo, hi) = (row(p.1 - reach).max(0.0), row(p.1 + reach).min(last));
+        if lo <= hi {
+            for row in &self.rows[lo as usize..=hi as usize] {
+                for &i in row {
+                    let (a, b) = edge(i);
+                    if p.0 < a.0.min(b.0) - best || p.0 > a.0.max(b.0) + best {
+                        continue;
+                    }
+                    best = best.min(seg_dist(p, a, b));
+                }
+            }
+        }
+        if inside { -best } else { best }
     }
 
     /// [`Obstacle::dist`] for the plan's tests.
     #[cfg(test)]
     pub fn dist_for_test(&self, p: P) -> f64 {
         self.dist(p)
+    }
+
+    /// The straight move a→b keeps at least `limit` from the contour, outside it.
+    fn clear(&self, a: P, b: P, limit: f64) -> bool {
+        if !touches(a, b, &self.bbox.grown(limit)) {
+            return true;
+        }
+        let n = self.pts.len();
+        for i in 0..n {
+            let (p, q) = (self.pts[i], self.pts[(i + 1) % n]);
+            if crossing(a, b, p, q) || seg_dist(p, a, b) < limit {
+                return false;
+            }
+        }
+        // No edge met: the move is wholly outside or wholly inside, its ends tell.
+        self.dist(a) >= limit && self.dist(b) >= limit
     }
 
     /// Distance from the contour; negative inside.
@@ -99,6 +172,14 @@ fn seg_dist(p: P, a: P, b: P) -> f64 {
 
 fn dist(a: P, b: P) -> f64 {
     (a.0 - b.0).hypot(a.1 - b.1)
+}
+
+/// The segments a–b and p–q cross.
+fn crossing(a: P, b: P, p: P, q: P) -> bool {
+    let side = |o: P, u: P, v: P| (u.0 - o.0) * (v.1 - o.1) - (u.1 - o.1) * (v.0 - o.0);
+    let (d1, d2) = (side(p, q, a), side(p, q, b));
+    let (d3, d4) = (side(a, b, p), side(a, b, q));
+    ((d1 > 0.0) != (d2 > 0.0)) && ((d3 > 0.0) != (d4 > 0.0))
 }
 
 /// How far rapids keep from free parts, and where they may go.
@@ -159,7 +240,7 @@ impl<'a> Field<'a> {
             if !o.bbox.grown(self.want).holds(p) {
                 continue;
             }
-            let d = o.dist(p);
+            let d = o.near(p, self.want);
             if d < *lim {
                 return None;
             }
@@ -216,7 +297,7 @@ impl<'a> Field<'a> {
                 if !o.bbox.grown(self.want).holds(p) {
                     continue;
                 }
-                let d = o.dist(p);
+                let d = o.near(p, self.want);
                 if best.is_none_or(|(bd, _)| d < bd) {
                     best = Some((d, o.id));
                 }
@@ -281,7 +362,7 @@ impl PartialOrd for Open {
     }
 }
 
-/// A* over a grid on `area`, then the path pulled straight: the points from `a` to `b`.
+/// The way from `a` to `b` on `area`: a grid searched (A*), coarse first, then pulled straight.
 fn search(f: &Field, a: P, b: P, area: BBox) -> Option<Vec<P>> {
     // The ends may lie on the area's edge or a little outside it (a lead from the sheet edge).
     let area = BBox {
@@ -290,8 +371,24 @@ fn search(f: &Field, a: P, b: P, area: BBox) -> Option<Vec<P>> {
         max_x: area.max_x.max(a.0).max(b.0),
         max_y: area.max_y.max(a.1).max(b.1),
     };
+    let diag = area.width().hypot(area.height());
+    let mut last = 0.0;
+    for (cells, min) in GRIDS {
+        let cell = (diag / cells).max(min);
+        if cell == last {
+            continue;
+        }
+        last = cell;
+        if let Some(way) = grid(f, a, b, &area, cell) {
+            return Some(way);
+        }
+    }
+    None
+}
+
+/// A* over a grid of `cell` mm on `area`, then the path pulled straight.
+fn grid(f: &Field, a: P, b: P, area: &BBox, cell: f64) -> Option<Vec<P>> {
     let (w, h) = (area.width(), area.height());
-    let cell = (w.hypot(h) / CELLS).max(MIN_CELL);
     let nx = ((w / cell).ceil() as usize).max(1);
     let ny = ((h / cell).ceil() as usize).max(1);
     let index = |p: P| {
@@ -416,6 +513,159 @@ fn pull(f: &Field, pts: &[P], cost: &[f64]) -> Vec<P> {
         i = j;
     }
     out
+}
+
+/// Rapids as they will go, for the cut order: round the parts cut before them where there is
+/// room ([`route`]), over one where there is none. Only the free parts near the straight move
+/// are asked, and each way is kept for the same start, end and parts cut.
+pub(crate) struct Detours {
+    /// Per toolpath: what it leaves behind once cut (an outline, or a hole wider than the slats).
+    obs: Vec<Option<Obstacle>>,
+    rules: Rules,
+    near: HashMap<(usize, usize), Vec<usize>>,
+    known: HashMap<(usize, usize, u64), (usize, f64)>,
+    /// Ways searched so far, up to [`SEARCHES`].
+    searches: usize,
+}
+
+/// Ways searched for one cut order at most (a few ms each): text, with its letters close together,
+/// would ask thousands. Past it a closed move is guessed, and the order may miss a better one.
+const SEARCHES: usize = 100;
+/// More parts near one rapid than this are not told apart (the nearest are).
+const NEAR_MAX: usize = 64;
+
+impl Detours {
+    pub fn new(obs: Vec<Option<Obstacle>>, rules: Rules) -> Self {
+        Self {
+            obs,
+            rules,
+            near: HashMap::new(),
+            known: HashMap::new(),
+            searches: 0,
+        }
+    }
+}
+
+impl Legs for Detours {
+    fn leg(
+        &mut self,
+        nodes: &[Node],
+        from: Option<usize>,
+        to: usize,
+        cut: &dyn Fn(usize) -> bool,
+    ) -> (usize, f64) {
+        let b = nodes[to].pierce;
+        let Some(f) = from else {
+            return (0, dist((0.0, 0.0), b));
+        };
+        let a = nodes[f].end;
+        let straight = dist(a, b);
+        let want = self.rules.want;
+        let obs = &self.obs;
+        let near = self.near.entry((f, to)).or_insert_with(|| {
+            let mut near: Vec<(f64, usize)> = obs
+                .iter()
+                .enumerate()
+                .filter_map(|(x, o)| o.as_ref().map(|o| (x, o)))
+                .filter(|&(x, o)| x != to && touches(a, b, &o.bbox.grown(want)))
+                .map(|(x, o)| {
+                    (
+                        dist(
+                            mid(a, b),
+                            mid((o.bbox.min_x, o.bbox.min_y), (o.bbox.max_x, o.bbox.max_y)),
+                        ),
+                        x,
+                    )
+                })
+                .collect();
+            near.sort_by(|p, q| p.0.total_cmp(&q.0));
+            near.into_iter().take(NEAR_MAX).map(|(_, x)| x).collect()
+        });
+        let mask = near
+            .iter()
+            .enumerate()
+            .filter(|&(_, &x)| cut(x))
+            .fold(0u64, |m, (k, _)| m | 1 << k);
+        if mask == 0 {
+            return (0, straight);
+        }
+        if let Some(&c) = self.known.get(&(f, to, mask)) {
+            return c;
+        }
+        let free: Vec<&Obstacle> = near
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| mask & (1 << k) != 0)
+            .filter_map(|(_, &x)| obs[x].as_ref())
+            .collect();
+        // Straight past the free parts (closer than wanted perhaps, never into the closed zone):
+        // its length; a way round is searched only where the straight move is closed.
+        let hard = self.rules.hard;
+        if free
+            .iter()
+            .all(|o| o.clear(a, b, hard.min(o.dist(a)).min(o.dist(b)) - 1e-6))
+        {
+            self.known.insert((f, to, mask), (0, straight));
+            return (0, straight);
+        }
+        // Past the budget, a closed move counts as a way round of about twice the distance.
+        if self.searches >= SEARCHES {
+            let c = (0, straight + 2.0 * self.rules.want);
+            self.known.insert((f, to, mask), c);
+            return c;
+        }
+        self.searches += 1;
+        let c = match route(a, b, &free, &self.rules) {
+            Way::Straight => (0, straight),
+            Way::Around(via, _) => {
+                let mut len = 0.0;
+                let mut at = a;
+                for &p in via.iter().chain([&b]) {
+                    len += dist(at, p);
+                    at = p;
+                }
+                (0, len)
+            }
+            Way::Over(_) => (1, straight),
+        };
+        self.known.insert((f, to, mask), c);
+        c
+    }
+
+    fn slack(&self) -> f64 {
+        // A way round a part goes out to `want` on both sides of it.
+        4.0 * self.rules.want
+    }
+}
+
+fn mid(a: P, b: P) -> P {
+    ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0)
+}
+
+/// The straight move a→b meets the box.
+fn touches(a: P, b: P, bx: &BBox) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0.0f64, 1.0f64);
+    for (p, q) in [
+        (-dx, a.0 - bx.min_x),
+        (dx, bx.max_x - a.0),
+        (-dy, a.1 - bx.min_y),
+        (dy, bx.max_y - a.1),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    t0 <= t1
 }
 
 #[cfg(test)]

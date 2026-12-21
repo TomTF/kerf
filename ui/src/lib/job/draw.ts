@@ -64,7 +64,8 @@ interface Palette {
   strong: string;
   rapid: string;
   open: string;
-  done: string;
+  /** Blue: chosen, do now. Never for what is cut (that is `rapid` grey, 11.3 B). */
+  accent: string;
   arc: string;
   head: string;
   highlight: string;
@@ -81,7 +82,7 @@ function palette(el: Element): Palette {
     strong: v('--border-strong'),
     rapid: v('--text-muted'),
     open: v('--text-2'),
-    done: v('--accent'),
+    accent: v('--accent'),
     arc: v('--arc'),
     head: v('--text'),
     highlight: v('--warn'),
@@ -183,7 +184,7 @@ function overviewInset(ctx: CanvasRenderingContext2D, sheet: Box, shown: Box, w:
   ctx.lineWidth = 1;
   ctx.fillRect(x, y, sw, sh);
   ctx.strokeRect(x, y, sw, sh);
-  ctx.strokeStyle = c.done;
+  ctx.strokeStyle = c.accent;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(x + (shown.minX - sheet.minX) * k, y + (sheet.maxY - shown.maxY) * k, (shown.maxX - shown.minX) * k, (shown.maxY - shown.minY) * k);
   ctx.restore();
@@ -392,10 +393,13 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   if (o.ghost) {
-    // Cut already: a thin grey outline, the same as in the sheet picture (11.3).
+    // Cut already in an earlier run: a thin grey outline as in the sheet picture (11.3), fainter
+    // than what this run has cut, so the legend can tell them apart.
     ctx.strokeStyle = c.rapid;
     ctx.lineWidth = CUT_WIDTH;
+    ctx.globalAlpha = 0.6;
     for (const mv of o.ghost.moves) if (mv.kind === 'cut') path(mv);
+    ctx.globalAlpha = 1;
   }
   if (o.locked?.length) lockedAreas(ctx, o.locked, T, c.rapid, c.strong);
   for (const mv of p.moves) {
@@ -434,9 +438,12 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   // Pierce points.
   for (const ct of p.contours) {
     const run = o.current != null;
-    // On the machine only the current contour's pierce is lit; those before it are done.
-    ctx.fillStyle = run ? (ct.index === o.current ? c.arc : ct.index < o.current! ? c.rapid : c.open) : ct.t0 <= o.t ? c.arc : c.open;
-    ctx.globalAlpha = run && ct.index < o.current! ? 0.6 : 1;
+    // On the machine only the current contour's pierce is lit; those before it are done. In the
+    // simulation the same by the playhead; a picture of the whole job (t infinite) lights them all.
+    const done = run ? ct.index < o.current! : Number.isFinite(o.t) && ct.t1 <= o.t;
+    const now = run ? ct.index === o.current : !Number.isFinite(o.t) || (ct.t0 <= o.t && o.t < ct.t1);
+    ctx.fillStyle = now ? c.arc : done ? c.rapid : c.open;
+    ctx.globalAlpha = done ? 0.6 : 1;
     ctx.beginPath();
     ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 3.5, 0, Math.PI * 2);
     ctx.fill();
@@ -473,7 +480,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       ctx.stroke();
       ctx.setLineDash([]);
       if (o.drills!.next === i) {
-        ctx.strokeStyle = c.done;
+        ctx.strokeStyle = c.accent;
         ctx.beginPath();
         ctx.arc(px, py, r + 5, 0, Math.PI * 2);
         ctx.stroke();
@@ -535,8 +542,8 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   if (o.corner && !o.zeroLocked) {
     // The corner as in the sheet picture of Einrichten: two legs along the sheet edges and a dot.
     const z = { x: T.x(0), y: T.y(0) };
-    ctx.strokeStyle = c.done;
-    ctx.fillStyle = c.done;
+    ctx.strokeStyle = c.accent;
+    ctx.fillStyle = c.accent;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(z.x, z.y - 22);

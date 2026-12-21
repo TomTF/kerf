@@ -1,6 +1,7 @@
 //! Shorter rapids after the nearest-next order: single toolpaths and short runs moved elsewhere
-//! (or-opt) and runs cut the other way round (2-opt). A change is kept only when it shortens the
-//! rapids, keeps every "before" rule and does not add a rapid over a part already cut.
+//! (or-opt) and runs cut the other way round (2-opt). A change is kept only when it keeps every
+//! "before" rule and its rapids, as [`Legs`] measures them, pass over fewer parts already cut,
+//! or as many and are shorter.
 
 use crate::cam::crosses;
 use crate::geom::BBox;
@@ -9,11 +10,56 @@ type P = (f64, f64);
 
 /// A toolpath as the order sees it.
 pub(crate) struct Node {
+    /// Where the rapid to it goes: its pierce, or its probe point before an edge start.
     pub pierce: P,
     pub end: P,
     pub part: usize,
     /// The box of an outline: once it is cut, rapids should not pass over it.
     pub outline: Option<BBox>,
+}
+
+/// What a rapid costs in a given order.
+pub(crate) trait Legs {
+    /// The rapid from the end of `from` (`None`: the machine zero) to `to`, with `cut(x)`: `x`
+    /// is cut before it. Returns how many parts already cut it passes over, and its length.
+    fn leg(
+        &mut self,
+        nodes: &[Node],
+        from: Option<usize>,
+        to: usize,
+        cut: &dyn Fn(usize) -> bool,
+    ) -> (usize, f64);
+    /// How much longer in a straight line a change may be and still be worth measuring: what a
+    /// way round a part can save.
+    fn slack(&self) -> f64;
+}
+
+/// Straight rapids; one passes over a part when it crosses the box of an outline cut before it,
+/// except the part just cut (its outline starts on the side facing the next one).
+pub(crate) struct Boxes;
+
+impl Legs for Boxes {
+    fn leg(
+        &mut self,
+        nodes: &[Node],
+        from: Option<usize>,
+        to: usize,
+        cut: &dyn Fn(usize) -> bool,
+    ) -> (usize, f64) {
+        let a = from.map_or((0.0, 0.0), |f| nodes[f].end);
+        let b = nodes[to].pierce;
+        let just = from.map(|f| nodes[f].part);
+        let over = (0..nodes.len())
+            .filter(|&m| cut(m) && Some(nodes[m].part) != just)
+            .filter_map(|m| nodes[m].outline.as_ref())
+            .filter(|bx| crosses(a, b, bx))
+            .count();
+        (over, dist(a, b))
+    }
+
+    fn slack(&self) -> f64 {
+        0.0
+    }
 }
 
 /// Candidates per toolpath: this many others nearest to it.
@@ -32,6 +78,7 @@ fn dist(a: P, b: P) -> f64 {
 pub(crate) fn improve(
     nodes: &[Node],
     before: &[(usize, usize)],
+    legs: &mut dyn Legs,
     mut order: Vec<usize>,
 ) -> Vec<usize> {
     let n = order.len();
@@ -64,8 +111,8 @@ pub(crate) fn improve(
     for _ in 0..ROUNDS {
         let mut better = false;
         for i in 0..n {
-            if let Some(o) = two_opt(nodes, before, &order, &follow, &mut pos, i)
-                .or_else(|| or_opt(nodes, before, &order, &led, &mut pos, i))
+            if let Some(o) = two_opt(nodes, before, legs, &order, &follow, &mut pos, i)
+                .or_else(|| or_opt(nodes, before, legs, &order, &led, &mut pos, i))
             {
                 order = o;
                 better = true;
@@ -97,6 +144,7 @@ fn hop(nodes: &[Node], order: &[usize], i: usize) -> f64 {
 fn two_opt(
     nodes: &[Node],
     before: &[(usize, usize)],
+    legs: &mut dyn Legs,
     order: &[usize],
     follow: &[Vec<usize>],
     pos: &mut [usize],
@@ -127,10 +175,10 @@ fn two_opt(
             old += hop(nodes, order, j + 1);
             new += dist(nodes[order[i]].end, nodes[order[j + 1]].pierce);
         }
-        if new < old - 1e-6 {
+        if new < old + legs.slack() - 1e-6 {
             let mut o = order.to_vec();
             o[i..=j].reverse();
-            if keeps(nodes, before, order, &o, i, j + 1, pos) {
+            if better(nodes, before, legs, order, &o, i, j + 1, pos) {
                 return Some(o);
             }
         }
@@ -143,6 +191,7 @@ fn two_opt(
 fn or_opt(
     nodes: &[Node],
     before: &[(usize, usize)],
+    legs: &mut dyn Legs,
     order: &[usize],
     led: &[Vec<usize>],
     pos: &mut [usize],
@@ -178,7 +227,7 @@ fn or_opt(
             if at < n {
                 cost += dist(tail, nodes[order[at]].pierce) - hop(nodes, order, at);
             }
-            if cost < gain - 1e-6 {
+            if cost < gain + legs.slack() - 1e-6 {
                 let mut o: Vec<usize> = Vec::with_capacity(n);
                 let run = &order[i..=last];
                 for (k, &x) in order.iter().enumerate() {
@@ -193,7 +242,7 @@ fn or_opt(
                     o.extend_from_slice(run);
                 }
                 let (lo, hi) = (i.min(at), (last + 1).max(at).min(n - 1) + 1);
-                if keeps(nodes, before, order, &o, lo, hi, pos) {
+                if better(nodes, before, legs, order, &o, lo, hi, pos) {
                     return Some(o);
                 }
             }
@@ -202,22 +251,31 @@ fn or_opt(
     None
 }
 
-/// The new order keeps every "before" rule, and its rapids at positions `lo..=hi` pass over no
-/// more parts already cut than the old ones (the rest are unchanged).
-fn keeps(
+/// The new order keeps every "before" rule, and its rapids at positions `lo..=hi` (the only ones
+/// that change: the toolpaths in between are the same set) pass over fewer parts already cut than
+/// the old ones, or as many and are shorter.
+#[allow(clippy::too_many_arguments)]
+fn better(
     nodes: &[Node],
     before: &[(usize, usize)],
+    legs: &mut dyn Legs,
     old: &[usize],
     new: &[usize],
     lo: usize,
     hi: usize,
     pos: &mut [usize],
 ) -> bool {
+    let was = span(nodes, legs, old, pos, lo, hi);
     for (k, &x) in new.iter().enumerate() {
         pos[x] = k;
     }
-    let ok = before.iter().all(|&(a, b)| pos[a] < pos[b]);
-    let ok = ok && over(nodes, new, lo, hi) <= over(nodes, old, lo, hi);
+    // A rapid is never shorter than the straight move: when those are no shorter already, the
+    // new order cannot be better, and its ways round need no search.
+    let hopeful = was.0 > 0 || straight(nodes, new, lo, hi) < was.1 - 1e-6;
+    let ok = hopeful && before.iter().all(|&(a, b)| pos[a] < pos[b]) && {
+        let now = span(nodes, legs, new, pos, lo, hi);
+        now.0 < was.0 || (now.0 == was.0 && now.1 < was.1 - 1e-6)
+    };
     // `pos` belongs to `old` for the caller.
     for (k, &x) in old.iter().enumerate() {
         pos[x] = k;
@@ -225,20 +283,30 @@ fn keeps(
     ok
 }
 
-/// Rapids at positions `lo..=hi` that pass over an outline cut before them (not the part just
-/// cut: its outline starts on the side facing the next one).
-pub(crate) fn over(nodes: &[Node], order: &[usize], lo: usize, hi: usize) -> usize {
-    let mut count = 0;
-    for k in lo.max(1)..=hi.min(order.len() - 1) {
-        let (from, to) = (nodes[order[k - 1]].end, nodes[order[k]].pierce);
-        let just = nodes[order[k - 1]].part;
-        count += order[..k]
-            .iter()
-            .filter_map(|&m| nodes[m].outline.as_ref().filter(|_| nodes[m].part != just))
-            .filter(|b| crosses(from, to, b))
-            .count();
+/// The straight moves at positions `lo..=hi` of `order`.
+fn straight(nodes: &[Node], order: &[usize], lo: usize, hi: usize) -> f64 {
+    (lo..=hi.min(order.len() - 1))
+        .map(|k| hop(nodes, order, k))
+        .sum()
+}
+
+/// The rapids at positions `lo..=hi` of `order` (`pos`: where each toolpath is in it): parts
+/// passed over and length.
+fn span(
+    nodes: &[Node],
+    legs: &mut dyn Legs,
+    order: &[usize],
+    pos: &[usize],
+    lo: usize,
+    hi: usize,
+) -> (usize, f64) {
+    let mut sum = (0, 0.0);
+    for k in lo..=hi.min(order.len() - 1) {
+        let from = k.checked_sub(1).map(|p| order[p]);
+        let (over, len) = legs.leg(nodes, from, order[k], &|x| pos[x] < k);
+        sum = (sum.0 + over, sum.1 + len);
     }
-    count
+    sum
 }
 
 #[cfg(test)]
@@ -268,11 +336,11 @@ mod tests {
             .map(|(i, &x)| node(x, 0.0, i))
             .collect();
         let start: Vec<usize> = (0..nodes.len()).collect();
-        let free = improve(&nodes, &[], start.clone());
+        let free = improve(&nodes, &[], &mut Boxes, start.clone());
         assert!(length(&nodes, &free) < length(&nodes, &start) - 1.0);
         assert!((length(&nodes, &free) - 60.0).abs() < 1e-9, "{free:?}");
         // 50 before 5: the far point must stay early.
-        let kept = improve(&nodes, &[(1, 7)], start.clone());
+        let kept = improve(&nodes, &[(1, 7)], &mut Boxes, start.clone());
         let p = |x: usize| kept.iter().position(|&k| k == x).unwrap();
         assert!(p(1) < p(7));
         assert!(length(&nodes, &kept) <= length(&nodes, &start));

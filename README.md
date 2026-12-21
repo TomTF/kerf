@@ -60,7 +60,7 @@ The app has four areas in the left rail: **Draw**, **Cut**, **Machine** and **Li
 - **Kerf compensation** in the app; true arcs stay arcs (no G41/G42). Outer contours clockwise, holes counterclockwise.
 - **Lead-in and lead-out** as a quarter arc toward the scrap side, only at outer corners or on edges, never at inner corners. Lead-ins avoid neighboring parts.
 - **Small holes** (under 2.5 × sheet thickness): lead-in from the center, lower feed rate, THC off, overburn.
-- **Order:** holes before the outer contour, nested parts from the inside out, short travel (nearest neighbor, improved with 2-opt and Or-opt) that avoids passing over parts already cut.
+- **Order:** holes before the outer contour, nested parts from the inside out, short travel (nearest neighbor, improved with 2-opt and Or-opt, first on straight lines, then with the rapids as they will go: round parts already cut, fewest passes over a part first, then length).
 - **Rapids round cut parts:** once an outline is cut, the part is free and can tip up. Later rapids go round it (and round slugs wider than the table slats) with the air set under Cut › "Lead-ins, holes, rapids" plus the torch radius, never closer than 2 mm, and stay on the sheet. Each detour point is its own `G0` with a comment (`(around contour 8)`). Where there is no room the rapid stays straight and the check says so.
 - If parts are too close together, no job is created, and the app says why. Below the sheet: number of pierces, cut length and time.
 

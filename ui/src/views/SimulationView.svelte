@@ -395,12 +395,14 @@
     height: 3px;
     border-radius: 2px;
   }
+  /* As drawn (11.3 B): cut is a thin grey line, cut in an earlier run the same, fainter. */
   .sw.done {
-    background: var(--accent);
+    height: 2px;
+    background: var(--text-muted);
   }
   .sw.before {
-    height: 4px;
-    background: color-mix(in srgb, var(--text-muted) 30%, transparent);
+    height: 2px;
+    background: color-mix(in srgb, var(--text-muted) 60%, transparent);
   }
   .sw.arc {
     background: var(--arc);
@@ -409,13 +411,16 @@
     background: var(--text-2);
   }
   .sw.rapid {
+    height: 2px;
+    opacity: 0.6;
     background: repeating-linear-gradient(90deg, var(--text-muted) 0 4px, transparent 4px 8px);
   }
+  /* Pierce points to come are light like open paths; the current one orange, done ones grey. */
   .legend .dot {
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--arc);
+    background: var(--text-2);
   }
   /* The checks scroll; the next step stays below them, always in view. */
   aside {

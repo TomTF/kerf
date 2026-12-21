@@ -719,7 +719,7 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         });
     }
     let mut out = if improve {
-        shorter_rapids(out, &shapes)
+        shorter_rapids(out, &shapes, cut, o)
     } else {
         out
     };
@@ -735,39 +735,54 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
 /// starts (its probe point, or its pierce), past every outline cut before and every hole wider
 /// than the slats. See [`route`].
 fn rapids_around(tps: &mut [Toolpath], cut: &CutParams, o: &CamOptions) {
-    if o.rapid_clearance <= 0.0 || tps.len() < 2 {
+    let Some(rules) = rapid_rules(tps, cut, o) else {
         return;
-    }
-    let hard = 2.0 + cut.kerf / 2.0;
-    let rules = route::Rules {
-        hard,
-        want: (o.rapid_clearance + o.torch_radius + cut.kerf / 2.0).max(hard),
-        region: reach(tps, o),
     };
     let mut free: Vec<route::Obstacle> = Vec::new();
     for i in 0..tps.len() {
         if i > 0 {
             let from = tps[i - 1].end();
-            let to = if tps[i].start == Start::Pierce {
-                tps[i].pierce
-            } else {
-                tps[i].probe.unwrap_or(tps[i].pierce)
-            };
             let obs: Vec<&route::Obstacle> = free.iter().collect();
-            if let route::Way::Around(via, id) = route::route(from, to, &obs, &rules) {
+            if let route::Way::Around(via, id) = route::route(from, rapid_to(&tps[i]), &obs, &rules)
+            {
                 tps[i].via = via;
                 tps[i].around = Some(id);
             }
         }
-        let tp = &tps[i];
-        let wide = |c: &Contour| {
-            let b = c.bbox();
-            o.slat_spacing > 0.0 && b.width().min(b.height()) > o.slat_spacing
-        };
-        if tp.kind == PathKind::Outer || wide(&tp.path) {
-            free.push(route::Obstacle::new(i, &tp.path));
+        if frees(&tps[i], o) {
+            free.push(route::Obstacle::new(i, &tps[i].path));
         }
     }
+}
+
+/// How rapids keep off parts cut free (Entwurf M13); `None`: they go straight.
+fn rapid_rules(tps: &[Toolpath], cut: &CutParams, o: &CamOptions) -> Option<route::Rules> {
+    if o.rapid_clearance <= 0.0 || tps.len() < 2 {
+        return None;
+    }
+    let hard = 2.0 + cut.kerf / 2.0;
+    Some(route::Rules {
+        hard,
+        want: (o.rapid_clearance + o.torch_radius + cut.kerf / 2.0).max(hard),
+        region: reach(tps, o),
+    })
+}
+
+/// Where the rapid to a toolpath goes: its pierce, or the probe point before an edge start.
+fn rapid_to(tp: &Toolpath) -> (f64, f64) {
+    if tp.start == Start::Pierce {
+        tp.pierce
+    } else {
+        tp.probe.unwrap_or(tp.pierce)
+    }
+}
+
+/// Once cut, the toolpath leaves something free that rapids go round: a part (its outline), or
+/// a slug wider than the slats, which can stay standing.
+fn frees(tp: &Toolpath, o: &CamOptions) -> bool {
+    let b = tp.path.bbox();
+    tp.kind == PathKind::Outer
+        || (o.slat_spacing > 0.0 && b.width().min(b.height()) > o.slat_spacing)
 }
 
 /// Where rapids may go: as far as the cuts, their leads, pierce and probe points reach, and the
@@ -806,11 +821,16 @@ fn reach(tps: &[Toolpath], o: &CamOptions) -> BBox {
 
 /// The toolpaths reordered for shorter rapids ([`order::improve`]). A part's holes stay before
 /// its outline, and a part in another part's hole before that hole.
-fn shorter_rapids(tps: Vec<Toolpath>, shapes: &[Shape]) -> Vec<Toolpath> {
+fn shorter_rapids(
+    tps: Vec<Toolpath>,
+    shapes: &[Shape],
+    cut: &CutParams,
+    o: &CamOptions,
+) -> Vec<Toolpath> {
     let nodes: Vec<Node> = tps
         .iter()
         .map(|t| Node {
-            pierce: t.pierce,
+            pierce: rapid_to(t),
             end: t.end(),
             part: t.part,
             outline: (t.kind == PathKind::Outer).then(|| t.path.bbox()),
@@ -836,7 +856,22 @@ fn shorter_rapids(tps: Vec<Toolpath>, shapes: &[Shape]) -> Vec<Toolpath> {
             }
         }
     }
-    let order = order::improve(&nodes, &before, (0..tps.len()).collect());
+    // With rapids round free parts, the order weighs the ways round and the rapids with no room
+    // as they will be; else straight rapids and the boxes of the outlines.
+    let order = match rapid_rules(&tps, cut, o) {
+        Some(rules) => {
+            let obs = tps
+                .iter()
+                .enumerate()
+                .map(|(i, t)| frees(t, o).then(|| route::Obstacle::new(i, &t.path)))
+                .collect();
+            // First on straight lines (quick), then the ways round: never worse than straight.
+            let first =
+                order::improve(&nodes, &before, &mut order::Boxes, (0..tps.len()).collect());
+            order::improve(&nodes, &before, &mut route::Detours::new(obs, rules), first)
+        }
+        None => order::improve(&nodes, &before, &mut order::Boxes, (0..tps.len()).collect()),
+    };
     let mut slots: Vec<Option<Toolpath>> = tps.into_iter().map(Some).collect();
     order.into_iter().filter_map(|k| slots[k].take()).collect()
 }
@@ -1945,6 +1980,140 @@ mod tests {
             .into_iter()
             .find(|c| c.material == "Baustahl" && c.thickness == 3.0)
             .unwrap()
+    }
+
+    /// Rapids of `tps` in this order as they will go: parts passed over, length.
+    fn routed(tps: &[Toolpath], order: &[usize], cut: &CutParams, o: &CamOptions) -> (usize, f64) {
+        use crate::order::Legs;
+        let nodes: Vec<Node> = tps
+            .iter()
+            .map(|t| Node {
+                pierce: rapid_to(t),
+                end: t.end(),
+                part: t.part,
+                outline: None,
+            })
+            .collect();
+        let obs = tps
+            .iter()
+            .enumerate()
+            .map(|(i, t)| frees(t, o).then(|| route::Obstacle::new(i, &t.path)))
+            .collect();
+        let mut legs = route::Detours::new(obs, rapid_rules(tps, cut, o).unwrap());
+        let mut pos = vec![0; tps.len()];
+        for (k, &x) in order.iter().enumerate() {
+            pos[x] = k;
+        }
+        (0..order.len()).fold((0, 0.0), |s, k| {
+            let (over, len) =
+                legs.leg(&nodes, k.checked_sub(1).map(|p| order[p]), order[k], &|x| {
+                    pos[x] < k
+                });
+            (s.0 + over, s.1 + len)
+        })
+    }
+
+    /// The cut order weighs the rapids as they will go, round the parts cut before them: its
+    /// rapids are never longer, nor pass over more parts, than in the order chosen on straight
+    /// lines, and in close layouts they are shorter.
+    #[test]
+    fn the_order_counts_the_ways_round() {
+        let cut = steel3();
+        let o = CamOptions::default();
+        let shapes = [
+            Template::HolePlate {
+                w: 120.0,
+                h: 80.0,
+                r: 5.0,
+                hole_d: 14.0,
+                inset: 20.0,
+                nx: 2,
+                ny: 1,
+            },
+            Template::Ring {
+                d: 90.0,
+                d_in: 40.0,
+            },
+            Template::Rect {
+                w: 60.0,
+                h: 140.0,
+                r: 0.0,
+            },
+            Template::HolePlate {
+                w: 70.0,
+                h: 70.0,
+                r: 0.0,
+                hole_d: 10.0,
+                inset: 15.0,
+                nx: 2,
+                ny: 2,
+            },
+        ];
+        let mut better = 0;
+        for (n, gap) in [
+            (0usize, 6.0),
+            (1, 10.0),
+            (2, 16.0),
+            (3, 25.0),
+            (4, 40.0),
+            (5, 8.0),
+        ] {
+            let mut parts = Vec::new();
+            let mut x = 10.0;
+            for k in 0..14 {
+                let t = shapes[(k * (n + 1) + k / 3) % shapes.len()].clone();
+                let sh = t.shape().unwrap();
+                let b = sh.outer.bbox();
+                let y = 10.0 + ((k * 7 + n) % 3) as f64 * 150.0;
+                parts.push(part(t, x, y));
+                if k % 3 == 2 {
+                    x += b.width() + gap;
+                }
+            }
+            let mut tps = plan_with(&parts, &cut, &o, false).toolpaths;
+            for t in &mut tps {
+                t.via.clear();
+                t.around = None;
+            }
+            let shapes: Vec<Shape> = parts.iter().map(|p| placed(&p.shape, p)).collect();
+            let at = |order: &[usize]| routed(&tps, order, &cut, &o);
+            let index = |done: Vec<Toolpath>| -> Vec<usize> {
+                done.iter()
+                    .map(|t| {
+                        (0..tps.len())
+                            .find(|&k| {
+                                tps[k].pierce == t.pierce
+                                    && tps[k].kind == t.kind
+                                    && tps[k].part == t.part
+                            })
+                            .unwrap()
+                    })
+                    .collect()
+            };
+            let straight = index(shorter_rapids(
+                tps.clone(),
+                &shapes,
+                &cut,
+                &CamOptions {
+                    rapid_clearance: 0.0,
+                    ..o.clone()
+                },
+            ));
+            let round = index(shorter_rapids(tps.clone(), &shapes, &cut, &o));
+            let (s1, s2) = (at(&straight), at(&round));
+            println!(
+                "gap {gap}: {} paths, on straight lines {s1:?}, with the ways round {s2:?}",
+                tps.len()
+            );
+            assert!(
+                s2.0 < s1.0 || (s2.0 == s1.0 && s2.1 <= s1.1 + 1e-6),
+                "{s1:?} {s2:?}"
+            );
+            if s2.0 < s1.0 || s2.1 < s1.1 - 1.0 {
+                better += 1;
+            }
+        }
+        assert!(better > 0);
     }
 
     /// The demo job of 20 mm steel (Entwurf M13): two base plates and two rings along the sheet
