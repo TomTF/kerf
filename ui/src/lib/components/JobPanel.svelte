@@ -35,8 +35,13 @@
     const c = setup.current.sheet.parts.find((x) => x.id === 'corner');
     return !!c?.now && !c.set;
   });
+  /**
+   * The torch as a ring wherever the machine knows where it is: after the homing (or while the
+   * corner is set), with a fresh report, and not while a job runs (then the picture follows the job).
+   */
   const torchNow = $derived.by((): [number, number, number] | null => {
-    const w = cornerOpen && !machine.stale ? machine.status?.wpos : null;
+    const known = cornerOpen || machine.homed;
+    const w = known && !machine.stale && job.run === 'idle' ? machine.status?.wpos : null;
     return w ? [w.x, w.y, w.z] : null;
   });
   const running = $derived(job.run === 'running');
@@ -152,7 +157,7 @@
           torch={torchNow}
         />
       </button>
-      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen}<p class="legend">{t.cornerHere}</p>{/if}
+      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen}<p class="legend">{t.cornerHere}</p>{:else if torchNow}<p class="legend">{t.torchHere}</p>{/if}
     {/if}
     <p class="facts mono">{factLine}</p>
     {#if job.rotation}<p class="muted">{t.facts.rotated}: {rotationText(job.rotation)}</p>{/if}

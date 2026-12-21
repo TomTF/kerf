@@ -133,6 +133,8 @@ export const jobEn: typeof jobDe = {
     },
     preview: 'View preview',
     cornerHere: 'Blue: the front left corner, move the torch there. The ring is the torch.',
+    /** Under the picture once the torch is shown outside the corner step. */
+    torchHere: 'The ring is the torch.',
     confirmLabel: 'Confirm start',
     thc: {
       off: 'THC not connected. It still controls height on its own, but Kerf sees no voltage and no fault.',
