@@ -80,17 +80,21 @@
   /**
    * The same across: a picture wider than the area shows more of the sheet at the sides, not
    * strips where the sheet beyond the break line would show through (Nutzer 21.12.). The extra
-   * width goes to the right, away from the corner, as far as the sheet goes; the rest to the left.
+   * width goes to the right, away from the corner, as far as the sheet goes, then to the left as
+   * far as the sheet goes; what is left beyond both edges is split evenly, so the whole sheet sits
+   * in the middle (its empty hint with it, not across its edge).
    */
   const extraW = $derived(Math.max(0, (fitH * size.w) / size.h - fitW));
   const vw = $derived(fitW + extraW);
   const toRight = $derived(Math.min(extraW, Math.max(0, sheet.w - area.maxX)));
+  const toLeft = $derived(Math.min(extraW - toRight, Math.max(0, area.minX)));
+  const beyond = $derived(extraW - toRight - toLeft);
   /** Screen pixels per mm (the view keeps its aspect). */
   const scale = $derived(Math.min(size.w / vw, size.h / vh));
   /** Text 13 px high on screen, whatever the zoom. */
   const font = $derived(13 / scale);
   // In screen coordinates (Y down) the sheet's top edge is at 0.
-  const x0 = $derived(area.minX - pad - (extraW - toRight));
+  const x0 = $derived(area.minX - pad - toLeft - beyond / 2);
   const y0 = $derived(sheet.h - area.maxY - padTop - extra);
   const viewBox = $derived(`${x0} ${y0} ${vw} ${vh}`);
   /**
