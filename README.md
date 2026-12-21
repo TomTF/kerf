@@ -4,6 +4,8 @@
 
 Kerf is CAD, CAM and control panel in one desktop app (Tauri 2, Rust, Svelte 5) for a self-built CNC plasma table. You draw a part or open a DXF file, lay the parts out on the sheet, check the job in the preview and cut it, all from the same touch laptop. The machine behind it: FluidNC on the Elecrow Corgi, a Hypertherm Powermax 45 SYNC, a self-built torch height control (THC) with an ESP32 and a laser crosshair beside the torch. A built-in simulator lets you try everything without a machine.
 
+**Try it in the browser:** [tomtf.github.io/kerf](https://tomtf.github.io/kerf/) is the web demo. Choose **Try without a machine** on the start card. A [simulated job](https://tomtf.github.io/kerf/?connect&demo&job=sheet&ready&view=machine) opens straight in the preview. More under [Web demo](#web-demo).
+
 > **Language:** the user interface is in English and German. Switch it on the start screen or under Settings; by default it follows the system language. This README uses the English labels; the German UI shows the German names.
 
 ![Cut view: eight parts on the sheet, with pierce points and cut order](docs/screenshots/cut-sheet.png)
@@ -227,6 +229,24 @@ You don't need a machine to try Kerf. The simulator (`crates/kerf-sim`) is built
 - It has a simulated SD card and a simulated THC on `/thc`, which is coupled to torch, THC enable and Z.
 
 Not modelled: acceleration, G18/G19 arcs and G28/G30/G92. The simulator can also be started on its own (`npm run sim`, then `ws://127.0.0.1:8081/`). While it is connected, the top bar shows "Simulator · does not cut".
+
+### Web demo
+
+[tomtf.github.io/kerf](https://tomtf.github.io/kerf/) is the user interface without the desktop app:
+
+- Drawing, the sheet layout, the CAM with its preview and the G-code are the real ones; the CAM core runs as WebAssembly in the browser.
+- The machine is a stand-in written in TypeScript, not `kerf-sim`. It answers roughly like the controller, but less strictly.
+- It cannot reach a real machine: for that you need the desktop app.
+- Settings and parts stay in the browser's local storage. Nothing is sent anywhere.
+
+The demo is the plain web build on the `gh-pages` branch, built with relative paths. To update it after a release, build it and push the result as the new state of that branch:
+
+```powershell
+npm run build:wasm
+npx vite build --base ./ --outDir dist-pages   # lands in ui/dist-pages
+```
+
+Copy the contents of `ui/dist-pages` into a checkout of `gh-pages`, add an empty `.nojekyll`, commit, and push.
 
 ## Building and development
 
