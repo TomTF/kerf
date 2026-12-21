@@ -240,6 +240,7 @@ export const jobEn: typeof jobDe = {
         cutAgain: (ago: string) => `This job already ran with this corner (${ago}). Is a new sheet in place?`,
         cutAgainTick: 'Yes, a new sheet lies here',
         notTouredTick: 'I start without having traced the holes',
+        drillTick: (n: number) => (n === 1 ? 'The start hole ⌀ 8 mm is drilled (B1, list in Cut)' : `All ${n} start holes ⌀ 8 mm are drilled (B1–B${n}, list in Cut)`),
       },
       open: (list: string) => `Open: ${list}.`,
       startSim: 'Simulate',

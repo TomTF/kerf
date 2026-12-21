@@ -26,7 +26,7 @@ const entry = (material: string, thickness: number): CutParams => ({
   checked: false,
 });
 
-const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown, hole: false }));
+const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown, hole: false, options: null as unknown }));
 
 vi.mock('./wasm', () => {
   class CamError extends Error {}
@@ -63,6 +63,7 @@ vi.mock('./wasm', () => {
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
     /** With `fake.warn`, one planner warning in the language of the options, as the core words it. */
     plan: (job: { parts: unknown[]; options?: { lang?: string } }) => ({
+      ...((fake.options = job.options), {}),
       gcode: '',
       warnings: fake.warn ? [job.options?.lang === 'en' ? `${job.parts.length}: hole left out` : `${job.parts.length}: Loch weggelassen`] : [],
       toolpaths: [],
@@ -631,5 +632,50 @@ describe('a hole pattern as the job of Schneiden', () => {
     const plate = await loaded();
     plate.add(square(), 'A', 1);
     expect(plate.takeReplaced()).toBeNull();
+  });
+});
+
+describe('a sheet too thick to pierce (edge start)', () => {
+  const thick = (): CutParams => ({ ...entry('Baustahl', 20), feed: 170, pierceHeight: 3.2, pierceDelay: 1.5, cutHeight: 3.2, edgeStart: true });
+  type EdgeOptions = { sheet?: [number, number][]; edgeHoles?: string; avoid?: number[][] };
+
+  it('plans the job with the sheet edge instead of holding it back', async () => {
+    fake.table = [entry('Baustahl', 3), thick()];
+    const plate = await loaded();
+    plate.add(square(), 'A', 1);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 20);
+    expect(plate.blocker).toBeNull();
+    expect(plate.planned).not.toBeNull();
+    const o = fake.options as EdgeOptions;
+    expect(o.sheet).toEqual([[0, 0], [1000, 0], [1000, 1500], [0, 1500]]);
+    expect(o.edgeHoles).toBe('drill');
+    expect(o.avoid).toEqual([]);
+  });
+
+  it('remembers "outline only" and leaves the thin-web check out then', async () => {
+    fake.table = [entry('Baustahl', 3), thick()];
+    fake.hole = true;
+    let plate = await loaded();
+    plate.add(square(), 'A', 1);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 20);
+    // The hole sits 6 mm from the edge: too thin a web for 20 mm, while the hole is cut.
+    expect(plate.thinWebs.length).toBe(1);
+    plate.setEdgeHoles('skip');
+    expect(plate.thinWebs).toEqual([]);
+    expect(plate.blocker).toBeNull();
+    // The plan is made when asked for.
+    expect(plate.planned).not.toBeNull();
+    expect((fake.options as EdgeOptions).edgeHoles).toBe('skip');
+    plate = await loaded();
+    expect(plate.edgeHoles).toBe('skip');
+  });
+
+  it('gives the planner no sheet edge for a sheet that can be pierced', async () => {
+    fake.options = null;
+    const plate = await loaded();
+    plate.add(square(), 'A', 1);
+    plate.setCut('Maschinenbrenner', 'Baustahl', 3);
+    expect(plate.planned).not.toBeNull();
+    expect((fake.options as EdgeOptions).sheet).toBeUndefined();
   });
 });

@@ -22,6 +22,7 @@
   import { startButton } from '../setup';
   import { setup } from '../setup-state.svelte';
   import { tourMissing } from '../holes-setup';
+  import { startHoles } from '../job/start-holes';
   import { holeSetup } from '../hole-setup.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { phase } from '../phase-state.svelte';
@@ -152,14 +153,27 @@
 
   /** The amber tick: a corner or sheet that may not match, or holes not traced (Starten waits for it). */
   const caution = $derived(confirmation?.sheet.caution ?? (untoured && !simulated ? { tick: m().preflight.confirm.sheet.notTouredTick } : null));
-  const waitsTick = $derived(!!caution && !confirm.ticked);
+  /**
+   * Start holes the job needs (thick sheet, Entwurf Kanten-Anschnitt): without them the torch
+   * fires over solid 20 mm. The simulator fires nothing and does not ask.
+   */
+  const drills = $derived(p && !simulated ? startHoles(p.lines).length : 0);
+  let cautionOk = $state(false);
+  let drillsOk = $state(false);
+  const waitsTick = $derived((!!caution || drills > 0) && !confirm.ticked);
   $effect(() => {
-    confirm.needTick = !!caution;
+    confirm.needTick = !!caution || drills > 0;
   });
-  // Another case while the dialog is open: the tick of the case before does not count.
+  $effect(() => {
+    confirm.ticked = (!caution || cautionOk) && (drills === 0 || drillsOk);
+  });
+  // Another case while the dialog is open, or the dialog closed: the ticks before do not count.
   $effect(() => {
     void caution?.tick;
-    confirm.ticked = false;
+    void drills;
+    void confirm.open;
+    cautionOk = false;
+    drillsOk = false;
   });
   /** The job's outline on the small sheet picture; a turned job is drawn by its angle only. */
   const outline = $derived(p?.bounds && !job.rotation ? p.bounds : null);
@@ -206,8 +220,14 @@
       </div>
       {#if caution}
         <label class="tick">
-          <input type="checkbox" checked={confirm.ticked} onchange={(e) => (confirm.ticked = e.currentTarget.checked)} />
+          <input type="checkbox" checked={cautionOk} onchange={(e) => (cautionOk = e.currentTarget.checked)} />
           <span>{caution.tick}</span>
+        </label>
+      {/if}
+      {#if drills > 0}
+        <label class="tick">
+          <input type="checkbox" checked={drillsOk} onchange={(e) => (drillsOk = e.currentTarget.checked)} />
+          <span>{m().preflight.confirm.sheet.drillTick(drills)}</span>
         </label>
       {/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}

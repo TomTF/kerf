@@ -10,7 +10,7 @@
 //! The simulator puts the position on the step grid after each probe, as FluidNC does: Kerf
 //! restates X and Y after probing, or the first arc would fail with `error:33`.
 
-use kerf_cam::cam::{CamOptions, plan};
+use kerf_cam::cam::{CamOptions, EdgeHoles, plan};
 use kerf_cam::gcode::program;
 use kerf_cam::nest::{Sheet, arrange};
 use kerf_cam::table::{CutParams, builtin};
@@ -251,4 +251,32 @@ fn text_runs_on_the_controller() {
     )
     .unwrap();
     assert!(run_both(&sign, false) > 500);
+}
+
+/// A 20 mm sheet is too thick to pierce: outlines start at the sheet edge, holes over drilled
+/// start holes or not at all. The controller runs both without an alarm, with soft limits on
+/// (the edge start sits at X0 or Y0, the sheet corner).
+#[test]
+fn thick_sheet_edge_start_runs_on_the_controller() {
+    let cut = steel(20.0);
+    assert!(cut.edge_start);
+    for holes in [EdgeHoles::Drill, EdgeHoles::Skip] {
+        for lang in [Lang::De, Lang::En] {
+            let o = CamOptions {
+                lang,
+                sheet: Some(vec![
+                    (0.0, 0.0),
+                    (1000.0, 0.0),
+                    (1000.0, 1500.0),
+                    (0.0, 1500.0),
+                ]),
+                edge_holes: holes,
+                ..CamOptions::default()
+            };
+            let p = plan(&demo_sheet(), &cut, &o);
+            assert!(!p.toolpaths.is_empty());
+            let g = program("Sim", &p, &cut, &o).expect("program");
+            run(&g, true).unwrap();
+        }
+    }
 }

@@ -19,6 +19,18 @@ use serde::{Deserialize, Serialize};
 
 /// Pierce points stay this far from the part edge (mm): the pierce crater is about 3 mm wide.
 const PIERCE_CLEAR: f64 = 2.5;
+/// Start hole for a sheet too thick to pierce (mm): drilled before the job, the torch starts over
+/// it as over an edge (Entwurf Kanten-Anschnitt).
+pub const DRILL_DIAMETER: f64 = 8.0;
+/// A lead-in from the sheet edge longer than this gets a warning (mm).
+pub const EDGE_LEAD_WARN: f64 = 50.0;
+/// An edge start probes the sheet on its lead-in, this far inside the edge at most (mm): over
+/// the edge itself the floating head would find nothing.
+const EDGE_PROBE_IN: f64 = 10.0;
+/// Lead-ins from the sheet edge tried per part at most, shortest first.
+const EDGE_TRIES: usize = 600;
+/// Weight of the distance from a lead's edge point to the next part against the lead's length.
+const EDGE_TOWARDS: f64 = 0.05;
 /// A start split inside a segment keeps at least this much of it on both sides (mm).
 const MIN_PIECE: f64 = 0.05;
 /// The compensated path may lose detail up to this size (mm): tiny arcs from the kerf offset of
@@ -61,6 +73,42 @@ pub struct CamOptions {
     /// A hole pattern for a part already on the table ("Nur Löcher"): every part's holes are
     /// cut, its outline is not (it only stands for the drawing's extent).
     pub holes_only: bool,
+    /// The sheet's outline in work coordinates (a rectangle or the traced free shape). Needed for
+    /// a cut that starts at the sheet edge ([`CutParams::edge_start`]).
+    pub sheet: Option<Vec<(f64, f64)>>,
+    /// Holes in a sheet too thick to pierce: from start holes, or not cut at all.
+    pub edge_holes: EdgeHoles,
+    /// Areas of the sheet cut away before (min x, min y, max x, max y): a lead from the sheet
+    /// edge must not cross one, the arc would go out over the gap.
+    pub avoid: Vec<(f64, f64, f64, f64)>,
+}
+
+/// Holes in a sheet too thick to pierce (Entwurf Kanten-Anschnitt, decided 21.12.2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EdgeHoles {
+    /// Start holes ⌀ [`DRILL_DIAMETER`] are drilled first; the torch starts over them.
+    #[default]
+    Drill,
+    /// Only the outlines are cut, the holes are left.
+    Skip,
+}
+
+/// How a cut starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Start {
+    /// Pierce at pierce height, wait, down to cut height.
+    #[default]
+    Pierce,
+    /// At cut height over the sheet edge, wait until the arc is through the edge.
+    Edge,
+    /// At cut height over a drilled start hole, the same as an edge.
+    Drill,
+}
+
+fn is_pierce(s: &Start) -> bool {
+    *s == Start::Pierce
 }
 
 impl Default for CamOptions {
@@ -78,6 +126,9 @@ impl Default for CamOptions {
             probe_feed: 1000.0,
             lang: Lang::De,
             holes_only: false,
+            sheet: None,
+            edge_holes: EdgeHoles::Drill,
+            avoid: Vec::new(),
         }
     }
 }
@@ -132,6 +183,13 @@ pub struct Toolpath {
     /// a slot narrower than the kerf.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hole: Option<usize>,
+    /// How the cut starts: a pierce, or over the sheet edge or a start hole at `pierce`.
+    #[serde(default, skip_serializing_if = "is_pierce")]
+    pub start: Start,
+    /// Where the sheet is probed before an edge or start-hole start (on solid sheet); none: the
+    /// last probe's zero holds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe: Option<(f64, f64)>,
 }
 
 impl Toolpath {
@@ -232,6 +290,24 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             }
         })
         .collect();
+    // Too thick to pierce: every cut starts at the sheet edge or over a start hole.
+    let edge = cut.edge_start;
+    let skip_holes = edge && o.edge_holes == EdgeHoles::Skip;
+    let sheet: &[(f64, f64)] = o.sheet.as_deref().unwrap_or(&[]);
+    if edge && !o.holes_only && sheet.len() < 3 {
+        warnings.push(
+            l.pick(
+                "Blechkante unbekannt: ohne Blech kein Anschnitt an der Kante",
+                "sheet edge unknown: no edge start without a sheet",
+            )
+            .into(),
+        );
+        return Plan {
+            toolpaths: vec![],
+            warnings,
+            parts: names,
+        };
+    }
     let shapes: Vec<Shape> = parts.iter().map(|p| placed(&p.shape, p)).collect();
     // Compensated paths of every part first: the leads of one part are checked against the
     // paths of its neighbours.
@@ -242,6 +318,9 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         let mut holes = Vec::new();
         let mut wrong = None;
         for (n, h) in s.holes.iter().enumerate() {
+            if skip_holes {
+                continue;
+            }
             let size = hole_size(h);
             if size < cut.thickness && size > cut.kerf {
                 warnings.push(l.pick(
@@ -306,7 +385,9 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                             "{name}: slot narrower than the kerf: the inner shape is cut on its own, the slot stays closed"
                         ),
                     ));
-                    holes.push((None, c));
+                    if !skip_holes {
+                        holes.push((None, c));
+                    }
                 }
                 Some(outline)
             }
@@ -392,6 +473,8 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
         };
         let near = neighbours(i);
         let mut tps = Vec::new();
+        // Every hole of the part: a probe beside a start hole stays off them.
+        let all_holes: Vec<Contour> = holes.iter().flat_map(|h| h.1.iter().cloned()).collect();
         for (n, pieces) in holes {
             for piece in pieces {
                 // A void has no drawn hole: its path plus the kerf is as large as the opening.
@@ -401,6 +484,25 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                 };
                 let (mut tp, note) = hole_path(i, drawn, piece, cut, o, &near);
                 tp.hole = n;
+                if edge && !drill_start(&mut tp, &outline, &all_holes, o.overburn) {
+                    let hole = n.map_or_else(
+                        || l.pick("Innenform", "inner shape").into(),
+                        |n| format!("{} {}", l.pick("Loch", "hole"), n + 1),
+                    );
+                    warnings.push(l.pick(
+                        format!(
+                            "{}: {hole} ist zu klein für eine Startbohrung ⌀ {} mm und wird nicht geschnitten, besser ganz bohren",
+                            names[i],
+                            DRILL_DIAMETER
+                        ),
+                        format!(
+                            "{}: {hole} is too small for a start hole ⌀ {} mm and is not cut, better drill it",
+                            names[i],
+                            DRILL_DIAMETER
+                        ),
+                    ));
+                    continue;
+                }
                 let what = match note {
                     HoleNote::Fine => None,
                     HoleNote::Touches => Some(touches(l)),
@@ -419,7 +521,20 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
                 tps.push(tp);
             }
         }
-        others[i] = near;
+        // A lead from the sheet edge can cross the whole sheet: every other part is in its way.
+        others[i] = if edge {
+            Others {
+                near: obstacles
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, ob)| ob)
+                    .collect(),
+                gap: k,
+            }
+        } else {
+            near
+        };
         prepared.push((i, tps, outline));
     }
 
@@ -427,6 +542,21 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     // (a part tipped up by the cut can catch the torch). A part's holes come first, nearest
     // first, so the part does not drop or move before they are cut; then its outline, which
     // starts at the point facing the next part, so the rapid away from it does not cross it.
+    // A sheet too thick to pierce: where each outline's lead from the edge starts and where it
+    // reaches the outline, so the order sees the real rapids (the final lead may differ a little,
+    // it faces the next part).
+    let edge_pre: std::collections::HashMap<usize, ((f64, f64), (f64, f64))> =
+        if edge && !o.holes_only {
+            prepared
+                .iter()
+                .filter_map(|(i, _, c)| {
+                    let t = edge_outer(*i, c, sheet, centre(c), cut, o, &others[*i])?;
+                    Some((*i, (t.pierce, (t.path.verts[0].x, t.path.verts[0].y))))
+                })
+                .collect()
+        } else {
+            Default::default()
+        };
     let mut out = Vec::new();
     let mut at = (0.0, 0.0);
     let mut done: Vec<BBox> = Vec::new();
@@ -435,14 +565,18 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     loop {
         // Where the torch leaves the open part (its outline, facing `to`), else where it is.
         let exit = |to: (f64, f64)| match &open {
+            Some((i, _)) if edge_pre.contains_key(i) => edge_pre[i].1,
             Some((_, c)) => {
                 let (seg, t, _) = c.nearest_point(to);
                 point_on(c.verts[seg], c.verts[(seg + 1) % c.verts.len()], t)
             }
             None => at,
         };
-        let target = |(_, holes, c): &(usize, Vec<Toolpath>, Contour)| {
-            let to = entry(holes, c, exit(centre(c)));
+        let target = |(i, holes, c): &(usize, Vec<Toolpath>, Contour)| {
+            let to = match edge_pre.get(i) {
+                Some(&(pierce, _)) if holes.is_empty() => pierce,
+                _ => entry(holes, c, exit(centre(c))),
+            };
             (exit(to), to)
         };
         let cost = |q: &(usize, Vec<Toolpath>, Contour)| {
@@ -487,7 +621,46 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
             // The last part has no next one: its outline starts at the box corner nearest to
             // where the torch is, which faces away from the part (the torch may be in a hole).
             let towards = to_next.unwrap_or_else(|| nearest_corner(&c.bbox(), at));
-            if !o.holes_only {
+            if o.holes_only {
+            } else if edge {
+                match edge_outer(i, &c, sheet, towards, cut, o, &others[i]) {
+                    Some(tp) => {
+                        let len = (tp.pierce.0 - tp.path.verts[0].x)
+                            .hypot(tp.pierce.1 - tp.path.verts[0].y);
+                        if len > EDGE_LEAD_WARN {
+                            warnings.push(l.pick(
+                                format!(
+                                    "{}: Weg von der Blechkante {} mm lang, Teil näher an die Kante legen",
+                                    names[i],
+                                    len.round()
+                                ),
+                                format!(
+                                    "{}: way from the sheet edge {} mm long, move the part nearer the edge",
+                                    names[i],
+                                    len.round()
+                                ),
+                            ));
+                        }
+                        at = tp.end();
+                        done.push(c.bbox());
+                        out.push(tp);
+                    }
+                    None => {
+                        // Not cut at all: its holes stay too.
+                        out.retain(|t: &Toolpath| t.part != i);
+                        warnings.push(l.pick(
+                            format!(
+                                "{}: kein freier Weg von der Blechkante, Teil wird nicht geschnitten",
+                                names[i]
+                            ),
+                            format!(
+                                "{}: no clear way from the sheet edge, the part is not cut",
+                                names[i]
+                            ),
+                        ));
+                    }
+                }
+            } else {
                 let (tp, clear) = outer_path(i, &c, towards, cut, o, &others[i]);
                 if !clear {
                     warnings.push(format!("{}: {}", names[i], touches(l)));
@@ -1037,8 +1210,220 @@ fn outer_path(
         feed: cut.feed,
         thc: true,
         hole: None,
+        start: Start::Pierce,
+        probe: None,
     };
     (tp, apart)
+}
+
+/// Cut path of the outline `cw` for a sheet too thick to pierce: a straight lead-in from the
+/// nearest point of the sheet edge (`sheet`, a polygon) that stays in the sheet, off the part,
+/// off its neighbours and off the areas cut before; of about equally short leads the one facing
+/// `towards`. The torch fires over the edge; the sheet is probed on the lead-in, at
+/// most [`EDGE_PROBE_IN`] inside the edge. `None` when no such lead exists.
+fn edge_outer(
+    part: usize,
+    cw: &Contour,
+    sheet: &[(f64, f64)],
+    towards: (f64, f64),
+    cut: &CutParams,
+    o: &CamOptions,
+    others: &Others,
+) -> Option<Toolpath> {
+    let n = cw.verts.len();
+    let step = 1.0f64.max(cw.length() / 1500.0);
+    // Points of the outline with the nearest point of each side of the sheet, shortest first: a
+    // part with other parts between it and the nearest side starts from another side.
+    // Of about equally short ones, the one facing the next part (`towards`): the rapid from the
+    // part's end, at its start, then does not cross the part just cut.
+    let mut cands: Vec<(f64, f64, usize, f64, (f64, f64))> = Vec::new();
+    for i in 0..n {
+        let (a, b) = (cw.verts[i], cw.verts[(i + 1) % n]);
+        let m = ((segment_length(a, b) / step).ceil() as usize).max(1);
+        for j in 0..m {
+            let t = j as f64 / m as f64;
+            let s = point_on(a, b, t);
+            for side in 0..sheet.len() {
+                let (e, d) = segment_nearest_pt(sheet[side], sheet[(side + 1) % sheet.len()], s);
+                let score = d + EDGE_TOWARDS * (e.0 - towards.0).hypot(e.1 - towards.1);
+                cands.push((score, d, i, t, e));
+            }
+        }
+    }
+    cands.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut tried: std::collections::HashSet<(i64, i64)> = std::collections::HashSet::new();
+    for (_, d, i, t, e) in cands {
+        // On the edge itself there is no lead; the layout keeps a margin anyway.
+        if d < 1.0 {
+            continue;
+        }
+        // One try per 2 mm of edge.
+        if !tried.insert(((e.0 / 2.0).round() as i64, (e.1 / 2.0).round() as i64)) {
+            continue;
+        }
+        if tried.len() > EDGE_TRIES {
+            break;
+        }
+        let len = segment_length(cw.verts[i], cw.verts[(i + 1) % n]);
+        let path = if t * len <= MIN_PIECE {
+            cw.starting_at(i)
+        } else if (1.0 - t) * len <= MIN_PIECE {
+            cw.starting_at((i + 1) % n)
+        } else {
+            cw.starting_inside(i, t)
+        };
+        let start = path.verts[0];
+        let lead_in = vec![Vertex::new(e.0, e.1, 0.0)];
+        let pts = lead_points(&lead_in, start);
+        let in_sheet = pts
+            .iter()
+            .filter(|q| (q.0 - e.0).hypot(q.1 - e.1) > 0.5)
+            .all(|q| polygon_contains(sheet, *q))
+            && !pts.iter().any(|q| {
+                o.avoid
+                    .iter()
+                    .any(|a| q.0 > a.0 && q.0 < a.2 && q.1 > a.1 && q.1 < a.3)
+            });
+        if !in_sheet || !own_scrap(&path, &pts, false) || !others.clear(&pts) {
+            continue;
+        }
+        let last = path.verts.len() - 1;
+        let out = if o.lead_out > 0.0 {
+            arc_lead_out(start, end_tangent(&path, last), o.lead_out)
+        } else {
+            vec![]
+        };
+        let lead_out = if !out.is_empty() && leads_clear(&path, &lead_in, &out, false, 0.0, others)
+        {
+            out
+        } else {
+            vec![]
+        };
+        let dist = (start.x - e.0).hypot(start.y - e.1);
+        // Halfway at most: the probe stays off the line the cut will take.
+        let k = EDGE_PROBE_IN.min(dist / 2.0) / dist;
+        let probe = (e.0 + (start.x - e.0) * k, e.1 + (start.y - e.1) * k);
+        return Some(Toolpath {
+            part,
+            kind: PathKind::Outer,
+            pierce: e,
+            lead_in,
+            path,
+            lead_out,
+            feed: cut.feed,
+            thc: true,
+            hole: None,
+            start: Start::Edge,
+            probe: Some(probe),
+        });
+    }
+    None
+}
+
+/// A hole in a sheet too thick to pierce starts over a drilled hole ⌀ [`DRILL_DIAMETER`]: its
+/// start point moves into the hole until the drill keeps 1 mm off the cut path, along the
+/// lead-in or to the point farthest from the walls. The sheet is probed beside it on solid
+/// sheet: in the slug, or in the part off its outline and holes. `false`: no room for the drill.
+fn drill_start(tp: &mut Toolpath, outline: &Contour, holes: &[Contour], overburn_len: f64) -> bool {
+    let need = DRILL_DIAMETER / 2.0 + 1.0;
+    let path = &tp.path;
+    let s = path.verts[0];
+    let room = |p: (f64, f64)| path.contains(p.0, p.1) && path.nearest_point(p).2 >= need - 1e-6;
+    let at = if room(tp.pierce) {
+        Some(tp.pierce)
+    } else {
+        // Farther in along the lead-in's direction, else the hole's innermost point.
+        let (dx, dy) = (tp.pierce.0 - s.x, tp.pierce.1 - s.y);
+        let l = dx.hypot(dy);
+        let along = (l > 1e-9)
+            .then(|| {
+                (1..=8)
+                    .map(|k| need + 0.5 * k as f64)
+                    .map(|r| (s.x + dx / l * r, s.y + dy / l * r))
+                    .find(|&p| {
+                        room(p)
+                            && own_scrap(path, &lead_points(&[Vertex::new(p.0, p.1, 0.0)], s), true)
+                    })
+            })
+            .flatten();
+        along.or_else(|| inner_pole(path).filter(|&p| room(p)))
+    };
+    let Some(p) = at else {
+        return false;
+    };
+    if p != tp.pierce {
+        // A straight lead from the drill to the nearest point of the path (it stays in the hole).
+        let (seg, t, _) = path.nearest_point(p);
+        let n = path.verts.len();
+        let len = segment_length(path.verts[seg], path.verts[(seg + 1) % n]);
+        let moved = if t * len <= MIN_PIECE {
+            path.starting_at(seg)
+        } else if (1.0 - t) * len <= MIN_PIECE {
+            path.starting_at((seg + 1) % n)
+        } else {
+            path.starting_inside(seg, t)
+        };
+        // A small hole's overburn runs on from the new start; a lead-out arc made for the old
+        // start may not fit here, so a large hole ends without one.
+        tp.lead_out = if tp.kind == PathKind::SmallHole {
+            overburn(&moved, overburn_len)
+        } else {
+            vec![]
+        };
+        tp.path = moved;
+        tp.lead_in = vec![Vertex::new(p.0, p.1, 0.0)];
+        tp.pierce = p;
+    }
+    tp.start = Start::Drill;
+    // Solid sheet beside the drill: in the part off every hole, else in the slug (not cut yet;
+    // second, as a part lying in the hole may have been cut out of it).
+    let in_part = |q: (f64, f64)| {
+        outline.contains(q.0, q.1)
+            && outline.nearest_point(q).2 >= 4.0
+            && holes
+                .iter()
+                .all(|h| !h.contains(q.0, q.1) && h.nearest_point(q).2 >= 4.0)
+    };
+    let in_slug = |q: (f64, f64)| tp.path.contains(q.0, q.1) && tp.path.nearest_point(q).2 >= 4.0;
+    let around = |solid: &dyn Fn((f64, f64)) -> bool| {
+        [12.0, 16.0, 20.0, 26.0].iter().find_map(|&r| {
+            (0..16).find_map(|k| {
+                let a = k as f64 * std::f64::consts::PI / 8.0;
+                let q = (p.0 + r * a.cos(), p.1 + r * a.sin());
+                solid(q).then_some(q)
+            })
+        })
+    };
+    tp.probe = around(&in_part).or_else(|| around(&in_slug));
+    true
+}
+
+/// Nearest point of the segment `a`–`b` to `p`, and its distance.
+fn segment_nearest_pt(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> ((f64, f64), f64) {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let q = (a.0 + dx * t, a.1 + dy * t);
+    (q, (p.0 - q.0).hypot(p.1 - q.1))
+}
+
+/// Point in the closed polygon `poly` (even-odd rule).
+fn polygon_contains(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
+    let n = poly.len();
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.1 > p.1) != (b.1 > p.1) && p.0 < (b.0 - a.0) * (p.1 - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
 }
 
 /// Start points of the outline `cw` to try, best first: the preferred one (see [`outer_path`]),
@@ -1165,6 +1550,8 @@ fn hole_path(
         feed: cut.feed * o.hole_feed_pct / 100.0,
         thc: false,
         hole: None,
+        start: Start::Pierce,
+        probe: None,
     };
     (tp, note)
 }
@@ -1262,6 +1649,8 @@ fn hole_with_lead_in(
             feed: cut.feed,
             thc: true,
             hole: None,
+            start: Start::Pierce,
+            probe: None,
         })
     })
 }
@@ -1369,15 +1758,24 @@ pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
     m.line([0.0, 0.0, o.safe_z], f64::INFINITY);
     for tp in &plan.toolpaths {
         let (x, y) = tp.pierce;
-        m.line([x, y, o.safe_z], f64::INFINITY);
-        m.line([x, y, probe_from.min(o.safe_z)], f64::INFINITY);
+        let pierce = tp.start == Start::Pierce;
+        // An edge or start-hole start probes beside the start, or not at all.
+        let (px, py) = if pierce {
+            tp.pierce
+        } else {
+            tp.probe.unwrap_or(tp.pierce)
+        };
+        m.line([px, py, o.safe_z], f64::INFINITY);
+        m.line([px, py, probe_from.min(o.safe_z)], f64::INFINITY);
         m.sync();
-        m.line([x, y, -o.probe_offset], o.probe_feed);
+        m.line([px, py, -o.probe_offset], o.probe_feed);
         // G10 L20 puts Z0 on the sheet: where the probe stopped is now -probe_offset.
         m.sync();
         m.line([x, y, cut.pierce_height], f64::INFINITY);
         m.dwell(cut.pierce_delay);
-        m.line([x, y, cut.cut_height], o.plunge_feed);
+        if pierce {
+            m.line([x, y, cut.cut_height], o.plunge_feed);
+        }
         let z = cut.cut_height;
         let segment = |m: &mut Planner, a: Vertex, b: Vertex| {
             if as_line(a, b) {

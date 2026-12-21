@@ -7,7 +7,7 @@
    */
   import { contourBox, shapePath, svgPath, type Box } from '../cam/layout';
   import { placeLabels } from '../cam/labels';
-  import type { Shape, Sheet, Toolpath } from '../cam/types';
+  import { DRILL_DIAMETER, type Shape, type Sheet, type Toolpath } from '../cam/types';
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
   import { insetPolygon } from '../sheet-shape';
@@ -64,10 +64,10 @@
 
   const area = $derived(focus ?? { minX: 0, minY: 0, maxX: sheet.w, maxY: sheet.h });
   const pad = $derived(Math.max(area.maxX - area.minX, area.maxY - area.minY, 1) * 0.04);
-  const vw = $derived(area.maxX - area.minX + 2 * pad);
+  const fitW = $derived(area.maxX - area.minX + 2 * pad);
   // Room above and below for a line of text (the sheet's size, the corner): about 13 px at the
   // scale without it, so the picture is never cut there.
-  const line = $derived(13 / Math.min(size.w / vw, size.h / (area.maxY - area.minY + 2 * pad)));
+  const line = $derived(13 / Math.min(size.w / fitW, size.h / (area.maxY - area.minY + 2 * pad)));
   const padTop = $derived(label && area.maxY >= sheet.h ? Math.max(pad, line * 1.8) : pad);
   const padBottom = $derived(area.minY <= 0 ? Math.max(pad, line * 1.8) : pad);
   const fitH = $derived(area.maxY - area.minY + padTop + padBottom);
@@ -75,14 +75,22 @@
    * A picture taller than the area shows more of the sheet behind it instead of an empty band
    * (Review-D1 12): the front edge stays at the bottom, the extra height goes on top.
    */
-  const extra = $derived(Math.max(0, (vw * size.h) / size.w - fitH));
+  const extra = $derived(Math.max(0, (fitW * size.h) / size.w - fitH));
   const vh = $derived(fitH + extra);
+  /**
+   * The same across: a picture wider than the area shows more of the sheet at the sides, not
+   * strips where the sheet beyond the break line would show through (Nutzer 21.12.). The extra
+   * width goes to the right, away from the corner, as far as the sheet goes; the rest to the left.
+   */
+  const extraW = $derived(Math.max(0, (fitH * size.w) / size.h - fitW));
+  const vw = $derived(fitW + extraW);
+  const toRight = $derived(Math.min(extraW, Math.max(0, sheet.w - area.maxX)));
   /** Screen pixels per mm (the view keeps its aspect). */
   const scale = $derived(Math.min(size.w / vw, size.h / vh));
   /** Text 13 px high on screen, whatever the zoom. */
   const font = $derived(13 / scale);
   // In screen coordinates (Y down) the sheet's top edge is at 0.
-  const x0 = $derived(area.minX - pad);
+  const x0 = $derived(area.minX - pad - (extraW - toRight));
   const y0 = $derived(sheet.h - area.maxY - padTop - extra);
   const viewBox = $derived(`${x0} ${y0} ${vw} ${vh}`);
   /**
@@ -134,6 +142,8 @@
    * Cut order numbers, moved aside where they would cover each other (screen axes, Y down). Only
    * where two of them are 18 px apart at least (11.4); else a tap on a part shows its own.
    */
+  /** Start holes to drill (thick sheet), in cutting order: B1, B2 … */
+  const drills = $derived((paths ?? []).filter((t) => t.start === 'drill').map((t) => t.pierce));
   const order = $derived.by(() => {
     if (!paths) return [];
     const fit = numbersFit(paths.map((t) => t.pierce as [number, number]), scale);
@@ -241,6 +251,13 @@
         <path class="cut" d={svgPath(t.path.verts)} />
         <path class="lead" d={svgPath(t.leadIn, t.path.verts[0])} />
         {#if t.leadOut.length > 1}<path class="lead" d={svgPath(t.leadOut.slice(0, -1), t.leadOut.at(-1))} />{/if}
+        <!-- A start hole to drill before the job (thick sheet): at its size, never smaller than
+             a mark, with a cross so it is not taken for a pierce point. -->
+        {#if t.start === 'drill'}
+          {@const r = Math.max(DRILL_DIAMETER / 2, 7 / scale)}
+          <circle class="drill" cx={t.pierce[0]} cy={t.pierce[1]} {r} />
+          <path class="drill" d="M{t.pierce[0] - r} {t.pierce[1]}h{2 * r}M{t.pierce[0]} {t.pierce[1] - r}v{2 * r}" />
+        {/if}
         <circle class="pierce" cx={t.pierce[0]} cy={t.pierce[1]} r={3 / scale} />
       {/each}
     {/if}
@@ -274,6 +291,10 @@
   {#if paths && !drag}
     {#each order as o (o.n)}
       <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
+    {/each}
+    <!-- Start holes are named B1, B2 … as in the list in Schneiden and the start confirmation; always shown. -->
+    {#each drills as [x, y], k (k)}
+      <text class="drillname" x={x - Math.max(DRILL_DIAMETER / 2, 7 / scale) - font * 0.3} y={sheet.h - y + font * 1.1} text-anchor="end" font-size={font} stroke-width={3 / scale}>B{k + 1}</text>
     {/each}
   {/if}
   {#each cutLabels as l (l.at)}
@@ -361,6 +382,13 @@
     vector-effect: non-scaling-stroke;
     pointer-events: none;
   }
+  .drill {
+    fill: var(--bg);
+    stroke: var(--text);
+    stroke-width: 1.5px;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+  }
   .lead {
     fill: none;
     stroke: var(--arc);
@@ -388,6 +416,14 @@
   .hit {
     fill: transparent;
     cursor: grab;
+  }
+  .drillname {
+    fill: var(--text);
+    font-family: var(--font-mono);
+    font-weight: 600;
+    pointer-events: none;
+    paint-order: stroke;
+    stroke: var(--canvas);
   }
   .num {
     fill: var(--text-2);

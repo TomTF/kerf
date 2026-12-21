@@ -275,6 +275,7 @@ export const jobDe = {
         cutAgain: (ago: string) => `Mit dieser Ecke lief dieser Job schon (${ago}). Liegt ein neues Blech da?`,
         cutAgainTick: 'Ja, hier liegt ein neues Blech',
         notTouredTick: 'Ich starte, ohne die Löcher abgefahren zu haben',
+        drillTick: (n: number) => (n === 1 ? 'Die Startbohrung ⌀ 8 mm ist gebohrt (B1, Liste in Schneiden)' : `Alle ${n} Startbohrungen ⌀ 8 mm sind gebohrt (B1–B${n}, Liste in Schneiden)`),
       },
       open: (list: string) => `Offen: ${list}.`,
       startSim: 'Simulieren',

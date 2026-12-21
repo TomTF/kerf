@@ -65,7 +65,21 @@ export interface CamOptions {
    * extent. Set for that one plan, never stored.
    */
   holesOnly?: boolean;
+  /**
+   * For a sheet too thick to pierce (`CutParams.edgeStart`): the sheet's outline (sheet
+   * coordinates), so the outlines can start at its edge; how holes are cut; and the areas cut
+   * before, which a lead from the edge must not cross. Set per plan, never stored here.
+   */
+  sheet?: [number, number][];
+  edgeHoles?: EdgeHoles;
+  avoid?: [number, number, number, number][];
 }
+
+/** Holes in a sheet too thick to pierce: from drilled start holes, or not cut (outline only). */
+export type EdgeHoles = 'drill' | 'skip';
+
+/** Diameter of a start hole drilled before the job (mm), as the planner takes it. */
+export const DRILL_DIAMETER = 8;
 
 export type PathKind = 'outer' | 'hole' | 'smallHole';
 
@@ -78,6 +92,10 @@ export interface Toolpath {
   leadOut: Vertex[];
   feed: number;
   thc: boolean;
+  /** How the cut starts; absent: a pierce. `edge`: over the sheet edge, `drill`: over a start hole. */
+  start?: 'edge' | 'drill';
+  /** Where the sheet is probed before an edge or start-hole start. */
+  probe?: [number, number];
 }
 
 export interface PlannedJob {

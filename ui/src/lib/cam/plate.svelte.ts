@@ -7,7 +7,7 @@ import { templateInfo } from './catalog';
 import { centreIn, cutAreas, onArea, readUsed, type UsedArea } from './used-area';
 import { sheetFingerprint } from './fingerprint';
 import { CARTRIDGES, STANDARD_CARTRIDGE, applyOverride, cartridgeOf, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
-import type { CamOptions, CutParams, PlannedJob, Shape, Sheet, Template } from './types';
+import type { CamOptions, CutParams, EdgeHoles, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
 import { thinWeb, webFor } from './web';
 import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
@@ -93,6 +93,8 @@ interface Saved {
   used: UsedArea[];
   /** The hole pattern Schneiden shows instead of the sheet (6b); null: the sheet. */
   holes?: HolePattern | null;
+  /** Holes of a sheet too thick to pierce; absent in data saved before: start holes. */
+  edgeHoles?: EdgeHoles;
 }
 
 /** The stored layout; anything but an object (also `null`, a list or a number) counts as none. */
@@ -145,6 +147,8 @@ class Plate {
    * distance. New parts keep out of them; a new sheet clears them.
    */
   used = $state<UsedArea[]>([]);
+  /** Holes of a sheet too thick to pierce: from drilled start holes, or the outlines only. */
+  edgeHoles = $state<EdgeHoles>('drill');
   /** The parts the last markCut took off the list, for "Dieselben noch einmal" (not kept over a restart). */
   again = $state.raw<Removed[]>([]);
   /**
@@ -174,6 +178,7 @@ class Plate {
     if (finite(s.thickness)) this.thickness = s.thickness;
     this.used = readUsed(s.used);
     this.holes = readHolePattern(s.holes);
+    if (s.edgeHoles === 'skip') this.edgeHoles = 'skip';
     if (s.options) {
       const merged = { ...DEFAULT_OPTIONS, ...s.options };
       this.options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
@@ -205,6 +210,7 @@ class Plate {
       options: this.options,
       used: this.used,
       holes: this.holes,
+      edgeHoles: this.edgeHoles,
     };
     try {
       localStorage.setItem(KEY, JSON.stringify(s));
@@ -309,6 +315,8 @@ class Plate {
    */
   thinWebs = $derived.by(() => {
     if (!this.ready) return [];
+    // A thick sheet cut as outlines only: no hole is cut, no web between hole and edge.
+    if (this.cut?.edgeStart && this.edgeHoles === 'skip') return [];
     const min = webFor(this.thickness);
     const out = new Map<string, { name: string; w: number; ids: number[] }>();
     for (const p of this.parts) {
@@ -340,11 +348,33 @@ class Plate {
     if (this.parts.length === 0) return t.noParts;
     if (this.broken.size) return t.broken;
     if (!this.cut) return t.chooseCut;
-    if (this.cut.edgeStart) return t.edgeStart;
     if (this.clashes.size) return layoutText(this.layoutFaults, this.clearance);
     const thin = this.thinWebs[0];
     return thin ? t.thinWeb(num(thin.w, 1), num(this.thickness, 1), thin.name) : null;
   });
+
+  /**
+   * A sheet too thick to pierce (Entwurf Kanten-Anschnitt): the planner gets the sheet edge, the
+   * choice for the holes and the areas cut before. A hole pattern has no outline to start from
+   * and is cut from start holes only.
+   */
+  #edge(pattern: boolean): Partial<CamOptions> {
+    if (!this.cut?.edgeStart) return {};
+    const { w, h, outline } = this.sheet;
+    return {
+      sheet: outline ?? [[0, 0], [w, 0], [w, h], [0, h]],
+      edgeHoles: pattern ? 'drill' : this.edgeHoles,
+      avoid: this.used.map((a) => [a.minX, a.minY, a.maxX, a.maxY]),
+    };
+  }
+
+  setEdgeHoles(v: EdgeHoles) {
+    this.edgeHoles = v;
+    this.save();
+  }
+
+  /** A part on the sheet has holes or inner shapes (the choice for a thick sheet matters). */
+  partsHaveHoles = $derived([...this.placed.values()].some((s) => s.holes.length > 0));
 
   /** Toolpaths and G-code for the current layout, its comments and warnings in `lang`. */
   #plan(lang: Lang): PlannedJob | { error: string } | null {
@@ -357,7 +387,7 @@ class Plate {
         cut: this.cut,
         // Not part of the stored options or the fingerprint: a switch changes no sheet. The
         // program zero of a hole pattern is its reference point (see holePlacement).
-        options: { ...this.options, lang, ...(holes ? { holesOnly: true } : {}) },
+        options: { ...this.options, lang, ...(holes ? { holesOnly: true } : {}), ...this.#edge(!!holes) },
       });
     } catch (e) {
       return { error: e instanceof CamError ? e.message : String(e) };
@@ -366,6 +396,9 @@ class Plate {
 
   /** Toolpaths and G-code for the current layout, in the UI language. */
   planned = $derived(this.#plan(locale.lang));
+
+  /** Start holes to drill before the job, in cutting order (sheet mm). */
+  drills = $derived(this.planned && !('error' in this.planned) ? this.planned.toolpaths.filter((t) => t.start === 'drill').map((t) => t.pierce) : []);
 
   /** Name of the job file and program, in the UI language: `Kerf Baustahl 3 mm` / `Kerf Mild steel 3 mm`. */
   jobName = $derived(this.holes ? this.holes.name : `Kerf ${dataName(this.material)} ${num(this.thickness, 3)} mm`);
@@ -381,6 +414,7 @@ class Plate {
       thickness: this.thickness,
       options: this.options,
       cut: this.cut,
+      ...(this.cut?.edgeStart && !this.holes ? { edgeHoles: this.edgeHoles } : {}),
     }),
   );
 

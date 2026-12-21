@@ -14,7 +14,7 @@
 //! line `(THC-Soll: … V)`, in English `(THC target: … V)`: keep its form.
 
 use crate::Lang;
-use crate::cam::{CamOptions, PathKind, Plan, Toolpath, estimate_seconds};
+use crate::cam::{CamOptions, DRILL_DIAMETER, PathKind, Plan, Start, Toolpath, estimate_seconds};
 use crate::geom::{Vertex, arc_center};
 use crate::table::{CARTRIDGES, CutParams};
 use std::fmt::Write;
@@ -340,18 +340,67 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         dec(l, cut.cut_height),
         dec(l, cut.pierce_delay),
     );
-    let _ = writeln!(
-        g,
-        "{}",
-        l.pick(
-            format!(
-                "(Vorschub {feed} mm/min, Zuendhoehe {pierce_h} mm, Schnitthoehe {cut_h} mm, Einstechzeit {delay} s)"
-            ),
-            format!(
-                "(Feed {feed} mm/min, pierce height {pierce_h} mm, cut height {cut_h} mm, pierce delay {delay} s)"
-            ),
-        )
-    );
+    if cut.edge_start {
+        let _ = writeln!(
+            g,
+            "{}",
+            l.pick(
+                format!(
+                    "(Vorschub {feed} mm/min, Schnitthoehe {cut_h} mm, kein Einstechen: Anschnitt an der Blechkante, Wartezeit {delay} s)"
+                ),
+                format!(
+                    "(Feed {feed} mm/min, cut height {cut_h} mm, no pierce: edge start, wait {delay} s)"
+                ),
+            )
+        );
+        // The start holes to drill first, from the sheet corner.
+        let drills: Vec<&Toolpath> = plan
+            .toolpaths
+            .iter()
+            .filter(|t| t.start == Start::Drill)
+            .collect();
+        if !drills.is_empty() {
+            let _ = writeln!(
+                g,
+                "{}",
+                l.pick(
+                    format!(
+                        "(Vorher bohren: {} Startbohrungen D{} mm, Mass ab Tafelecke)",
+                        drills.len(),
+                        num(DRILL_DIAMETER)
+                    ),
+                    format!(
+                        "(Drill first: {} start holes D{} mm, from the sheet corner)",
+                        drills.len(),
+                        num(DRILL_DIAMETER)
+                    ),
+                )
+            );
+            for (k, t) in drills.iter().enumerate() {
+                let _ = writeln!(
+                    g,
+                    "({} {}: X{} Y{})",
+                    l.pick("Startbohrung", "Start hole"),
+                    k + 1,
+                    dec(l, t.pierce.0),
+                    dec(l, t.pierce.1)
+                );
+            }
+        }
+    } else {
+        let _ = writeln!(
+            g,
+            "{}",
+            l.pick(
+                format!(
+                    "(Vorschub {feed} mm/min, Zuendhoehe {pierce_h} mm, Schnitthoehe {cut_h} mm, Einstechzeit {delay} s)"
+                ),
+                format!(
+                    "(Feed {feed} mm/min, pierce height {pierce_h} mm, cut height {cut_h} mm, pierce delay {delay} s)"
+                ),
+            )
+        );
+    }
     let probe_from = o.probe_from();
     let probe_to = -(cut.thickness + PROBE_BELOW).min(PROBE_MAX);
     let (from, to, travel) = (dec(l, probe_from), dec(l, probe_to), dec(l, o.probe_offset));
@@ -405,7 +454,19 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     for (tp, label) in plan.toolpaths.iter().zip(labels(plan, cut, l)) {
         out.line(format_args!(""));
         out.line(format_args!("({label})"));
-        out.rapid_to(tp.pierce, None, l.pick("zum Einstich", "to pierce point"));
+        let pierce = tp.start == Start::Pierce;
+        // An edge or start-hole start probes on solid sheet beside it: over the edge or the
+        // hole the floating head would find nothing.
+        let probe_at = if pierce {
+            tp.pierce
+        } else {
+            tp.probe.unwrap_or(tp.pierce)
+        };
+        let to = match tp.start {
+            Start::Pierce => l.pick("zum Einstich", "to pierce point"),
+            _ => l.pick("zum Antasten", "to probe point"),
+        };
+        out.rapid_to(probe_at, None, to);
         if probe_from < o.safe_z {
             out.rapid(&format!(
                 "Z{} ({})",
@@ -428,26 +489,51 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         // After a probe FluidNC takes its position from the step counters, on the step grid
         // (0.075 mm on the X/Y axes); the first arc would start there and fail the arc check
         // (error 33). Restating X and Y puts the position back on the program's.
-        out.rapid_to(
-            tp.pierce,
-            Some(cut.pierce_height),
-            l.pick("Zuendhoehe", "pierce height"),
-        );
+        let (to, wait) = match tp.start {
+            Start::Pierce => (
+                l.pick("Zuendhoehe", "pierce height"),
+                l.pick("Einstechen", "pierce"),
+            ),
+            Start::Edge => (
+                l.pick(
+                    "Schnitthoehe ueber der Blechkante",
+                    "cut height over the sheet edge",
+                ),
+                l.pick(
+                    "warten, bis die Kante durch ist",
+                    "wait until through the edge",
+                ),
+            ),
+            Start::Drill => (
+                l.pick(
+                    "Schnitthoehe ueber der Startbohrung",
+                    "cut height over the start hole",
+                ),
+                l.pick(
+                    "warten, bis der Rand durch ist",
+                    "wait until through the rim",
+                ),
+            ),
+        };
+        let start_z = if pierce {
+            cut.pierce_height
+        } else {
+            cut.cut_height
+        };
+        out.rapid_to(tp.pierce, Some(start_z), to);
         out.line(format_args!(
             "M3 S1000 ({})",
             l.pick("Brenner ein", "torch on")
         ));
-        out.line(format_args!(
-            "G4 P{} ({})",
-            num(cut.pierce_delay),
-            l.pick("Einstechen", "pierce")
-        ));
-        out.feed(&format!(
-            "Z{} F{} ({})",
-            num(cut.cut_height),
-            num(o.plunge_feed),
-            l.pick("Schnitthoehe", "cut height")
-        ));
+        out.line(format_args!("G4 P{} ({wait})", num(cut.pierce_delay)));
+        if pierce {
+            out.feed(&format!(
+                "Z{} F{} ({})",
+                num(cut.cut_height),
+                num(o.plunge_feed),
+                l.pick("Schnitthoehe", "cut height")
+            ));
+        }
         let start = tp.path.verts[0];
         let mut feed = Some(tp.feed);
         for (i, a) in tp.lead_in.iter().enumerate() {

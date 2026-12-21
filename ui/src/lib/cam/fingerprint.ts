@@ -16,6 +16,8 @@ export interface SheetState {
   cut: CutParams | null;
   /** A hole pattern (6b) rather than the sheet; absent for a sheet, so its keys stay as they were. */
   holes?: true;
+  /** Holes of a sheet too thick to pierce; absent otherwise, so other keys stay as they were. */
+  edgeHoles?: string;
 }
 
 /** Numbers closer than this count as equal: float noise from a drag or a conversion is no change. */
@@ -68,6 +70,7 @@ export function sheetFingerprint(s: SheetState): string {
       options: s.options,
       cut: s.cut,
       holes: s.holes,
+      edgeHoles: s.edgeHoles,
     }),
   );
 }

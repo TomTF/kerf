@@ -19,6 +19,7 @@
   import { CARTRIDGES, STANDARD_CARTRIDGE, checkedText } from '../lib/cam/cut-overrides';
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
   import type { Box } from '../lib/cam/layout';
+  import { DRILL_DIAMETER } from '../lib/cam/types';
   import { plate, type Removed } from '../lib/cam/plate.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { job } from '../lib/job/job.svelte';
@@ -40,6 +41,8 @@
   let showPaths = $state(true);
   let materialOpen = $state(false);
   /** The cut data page (S2) in place of the sheet; `?cutdata` opens it in the browser preview. */
+  /** The list of start holes to drill (thick sheet), folded by default. */
+  let drillsOpen = $state(false);
   let dataOpen = $state(typeof location !== 'undefined' && new URLSearchParams(location.search).has('cutdata'));
   // A cut rated in Fertig (nav.cutHelp): the cut data open, with what was seen. Fertig sends it
   // only when the job's material is the one chosen here: nothing is switched unasked.
@@ -422,9 +425,9 @@
             <div><dt>{t.material.kerf}</dt><dd>{n(cut.kerf)}<small>&nbsp;mm</small></dd></div>
             <div><dt>{t.material.current}{#if cut.cartridge !== STANDARD_CARTRIDGE}<small class="cur-hint">{t.material.currentHint}</small>{/if}</dt><dd>{n(cut.current)}<small>&nbsp;A</small></dd></div>
             {#if cut.edgeStart}
-              <!-- No pierce: its height and time would be made-up numbers. -->
+              <!-- No pierce: the torch fires at cut height over the edge and waits there. -->
               <div><dt>{t.material.cutHeight}</dt><dd>{n(cut.cutHeight)}<small>&nbsp;mm</small></dd></div>
-              <div><dt>{t.material.start}</dt><dd class="word">{t.material.edgeStart}</dd></div>
+              <div><dt>{t.material.edgeWait}</dt><dd>{n(cut.pierceDelay)}<small>&nbsp;s</small></dd></div>
             {:else}
               <div><dt>{t.material.heights}</dt><dd>{n(cut.pierceHeight)} / {n(cut.cutHeight)}<small>&nbsp;mm</small></dd></div>
               <div><dt>{t.material.pierceDelay}</dt><dd>{n(cut.pierceDelay)}<small>&nbsp;s</small></dd></div>
@@ -458,8 +461,29 @@
         <p class="guide"><strong>{t.material.guideTitle}</strong> {t.material.guideHint}</p>
       {/if}
       {#if cut?.edgeStart}
-        <!-- Hypertherm: "Edge Start". Values for reference; Kerf plans no job with them yet. -->
+        <!-- Hypertherm "Edge Start" (Entwurf Kanten-Anschnitt): outlines from the sheet edge,
+             holes from drilled start holes or left. -->
         <p class="guide"><strong>{t.material.edgeTitle}</strong> {t.material.edgeHint}</p>
+        {#if !holes && plate.partsHaveHoles}
+          <span class="label">{t.material.edgeHoles}</span>
+          <div class="seg" role="group" aria-label={t.material.edgeHoles}>
+            {#each [['drill', t.material.edgeDrill], ['skip', t.material.edgeSkip]] as const as [k, label] (k)}
+              <button type="button" class:sel={plate.edgeHoles === k} aria-pressed={plate.edgeHoles === k} onclick={() => plate.setEdgeHoles(k)}>{label}</button>
+            {/each}
+          </div>
+          {#if plate.edgeHoles === 'skip'}<p class="muted">{t.material.edgeSkipHint}</p>{/if}
+        {/if}
+        {#if plate.drills.length}
+          <p class="muted">{t.material.drillHint(plate.drills.length, n(DRILL_DIAMETER))}</p>
+          <div class="adjust"><Button variant="text" onclick={() => (drillsOpen = !drillsOpen)}>{t.material.drillList} {drillsOpen ? '▴' : '▾'}</Button></div>
+          {#if drillsOpen}
+            <ol class="drills mono">
+              {#each plate.drills as [x, y], i (i)}
+                <li><span>B{i + 1}</span><span>{t.material.drillAt(num(x, 1), num(y, 1))}</span></li>
+              {/each}
+            </ol>
+          {/if}
+        {/if}
       {/if}
     </Card>
 
@@ -1069,6 +1093,20 @@
     border-top: 1px solid var(--border);
   }
   /* Figures: value large above, its name small below; two columns. */
+  .drills {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 13px;
+  }
+  .drills li {
+    display: grid;
+    grid-template-columns: 2.5em 1fr;
+    padding: 2px 0;
+  }
+  .drills li > span:first-child {
+    font-weight: 600;
+  }
   .vals {
     margin: 0;
     display: grid;
@@ -1093,10 +1131,6 @@
     font-size: 13px;
     font-weight: 400;
     color: var(--text-2);
-  }
-  .vals dd.word {
-    font-family: var(--font-ui);
-    font-size: 15px;
   }
   .vals dt {
     font-size: 12px;
@@ -1157,7 +1191,6 @@
     align-items: center;
     gap: var(--space-2);
     padding: var(--space-1) var(--space-2);
-    margin-left: calc(-1 * var(--space-2));
     background: none;
     border: 1px solid transparent;
     border-radius: var(--radius-s);
@@ -1166,9 +1199,10 @@
     text-align: left;
     cursor: pointer;
   }
+  /* Chosen: a surface without a rim (Design-Konzept 12.2). No negative margin: the list scrolls
+     and would cut the surface off at its left edge (Nutzer 21.12.). */
   .pick.sel {
-    background: var(--accent-bg);
-    border-color: var(--accent);
+    background: var(--surface-3);
   }
   .pick.clash {
     border-left: 3px solid var(--danger);

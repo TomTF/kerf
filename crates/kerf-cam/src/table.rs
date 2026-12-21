@@ -5,8 +5,8 @@
 //! speed and its arc voltage. The guide calls them a starting point, so a test cut still decides.
 //! Thicker sheet (mild steel 16–25 mm, stainless 16–20 mm, aluminium 12–16 mm) is in the chart with
 //! "Edge Start": the torch cannot pierce it and has to start at the sheet edge. Those rows carry
-//! `edge_start`; Kerf shows their values but plans no job with them yet (no pierce, no lead-in from the
-//! edge). The hand torch has no chart of its own in that guide; it gets the same values. Users can
+//! `edge_start`: Kerf plans them with a lead-in from the sheet edge and start holes or outlines
+//! only for the holes (cam.rs, Entwurf Kanten-Anschnitt). The hand torch has no chart of its own in that guide; it gets the same values. Users can
 //! change entries and add their own.
 
 use serde::{Deserialize, Serialize};
@@ -40,7 +40,8 @@ pub struct CutParams {
     /// Checked against the manual or a test cut.
     #[serde(default)]
     pub checked: bool,
-    /// Too thick to pierce: the cut has to start at the sheet edge (chart: "Edge Start").
+    /// Too thick to pierce: the cut has to start at the sheet edge (chart: "Edge Start"). Then
+    /// `pierce_delay` is the wait at the edge and `pierce_height` equals `cut_height`.
     #[serde(default)]
     pub edge_start: bool,
 }
@@ -63,15 +64,28 @@ const MILD: &[Row] = &[
     (10.0, 3.8, 0.8, 780.0, 143.0, 1.4),
     (12.0, 3.8, 1.0, 540.0, 149.0, 1.6),
 ];
-/// Edge start rows: thickness, speed, arc voltage, kerf (no pierce).
-type EdgeRow = (f64, f64, f64, f64);
+/// Edge start rows: thickness, speed, arc voltage, kerf, and the wait at the edge (seconds).
+///
+/// The chart gives no wait for an edge start. It is the chart's own pierce delay carried on: for
+/// steel and stainless it rises in a straight line from 6 to 12 mm (0.6, 0.7, 0.8, 1.0 s, about
+/// 0.065 s per mm), giving 1.2 / 1.5 / 1.8 s at 16 / 20 / 25 mm; aluminium rises 0.15 s per mm
+/// (0.2, 0.5, 0.8 s at 6 to 10 mm), giving 1.1 / 1.7 s at 12 / 16 mm. At the edge the arc only has
+/// to get through the edge, not through solid sheet, so these err on the safe side. Guide values
+/// (Entwurf Kanten-Anschnitt, 21.12.2026): a test cut sets them.
+type EdgeRow = (f64, f64, f64, f64, f64);
 const MILD_EDGE: &[EdgeRow] = &[
-    (16.0, 325.0, 153.0, 1.6),
-    (20.0, 170.0, 160.0, 2.0),
-    (25.0, 110.0, 166.0, 2.2),
+    (16.0, 325.0, 153.0, 1.6, 1.2),
+    (20.0, 170.0, 160.0, 2.0, 1.5),
+    (25.0, 110.0, 166.0, 2.2, 1.8),
 ];
-const STAINLESS_EDGE: &[EdgeRow] = &[(16.0, 250.0, 152.0, 1.7), (20.0, 160.0, 157.0, 2.0)];
-const ALU_EDGE: &[EdgeRow] = &[(12.0, 620.0, 153.0, 1.2), (16.0, 350.0, 159.0, 1.1)];
+const STAINLESS_EDGE: &[EdgeRow] = &[
+    (16.0, 250.0, 152.0, 1.7, 1.2),
+    (20.0, 160.0, 157.0, 2.0, 1.5),
+];
+const ALU_EDGE: &[EdgeRow] = &[
+    (12.0, 620.0, 153.0, 1.2, 1.1),
+    (16.0, 350.0, 159.0, 1.1, 1.7),
+];
 const STAINLESS: &[Row] = &[
     (0.5, 3.8, 0.0, 8900.0, 128.0, 1.0),
     (1.0, 3.8, 0.1, 8900.0, 136.0, 0.7),
@@ -177,7 +191,7 @@ pub fn builtin() -> Vec<CutParams> {
                     edge_start: false,
                 });
             }
-            for &(thickness, feed, volts, kerf) in edge {
+            for &(thickness, feed, volts, kerf, wait) in edge {
                 out.push(CutParams {
                     torch: torch.into(),
                     cartridge: CARTRIDGES[0].into(),
@@ -185,9 +199,10 @@ pub fn builtin() -> Vec<CutParams> {
                     thickness,
                     current: 45.0,
                     feed,
-                    // No pierce: the torch fires at cut height beside the edge.
+                    // No pierce: the torch fires at cut height over the edge and waits there
+                    // (`pierce_delay` is that wait).
                     pierce_height: CUT_HEIGHT,
-                    pierce_delay: 0.0,
+                    pierce_delay: wait,
                     cut_height: CUT_HEIGHT,
                     kerf,
                     volts,
@@ -245,9 +260,10 @@ mod tests {
         let t = super::builtin();
         let fine: Vec<_> = t.iter().filter(|p| p.cartridge != "Standard").collect();
         assert_eq!(fine.len(), 64);
-        assert!(fine
-            .iter()
-            .all(|p| p.material != "Aluminium" && p.thickness <= 4.0));
+        assert!(
+            fine.iter()
+                .all(|p| p.material != "Aluminium" && p.thickness <= 4.0)
+        );
         let r = fine
             .iter()
             .find(|p| {
@@ -274,12 +290,14 @@ mod tests {
         assert!(r.edge_start);
         assert_eq!((r.feed, r.volts, r.kerf), (110.0, 166.0, 2.2));
         // 12 mm steel is still pierced, 12 mm aluminium is not.
-        assert!(t
-            .iter()
-            .any(|p| p.material == "Baustahl" && p.thickness == 12.0 && !p.edge_start));
-        assert!(t
-            .iter()
-            .any(|p| p.material == "Aluminium" && p.thickness == 12.0 && p.edge_start));
+        assert!(
+            t.iter()
+                .any(|p| p.material == "Baustahl" && p.thickness == 12.0 && !p.edge_start)
+        );
+        assert!(
+            t.iter()
+                .any(|p| p.material == "Aluminium" && p.thickness == 12.0 && p.edge_start)
+        );
     }
 
     #[test]

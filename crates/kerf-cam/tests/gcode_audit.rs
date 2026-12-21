@@ -7,7 +7,9 @@
 //! the scrap, pierce clearance, holes before their outline, arc radii as FluidNC checks them,
 //! and the words FluidNC v4 accepts. The "Fixed bugs" section holds the cases this audit found.
 
-use kerf_cam::cam::{CamOptions, PathKind, Plan, Toolpath, placed, plan};
+use kerf_cam::cam::{
+    CamOptions, DRILL_DIAMETER, EdgeHoles, PathKind, Plan, Start, Toolpath, placed, plan,
+};
 use kerf_cam::gcode::program;
 use kerf_cam::geom::{Contour, Vertex};
 use kerf_cam::nest::{Sheet, arrange};
@@ -813,10 +815,14 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
         if (c.pierce_z - cut.pierce_height).abs() > HALF_DIGIT {
             f.push(format!("{tag}: pierced at Z{}", c.pierce_z));
         }
-        if c.cut_z
-            .is_none_or(|z| (z - cut.cut_height).abs() > HALF_DIGIT)
-        {
-            f.push(format!("{tag}: cut height {:?}", c.cut_z));
+        // An edge start fires at cut height: no move down to it.
+        let cut_z = if cut.edge_start {
+            c.cut_z.or(Some(c.pierce_z))
+        } else {
+            c.cut_z
+        };
+        if cut_z.is_none_or(|z| (z - cut.cut_height).abs() > HALF_DIGIT) {
+            f.push(format!("{tag}: cut height {cut_z:?}"));
         }
         if c.dwell
             .is_none_or(|d| (d - cut.pierce_delay).abs() > HALF_DIGIT)
@@ -1021,7 +1027,17 @@ fn audit(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Audit {
         let pieces = cut_holes.len();
         cut_holes.sort_unstable();
         cut_holes.dedup();
-        let skipped = warned(o.lang.pick("kleiner als die Fuge", "smaller than the kerf"));
+        // Holes left: smaller than the kerf, too small for a start hole, or all of them when
+        // only the outlines are cut (a sheet too thick to pierce, chosen so in Schneiden).
+        let skipped = if cut.edge_start && o.edge_holes == EdgeHoles::Skip {
+            drawn.len()
+        } else {
+            warned(o.lang.pick("kleiner als die Fuge", "smaller than the kerf"))
+                + warned(o.lang.pick(
+                    "zu klein für eine Startbohrung",
+                    "too small for a start hole",
+                ))
+        };
         if cut_holes.len() + skipped != drawn.len() {
             f.push(format!(
                 "part {}: {} holes cut + {skipped} skipped of {}",
@@ -2767,4 +2783,329 @@ fn void_behind_a_slot_narrower_than_the_kerf_is_cut_separately() {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edge start: a sheet too thick to pierce (Entwurf Kanten-Anschnitt)
+// ---------------------------------------------------------------------------------------------
+
+/// Hole plates, a flange, gussets and rings arranged on a 1000 × 1500 sheet, as on the `?demo`
+/// sheet, and that sheet as the outline the planner gets.
+fn thick_sheet() -> (Vec<Placement>, Vec<P>) {
+    let mut shapes: Vec<(Shape, String)> = Vec::new();
+    let mut add = |t: Template, name: &str, n: usize| {
+        for i in 0..n {
+            shapes.push((tpl(t.clone()), format!("{name} {}", i + 1)));
+        }
+    };
+    add(
+        Template::HolePlate {
+            w: 200.0,
+            h: 120.0,
+            r: 10.0,
+            hole_d: 14.0,
+            inset: 20.0,
+            nx: 2,
+            ny: 2,
+        },
+        "Fußplatte",
+        2,
+    );
+    add(
+        Template::Flange {
+            d: 220.0,
+            d_in: 80.0,
+            n: 8,
+            pcd: 170.0,
+            hole_d: 14.0,
+        },
+        "Flansch",
+        1,
+    );
+    add(
+        Template::Gusset {
+            a: 150.0,
+            b: 150.0,
+            c: 15.0,
+        },
+        "Knotenblech",
+        3,
+    );
+    add(
+        Template::Ring {
+            d: 120.0,
+            d_in: 60.0,
+        },
+        "Ring",
+        2,
+    );
+    let sheet = Sheet {
+        w: 1000.0,
+        h: 1500.0,
+        margin: 10.0,
+        gap: 10.0,
+    };
+    let (parts, left) = arrange(&shapes, &sheet, true);
+    assert!(left.is_empty());
+    (
+        parts,
+        vec![(0.0, 0.0), (1000.0, 0.0), (1000.0, 1500.0), (0.0, 1500.0)],
+    )
+}
+
+fn edge_options(sheet: &[P], holes: EdgeHoles) -> CamOptions {
+    CamOptions {
+        sheet: Some(sheet.to_vec()),
+        edge_holes: holes,
+        ..CamOptions::default()
+    }
+}
+
+fn on_rect_edge(p: P) -> bool {
+    p.0.abs() < 1e-6
+        || p.1.abs() < 1e-6
+        || (p.0 - 1000.0).abs() < 1e-6
+        || (p.1 - 1500.0).abs() < 1e-6
+}
+
+#[test]
+fn thick_sheet_outlines_start_at_the_sheet_edge() {
+    let cut = steel(20.0);
+    assert!(cut.edge_start && cut.pierce_height == cut.cut_height);
+    let (parts, sheet) = thick_sheet();
+    let a = audit(&parts, &cut, &edge_options(&sheet, EdgeHoles::Drill));
+    a.assert_clean();
+    let outers: Vec<&Toolpath> = a
+        .plan
+        .toolpaths
+        .iter()
+        .filter(|t| t.kind == PathKind::Outer)
+        .collect();
+    assert_eq!(outers.len(), parts.len());
+    for t in &outers {
+        assert_eq!(t.start, Start::Edge);
+        assert!(on_rect_edge(t.pierce), "{:?}", t.pierce);
+        // Probed on the sheet, on the lead-in, at most 10 mm in.
+        let q = t.probe.expect("probe point");
+        assert!(
+            q.0 > 0.0 && q.1 > 0.0 && q.0 < 1000.0 && q.1 < 1500.0,
+            "{q:?}"
+        );
+        assert!(dist(q, t.pierce) <= 10.0 + 1e-9);
+        // A straight lead from the edge.
+        assert_eq!(t.lead_in.len(), 1);
+    }
+    // No pierce anywhere: the torch fires at cut height and waits there.
+    assert!(!a.gcode.contains("(Einstechen)") && !a.gcode.contains("(Zuendhoehe)"));
+    assert!(
+        a.gcode
+            .contains("G4 P1.5 (warten, bis die Kante durch ist)")
+    );
+    assert!(
+        a.gcode
+            .contains("kein Einstechen: Anschnitt an der Blechkante")
+    );
+    // Parts along the sheet edge start straight from it; the rings in the second row have other
+    // parts in the way, reach the edge through a gap and say so.
+    for t in &outers {
+        let b = t.path.bbox();
+        let near = b
+            .min_x
+            .min(b.min_y)
+            .min(1000.0 - b.max_x)
+            .min(1500.0 - b.max_y);
+        let lead = dist(t.pierce, (t.path.verts[0].x, t.path.verts[0].y));
+        let warned = a.plan.warnings.iter().any(|w| {
+            w.starts_with(&format!("{}:", parts[t.part].name)) && w.contains("näher an die Kante")
+        });
+        assert_eq!(lead > 50.0, warned, "{}: {lead}", parts[t.part].name);
+        if near < 20.0 {
+            assert!(lead < 20.0, "{}: {lead}", parts[t.part].name);
+        }
+    }
+}
+
+#[test]
+fn thick_sheet_holes_start_over_drilled_holes() {
+    let cut = steel(20.0);
+    let (parts, sheet) = thick_sheet();
+    let a = audit(&parts, &cut, &edge_options(&sheet, EdgeHoles::Drill));
+    a.assert_clean();
+    let holes: Vec<&Toolpath> = a
+        .plan
+        .toolpaths
+        .iter()
+        .filter(|t| t.kind != PathKind::Outer)
+        .collect();
+    assert!(!holes.is_empty());
+    for t in &holes {
+        assert_eq!(t.start, Start::Drill);
+        // The drill (⌀ 8) keeps 1 mm off the cut path.
+        let d = t.path.nearest_point(t.pierce).2;
+        assert!(d >= DRILL_DIAMETER / 2.0 + 1.0 - 1e-6, "{d}");
+        // Probed on solid sheet, off every hole of every part.
+        let q = t.probe.expect("probe point");
+        assert!(
+            a.plan
+                .toolpaths
+                .iter()
+                .filter(|h| h.kind != PathKind::Outer)
+                .all(|h| !h.path.contains(q.0, q.1) || std::ptr::eq(h, *t)),
+            "{q:?}"
+        );
+    }
+    // The holes to drill are listed in the header, from the sheet corner.
+    assert!(a.gcode.contains(&format!(
+        "(Vorher bohren: {} Startbohrungen D8 mm, Mass ab Tafelecke)",
+        holes.len()
+    )));
+    let first = holes[0].pierce;
+    let listed = a.gcode.lines().any(|l| {
+        l.starts_with("(Startbohrung ")
+            && l.contains(&format!(
+                "X{}",
+                format!("{:.3}", first.0)
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+                    .replace('.', ",")
+            ))
+    });
+    assert!(listed, "{}", &a.gcode[..1500.min(a.gcode.len())]);
+}
+
+#[test]
+fn thick_sheet_outline_only_leaves_the_holes() {
+    let cut = steel(20.0);
+    let (parts, sheet) = thick_sheet();
+    let a = audit(&parts, &cut, &edge_options(&sheet, EdgeHoles::Skip));
+    a.assert_clean();
+    assert!(a.plan.toolpaths.iter().all(|t| t.kind == PathKind::Outer));
+    assert!(!a.gcode.contains("Startbohrung"));
+    // Chosen in Schneiden: no warning to confirm about the holes.
+    assert!(
+        !a.plan.warnings.iter().any(|w| w.contains("Loch")),
+        "{:?}",
+        a.plan.warnings
+    );
+}
+
+#[test]
+fn thick_sheet_hole_too_small_for_a_drill_is_left() {
+    let cut = steel(20.0);
+    // A plate with 8 mm holes: no room for a ⌀ 8 start hole and 1 mm to the cut.
+    let plate = tpl(Template::HolePlate {
+        w: 120.0,
+        h: 80.0,
+        r: 5.0,
+        hole_d: 8.0,
+        inset: 20.0,
+        nx: 2,
+        ny: 1,
+    });
+    let sheet = vec![(0.0, 0.0), (500.0, 0.0), (500.0, 500.0), (0.0, 500.0)];
+    let a = audit(
+        &[at(plate, 20.0, 20.0, 0.0, "Platte")],
+        &cut,
+        &edge_options(&sheet, EdgeHoles::Drill),
+    );
+    a.assert_clean();
+    assert_eq!(a.plan.toolpaths.len(), 1);
+    assert_eq!(
+        a.plan
+            .warnings
+            .iter()
+            .filter(|w| w.contains("zu klein für eine Startbohrung"))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn thick_sheet_part_far_from_the_edge_warns() {
+    let cut = steel(20.0);
+    let ring = tpl(Template::Ring {
+        d: 80.0,
+        d_in: 40.0,
+    });
+    let sheet = vec![(0.0, 0.0), (500.0, 0.0), (500.0, 500.0), (0.0, 500.0)];
+    let a = audit(
+        &[at(ring, 200.0, 200.0, 0.0, "Ring")],
+        &cut,
+        &edge_options(&sheet, EdgeHoles::Drill),
+    );
+    a.assert_clean();
+    assert!(
+        a.plan
+            .warnings
+            .iter()
+            .any(|w| w.starts_with("Ring:") && w.contains("näher an die Kante")),
+        "{:?}",
+        a.plan.warnings
+    );
+}
+
+#[test]
+fn thick_sheet_without_a_sheet_plans_nothing() {
+    let cut = steel(20.0);
+    let ring = tpl(Template::Ring {
+        d: 80.0,
+        d_in: 40.0,
+    });
+    let p = plan(
+        &[at(ring, 20.0, 20.0, 0.0, "Ring")],
+        &cut,
+        &CamOptions::default(),
+    );
+    assert!(p.toolpaths.is_empty());
+    assert!(
+        p.warnings
+            .iter()
+            .any(|w| w.contains("Blechkante unbekannt"))
+    );
+}
+
+#[test]
+fn thick_sheet_free_shape_starts_on_its_slanted_edge() {
+    let cut = steel(16.0);
+    // A sheet cut off at a slant on the right: the ring nearest that side starts there.
+    let sheet = vec![(0.0, 0.0), (300.0, 0.0), (200.0, 300.0), (0.0, 300.0)];
+    let ring = tpl(Template::Ring {
+        d: 60.0,
+        d_in: 20.0,
+    });
+    // Ring centre (205, 100); the slanted side runs from (300,0) to (200,300).
+    let a = audit(
+        &[at(ring, 175.0, 70.0, 0.0, "Ring")],
+        &cut,
+        &edge_options(&sheet, EdgeHoles::Skip),
+    );
+    a.assert_clean();
+    let t = &a.plan.toolpaths[0];
+    let (x, y) = t.pierce;
+    // On the line 3x + y = 900.
+    assert!((3.0 * x + y - 900.0).abs() < 1e-6, "{:?}", t.pierce);
+}
+
+#[test]
+fn thick_sheet_lead_goes_round_an_area_cut_before() {
+    let cut = steel(20.0);
+    let ring = tpl(Template::Ring {
+        d: 60.0,
+        d_in: 20.0,
+    });
+    let sheet = vec![(0.0, 0.0), (500.0, 0.0), (500.0, 500.0), (0.0, 500.0)];
+    // The ring sits 20 mm from the lower edge; below it the sheet was cut away before.
+    let o = CamOptions {
+        avoid: vec![(0.0, 0.0, 200.0, 15.0)],
+        ..edge_options(&sheet, EdgeHoles::Skip)
+    };
+    let a = audit(&[at(ring, 50.0, 20.0, 0.0, "Ring")], &cut, &o);
+    a.assert_clean();
+    let t = &a.plan.toolpaths[0];
+    assert!(t.pierce.1 > 1e-6, "{:?}", t.pierce);
+    assert!(
+        t.pierce.0.abs() < 1e-6,
+        "from the left edge: {:?}",
+        t.pierce
+    );
 }
