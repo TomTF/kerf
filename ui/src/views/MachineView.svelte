@@ -670,6 +670,8 @@
   .panel .inputs {
     gap: var(--space-2);
     font-size: 15px;
+    /* Room for the ring of an active LED: the scrolling panel clips what reaches past its edge. */
+    padding-left: 3px;
   }
   .panel .inputs li {
     min-height: 36px;
