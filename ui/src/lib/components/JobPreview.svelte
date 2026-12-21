@@ -12,6 +12,8 @@
     ghost = null,
     current = null,
     torch = null,
+    laser = null,
+    lead = 'torch',
     mark = null,
     zeroLocked = false,
     corner = false,
@@ -30,6 +32,10 @@
     /** Run display: the contour under the torch, see DrawOptions. */
     current?: number | null;
     torch?: Vec3 | null;
+    /** The laser crosshair (work X/Y), see DrawOptions. */
+    laser?: readonly [number, number] | null;
+    /** Which of torch and laser is drawn strong, see DrawOptions. */
+    lead?: 'torch' | 'laser';
     /** A label at the `current` contour, see DrawOptions. */
     mark?: string | null;
     /** The work zero is locked: drawn so at the corner. */
@@ -58,7 +64,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, laser, lead, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

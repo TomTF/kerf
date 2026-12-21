@@ -150,6 +150,7 @@ export const machineEn: typeof machineDe = {
           `Probing added before ${n === 1 ? '1 pierce' : `${n} pierces`}; it searches down to ${mm} mm below the zero. The file itself is unchanged.`,
       },
       how: { a: 'Move the torch over the ', b: 'front left corner', c: '.' },
+      howLaser: { a: 'Move the laser crosshair onto the ', b: 'front left corner', c: '.' },
       /** Under the sentence for a job that starts at the sheet edge. */
       edgeCorner: 'The torch fires over the sheet edge: hit the corner exactly; the edges must be straight and clean.',
       tilted: 'Sheet crooked?',
@@ -162,6 +163,7 @@ export const machineEn: typeof machineDe = {
       turned: (deg: string) => `turned ${deg}°`,
       later: 'after that',
       optionalOutline: 'optional, torch off',
+      optionalOutlineLaser: 'optional, with the laser crosshair',
       recommended: 'recommended for a tilted sheet',
       travel: 'does not fit the travel',
       turnFails: 'job cannot be turned',
@@ -408,6 +410,12 @@ export const machineEn: typeof machineDe = {
       probeSpot: 'Probe point',
       over: (mm: number) => `about ${mm} mm over`,
       laserSetting: 'Laser crosshair on the torch',
+      useCorner: 'Find the corner with',
+      useTrace: 'Trace the outline with',
+      useLaser: 'Laser crosshair',
+      useTorch: 'Torch',
+      useNoLaser: 'Without an offset both use the torch.',
+      useUnchecked: 'Measure the offset with “Check offset” first, then the laser crosshair hits the corner exactly.',
       laserX: 'Offset X',
       laserY: 'Offset Y',
       laserHow:
@@ -521,10 +529,10 @@ export const machineEn: typeof machineDe = {
     edge: {
       flow: 'Align sheet',
       step: (n: number) => `Align · step ${n} of 2`,
-      step1: (fine: string) =>
-        `Jog the torch exactly onto the front left corner (finish with ${fine} mm steps). Point 1 becomes the corner.`,
-      step2: (min: number) =>
-        `Jog right along the front edge until the torch is exactly on the edge again. At least ${min} mm, 300 mm is better.`,
+      step1: (fine: string, laser: boolean) =>
+        `Jog the ${laser ? 'laser crosshair' : 'torch'} exactly onto the front left corner (finish with ${fine} mm steps). Point 1 becomes the corner.`,
+      step2: (min: number, laser: boolean) =>
+        `Jog right along the front edge until the ${laser ? 'laser crosshair' : 'torch'} is exactly on the edge again. At least ${min} mm, 300 mm is better.`,
       distance: 'Distance to point 1:',
       tooClose: 'still too close',
       still: 'Wait until the machine stands still.',

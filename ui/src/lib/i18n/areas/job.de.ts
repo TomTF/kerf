@@ -69,6 +69,8 @@ export const jobDe = {
       framed: 'Umriss abgefahren.',
       frameStopped: (why: string) => `Umriss abfahren abgebrochen (${why}).`,
       probeTested: 'Antasten getestet: Der Schwimmer hat ausgelöst.',
+      /** Tracing with the laser: the torch runs beside the outline and would leave the travel. */
+      frameLaserTravel: 'Mit dem Laserkreuz geht das nicht: Der Brenner käme dabei aus dem Verfahrweg. In Optionen auf Brenner stellen oder das Blech weiter nach innen legen.',
       probeTestStopped: (why: string) => `Antasten testen abgebrochen (${why}).`,
     },
     /** Why the job store refuses a step. */
@@ -159,10 +161,10 @@ export const jobDe = {
       checkOk: 'Prüfung: in Ordnung',
     },
     preview: 'Vorschau ansehen',
-    /** Under the picture while the corner is to set (Design-Konzept 12.2 rule 9). */
-    cornerHere: 'Blau: Ecke links vorne, dorthin den Brenner fahren. Das orange Fadenkreuz zeigt die Brennerposition.',
-    /** Under the picture once the torch is shown outside the corner step. */
-    torchHere: 'Das orange Fadenkreuz zeigt die Brennerposition.',
+    /** The keys under the picture: the corner, the laser crosshair, the torch, each with its symbol. */
+    keyCorner: 'Ecke links vorne',
+    keyLaser: 'Laserkreuz',
+    keyTorch: 'Brenner',
     confirmLabel: 'Start bestätigen',
     thc: {
       off: 'THC nicht verbunden. Er regelt trotzdem, Kerf sieht aber keine Spannung und keine Störung.',

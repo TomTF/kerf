@@ -198,6 +198,8 @@ export const machineDe = {
       },
       /** The sheet step: how to find the corner, in three parts (the middle one bold). */
       how: { a: 'Brenner über die ', b: 'Ecke links vorne', c: ' fahren.' },
+      /** The same with a laser on the torch. */
+      howLaser: { a: 'Laserkreuz auf die ', b: 'Ecke links vorne', c: ' fahren.' },
       /** Under the sentence for a job that starts at the sheet edge. */
       edgeCorner: 'Der Brenner zündet über der Blechkante: die Ecke genau treffen, die Kanten müssen gerade und sauber sein.',
       tilted: 'Liegt das Blech schief?',
@@ -211,6 +213,7 @@ export const machineDe = {
       /** A point that comes after the one to do now. */
       later: 'danach',
       optionalOutline: 'wahlweise, Brenner aus',
+      optionalOutlineLaser: 'wahlweise, mit dem Laserkreuz',
       recommended: 'empfohlen bei schiefem Blech',
       /** The corner or surface puts the job outside the travel (the note says where). */
       travel: 'passt nicht in den Verfahrweg',
@@ -516,6 +519,13 @@ export const machineDe = {
       over: (mm: number) => `ragt ca. ${mm} mm über`,
       /** The setting under Verbindung. */
       laserSetting: 'Laserkreuz am Brenner',
+      /** Optionen: what goes onto the corner and round the outline. */
+      useCorner: 'Ecke anfahren mit',
+      useTrace: 'Umriss abfahren mit',
+      useLaser: 'Laserkreuz',
+      useTorch: 'Brenner',
+      useNoLaser: 'Ohne Versatz geht beides mit dem Brenner.',
+      useUnchecked: 'Den Versatz erst mit „Versatz prüfen“ einmessen, dann trifft das Laserkreuz die Ecke genau.',
       laserX: 'Versatz X',
       laserY: 'Versatz Y',
       laserHow:
@@ -634,10 +644,10 @@ export const machineDe = {
     edge: {
       flow: 'Blech ausrichten',
       step: (n: number) => `Ausrichten · Schritt ${n} von 2`,
-      step1: (fine: string) =>
-        `Brenner genau auf die Ecke links vorne fahren (zum Schluss mit ${fine} mm). Punkt 1 wird die Ecke.`,
-      step2: (min: number) =>
-        `Entlang der Vorderkante nach rechts, bis der Brenner wieder genau auf der Kante steht. Mindestens ${min} mm, besser 300 mm.`,
+      step1: (fine: string, laser: boolean) =>
+        `${laser ? 'Laserkreuz' : 'Brenner'} genau auf die Ecke links vorne fahren (zum Schluss mit ${fine} mm). Punkt 1 wird die Ecke.`,
+      step2: (min: number, laser: boolean) =>
+        `Entlang der Vorderkante nach rechts, bis ${laser ? 'das Laserkreuz' : 'der Brenner'} wieder genau auf der Kante steht. Mindestens ${min} mm, besser 300 mm.`,
       distance: 'Abstand zu Punkt 1:',
       tooClose: 'noch zu nah',
       still: 'Erst stillstehen: die Maschine fährt noch.',

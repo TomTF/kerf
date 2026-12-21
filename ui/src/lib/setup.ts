@@ -62,6 +62,8 @@ export interface SetupFacts {
   cornerLock?: string | null;
   /** The sheet-edge flow is open: the corner is not done until its answer is in. */
   aligning: boolean;
+  /** Optionen: "Umriss abfahren" takes the laser crosshair round the outline. */
+  traceLaser?: boolean;
   /** The edge measured steeper than usual and waits for "Übernehmen" (degrees); null otherwise. */
   tilt: number | null;
   /** Sheet rotation now (degrees). */
@@ -494,7 +496,9 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
         ? m().machine.form.outlineRecommended
         : recommended
           ? s.recommended
-          : s.optionalOutline;
+          : f.traceLaser
+            ? s.optionalOutlineLaser
+            : s.optionalOutline;
 
   const part = (p: Pick<SheetPart, 'id' | 'done' | 'set' | 'reason' | 'state'> & Partial<SheetPart>): SheetPart => ({
     now: now === p.id,

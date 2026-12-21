@@ -19,6 +19,7 @@ import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
 import { setupSteps, type FormFacts, type OnUsed } from './setup';
 import { sheetForm } from './sheet-form.svelte';
+import { laserPoint } from './sheet-shape';
 import { thc } from './thc.svelte';
 import { jobThcTarget } from './thc-format';
 import { zeroing } from './zeroing.svelte';
@@ -264,6 +265,7 @@ class SetupState {
         zeroLock: phase.zeroLock,
         cornerLock: phase.cornerLock,
         aligning: this.aligning,
+        traceLaser: sheetForm.traceWithLaser,
         tilt: this.align?.step === 'ask' ? this.align.deg : null,
         rotation: job.rotation,
         probing: zeroing.probing,
@@ -317,9 +319,12 @@ class SetupState {
     if (r && at) sheetForm.probed(at);
   }
 
-  /** "Ecke hier": the front left corner is the X/Y zero; its undo stays on the point's line (no notice). */
+  /**
+   * "Ecke hier": the front left corner is the X/Y zero, where the laser crosshair or the torch
+   * stands; its undo stays on the point's line (no notice).
+   */
   zeroXY() {
-    void zeroing.zero(['x', 'y'], true);
+    void this.#zeroCorner();
   }
 
   /** "Auf 127 V": the THC takes the job's set point; a refusal says why. */
@@ -368,10 +373,19 @@ class SetupState {
     this.align = null;
   }
 
-  /** Where the torch is (machine X/Y); null without a report. */
+  /**
+   * Where the corner is looked for (machine X/Y): the laser crosshair when Optionen say so (and a
+   * laser offset is entered), else the torch; null without a report.
+   */
   #here(): [number, number] | null {
     const p = machine.status?.mpos;
-    return p ? [p.x, p.y] : null;
+    return p ? laserPoint(p, sheetForm.cornerWithLaser ? sheetForm.laser : { x: 0, y: 0 }) : null;
+  }
+
+  /** The corner at #here(): with the laser the offset is placed on its crosshair (nothing moves). */
+  #zeroCorner(): Promise<boolean> {
+    const here = this.#here();
+    return sheetForm.cornerWithLaser && here ? zeroing.zero(['x', 'y'], true, { x: here[0], y: here[1], rot: 0 }) : zeroing.zero(['x', 'y'], true);
   }
 
   /** At rest and free to take a zero (not jogging: the controller refuses G10 then). */
@@ -392,7 +406,7 @@ class SetupState {
     // An interrupted job keeps its corner and angle (zero() refuses then, and says why).
     const here = this.#here();
     if (this.align?.step !== 1 || !here || !this.#still()) return;
-    const taken = await zeroing.zero(['x', 'y'], true);
+    const taken = await this.#zeroCorner();
     if (taken && this.align?.step === 1) this.align = { step: 2, p1: here, error: null };
   }
 

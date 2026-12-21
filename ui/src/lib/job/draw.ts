@@ -26,6 +26,10 @@ export interface DrawOptions {
   current?: number | null;
   /** Where the machine reports the torch (work coordinates). */
   torch?: Vec3 | null;
+  /** Where the laser crosshair points (work X/Y), with a laser on the torch. */
+  laser?: readonly [number, number] | null;
+  /** With both shown: the one the operator moves now is drawn strong, the other faint. */
+  lead?: 'torch' | 'laser';
   /** A label at the start of the `current` contour ("Kontur 7" where an interrupted job goes on). */
   mark?: string | null;
   /** The work zero is locked (an interrupted job needs it): a lock at the corner, with `lockText`. */
@@ -56,6 +60,7 @@ interface Palette {
   arc: string;
   head: string;
   highlight: string;
+  laser: string;
 }
 
 function palette(el: Element): Palette {
@@ -72,6 +77,7 @@ function palette(el: Element): Palette {
     arc: v('--arc'),
     head: v('--text'),
     highlight: v('--warn'),
+    laser: v('--laser'),
   };
 }
 
@@ -251,7 +257,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     const v = viewBox({ sheet, used, zoom: o.zoom, whole: o.whole });
     area = { ...v.area };
     // The torch and the corner are always inside, whatever the rule says.
-    for (const at of [o.torch, o.corner ? ([0, 0] as const) : null]) {
+    for (const at of [o.torch, o.laser, o.corner ? ([0, 0] as const) : null]) {
       if (!at) continue;
       area = { minX: Math.min(area.minX, at[0] - 15), minY: Math.min(area.minY, at[1] - 15), maxX: Math.max(area.maxX, at[0] + 15), maxY: Math.max(area.maxY, at[1] + 15) };
     }
@@ -444,6 +450,21 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     const pt = { x: T.x(mark.pierce[0]), y: T.y(mark.pierce[1]) };
     tag(ctx, labelSpot(pt, { w: ctx.measureText(o.mark).width + 16, h: 22 }, w, h), o.mark, c.arc, c.bg, 8);
   }
+  // Torch and laser under the corner: standing on it, the blue corner stays whole on top.
+  const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
+  const faint = (on: boolean, draw: () => void) => {
+    ctx.globalAlpha = on ? 1 : 0.45;
+    draw();
+    ctx.globalAlpha = 1;
+  };
+  const laserLeads = !!o.laser && o.lead === 'laser';
+  // The faint one first, the leading one on top.
+  const marks = [
+    () => at && faint(!laserLeads, () => torchMark(ctx, T.x(at[0]), T.y(at[1]), c)),
+    () => o.laser && faint(laserLeads, () => laserMark(ctx, T.x(o.laser![0]), T.y(o.laser![1]), c)),
+  ];
+  for (const draw of laserLeads ? marks : marks.reverse()) draw();
+
   if (o.zeroLocked) {
     // The corner the rest needs: the zero cross and a lock in amber, the words where there is room.
     const z = { x: T.x(0), y: T.y(0) };
@@ -486,34 +507,39 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   if (overview && o.sheet) overviewInset(ctx, o.sheet, overview, w, c);
 
-  const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
-  if (at) torchMark(ctx, T.x(at[0]), T.y(at[1]), c);
 }
 
 /**
- * The torch: an orange ring with four ticks outside it, like a sight, on a dark halo. A plain ring
- * read as a small hole (orange = torch, 11.2; the same orange as the torch target in Antasten).
+ * The torch: a filled orange dot on a dark rim (orange = torch, 11.2). A white ring read as a hole,
+ * a ring with ticks as a lamp; the cross belongs to the laser alone.
  */
 function torchMark(ctx: CanvasRenderingContext2D, x: number, y: number, c: Palette) {
+  ctx.fillStyle = c.bg;
+  ctx.beginPath();
+  ctx.arc(x, y, 10, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = c.arc;
+  ctx.beginPath();
+  ctx.arc(x, y, 7.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+/** The laser crosshair as in Antasten (11.2): a ring with a cross, in the laser colour, on a dark halo. */
+function laserMark(ctx: CanvasRenderingContext2D, x: number, y: number, c: Palette) {
   const shape = () => {
     ctx.beginPath();
-    ctx.arc(x, y, 8, 0, Math.PI * 2);
-    for (const [dx, dy] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ] as const) {
-      ctx.moveTo(x + dx * 11, y + dy * 11);
-      ctx.lineTo(x + dx * 17, y + dy * 17);
-    }
+    ctx.arc(x, y, 7, 0, Math.PI * 2);
+    ctx.moveTo(x - 15, y);
+    ctx.lineTo(x + 15, y);
+    ctx.moveTo(x, y - 15);
+    ctx.lineTo(x, y + 15);
   };
   ctx.lineCap = 'round';
   ctx.strokeStyle = c.bg;
-  ctx.lineWidth = 5;
+  ctx.lineWidth = 6;
   shape();
   ctx.stroke();
-  ctx.strokeStyle = c.arc;
+  ctx.strokeStyle = c.laser;
   ctx.lineWidth = 2.5;
   shape();
   ctx.stroke();

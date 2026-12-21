@@ -177,6 +177,34 @@ describe('stamps', () => {
     expect(job.stamps).toMatchObject({ previewSeen: false, framedAt: null, started: false });
   });
 
+  it('runs the outline with the laser crosshair: the torch goes that far aside', async () => {
+    const plain = await fresh();
+    await plain.machine.connect({ kind: 'simulator' });
+    report(plain.machine.session);
+    plain.job.load('a.nc', PLATE_WITH_HOLE);
+    await plain.job.frame();
+    const torchLines = fake.started.at(-1)!;
+
+    const { machine, job } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    await job.frame({ x: 30, y: -20 });
+    const shift = (l: string) => l.replace(/([XY])(-?[\d.]+)/g, (_, a: string, v: string) => `${a}${Number((Number(v) - (a === 'X' ? 30 : -20)).toFixed(3))}`);
+    expect(fake.started.at(-1)).toEqual(torchLines.map((l) => (l.startsWith('G0 X') || l.startsWith('G0 Y') ? shift(l) : l)));
+  });
+
+  it('refuses the laser outline when the torch would leave the travel', async () => {
+    const { machine, job, notice } = await fresh();
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    const before = fake.started.length;
+    await job.frame({ x: 250, y: 0 });
+    expect(fake.started).toHaveLength(before);
+    expect(notice.current?.tone).toBe('warn');
+  });
+
   it('runs the outline while the Z zero is not set yet, below the top of the travel', async () => {
     const { machine, job } = await fresh();
     await machine.connect({ kind: 'simulator' });

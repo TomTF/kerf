@@ -7,6 +7,7 @@
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { setup } from '../setup-state.svelte';
+  import { sheetForm } from '../sheet-form.svelte';
 
   /**
    * "Ausrichten" (Design-Konzept M6), inside the step "Blech" while setup.align is open: point 1 on
@@ -51,9 +52,9 @@
   <div class="flow" role="group" aria-label={t.flow}>
     <span class="title">{t.step(a.step)}</span>
     {#if a.step === 1}
-      <p>{t.step1(num(0.1))}</p>
+      <p>{t.step1(num(0.1), sheetForm.cornerWithLaser)}</p>
     {:else}
-      <p>{t.step2(MIN_EDGE_DISTANCE)}</p>
+      <p>{t.step2(MIN_EDGE_DISTANCE, sheetForm.cornerWithLaser)}</p>
       <p class="dist">
         {t.distance} <span class="mono">{Math.round(distance)} mm</span>{#if tooClose}<span class="note">&nbsp;· {t.tooClose}</span>{/if}
       </p>

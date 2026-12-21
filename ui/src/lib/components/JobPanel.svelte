@@ -45,6 +45,16 @@
     const w = known && !machine.stale ? machine.status?.wpos : null;
     return w ? [w.x, w.y, w.z] : null;
   });
+  /**
+   * The laser crosshair beside the torch where Optionen use it: on the corner while it is set,
+   * else for "Umriss abfahren" (also while that runs); never during a cut.
+   */
+  const laserNow = $derived.by((): [number, number] | null => {
+    const w = torchNow;
+    const l = sheetForm.laser;
+    const used = cornerOpen ? sheetForm.cornerWithLaser : sheetForm.traceWithLaser && (job.run === 'idle' || job.kind === 'frame');
+    return w && used ? [w[0] + l.x, w[1] + l.y] : null;
+  });
   const running = $derived(job.run === 'running');
   const t = $derived(m().jobPanel);
   const rotationText = (deg: number) => t.facts.rotation(num(Math.abs(deg), 2), deg > 0);
@@ -156,9 +166,18 @@
           locked={finished ? [] : lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })}
           corner={finished || cornerOpen}
           torch={torchNow}
+          laser={laserNow}
+          lead={laserNow ? 'laser' : 'torch'}
         />
       </button>
-      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen}<p class="legend">{t.cornerHere}</p>{:else if torchNow}<p class="legend">{t.torchHere}</p>{/if}
+      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen || torchNow}
+        <!-- What the marks in the picture are, each with its own symbol (no colour words to match). -->
+        <ul class="legend keys">
+          {#if cornerOpen}<li><svg viewBox="0 0 16 16" aria-hidden="true"><path class="k-corner" d="M3 3V13H13" /><circle class="k-corner-dot" cx="3" cy="13" r="2.2" /></svg>{t.keyCorner}</li>{/if}
+          {#if laserNow}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-laser" cx="8" cy="8" r="3.5" /><path class="k-laser" d="M1 8H15M8 1V15" /></svg>{t.keyLaser}</li>{/if}
+          {#if torchNow}<li class:faint={!!laserNow}><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-torch" cx="8" cy="8" r="4.5" /></svg>{t.keyTorch}</li>{/if}
+        </ul>
+      {/if}
     {/if}
     <p class="facts mono">{factLine}</p>
     {#if job.rotation}<p class="muted">{t.facts.rotated}: {rotationText(job.rotation)}</p>{/if}
@@ -323,6 +342,43 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .keys {
+    list-style: none;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+  }
+  .keys li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .keys li.faint {
+    opacity: 0.6;
+  }
+  .keys svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .k-corner {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+  }
+  .k-corner-dot {
+    fill: var(--accent);
+  }
+  .k-laser {
+    fill: none;
+    stroke: var(--laser);
+    stroke-width: 1.8;
+    stroke-linecap: round;
+  }
+  .k-torch {
+    fill: var(--arc);
   }
   .legend {
     margin: 0;

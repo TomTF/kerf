@@ -60,6 +60,7 @@ export const jobEn: typeof jobDe = {
       framed: 'Outline traced.',
       frameStopped: (why: string) => `Outline trace aborted (${why}).`,
       probeTested: 'Probe tested: the float switch triggered.',
+      frameLaserTravel: 'Not with the laser crosshair: the torch would leave the travel. Switch to the torch in Options or place the sheet further in.',
       probeTestStopped: (why: string) => `Probe test aborted (${why}).`,
     },
     refuse: {
@@ -132,9 +133,10 @@ export const jobEn: typeof jobDe = {
       checkOk: 'Check: OK',
     },
     preview: 'View preview',
-    cornerHere: 'Blue: the front left corner, move the torch there. The orange crosshair shows the torch position.',
-    /** Under the picture once the torch is shown outside the corner step. */
-    torchHere: 'The orange crosshair shows the torch position.',
+    /** The keys under the picture: the corner, the laser crosshair, the torch, each with its symbol. */
+    keyCorner: 'Front left corner',
+    keyLaser: 'Laser crosshair',
+    keyTorch: 'Torch',
     confirmLabel: 'Confirm start',
     thc: {
       off: 'THC not connected. It still controls height on its own, but Kerf sees no voltage and no fault.',

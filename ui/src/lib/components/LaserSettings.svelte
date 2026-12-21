@@ -7,7 +7,14 @@
   import { nav } from '../nav.svelte';
   import { thicknessDiffers } from '../probe-hole';
   import { dayText, probeHole } from '../probe-hole.svelte';
-  import { sheetForm } from '../sheet-form.svelte';
+  import { sheetForm, type Pointer } from '../sheet-form.svelte';
+
+  const t = $derived(m().machine.form);
+  const uses = $derived([
+    { what: 'corner' as const, label: t.useCorner, by: sheetForm.cornerBy },
+    { what: 'trace' as const, label: t.useTrace, by: sheetForm.traceBy },
+  ]);
+  const pointers: Pointer[] = ['laser', 'torch'];
 
   /** "Versatz prüfen": the flow runs in Maschine, its steps in the left column, its picture in the job tab. */
   function openProbe() {
@@ -34,6 +41,24 @@
   <Button disabled={!!probeHole.block} onclick={openProbe}>{m().machine.probeHole.row.check}</Button>
 </div>
 {#if probeHole.block}<p class="hint lock">{probeHole.block}</p>{/if}
+<!-- What goes onto the corner and round the outline; without an offset there is only the torch. -->
+<div class="uses">
+  {#each uses as u (u.what)}
+    <div class="use">
+      <span class="label">{u.label}</span>
+      <div class="seg" role="radiogroup" aria-label={u.label}>
+        {#each pointers as by (by)}
+          {@const sel = (sheetForm.laserSet ? u.by : 'torch') === by}
+          <button type="button" role="radio" aria-checked={sel} class:sel disabled={!sheetForm.laserSet} onclick={() => sheetForm.setPointer(u.what, by)}>
+            {by === 'laser' ? t.useLaser : t.useTorch}
+          </button>
+        {/each}
+      </div>
+    </div>
+  {/each}
+  {#if !sheetForm.laserSet}<p class="hint state">{t.useNoLaser}</p>
+  {:else if sheetForm.laserMeta.checkedAt === null && (sheetForm.cornerBy === 'laser' || sheetForm.traceBy === 'laser')}<p class="hint state">{t.useUnchecked}</p>{/if}
+</div>
 
 <style>
   .two {
@@ -46,6 +71,23 @@
     font-size: 14px;
     line-height: 1.45;
     color: var(--text-2);
+  }
+  .uses {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  .use {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+  }
+  .label {
+    font-size: 14px;
+    color: var(--text);
   }
   .foot {
     display: flex;

@@ -270,3 +270,43 @@ describe('Antasten einfügen', () => {
     expect(f.job.text).not.toContain('G38.2');
   });
 });
+
+describe('Ecke mit dem Laserkreuz', () => {
+  /** A laser 30 mm right of and 20 mm in front of the torch. */
+  async function withLaser() {
+    const f = await fresh();
+    const { sheetForm } = await import('./sheet-form.svelte');
+    sheetForm.laser = { x: 30, y: -20 };
+    return f;
+  }
+
+  it('"Ecke hier" puts the corner under the laser crosshair, not the torch', async () => {
+    const f = await withLaser();
+    await f.at(100, 50);
+    f.setup.zeroXY();
+    await answers();
+    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30']);
+  });
+
+  it('Ausrichten: point 1 is where the laser crosshair stands', async () => {
+    const f = await withLaser();
+    await f.at(100, 50);
+    f.setup.alignOpen();
+    const done = f.setup.alignPoint1();
+    await answers();
+    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30']);
+    await f.at(100, 50, { x: 130, y: 30, z: OLD.z });
+    await done;
+    expect(f.setup.align).toEqual({ step: 2, p1: [130, 30], error: null });
+  });
+
+  it('takes the torch when Optionen say "Ecke anfahren mit Brenner"', async () => {
+    const f = await withLaser();
+    const { sheetForm } = await import('./sheet-form.svelte');
+    sheetForm.setPointer('corner', 'torch');
+    await f.at(100, 50);
+    f.setup.zeroXY();
+    await answers();
+    expect(fake.sent).toEqual(['G10 L20 P1 X0 Y0']);
+  });
+});

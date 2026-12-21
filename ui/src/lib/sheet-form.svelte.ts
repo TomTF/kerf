@@ -38,6 +38,10 @@ import { zeroing } from './zeroing.svelte';
 const KEY = 'kerf.form';
 const LASER_KEY = 'kerf.laser';
 const LASER_META_KEY = 'kerf.laser.meta';
+const LASER_USE_KEY = 'kerf.laser.use';
+
+/** What goes onto the corner, or round the outline: the laser crosshair or the torch (Optionen). */
+export type Pointer = 'laser' | 'torch';
 /** The torch counts as on point 1 within this (mm). */
 const ON_POINT = 0.5;
 /** The probe spot keeps this far from the job's cuts (mm). */
@@ -164,6 +168,16 @@ class SheetForm {
     const lm = read<LaserMeta>(LASER_META_KEY);
     const time = (v: unknown) => (finite(v) ? v : null);
     this.laserMeta = { at: time(lm.at), checkedAt: time(lm.checkedAt), thickness: time(lm.thickness) };
+    const use = read<{ corner?: unknown; trace?: unknown }>(LASER_USE_KEY);
+    if (use.corner === 'torch') this.cornerBy = 'torch';
+    if (use.trace === 'torch') this.traceBy = 'torch';
+  }
+
+  /** Optionen: laser crosshair or torch for the corner and for "Umriss abfahren"; kept. */
+  setPointer(what: 'corner' | 'trace', by: Pointer) {
+    if (what === 'corner') this.cornerBy = by;
+    else this.traceBy = by;
+    write(LASER_USE_KEY, { corner: this.cornerBy, trace: this.traceBy });
   }
 
   #save() {
@@ -181,6 +195,16 @@ class SheetForm {
   }
 
   free = $derived(this.mode === 'free');
+  /** A laser crosshair sits on the torch (its offset is entered). */
+  laserSet = $derived(this.laser.x !== 0 || this.laser.y !== 0);
+  /** Optionen: the corner is found with the laser crosshair or the torch. */
+  cornerBy = $state<Pointer>('laser');
+  /** Optionen: "Umriss abfahren" takes the laser crosshair or the torch round the outline. */
+  traceBy = $state<Pointer>('laser');
+  /** The corner (and Ausrichten's points) are found with the laser crosshair. */
+  cornerWithLaser = $derived(this.laserSet && this.cornerBy === 'laser');
+  /** "Umriss abfahren" takes the laser crosshair round the outline. */
+  traceWithLaser = $derived(this.laserSet && this.traceBy === 'laser');
   /** Where the laser crosshair points now; null without a position. */
   here = $derived.by((): Pt | null => {
     const p = machine.status?.mpos;

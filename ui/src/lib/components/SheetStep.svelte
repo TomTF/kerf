@@ -31,6 +31,8 @@
   const ask = $derived(live.align?.step === 'ask' ? live.align : null);
   /** How to find the corner, while it is the point to do now. */
   const how = $derived(corner.now && !corner.set && !live.aligning);
+  /** The sentence of the step: with a laser on the torch the corner is found with its crosshair. */
+  const say = $derived(sheetForm.cornerWithLaser ? t.howLaser : t.how);
   /** The undo of a corner or surface set here, while it can still be done. */
   const undoOf = (p: SheetPart) =>
     p.id === 'corner' && p.done ? zeroing.inlineUndo(['x', 'y']) : p.id === 'surface' && p.done ? zeroing.inlineUndo(['z']) : null;
@@ -55,7 +57,7 @@
   <div class="how">
     <!-- The handgrip in one large sentence (D1): the picture of the corner is the large one beside the steps. -->
     <div class="words">
-      <p class="say">{t.how.a}<strong>{t.how.b}</strong>{t.how.c}</p>
+      <p class="say">{say.a}<strong>{say.b}</strong>{say.c}</p>
       {#if edge}<p class="edge">{t.edgeCorner}</p>{/if}
     </div>
     <div class="small" aria-hidden="true">
@@ -123,7 +125,7 @@
             {:else if corner.set && !live.aligning}
               <!-- Offered once the corner is there: the outline runs around the job from it. -->
               <SpotTarget id="frame">
-                <Button variant="quiet" disabled={!!p.reason} onclick={() => job.frame()}><span class="moves-dot"></span>{t.trace}</Button>
+                <Button variant="quiet" disabled={!!p.reason} onclick={() => job.frame(sheetForm.traceWithLaser ? sheetForm.laser : null)}><span class="moves-dot"></span>{t.trace}</Button>
               </SpotTarget>
             {/if}
           </span>

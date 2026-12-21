@@ -586,21 +586,38 @@ class JobStore {
   }
 
   /** Moves around the job's outline at safe height, torch off: does the sheet fit? */
-  async frame() {
+  /**
+   * "Umriss abfahren": the rectangle around the job at Z15, torch off. With `laser` (the crosshair's
+   * offset to the torch, Optionen "Umriss abfahren mit Laser") the torch runs that much aside, so
+   * the crosshair goes round the outline.
+   */
+  async frame(laser: { x: number; y: number } | null = null) {
     const b = this.program?.bounds;
     const wco = this.wco;
     if (!b || !wco || this.busy || machine.offsetPending) return;
     if (!this.checks?.xyTravelOk) return; // out of travel: framing would end in ALARM:2
+    const dx = laser?.x ?? 0;
+    const dy = laser?.y ?? 0;
+    const x0 = b.minX - dx;
+    const x1 = b.maxX - dx;
+    const y0 = b.minY - dy;
+    const y1 = b.maxY - dy;
+    // The torch beside the job can leave the travel where the job itself does not.
+    const inside = wco[0] + x0 >= TRAVEL.x[0] && wco[0] + x1 <= TRAVEL.x[1] && wco[1] + y0 >= TRAVEL.y[0] && wco[1] + y1 <= TRAVEL.y[1];
+    if (!inside) {
+      notice.show(m().jobRun.notice.frameLaserTravel, null, 'warn');
+      return;
+    }
     // Z15 above work zero may be above the top of travel when the zero sits high.
     const z = Math.min(FRAME_Z, TRAVEL.z[1] - FRAME_TOP_MARGIN - wco[2]);
     const lines = [
       'G90 G21 G54',
       `G0 Z${n(z)}`,
-      `G0 X${n(b.minX)} Y${n(b.minY)}`,
-      `G0 X${n(b.maxX)}`,
-      `G0 Y${n(b.maxY)}`,
-      `G0 X${n(b.minX)}`,
-      `G0 Y${n(b.minY)}`,
+      `G0 X${n(x0)} Y${n(y0)}`,
+      `G0 X${n(x1)}`,
+      `G0 Y${n(y1)}`,
+      `G0 X${n(x0)}`,
+      `G0 Y${n(y0)}`,
     ];
     await this.#send(lines, lines.map(() => 0), 'stream', 'frame', () => m().jobRun.task.frame);
   }
