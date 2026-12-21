@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { drawProgram } from '../job/draw';
+  import { drawProgram, type DrawOptions } from '../job/draw';
   import type { Box, Program, Vec3 } from '../job/program';
   import { m } from '../i18n/i18n.svelte';
 
@@ -21,6 +21,7 @@
     sheet = null,
     zoom = 1,
     whole = false,
+    drills = null,
     label,
   }: {
     program: Program;
@@ -36,6 +37,8 @@
     laser?: readonly [number, number] | null;
     /** Which of torch and laser is drawn strong, see DrawOptions. */
     lead?: 'torch' | 'laser';
+    /** The drill points of "Bohrpunkte markieren", see DrawOptions. */
+    drills?: DrawOptions['drills'];
     /** A label at the `current` contour, see DrawOptions. */
     mark?: string | null;
     /** The work zero is locked: drawn so at the corner. */
@@ -64,7 +67,7 @@
 
   $effect(() => {
     void size;
-    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, laser, lead, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
+    if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, laser, lead, drills, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
   });
 </script>
 

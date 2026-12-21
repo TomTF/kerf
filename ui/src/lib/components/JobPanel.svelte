@@ -16,6 +16,7 @@
   import { phase } from '../phase-state.svelte';
   import { setup } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
+  import { drillMarks } from '../drill-marks.svelte';
   import { lockedForJob, sheetForJob } from '../job/locked-areas';
 
   /**
@@ -52,8 +53,20 @@
   const laserNow = $derived.by((): [number, number] | null => {
     const w = torchNow;
     const l = sheetForm.laser;
-    const used = cornerOpen ? sheetForm.cornerWithLaser : sheetForm.traceWithLaser && (job.run === 'idle' || job.kind === 'frame');
+    // The drill tour (M11) shows the crosshair, the plasma dots the torch.
+    const tour = drillMarks.open && drillMarks.way === 'laser';
+    const dots = drillMarks.open && drillMarks.way === 'plasma';
+    const used = dots ? false : cornerOpen ? sheetForm.cornerWithLaser : tour || (sheetForm.traceWithLaser && (job.run === 'idle' || job.kind === 'frame'));
     return w && used ? [w[0] + l.x, w[1] + l.y] : null;
+  });
+  /** "Bohrpunkte markieren" open: B1 … in the picture, with the punched ones and the next target. */
+  const drills = $derived.by(() => {
+    if (!drillMarks.open || !drillMarks.offered) return null;
+    const at = drillMarks.going ?? drillMarks.at;
+    const next = drillMarks.way !== 'laser' ? null : drillMarks.going !== null ? drillMarks.going : at === null ? 0 : at + 1 < drillMarks.points.length ? at + 1 : null;
+    // After the plasma run every point is marked.
+    const punched = drillMarks.way === 'plasma' ? (drillMarks.marked ? drillMarks.points.map((_, i) => i) : []) : drillMarks.punched;
+    return { at: drillMarks.points, punched, next };
   });
   const running = $derived(job.run === 'running');
   const t = $derived(m().jobPanel);
@@ -168,13 +181,19 @@
           torch={torchNow}
           laser={laserNow}
           lead={laserNow ? 'laser' : 'torch'}
+          {drills}
         />
       </button>
-      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen || torchNow}
+      {#if stop}<p class="legend">{m().jobPreview.legend}</p>{:else if cornerOpen || torchNow || drills}
         <!-- What the marks in the picture are, each with its own symbol (no colour words to match). -->
         <ul class="legend keys">
           {#if cornerOpen}<li><svg viewBox="0 0 16 16" aria-hidden="true"><path class="k-corner" d="M3 3V13H13" /><circle class="k-corner-dot" cx="3" cy="13" r="2.2" /></svg>{t.keyCorner}</li>{/if}
           {#if laserNow}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-laser" cx="8" cy="8" r="3.5" /><path class="k-laser" d="M1 8H15M8 1V15" /></svg>{t.keyLaser}</li>{/if}
+          {#if drills}
+            <li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill" cx="8" cy="8" r="5" /></svg>{m().machine.drills.keyDrill(num(8, 0))}</li>
+            {#if drills.punched.length}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill done" cx="8" cy="8" r="5" /></svg>{drillMarks.way === 'plasma' ? m().machine.drills.keyMarked : m().machine.drills.keyDone}</li>{/if}
+            {#if drills.next !== null}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-next" cx="8" cy="8" r="6" /></svg>{m().machine.drills.keyNext}</li>{/if}
+          {/if}
           {#if torchNow}<li class:faint={!!laserNow}><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-torch" cx="8" cy="8" r="4.5" /></svg>{t.keyTorch}</li>{/if}
         </ul>
       {/if}
@@ -376,6 +395,20 @@
     stroke: var(--laser);
     stroke-width: 1.8;
     stroke-linecap: round;
+  }
+  .k-drill {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+    stroke-dasharray: 2.2 1.8;
+  }
+  .k-drill.done {
+    stroke: var(--text-muted);
+  }
+  .k-next {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
   }
   .k-torch {
     fill: var(--arc);

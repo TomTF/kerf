@@ -1641,6 +1641,17 @@ mod tests {
     }
 
     #[test]
+    fn drill_mark_tour_step_moves_up_then_slowly_sideways() {
+        // "Bohrpunkte markieren" (ui/src/lib/drill-marks.ts, tourStep): machine coordinates, G1.
+        let mut m = unlocked();
+        for line in ["G90 G21", "G53 G0 Z-1", "G53 G1 X190 Y115 F2000"] {
+            assert_eq!(send(&mut m, line), vec!["ok"], "{line}");
+        }
+        settle(&mut m);
+        assert_eq!((m.mpos[0], m.mpos[1], m.mpos[2]), (190.0, 115.0, -1.0));
+    }
+
+    #[test]
     fn g10_sets_offsets_without_moving() {
         let mut m = unlocked();
         m.execute("G0 X100");

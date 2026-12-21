@@ -5,6 +5,7 @@
   import { backend, isTauri } from './lib/backend';
   import { FILE_WITHOUT_PROBE, PLATE_WITH_HOLE, PREVIEW_CROSSING, PREVIEW_SHAPE, WIDE_BRACKET } from './lib/job/fixtures';
   import { sheetForm } from './lib/sheet-form.svelte';
+  import { drillMarks } from './lib/drill-marks.svelte';
   import { job } from './lib/job/job.svelte';
   import { machine } from './lib/machine.svelte';
   import MachineView from './views/MachineView.svelte';
@@ -241,6 +242,14 @@
         plate.add({ kind: 'holePlate', w: 160, h: 80, r: 0, holeD: 12, inset: 12, nx: 4, ny: 2 }, names.holePlate, 1);
         plate.setCut(plate.torch, plate.material, 10, 'Standard');
       }
+      // `&thick`: 20 mm mild steel, edge start with start holes (Bohrpunkte markieren, M11).
+      // The demo's thin webs do not hold on 20 mm: sturdier parts there.
+      if (params.has('thick')) {
+        plate.clear();
+        plate.add({ kind: 'holePlate', w: 300, h: 160, r: 10, holeD: 30, inset: 60, nx: 2, ny: 1 }, names.basePlate, 2);
+        plate.add({ kind: 'ring', d: 220, dIn: 80 }, names.ring, 2);
+        plate.setCut(plate.torch, plate.material, 20, 'Standard');
+      }
       // On the free shape: arranged inside it, as "Anordnen" does (S3).
       if (formParam === 'taken' || formParam === 'reused') plate.arrange();
       plate.selected = null;
@@ -267,6 +276,9 @@
       if (!takeSheet()) return;
       if (jobParam === 'stale') job.origin = { kind: 'sheet', key: 'älterer Stand' };
       previewJob();
+      // `&drills=plasma|tour`: "Bohrpunkte markieren" open, the laser tour at B3 (M11).
+      const d = params.get('drills');
+      if (d === 'plasma' || d === 'tour') drillMarks.preview(d);
     }
   });
 

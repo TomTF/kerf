@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import DrillMarks from './DrillMarks.svelte';
   import EdgeAlign from './EdgeAlign.svelte';
   import FormStep from './FormStep.svelte';
   import SheetPicture from './SheetPicture.svelte';
@@ -14,6 +15,9 @@
   import { setup as live } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { zeroing } from '../zeroing.svelte';
+  import { drillMarks } from '../drill-marks.svelte';
+  import { DRILL_DIAMETER } from '../cam/types';
+  import { num as fmt } from '../i18n/format';
 
   /**
    * The body of the step "Blech" (Design-Konzept M1, M6, 12/D1): the handgrip as one large
@@ -50,6 +54,21 @@
   const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet' || !job.origin, rotation: job.rotation }));
   /** A job that starts at the sheet edge: the torch fires over the edge, so the corner must sit exactly (Review Kanten-Anschnitt 7). */
   const edge = $derived(!!job.program && isEdgeStart(job.program.lines));
+  /** "Bohrpunkte markieren" (M11): offered once the corner is set, for a job with start holes. */
+  const dt = $derived(m().machine.drills);
+  const drillN = $derived(drillMarks.points.length);
+  const drillsDone = $derived(drillMarks.marked || (drillN > 0 && drillMarks.punched.length === drillN));
+  const drillState = $derived(
+    drillMarks.open
+      ? drillMarks.way === 'plasma'
+        ? dt.withPlasma
+        : dt.withLaser(drillMarks.punched.length, drillN)
+      : drillMarks.marked
+        ? dt.plasmaDone
+        : drillMarks.punched.length > 0
+          ? dt.withLaser(drillMarks.punched.length, drillN)
+          : dt.offer(drillN, fmt(DRILL_DIAMETER)),
+  );
   const view = $derived(smallView(plate.sheet, live.jobBounds && !job.rotation ? live.jobBounds : null, locked).view);
 </script>
 
@@ -138,24 +157,38 @@
           </li>
         {/if}
       {/each}
+      {#if drillMarks.offered && corner.set && !live.aligning}
+        <!-- Optional, locks nothing (M11): only for a job with start holes, once the corner is there. -->
+        <li class="part optional" class:set={drillsDone}>
+          <span class="mark" aria-hidden="true">{drillsDone ? '✓' : '•'}</span>
+          <span class="text"><span class="name">{dt.name}</span><span class="state">&nbsp;· {drillState}</span></span>
+          <span class="btns">
+            <Button variant="quiet" disabled={drillMarks.marking || drillMarks.going !== null} onclick={() => drillMarks.toggle()}>{drillMarks.open ? dt.close : dt.open}</Button>
+          </span>
+        </li>
+        {#if drillMarks.open}<li class="below"><DrillMarks /></li>{/if}
+      {/if}
     </ul>
     {/if}
-    <!-- Rechteck is the usual sheet: the free shape is offered as a line (D1, changes 11.7 here). -->
-    {#if how && !free}
-      <!-- Under the points (Review-D1 5): Ausrichten takes the corner as its first point, so it is
-           offered after "Ecke hier", not above it. -->
-      <div class="tilted">
-        <span class="muted">{t.tilted}</span>
-        <Button variant="text" disabled={!!corner.reason} onclick={() => live.alignOpen()}>{t.alignLink}</Button>
-      </div>
-    {/if}
-    {#if !corner.done || free}
-      <div class="mode">
+    <!-- Under the points (Review-D1 5): Ausrichten takes the corner as its first point, so it is
+         offered after "Ecke hier", not above it. Rechteck is the usual sheet: the free shape is
+         offered too (D1, 11.7). Both as quiet text on one line, no buttons (Nutzer 21.12.): the
+         whole sentence is the touch target. -->
+    {#if (how && !free) || !corner.done || free}
+      <div class="more">
+        {#if how && !free}
+          <button type="button" class="more-link" disabled={!!corner.reason} onclick={() => live.alignOpen()}
+            ><span class="q">{t.tilted}</span> <span class="go">{t.alignLink}</span></button
+          >
+        {/if}
         {#if free}
-          <Button variant="text" disabled={!!live.align || !!corner.reason} onclick={() => sheetForm.setMode('rect')}>{fm.toRect}</Button>
-        {:else}
-          <span class="muted">{fm.toFree}</span>
-          <Button variant="text" disabled={!!live.align || !!corner.reason} onclick={() => sheetForm.setMode('free')}>{fm.toFreeLink}</Button>
+          <button type="button" class="more-link" disabled={!!live.align || !!corner.reason} onclick={() => sheetForm.setMode('rect')}
+            ><span class="go">{fm.toRect}</span></button
+          >
+        {:else if !corner.done}
+          <button type="button" class="more-link" disabled={!!live.align || !!corner.reason} onclick={() => sheetForm.setMode('free')}
+            ><span class="q">{fm.toFree}</span> <span class="go">{fm.toFreeLink}</span></button
+          >
         {/if}
       </div>
     {/if}
@@ -242,27 +275,40 @@
   .how .edge {
     margin-top: var(--space-1);
   }
-  /* "Kein Rechteck? Freie Form abfahren ›" under the points. */
-  .mode {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--space-2);
-    font-size: 13px;
-  }
   .how strong {
     color: var(--text);
   }
-  /* "Liegt das Blech schief?" with its button: a real one, 48 px, framed. */
-  .tilted {
+  /* "Liegt das Blech schief? Ausrichten ›" and "Kein Rechteck? Freie Form abfahren ›": one quiet
+     line under the points, each sentence a 48 px touch target without a button look. */
+  .more {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    column-gap: var(--space-2);
-    font-size: 13px;
+    column-gap: var(--space-5);
+    margin-top: calc(-1 * var(--space-1));
   }
-  .muted {
+  .more-link {
+    min-height: var(--touch);
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .more-link .q {
     color: var(--text-muted);
+  }
+  .more-link .go {
+    font-weight: 600;
+    color: var(--text-2);
+  }
+  .more-link:active:not(:disabled) .go {
+    color: var(--text);
+  }
+  .more-link:disabled {
+    cursor: not-allowed;
+    opacity: 0.55;
   }
   /* The rows share one grid: the button column is as wide as the widest button, so "Ecke hier",
      "Nochmal" and "Umriss abfahren" stand one under the other in one width. */

@@ -20,6 +20,7 @@
   import { holeSetup } from '../hole-setup.svelte';
   import { setup as live } from '../setup-state.svelte';
   import { ring, spot } from '../spot.svelte';
+  import { drillMarks } from '../drill-marks.svelte';
 
   /**
    * "Einrichten" (Design-Konzept M1, M4, M5, M6): four numbered steps from the homing to Start.
@@ -185,8 +186,10 @@
   const isOpen = (id: StepId) => id !== 'thc' && (id === next?.id || opened.includes(id));
   /** The done steps before the open one, folded into one line while there is no room. */
   const folded$ = $derived.by(() => {
-    if (squeeze === 0 || unfold || !next) return [];
-    const at = setup.steps.indexOf(next);
+    // With every step done, a step opened by hand ("Neu setzen", "Bohrpunkte markieren ›") takes the next one's place.
+    const anchor = next ?? setup.steps.find((st) => opened.includes(st.id));
+    if (squeeze === 0 || unfold || !anchor) return [];
+    const at = setup.steps.indexOf(anchor);
     const before = setup.steps.slice(0, at);
     return before.length > 1 && before.every((st) => st.done && !opened.includes(st.id)) ? before.map((st) => st.id) : [];
   });
@@ -438,6 +441,18 @@
               <span class="two">
                 <span class="name">{name(step.id)}</span>
                 <span class="state" class:warn={step.warn}>{step.state}</span>
+                {#if step.id === 'sheet' && drillMarks.offered}
+                  <!-- Optional help for start holes (M11): opens the step with the drill row open. -->
+                  <button
+                    type="button"
+                    class="drills-link"
+                    onclick={() => {
+                      drillMarks.open = true;
+                      toggle(step.id);
+                    }}
+                    >{#if !drillMarks.marked}<span class="q">{m().machine.drills.closedAsk}</span>{' '}{/if}<span class="go">{drillMarks.marked ? m().machine.drills.closedDone : m().machine.drills.closedGo}</span></button
+                  >
+                {/if}
               </span>
               {#if step.id === 'job'}
                 <Button variant="quiet" disabled={!!step.reason} onclick={other}>{t.other}</Button>
@@ -469,6 +484,27 @@
 </div>
 
 <style>
+  /* "Bohrpunkte markieren Markieren ›" under a done Blech: quiet text, no button look (M11). */
+  /* .line :global(button) pads every button of a done line; this one is text. */
+  .line .drills-link {
+    display: block;
+    min-height: var(--touch);
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: none;
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .drills-link .q {
+    color: var(--text-muted);
+  }
+  .drills-link .go {
+    font-weight: 600;
+    color: var(--text-2);
+  }
   /* Fills its column: the steps scroll inside when a low screen has no room, Start stays at the bottom. */
   .workflow {
     display: flex;
@@ -511,6 +547,10 @@
   /* The open step's own background hides the shade: the rows fade out at the edge instead. */
   .steps.below {
     mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent);
+  }
+  /* A row keeps its height: with no room the list scrolls, the rows never squeeze into each other. */
+  .steps > li {
+    flex: none;
   }
   /* Number on the left; name and state, what it does, then its buttons. */
   .step {

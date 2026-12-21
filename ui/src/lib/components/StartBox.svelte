@@ -26,6 +26,7 @@
   import { holeSetup } from '../hole-setup.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { phase } from '../phase-state.svelte';
+  import { drillMarks, STANDARD_PART } from '../drill-marks.svelte';
 
   /**
    * Start at the end of "Einrichten", its confirmation, and how the last run ended. Start has the
@@ -160,20 +161,25 @@
   const drills = $derived(p && !simulated ? startHoles(p.lines).length : 0);
   let cautionOk = $state(false);
   let drillsOk = $state(false);
-  const waitsTick = $derived((!!caution || drills > 0) && !confirm.ticked);
+  /** Drill points were marked with plasma (M11): the FineCut cartridge may still be in, at 9 A. */
+  const back = $derived(drillMarks.marked && !simulated);
+  let backOk = $state(false);
+  const waitsTick = $derived((!!caution || drills > 0 || back) && !confirm.ticked);
   $effect(() => {
-    confirm.needTick = !!caution || drills > 0;
+    confirm.needTick = !!caution || drills > 0 || back;
   });
   $effect(() => {
-    confirm.ticked = (!caution || cautionOk) && (drills === 0 || drillsOk);
+    confirm.ticked = (!caution || cautionOk) && (drills === 0 || drillsOk) && (!back || backOk);
   });
   // Another case while the dialog is open, or the dialog closed: the ticks before do not count.
   $effect(() => {
     void caution?.tick;
     void drills;
+    void back;
     void confirm.open;
     cautionOk = false;
     drillsOk = false;
+    backOk = false;
   });
   /** The job's outline on the small sheet picture; a turned job is drawn by its angle only. */
   const outline = $derived(p?.bounds && !job.rotation ? p.bounds : null);
@@ -181,7 +187,11 @@
   const small = $derived(smallView(plate.sheet, outline, lockedBoxes));
 
   function start() {
-    confirm.start(() => void job.start());
+    confirm.start(() => {
+      // The tick said the standard cartridge is back: the next start does not ask again.
+      if (back) drillMarks.cartridgeBack();
+      void job.start();
+    });
   }
   /** Opens the confirmation (Start, "Ab Kontur N fortsetzen"); only while the machine can start. */
   export function ask() {
@@ -228,6 +238,12 @@
         <label class="tick">
           <input type="checkbox" checked={drillsOk} onchange={(e) => (drillsOk = e.currentTarget.checked)} />
           <span>{m().preflight.confirm.sheet.drillTick(drills)}</span>
+        </label>
+      {/if}
+      {#if back}
+        <label class="tick">
+          <input type="checkbox" checked={backOk} onchange={(e) => (backOk = e.currentTarget.checked)} />
+          <span>{m().preflight.confirm.sheet.cartridgeBack(STANDARD_PART)}</span>
         </label>
       {/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}

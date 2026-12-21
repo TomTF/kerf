@@ -120,6 +120,7 @@ The machine view is one set-up list with four steps, then **Start**. Only the ne
    - **Rectangle**: jog to the front left corner and tap **Corner here**. **Align** takes two points on the sheet edge (at least 50 mm apart); the rotation goes into the G-code. Over 15° asks first, over 45° is refused.
    - **Free shape**: jog the laser crosshair to each corner of an irregular sheet and tap **Point n here**, then **Close shape** (or come back to point 1). Crossing edges are flagged. **Use this shape** sets the work zero on its lower left corner.
    - **Probe surface** sets Z0 on the sheet. **Trace outline** runs the job's outline at safe height, torch off (optional).
+   - **Mark drill points** (optional, only for jobs with start holes): either **plasma**, one dot per start hole with the FineCut cartridge 428926 at 9 A and 3.5 mm (Hypertherm marking chart), each point probed first; or the **laser crosshair**, which goes slowly from B1 to B2 … with the head all the way up, so you can centre-punch each one. After plasma marking the start dialog asks for the standard cartridge 428925 and the job's current. The dot dwell (0.3 s) is a first guess until it is tried on scrap.
    - For a hole pattern the step is **Part**: **Reference here** with the laser crosshair, then trace the holes with the laser (recommended) or go on without; the surface is probed at the first hole.
 4. **Cut voltage**: **Set 137 V** puts the job's arc voltage on the THC. Without a THC link the step stays open, and cutting anyway asks first.
 

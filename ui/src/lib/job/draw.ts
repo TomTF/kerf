@@ -47,7 +47,15 @@ export interface DrawOptions {
   /** Hand zoom and "Alles" of the large run picture (like Schneiden); see ViewFacts. */
   zoom?: number;
   whole?: boolean;
+  /**
+   * "Bohrpunkte markieren" (M11): the start holes B1 … (work mm) as dashed drill circles at their
+   * size, the punched ones faint with a tick, `next` with a blue ring.
+   */
+  drills?: { at: readonly (readonly [number, number])[]; punched: readonly number[]; next: number | null } | null;
 }
+
+/** Diameter of a start hole (mm), as in cam/types (DRILL_DIAMETER). */
+const DRILL_MM = 8;
 
 interface Palette {
   bg: string;
@@ -449,6 +457,41 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.font = `600 13px ${font}`;
     const pt = { x: T.x(mark.pierce[0]), y: T.y(mark.pierce[1]) };
     tag(ctx, labelSpot(pt, { w: ctx.measureText(o.mark).width + 16, h: 22 }, w, h), o.mark, c.arc, c.bg, 8);
+  }
+  if (o.drills?.at.length) {
+    const r = Math.max((DRILL_MM / 2) * T.s, 5);
+    ctx.font = `700 12px ${font}`;
+    ctx.lineWidth = 1.5;
+    o.drills.at.forEach(([x, y], i) => {
+      const done = o.drills!.punched.includes(i);
+      const px = T.x(x);
+      const py = T.y(y);
+      ctx.strokeStyle = done ? c.rapid : c.open;
+      ctx.setLineDash([2.5, 2]);
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (o.drills!.next === i) {
+        ctx.strokeStyle = c.done;
+        ctx.beginPath();
+        ctx.arc(px, py, r + 5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // The name centred above the point: beside it, it runs into the part's edge.
+      // A dark rim keeps the name readable where it crosses a contour.
+      const label = `B${i + 1}${done ? ' ✓' : ''}`;
+      const ly = py - r - (o.drills!.next === i ? 9 : 4);
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = c.bg;
+      ctx.strokeText(label, px, ly);
+      ctx.lineWidth = 1.5;
+      ctx.fillStyle = done ? c.rapid : c.open;
+      ctx.fillText(label, px, ly);
+      ctx.textAlign = 'left';
+    });
   }
   // Torch and laser under the corner: standing on it, the blue corner stays whole on top.
   const at = o.torch ?? (o.head ? headAt(p, o.t) : null);
