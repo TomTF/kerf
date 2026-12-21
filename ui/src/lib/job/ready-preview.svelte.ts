@@ -9,6 +9,7 @@ import { setup } from '../setup-state.svelte';
 import { sheetForm } from '../sheet-form.svelte';
 import { thc } from '../thc.svelte';
 import { job } from './job.svelte';
+import { reloadPageOnHotUpdate } from '../hot-reload';
 
 /**
  * Browser preview only: `?ready…` ticks off the steps of "Einrichten" once the job and the first
@@ -86,3 +87,5 @@ function previewProbe(step: string) {
   const spot: [number, number] = [clamp(wco.x + 0.6 * plate.sheet.w, 60, 940), clamp(wco.y + 0.6 * plate.sheet.h, 60, 1440)];
   void job.sequence(moveToLines(spot), () => '').then(() => probeHole.preview(step as (typeof PROBE_STEPS)[number]));
 }
+
+reloadPageOnHotUpdate(import.meta.hot);

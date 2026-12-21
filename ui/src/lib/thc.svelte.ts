@@ -5,6 +5,7 @@ import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
 import { RestWatch } from './rest-watch';
+import { reloadPageOnHotUpdate } from './hot-reload';
 
 export const DEFAULT_THC_URL = 'ws://thc-plasma.local:81/';
 const URL_KEY = 'kerf.thcUrl';
@@ -252,3 +253,5 @@ $effect.root(() => {
     untrack(() => thc.machineSeen(status, fresh, busy));
   });
 });
+
+reloadPageOnHotUpdate(import.meta.hot);

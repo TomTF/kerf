@@ -30,6 +30,7 @@ import type { Axis } from './jog';
 import { m } from './i18n/i18n.svelte';
 import { alarmText, messageText } from './machine-format';
 import { notice } from './notice.svelte';
+import { reloadPageOnHotUpdate } from './hot-reload';
 
 export type { Link, Reconnect };
 
@@ -585,3 +586,5 @@ class MachineStore {
 }
 
 export const machine = new MachineStore();
+
+reloadPageOnHotUpdate(import.meta.hot);

@@ -14,6 +14,7 @@ import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { readStopPoint, restoredStop, saveStopPoint, stopCause, type StopPoint } from './stop-point';
 import { restFrom, rotateProgram } from './transform';
+import { reloadPageOnHotUpdate } from '../hot-reload';
 
 /** `detached`: an SD job whose connection dropped; the controller keeps cutting. */
 export type RunState = 'idle' | 'running' | 'detached' | 'done' | 'failed';
@@ -731,3 +732,5 @@ function n(v: number): string {
 }
 
 export const job = new JobStore();
+
+reloadPageOnHotUpdate(import.meta.hot);

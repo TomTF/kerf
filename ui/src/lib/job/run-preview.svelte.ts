@@ -5,6 +5,7 @@ import { phase } from '../phase-state.svelte';
 import { setup } from '../setup-state.svelte';
 import { job } from './job.svelte';
 import { takeSheet } from './take-sheet';
+import { reloadPageOnHotUpdate } from '../hot-reload';
 
 /**
  * Browser preview only: `?run=…` (or `?interrupted`) starts the loaded job against the mock, for
@@ -91,3 +92,5 @@ export function runSteps(params: URLSearchParams, onsheet: () => void = () => {}
     },
   ];
 }
+
+reloadPageOnHotUpdate(import.meta.hot);
