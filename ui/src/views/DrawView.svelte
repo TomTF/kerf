@@ -17,7 +17,8 @@
 
 <div class="draw">
   <div class="top">
-    <div class="seg" role="group" aria-label={m().draw.modes.label}>
+    <!-- Tabs (12.2 rule 4): they switch the whole panel below. -->
+    <div class="seg tabs modes" role="group" aria-label={m().draw.modes.label}>
       {#each MODES as mode (mode)}
         <button type="button" class:sel={draw.mode === mode} aria-pressed={draw.mode === mode} onclick={() => (draw.mode = mode)}>{m().draw.modes[mode]}</button>
       {/each}
@@ -80,5 +81,9 @@
   .top .seg button {
     flex: 0 0 auto;
     min-width: 120px;
+  }
+  .top .modes button {
+    min-width: 0;
+    padding: 0 var(--space-3);
   }
 </style>

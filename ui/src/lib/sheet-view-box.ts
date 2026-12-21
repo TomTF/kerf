@@ -114,3 +114,88 @@ export function smallView(sheet: { w: number; h: number }, job: Box | null, lock
   const lowest = locked.length ? Math.min(...locked.map((b) => b.maxY - b.minY)) : null;
   return { view: v.zoomed ? v.area : null, height: smallHeight(v.area, lowest) };
 }
+
+/** A rectangle in Y-down coordinates (screen, SVG view box or canvas pixels). */
+export interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** One break line: the zigzag and the area beyond it that hides the rest of the sheet. */
+export interface SheetBreak {
+  line: Pt[];
+  cover: Pt[];
+}
+
+/** Inset of the break line from the picture edge, height and width of its kink (screen px). */
+const BREAK = { inset: 12, amp: 9, width: 7 };
+
+/**
+ * Break lines where the sheet runs past the picture (Nutzer 21.12.): the technical drawing's sign
+ * for "goes on, cut off here". `px` is one screen pixel in the coordinates of `view` and `sheet`.
+ */
+export function sheetBreaks(view: Area, sheet: Area, px: number): SheetBreak[] {
+  const out: SheetBreak[] = [];
+  const inset = BREAK.inset * px;
+  const amp = BREAK.amp * px;
+  const kw = BREAK.width * px;
+  const vx1 = view.x + view.w;
+  const vy1 = view.y + view.h;
+  const sx1 = sheet.x + sheet.w;
+  const sy1 = sheet.y + sheet.h;
+  /**
+   * The drawing's long break line from `a` to `b` along one axis at `at` on the other: straight,
+   * with one Z-kink in the middle. `flip` swaps x and y.
+   */
+  const zig = (a: number, b: number, at: number, flip: boolean): Pt[] => {
+    const mid = (a + b) / 2;
+    const uv: Pt[] = [
+      [a, at],
+      [mid - kw, at],
+      [mid - kw / 3, at - amp],
+      [mid + kw / 3, at + amp],
+      [mid + kw, at],
+      [b, at],
+    ];
+    return flip ? uv.map(([u, v]) => [v, u]) : uv;
+  };
+  const cut = {
+    top: sheet.y < view.y && sy1 > view.y + 2 * inset,
+    bottom: sy1 > vy1 && sheet.y < vy1 - 2 * inset,
+    left: sheet.x < view.x && sx1 > view.x + 2 * inset,
+    right: sx1 > vx1 && sheet.x < vx1 - 2 * inset,
+  };
+  // Two break lines meet at their corner: neither runs past the other (Nutzer 21.12.).
+  const xa = cut.left ? view.x + inset : Math.max(view.x, sheet.x) - px;
+  const xb = cut.right ? vx1 - inset : Math.min(vx1, sx1) + px;
+  const ya = cut.top ? view.y + inset : Math.max(view.y, sheet.y) - px;
+  const yb = cut.bottom ? vy1 - inset : Math.min(vy1, sy1) + px;
+  // The covers reach the picture's corners, so a corner between two breaks is hidden too.
+  const xaE = cut.left ? view.x - px : xa;
+  const xbE = cut.right ? vx1 + px : xb;
+  const yaE = cut.top ? view.y - px : ya;
+  const ybE = cut.bottom ? vy1 + px : yb;
+  if (xb > xa && cut.top) {
+    const line = zig(xa, xb, view.y + inset, false);
+    const at = view.y + inset;
+    out.push({ line, cover: [...line, [xbE, at], [xbE, view.y - px], [xaE, view.y - px], [xaE, at]] });
+  }
+  if (xb > xa && cut.bottom) {
+    const line = zig(xa, xb, vy1 - inset, false);
+    const at = vy1 - inset;
+    out.push({ line, cover: [...line, [xbE, at], [xbE, vy1 + px], [xaE, vy1 + px], [xaE, at]] });
+  }
+  if (yb > ya && cut.left) {
+    const line = zig(ya, yb, view.x + inset, true);
+    const at = view.x + inset;
+    out.push({ line, cover: [...line, [at, ybE], [view.x - px, ybE], [view.x - px, yaE], [at, yaE]] });
+  }
+  if (yb > ya && cut.right) {
+    const line = zig(ya, yb, vx1 - inset, true);
+    const at = vx1 - inset;
+    out.push({ line, cover: [...line, [at, ybE], [vx1 + px, ybE], [vx1 + px, yaE], [at, yaE]] });
+  }
+  return out;
+}

@@ -219,7 +219,7 @@ export const machineDe = {
       pictureZero: 'Ecke links vorne',
       pictureZeroShort: 'Ecke',
       /** The step "Schneidspannung" (rule 4: plain words, the effect in one line). */
-      thcNow: (v: string) => `THC ${v} V`,
+      thcNow: (v: string) => `eingestellt ${v} V`,
       thcSame: (v: string) => `${v} V wie im Job`,
       thcSet: (v: string) => `Auf ${v} V`,
       thcWhy: (v: string) => `Job will ${v} V. Damit hält der THC die Höhe.`,
@@ -314,7 +314,6 @@ export const machineDe = {
       next: 'Nächstes Teil',
       nextSub: 'Gleicher Job. Das nächste Teil hinlegen, Bezug neu setzen.',
       other: 'Anderes Lochbild',
-      otherSub: 'In Schneiden ein anderes Lochbild oder Blech wählen.',
     },
     finished: {
       label: 'Fertig',
@@ -324,7 +323,6 @@ export const machineDe = {
       next: 'Nächstes Blech, gleicher Anschlag',
       nextSub: 'Neues Blech an denselben Anschlag legen. Ecke und Vorschau bleiben.',
       more: 'Weitere Teile aus diesem Blech',
-      moreSub: 'In Schneiden weitere Teile anordnen, das Blech bleibt liegen.',
       /** After "Weitere Teile": the cut parts are locked in Schneiden (S1). */
       locked: (n: number) =>
         n === 1 ? '1 geschnittenes Teil ist gesperrt, neue Teile kommen daneben.' : `${n} geschnittene Teile sind gesperrt, neue Teile kommen daneben.`,
@@ -333,7 +331,6 @@ export const machineDe = {
       againNotFit: (n: number) => (n === 1 ? '1 Teil passt nicht mehr daneben.' : `${n} Teile passen nicht mehr daneben.`),
       againDone: 'Dieselben Teile neben die geschnittenen gelegt.',
       fresh: 'Neues Blech einrichten',
-      freshSub: 'Ecke und Oberfläche neu setzen.',
       rate: 'Wie war der Schnitt?',
       /** The cut edge pictures, in the order of the tiles (finish.ts RATINGS). */
       ratings: { good: 'Gut', drossBelow: 'Bart unten', drossAbove: 'Bart oben', bevel: 'Kante schräg', notThrough: 'Nicht durch' },
@@ -359,9 +356,6 @@ export const machineDe = {
         `Der Schnitt lief mit ${cut}, in Schneiden ist ${chosen} gewählt. Dort ${cut} wählen, um die Schnittdaten anzupassen.`,
       /** A rating other than "Gut" for a file from elsewhere. */
       noCutData: 'Die Datei kommt nicht aus Kerf: die Schnittdaten im CAM-Programm anpassen.',
-      /** Under the sheet picture: where the torch stands after the run. */
-      torchCorner: (z: string) => `Brenner steht über der Ecke links vorne, Höhe ${z} mm.`,
-      torchFrom: (x: string, y: string, z: string) => `Brenner steht bei X ${x} · Y ${y} mm von der Ecke, Höhe ${z} mm.`,
     },
     /** The start dialog of the next sheet (M8): plain words, no machine coordinates. */
     nextSheet: {
@@ -668,10 +662,10 @@ export const machineDe = {
     noAnswer: 'Keine Antwort vom THC. Neuer Versuch alle 5 s.',
     stillRegulates: 'Der THC regelt trotzdem weiter. Kerf zeigt nur keine Spannung an und kann nichts einstellen.',
     connectNow: 'Jetzt verbinden',
-    arcVolts: 'Lichtbogenspannung',
+    arcVolts: 'Schneidspannung',
     noArc: 'kein Lichtbogen',
     noData: 'Keine Daten vom THC',
-    target: 'Schneidspannung',
+    target: 'Soll',
     offset: 'Korrektur',
     enable: 'Freigabe',
     on: 'an',

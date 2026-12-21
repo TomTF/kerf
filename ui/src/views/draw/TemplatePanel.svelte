@@ -189,8 +189,8 @@
     cursor: pointer;
   }
   .tile.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg);
+    border-color: transparent;
+    background: var(--surface-3);
     color: var(--text);
   }
   /* 36 px high: a tile with a two-line name ("Knoten-blech") keeps the height of the others. */

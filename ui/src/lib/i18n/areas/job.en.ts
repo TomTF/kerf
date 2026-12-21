@@ -76,7 +76,7 @@ export const jobEn: typeof jobDe = {
     picture: 'Job on the machine, current contour highlighted',
     fromSd: 'Running from the SD card',
     left: 'about',
-    arc: 'Arc',
+    arc: 'Cut voltage',
     feed: 'Feed',
     feedMinus: 'Feed minus 10 percent',
     feedReset: 'Feed back to 100 percent',

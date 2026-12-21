@@ -50,18 +50,18 @@
         <Button variant="primary" size="l" onclick={() => finish.nextPart()}>
           <span class="way"><span class="wt">{pt.next}</span><small>{pt.nextSub}</small></span>
         </Button>
-        <Button size="l" onclick={() => finish.otherPart(onsheet)}>
-          <span class="way"><span class="wt">{pt.other}</span><small>{pt.otherSub}</small></span>
+        <Button variant="quiet" size="l" onclick={() => finish.otherPart(onsheet)}>
+          <span class="way"><span class="wt">{pt.other}</span></span>
         </Button>
         {:else}
         <Button variant="primary" size="l" onclick={() => finish.next()}>
           <span class="way"><span class="wt">{t.next}</span><small>{t.nextSub}</small></span>
         </Button>
-        <Button size="l" onclick={() => finish.more(onsheet)}>
-          <span class="way"><span class="wt">{t.more}</span><small>{t.moreSub}</small></span>
+        <Button variant="quiet" size="l" onclick={() => finish.more(onsheet)}>
+          <span class="way"><span class="wt">{t.more}</span></span>
         </Button>
-        <Button size="l" onclick={() => finish.fresh()}>
-          <span class="way"><span class="wt">{t.fresh}</span><small>{t.freshSub}</small></span>
+        <Button variant="quiet" size="l" onclick={() => finish.fresh()}>
+          <span class="way"><span class="wt">{t.fresh}</span></span>
         </Button>
         {/if}
       </div>
@@ -199,10 +199,11 @@
     align-items: center;
     justify-content: center;
     gap: var(--space-1);
-    border: 1px solid var(--border-strong);
+    /* A side question (Review-D1 15): picture and word, no rim; the light surface says "tap me". */
+    border: 1px solid transparent;
     border-radius: var(--radius-m);
     background: var(--surface-2);
-    color: var(--text);
+    color: var(--text-2);
     font-size: 14px;
     font-weight: 600;
     line-height: 1.2;
@@ -210,8 +211,8 @@
     cursor: pointer;
   }
   .tile.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg-strong);
+    background: var(--surface-3);
+    color: var(--text);
   }
   /* The line, then its button across the box: the button names value and material. */
   .feed {

@@ -6,7 +6,6 @@
  */
 import { CUT_LIMITS, STANDARD_CARTRIDGE, cartridgeOf } from './cam/cut-overrides';
 import type { CutParams } from './cam/types';
-import { num } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
 import { durationText } from './job/preflight';
 
@@ -52,18 +51,6 @@ export function pauseTorch(thc: {
   if (!thc.connected || thc.stale || !s) return 'unknown';
   if (s.arcOk) return 'on';
   return !s.enable && s.code === 0 ? 'off' : 'enabled';
-}
-
-/**
- * Under the sheet picture in Fertig: where the torch stands, in words. Over the corner when it is
- * within 1 mm of it, else how far right and back of it; the height above the surface.
- */
-export function torchLine(wpos: { x: number; y: number; z: number } | null): string | null {
-  if (!wpos) return null;
-  const t = m().machine.finished;
-  const z = num(wpos.z, 1);
-  if (Math.hypot(wpos.x, wpos.y) < 1) return t.torchCorner(z);
-  return t.torchFrom(num(wpos.x, 0), num(wpos.y, 0), z);
 }
 
 /** `27 Konturen in 3:12`; without a known start `27 Konturen geschnitten`. */

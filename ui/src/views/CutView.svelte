@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
+  import MaterialSwatch from '../lib/components/MaterialSwatch.svelte';
   import { dataName, m } from '../lib/i18n/i18n.svelte';
   import { num } from '../lib/i18n/format';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
@@ -47,6 +48,8 @@
     untrack(() => (dataOpen = true));
   });
   /** Closes the material choice. */
+  /** Thicknesses of this material that only start at the edge (chart: "Edge Start"). */
+  const edgeOnly = $derived(new Set(plate.table.filter((c) => c.edgeStart && c.torch === plate.torch && c.material === plate.material).map((c) => c.thickness)));
   function closeMaterial() {
     materialOpen = false;
   }
@@ -282,7 +285,7 @@
       {:else}
         <!-- A rest sheet names itself in the picture; the button keeps to the size (X × Y). -->
         <button type="button" class="dims" class:rest={plate.used.length > 0} aria-label={t.board.changeSize} aria-haspopup="dialog" aria-expanded={sheetOpen} onclick={() => (sheetOpen = !sheetOpen)}>
-          <span class="long">{(plate.used.length ? t.board.restSize : t.board.size)(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span>
+          <span class="long">{(plate.used.length ? t.board.restSize : t.board.size)(n(plate.sheet.w), n(plate.sheet.h))}</span><span class="short">{n(plate.sheet.w)} × {n(plate.sheet.h)}</span><span class="sign" aria-hidden="true">▾</span>
         </button>
       {/if}
       <span class="newsheet" title={newBlock ?? undefined}><Button variant="text" state={newBlock ? 'locked' : 'ready'} why={newBlockShort} onclick={() => (newOpen = true)}>{t.newSheet.open}</Button></span>
@@ -312,11 +315,11 @@
         onmove={moveBy}
       />
       {#if focus}<div class="overview"><SheetOverview sheet={plate.sheet} area={focus} label={t.board.overview} /></div>{/if}
-      <!-- Zoom only in the large picture: a narrow strip at the right. -->
+      <!-- Zoom only in the large picture: a narrow strip at the right. "Ganzes Blech" above the
+           picture shows the whole sheet, so the strip has no "Alles" of its own (Review-D1 12). -->
       <div class="zoomstrip" role="group" aria-label={t.board.view}>
         <button type="button" aria-label={t.board.zoomIn} onclick={() => zoomBy(1.5)}>+</button>
         <button type="button" aria-label={t.board.zoomOut} onclick={() => zoomBy(1 / 1.5)}>−</button>
-        <button type="button" class="all" class:sel={whole} onclick={showAll}>{t.board.zoomAll}</button>
       </div>
       {#if plate.sheet.outline}<p class="ontable">{t.newSheet.asOnTable}</p>{/if}
       <!-- On a rest sheet the part list says it (with "Dieselben noch einmal"): nothing over the areas. -->
@@ -367,16 +370,70 @@
   {/if}
 
   <aside class="side" class:below={sideBelow} bind:this={sideEl} onscroll={sideEdge}>
-    <Card title={t.material.title}>
+    <!-- Closed, the surface with the sheet in cross-section is its own heading (Nutzer 21.12.);
+         the word "Material" only heads the choice. -->
+    {#snippet materialDone()}
+      {#if cut && materialOpen}<Button variant="text" onclick={closeMaterial}>{t.material.done} ›</Button>{/if}
+    {/snippet}
+    <Card title={cut && !materialOpen ? undefined : t.material.title} aside={cut && materialOpen ? materialDone : undefined}>
       {#if cut && !materialOpen}
-        <button type="button" class="summary" aria-expanded="false" onclick={() => (materialOpen = true)}>
-          <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
-          <span><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong>&nbsp;· {dataName(cut.torch)}</span>
-          <span class="mono">{n(cut.feed)}&nbsp;mm/min&nbsp;· {n(cut.volts)}&nbsp;V&nbsp;· {t.material.kerfShort}&nbsp;{n(cut.kerf)}</span>
-          <span class="change">{t.material.change}</span>
+        <!-- The material is chosen here and everything is cut for it: a surface with the sheet in
+             cross-section, so it is not overlooked (Nutzer 21.12.). -->
+        <button type="button" class="summary" aria-expanded="false" aria-label={`${t.material.title}: ${dataName(cut.material)} ${n(cut.thickness)} mm, ${t.material.change}`} onclick={() => (materialOpen = true)}>
+          <MaterialSwatch material={cut.material} thickness={cut.thickness} />
+          <span class="mtext">
+            <span class="mname"><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong></span>
+            <span class="mdata">{dataName(cut.torch)}</span>
+            <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
+            <span class="mdata mono"><span class="nw">{n(cut.feed)}&nbsp;mm/min&nbsp;·</span> <span class="nw">{n(cut.volts)}&nbsp;V&nbsp;·</span> <span class="nw">{t.material.kerfShort}&nbsp;{n(cut.kerf)}</span></span>
+          </span>
+          <span class="change">{t.material.change}&nbsp;›</span>
         </button>
       {:else}
+        <!-- The choice in the order it is made (Nutzer 21.12.): material with its cross-section,
+             thickness, the values; the torch and its cartridge seldom change and come last. -->
+        <div class="mats" role="group" aria-label={t.material.title}>
+          {#each plate.materials as mat (mat)}
+            <button type="button" class="mat" class:sel={plate.material === mat} aria-pressed={plate.material === mat} onclick={() => plate.setCut(plate.torch, mat, plate.thickness)}>
+              <MaterialSwatch material={mat} thickness={plate.thickness} />
+              <span>{dataName(mat)}</span>
+            </button>
+          {/each}
+        </div>
+        <span class="label">{t.material.thickness}</span>
+        <div class="chips seg mono" role="group" aria-label={t.material.thicknessLabel}>
+          {#each plate.thicknesses.filter((th) => !edgeOnly.has(th)) as th (th)}
+            <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
+          {/each}
+        </div>
+        {#if plate.thicknesses.some((th) => edgeOnly.has(th))}
+          <span class="label">{t.material.edgeOnly}</span>
+          <div class="chips seg mono" role="group" aria-label={t.material.edgeOnly}>
+            {#each plate.thicknesses.filter((th) => edgeOnly.has(th)) as th (th)}
+              <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
+            {/each}
+          </div>
+        {/if}
+        {#if cut}
+          <!-- The values as a grid of figures: the number large on top, what it is below (column-reverse). -->
+          <dl class="vals">
+            <div><dt>{t.material.feed}</dt><dd>{n(cut.feed)}<small>&nbsp;mm/min</small></dd></div>
+            <div><dt>{t.material.volts}</dt><dd>{n(cut.volts)}<small>&nbsp;V</small></dd></div>
+            <div><dt>{t.material.kerf}</dt><dd>{n(cut.kerf)}<small>&nbsp;mm</small></dd></div>
+            <div><dt>{t.material.current}{#if cut.cartridge !== STANDARD_CARTRIDGE}<small class="cur-hint">{t.material.currentHint}</small>{/if}</dt><dd>{n(cut.current)}<small>&nbsp;A</small></dd></div>
+            {#if cut.edgeStart}
+              <!-- No pierce: its height and time would be made-up numbers. -->
+              <div><dt>{t.material.cutHeight}</dt><dd>{n(cut.cutHeight)}<small>&nbsp;mm</small></dd></div>
+              <div><dt>{t.material.start}</dt><dd class="word">{t.material.edgeStart}</dd></div>
+            {:else}
+              <div><dt>{t.material.heights}</dt><dd>{n(cut.pierceHeight)} / {n(cut.cutHeight)}<small>&nbsp;mm</small></dd></div>
+              <div><dt>{t.material.pierceDelay}</dt><dd>{n(cut.pierceDelay)}<small>&nbsp;s</small></dd></div>
+            {/if}
+          </dl>
+          <div class="adjust"><Button variant="text" onclick={() => (dataOpen = true)}>{t.material.adjust} ›</Button></div>
+        {/if}
         {#if torches.length > 1}
+          <span class="label rule">{t.material.torch}</span>
           <div class="seg" role="group" aria-label={t.material.torch}>
             {#each torches as torch (torch)}
               <button type="button" class:sel={plate.torch === torch} aria-pressed={plate.torch === torch} onclick={() => plate.setCut(torch, plate.material, plate.thickness)}>{dataName(torch)}</button>
@@ -384,37 +441,13 @@
           </div>
         {/if}
         {#if plate.cartridges.length > 1 || cartridgeLocked}
+          <span class="label">{t.material.cartridge}</span>
           <div class="seg cartridge" role="group" aria-label={t.material.cartridge}>
             {#each CARTRIDGES as k (k)}
               <button type="button" class:sel={plate.cartridge === k} aria-pressed={plate.cartridge === k} disabled={!plate.cartridges.includes(k)} onclick={() => pickCartridge(k)}>{dataName(k)}</button>
             {/each}
           </div>
           <p class="muted">{cartridgeLocked ? t.material.cartridgeLocked : t.material.cartridgeHelp}</p>
-        {/if}
-        <div class="seg" role="group" aria-label={t.material.title}>
-          {#each plate.materials as mat (mat)}
-            <button type="button" class:sel={plate.material === mat} aria-pressed={plate.material === mat} onclick={() => plate.setCut(plate.torch, mat, plate.thickness)}>{dataName(mat)}</button>
-          {/each}
-        </div>
-        <span class="label">{t.material.thickness}</span>
-        <div class="chips seg mono" role="group" aria-label={t.material.thicknessLabel}>
-          {#each plate.thicknesses as th (th)}
-            <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
-          {/each}
-        </div>
-        {#if cut}
-          <dl>
-            <dt>{t.material.current}</dt><dd>{n(cut.current)} A{#if cut.cartridge !== STANDARD_CARTRIDGE}<small class="muted cur-hint">{t.material.currentHint}</small>{/if}</dd>
-            <dt>{t.material.feed}</dt><dd>{n(cut.feed)} mm/min</dd>
-            <dt>{t.material.volts}</dt><dd>{n(cut.volts)} V</dd>
-            <dt>{t.material.kerf}</dt><dd>{n(cut.kerf)} mm</dd>
-            <dt>{t.material.heights}</dt><dd>{n(cut.pierceHeight)} / {n(cut.cutHeight)} mm</dd>
-            <dt>{t.material.pierceDelay}</dt><dd>{n(cut.pierceDelay)} s</dd>
-          </dl>
-          <div class="pair">
-            <Button onclick={() => (dataOpen = true)}>{t.material.adjust}</Button>
-            <Button onclick={closeMaterial}>{t.material.done}</Button>
-          </div>
         {/if}
       {/if}
       {#if cut?.checked && plate.cutOverride?.checkedAt}
@@ -423,6 +456,10 @@
         <p class="guide"><strong>{t.material.ownTitle}</strong> {t.material.ownHint}</p>
       {:else if cut}
         <p class="guide"><strong>{t.material.guideTitle}</strong> {t.material.guideHint}</p>
+      {/if}
+      {#if cut?.edgeStart}
+        <!-- Hypertherm: "Edge Start". Values for reference; Kerf plans no job with them yet. -->
+        <p class="guide"><strong>{t.material.edgeTitle}</strong> {t.material.edgeHint}</p>
       {/if}
     </Card>
 
@@ -632,9 +669,10 @@
       display: none;
     }
     /* A locked "Neues Blech …" keeps its lock, the reason is in the dialog and the tooltip. */
+    /* Only the lock: the reason is the tooltip (no room beside the size). */
     .newsheet :global(.why) {
-      max-width: 16px;
-      text-overflow: clip;
+      font-size: 0;
+      gap: 0;
     }
     .newsheet :global(.btn) {
       padding-inline: var(--space-2);
@@ -690,6 +728,13 @@
   .spacer {
     flex: 1;
   }
+  /* A text button carries its sign (12.2 rule 3): ▾ opens size and "Neues Blech …". */
+  .dims .sign {
+    margin-left: var(--space-2);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    color: var(--text-2);
+  }
   /* The sheet's size is the board's heading (D1), a tap changes it. */
   .dims {
     min-height: var(--touch);
@@ -734,13 +779,6 @@
     font-size: 20px;
     font-weight: 700;
     cursor: pointer;
-  }
-  .zoomstrip button.all {
-    font-size: 13px;
-  }
-  .zoomstrip button.sel {
-    border-color: var(--accent);
-    background: var(--accent-bg-strong);
   }
   .canvas.holes {
     padding: var(--space-4);
@@ -923,34 +961,50 @@
     color: var(--text-muted);
   }
   .summary {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
     align-items: center;
-    gap: var(--space-1) var(--space-3);
+    gap: var(--space-3);
     min-height: var(--touch);
-    padding: 0;
-    background: none;
+    padding: var(--space-3);
+    background: var(--surface-2);
     border: none;
-    border-radius: var(--radius-s);
+    border-radius: var(--radius-m);
     color: var(--text-2);
     font: inherit;
     text-align: left;
     cursor: pointer;
   }
-  .summary > span:not(.change) {
-    grid-column: 1;
+  .summary:active {
+    background: var(--surface-3);
   }
-  .summary strong {
+  .mtext {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .mname {
+    font-size: 19px;
+    line-height: 1.2;
     color: var(--text);
   }
-  .summary .mono {
-    font-family: var(--font-mono);
+  .mname strong {
+    font-weight: 700;
+  }
+  .mdata {
     font-size: 13px;
+    line-height: 1.35;
+  }
+  .mdata.mono {
+    font-family: var(--font-mono);
+  }
+  .nw {
+    white-space: nowrap;
   }
   /* Looks like a button, 48 px high at the right (S1): the whole summary is the touch target. */
   .change {
-    grid-column: 2;
-    grid-row: 1 / span 2;
+    flex: none;
     align-self: center;
     display: inline-flex;
     align-items: center;
@@ -978,8 +1032,80 @@
   /* Below the amps, so the narrow column never scrolls sideways. */
   .cur-hint {
     display: block;
-    font-family: var(--font-ui);
     font-size: 12px;
+  }
+  /* Material tiles: the sheet's cross-section above its name, no rim; the chosen one a surface. */
+  .mats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .mat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-1);
+    min-height: var(--touch);
+    padding: var(--space-2) var(--space-1);
+    border: none;
+    border-radius: var(--radius-m);
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .mat.sel {
+    background: var(--surface-3);
+    color: var(--text);
+  }
+  .mat :global(.swatch) {
+    width: 68px;
+    height: auto;
+  }
+  .label.rule {
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  /* Figures: value large above, its name small below; two columns. */
+  .vals {
+    margin: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-3) var(--space-4);
+  }
+  .vals > div {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .vals dd {
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 17px;
+    font-weight: 700;
+    text-align: left;
+    color: var(--text);
+  }
+  .vals dd small {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-2);
+  }
+  .vals dd.word {
+    font-family: var(--font-ui);
+    font-size: 15px;
+  }
+  .vals dt {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .adjust {
+    display: flex;
+    justify-content: flex-start;
+    margin-left: calc(-1 * var(--space-3));
   }
   /* Three cartridges in the narrow column: a long name wraps inside its button. */
   .cartridge button {
@@ -987,6 +1113,7 @@
     min-width: 0;
     white-space: normal;
     line-height: 1.15;
+    font-size: 13px;
   }
   .guide {
     margin: 0;
@@ -1092,11 +1219,6 @@
     font-family: var(--font-mono);
     font-size: 13px;
     color: var(--text-muted);
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--space-2);
   }
   .actions {
     display: flex;

@@ -3,9 +3,11 @@
 //! Values from the Hypertherm "Powermax45/65/85/105 SYNC Cut Charts Guide" 810500MU, revision 4,
 //! pages 53, 55 and 56: Powermax45 SYNC, 45 A, air, cartridge 428895 / 428925, best-quality
 //! speed and its arc voltage. The guide calls them a starting point, so a test cut still decides.
-//! Thicker sheet than listed needs an edge start, which Kerf does not do, so those rows are left
-//! out (mild steel 16–25 mm, stainless 16–20 mm, aluminium 12–16 mm). The hand torch has no chart of
-//! its own in that guide; it gets the same values. Users can change entries and add their own.
+//! Thicker sheet (mild steel 16–25 mm, stainless 16–20 mm, aluminium 12–16 mm) is in the chart with
+//! "Edge Start": the torch cannot pierce it and has to start at the sheet edge. Those rows carry
+//! `edge_start`; Kerf shows their values but plans no job with them yet (no pierce, no lead-in from the
+//! edge). The hand torch has no chart of its own in that guide; it gets the same values. Users can
+//! change entries and add their own.
 
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +40,9 @@ pub struct CutParams {
     /// Checked against the manual or a test cut.
     #[serde(default)]
     pub checked: bool,
+    /// Too thick to pierce: the cut has to start at the sheet edge (chart: "Edge Start").
+    #[serde(default)]
+    pub edge_start: bool,
 }
 
 /// One row of the chart: thickness, pierce height, pierce delay, speed, arc voltage, kerf.
@@ -58,6 +63,15 @@ const MILD: &[Row] = &[
     (10.0, 3.8, 0.8, 780.0, 143.0, 1.4),
     (12.0, 3.8, 1.0, 540.0, 149.0, 1.6),
 ];
+/// Edge start rows: thickness, speed, arc voltage, kerf (no pierce).
+type EdgeRow = (f64, f64, f64, f64);
+const MILD_EDGE: &[EdgeRow] = &[
+    (16.0, 325.0, 153.0, 1.6),
+    (20.0, 170.0, 160.0, 2.0),
+    (25.0, 110.0, 166.0, 2.2),
+];
+const STAINLESS_EDGE: &[EdgeRow] = &[(16.0, 250.0, 152.0, 1.7), (20.0, 160.0, 157.0, 2.0)];
+const ALU_EDGE: &[EdgeRow] = &[(12.0, 620.0, 153.0, 1.2), (16.0, 350.0, 159.0, 1.1)];
 const STAINLESS: &[Row] = &[
     (0.5, 3.8, 0.0, 8900.0, 128.0, 1.0),
     (1.0, 3.8, 0.1, 8900.0, 136.0, 0.7),
@@ -141,10 +155,10 @@ pub const TORCHES: [&str; 2] = ["Maschinenbrenner", "Handbrenner"];
 pub fn builtin() -> Vec<CutParams> {
     let mut out = Vec::new();
     for torch in TORCHES {
-        for (material, rows) in [
-            ("Baustahl", MILD),
-            ("Edelstahl", STAINLESS),
-            ("Aluminium", ALU),
+        for (material, rows, edge) in [
+            ("Baustahl", MILD, MILD_EDGE),
+            ("Edelstahl", STAINLESS, STAINLESS_EDGE),
+            ("Aluminium", ALU, ALU_EDGE),
         ] {
             for &(thickness, pierce_height, pierce_delay, feed, volts, kerf) in rows {
                 out.push(CutParams {
@@ -160,6 +174,25 @@ pub fn builtin() -> Vec<CutParams> {
                     kerf,
                     volts,
                     checked: true,
+                    edge_start: false,
+                });
+            }
+            for &(thickness, feed, volts, kerf) in edge {
+                out.push(CutParams {
+                    torch: torch.into(),
+                    cartridge: CARTRIDGES[0].into(),
+                    material: material.into(),
+                    thickness,
+                    current: 45.0,
+                    feed,
+                    // No pierce: the torch fires at cut height beside the edge.
+                    pierce_height: CUT_HEIGHT,
+                    pierce_delay: 0.0,
+                    cut_height: CUT_HEIGHT,
+                    kerf,
+                    volts,
+                    checked: true,
+                    edge_start: true,
                 });
             }
         }
@@ -185,6 +218,7 @@ pub fn builtin() -> Vec<CutParams> {
                     kerf,
                     volts,
                     checked: true,
+                    edge_start: false,
                 });
             }
         }
@@ -197,10 +231,10 @@ mod tests {
     #[test]
     fn plausible() {
         let t = super::builtin();
-        assert_eq!(t.len(), 54 + 2 * 32);
+        assert_eq!(t.len(), 54 + 2 * 7 + 2 * 32);
         for p in &t {
             assert!(p.pierce_height >= p.cut_height && p.feed > 0.0 && p.kerf > 0.2 && p.checked);
-            if p.cartridge == "Standard" {
+            if p.cartridge == "Standard" && !p.edge_start {
                 assert!(p.pierce_height > p.cut_height && p.kerf > 0.3 && p.current == 45.0);
             }
         }
@@ -211,10 +245,9 @@ mod tests {
         let t = super::builtin();
         let fine: Vec<_> = t.iter().filter(|p| p.cartridge != "Standard").collect();
         assert_eq!(fine.len(), 64);
-        assert!(
-            fine.iter()
-                .all(|p| p.material != "Aluminium" && p.thickness <= 4.0)
-        );
+        assert!(fine
+            .iter()
+            .all(|p| p.material != "Aluminium" && p.thickness <= 4.0));
         let r = fine
             .iter()
             .find(|p| {
@@ -225,6 +258,28 @@ mod tests {
             (r.current, r.feed, r.volts, r.kerf, r.cut_height),
             (30.0, 3800.0, 68.0, 0.6, 0.5)
         );
+    }
+
+    #[test]
+    fn thick_sheet_is_edge_start() {
+        let t = super::builtin();
+        let edge: Vec<_> = t.iter().filter(|p| p.edge_start).collect();
+        assert_eq!(edge.len(), 2 * 7);
+        let r = t
+            .iter()
+            .find(|p| {
+                p.torch == "Maschinenbrenner" && p.material == "Baustahl" && p.thickness == 25.0
+            })
+            .unwrap();
+        assert!(r.edge_start);
+        assert_eq!((r.feed, r.volts, r.kerf), (110.0, 166.0, 2.2));
+        // 12 mm steel is still pierced, 12 mm aluminium is not.
+        assert!(t
+            .iter()
+            .any(|p| p.material == "Baustahl" && p.thickness == 12.0 && !p.edge_start));
+        assert!(t
+            .iter()
+            .any(|p| p.material == "Aluminium" && p.thickness == 12.0 && p.edge_start));
     }
 
     #[test]

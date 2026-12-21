@@ -39,6 +39,8 @@ export interface CutParams {
   kerf: number;
   volts: number;
   checked: boolean;
+  /** Too thick to pierce (chart: "Edge Start"): the cut has to start at the sheet edge. */
+  edgeStart?: boolean;
 }
 
 export interface CamOptions {

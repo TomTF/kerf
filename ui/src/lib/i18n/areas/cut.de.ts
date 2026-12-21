@@ -82,6 +82,7 @@ export const cutDe = {
       /** A cut rated in Fertig (other than "Gut"), at the top of the open cut data. */
       seen: (what: string) => `Letzter Schnitt: ${what}`,
       thickness: 'Dicke (mm)',
+      edgeOnly: 'Nur mit Anschnitt an der Kante (mm)',
       thicknessLabel: 'Blechdicke in mm',
       current: 'Strom',
       feed: 'Vorschub',
@@ -89,6 +90,9 @@ export const cutDe = {
       kerf: 'Fuge',
       pierceDelay: 'Einstechzeit',
       heights: 'Zündhöhe / Schnitthöhe',
+      cutHeight: 'Schnitthöhe',
+      start: 'Anschnitt',
+      edgeStart: 'an der Blechkante',
       checked: 'Geprüft',
       checkedOn: (day: string) => `Geprüft am ${day}`,
       done: 'Fertig',
@@ -97,7 +101,9 @@ export const cutDe = {
       ownTitle: 'Eigene Werte.',
       ownHint: 'Nach einem Probeschnitt als geprüft markieren.',
       guideTitle: 'Werte von Hypertherm.',
-      guideHint: 'Schnitttabelle 810500MU, Powermax 45 SYNC, 45 A, Luft. Ein Probeschnitt entscheidet.',
+      guideHint: 'Schnitttabelle 810500MU. Ein Probeschnitt entscheidet.',
+      edgeTitle: 'Zu dick zum Einstechen.',
+      edgeHint: 'Hypertherm: Anschnitt an der Blechkante. Den plant Kerf noch nicht, die Werte stehen hier zum Nachschlagen.',
     },
 
     /** The cut data page (S2): each value with what it does, own values, help per cut edge. */
@@ -221,6 +227,7 @@ export const cutDe = {
       noParts: 'Noch keine Teile auf dem Blech',
       broken: 'Ein Teil lässt sich nicht mehr berechnen, bitte entfernen',
       chooseCut: 'Material und Dicke wählen',
+      edgeStart: 'Ab dieser Dicke nur Anschnitt an der Blechkante, den plant Kerf noch nicht',
       beyond: 'Teile ragen über das Blech. Anordnen?',
       edge: (mm: string) => `Teile zu nah am Rand (mindestens ${mm} mm). Anordnen?`,
       close: (mm: string) => `Teile zu nah beieinander (mindestens ${mm} mm). Anordnen?`,

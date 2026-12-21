@@ -268,7 +268,8 @@
       {#if v?.offerSet && v.job !== null && (step.reason || squeeze < 2 || step.next)}<span class="why">{step.reason ?? t.thcWhy(volts(v.job))}</span>{/if}
     </span>
     {#if v?.offerSet && v.job !== null}
-      <Button variant={step.primary ? 'primary' : 'secondary'} state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
+      <!-- Before its turn a quiet button (Review-D1 5): the step that is open has the one strong one. -->
+      <Button variant={step.primary ? 'primary' : step.next ? 'secondary' : 'quiet'} state={step.reason ? 'locked' : 'ready'} onclick={() => void live.setThc()}
         >{t.thcSet(volts(v.job))}</Button
       >
     {:else if v?.offerWithout && !askWithout}

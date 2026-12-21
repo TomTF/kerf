@@ -180,17 +180,18 @@
     justify-content: flex-start;
     padding: 0 var(--space-5);
     background: var(--surface-2);
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--border-strong));
+    border-color: transparent;
     color: var(--text);
     font-weight: 600;
   }
-  /* Locked: dashed, no fill, readable (not dimmed): the reason must be read. */
+  /* Locked (Design-Konzept 12.2 rule 3): a lock before the reason, grey, no surface and no dashed
+     rim; readable (not dimmed), the reason must be read. */
   .btn.locked:disabled {
     justify-content: flex-start;
     white-space: nowrap;
     padding: 0 var(--space-5);
     background: transparent;
-    border: 1px dashed var(--border-strong);
+    border: 1px solid transparent;
     color: var(--text-muted);
     font-weight: 600;
     opacity: 1;

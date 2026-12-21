@@ -278,11 +278,11 @@ describe('setupSteps: the free sheet shape', () => {
 describe('setupSteps: the cut voltage', () => {
   it('names the THC value while it differs, offers "Auf 127 V", and is done when it matches', () => {
     const differs = setupSteps(set, seen({ thc: thcAt(127, 120) }));
-    expect(differs.steps.find((s) => s.id === 'thc')).toMatchObject({ done: false, next: true, primary: true, state: 'THC 120 V' });
+    expect(differs.steps.find((s) => s.id === 'thc')).toMatchObject({ done: false, next: true, primary: true, state: 'eingestellt 120 V' });
     expect(differs.thc).toMatchObject({ job: 127, set: 120, offerSet: true, offerWithout: false });
     expect(differs.ready).toBe(false);
     // Before its turn it says the same (the button is there anyway).
-    expect(byId(facts(homed), seen({ thc: thcAt(127, 120) })).thc!.state).toBe('THC 120 V');
+    expect(byId(facts(homed), seen({ thc: thcAt(127, 120) })).thc!.state).toBe('eingestellt 120 V');
     const same = setupSteps(set, seen({ thc: thcAt(127, 127.02) }));
     expect(same.steps.find((s) => s.id === 'thc')).toMatchObject({ done: true, state: '127 V wie im Job' });
     expect(same.thc!.offerSet).toBe(false);
@@ -291,12 +291,12 @@ describe('setupSteps: the cut voltage', () => {
   it('waits for the job, and a job that names no set point takes the THC as it is', () => {
     expect(byId(facts(homed), loaded({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: false, state: 'erst Job' });
     expect(setupSteps(facts(homed), loaded({ thc: thcAt(null, 120) })).done).toBe(1);
-    expect(byId(set, seen({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: true, state: 'THC 120 V' });
+    expect(byId(set, seen({ thc: thcAt(null, 120) })).thc).toMatchObject({ done: true, state: 'eingestellt 120 V' });
   });
 
   it('says why it cannot be set, once: under its button, the state stays what the THC has', () => {
     const s = byId(set, seen({ thc: thcAt(127, 120, { lock: 'Nur bei ausgeschaltetem THC' }) }));
-    expect(s.thc).toMatchObject({ reason: 'Nur bei ausgeschaltetem THC', primary: false, state: 'THC 120 V' });
+    expect(s.thc).toMatchObject({ reason: 'Nur bei ausgeschaltetem THC', primary: false, state: 'eingestellt 120 V' });
   });
 
   it('a job that uses the THC while it is away: open and amber, until the operator cuts without it', () => {
@@ -365,7 +365,7 @@ describe('in English', () => {
     const s = byId(facts({ ...homed, wcoKnown: true }), seen({ thc: thcAt(127, 120) }));
     expect(s.home!.state).toBe('done 10:20');
     expect(s.job!.state).toBe('a.nc · preview ✓');
-    expect(s.thc!.state).toBe('THC 120 V');
+    expect(s.thc!.state).toBe('set to 120 V');
     expect(parts(facts({ ...homed, wcoKnown: true }), seen()).corner!.state).toBe('old controller zero – set again');
     expect(byId(facts(homed), seen({ unprobed: 3 })).job!.state).toBe('3 pierces without probing');
     expect(byId(set, seen({ thc: thcAt(127, null) })).thc!.state).toBe('THC not connected');

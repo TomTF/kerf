@@ -100,8 +100,9 @@ select {
 }
 
 /*
- * One look for every switch between a few options, tabs and the jog step included (11.7): a dark
- * band, the chosen one blue-grey with a blue edge, 48 px high. Use `class="seg"` on the row.
+ * One look for every switch between two to four options, the jog step included (11.7, changed by
+ * 12.2 rule 4): a dark band, the chosen one a light surface without a blue rim, 48 px high. Blue
+ * stays for what is to do now. Use `class="seg"` on the row; tabs add `tabs` (below).
  */
 .seg {
   display: flex;
@@ -125,9 +126,28 @@ select {
   outline-offset: -2px;
 }
 .seg > button.sel {
-  border-color: var(--accent);
-  background: var(--accent-bg-strong);
+  background: var(--surface-3);
   color: var(--text);
+}
+/*
+ * Tabs (12.2 rule 4): no band, the chosen one underlined. They switch what the area below shows,
+ * not a value.
+ */
+.seg.tabs {
+  gap: var(--space-2);
+  padding: 0;
+  background: transparent;
+  border-radius: 0;
+}
+.seg.tabs > button {
+  flex: 0 0 auto;
+  border-radius: 0;
+  padding: 0 var(--space-2);
+}
+.seg.tabs > button.sel,
+.seg.tabs > button[aria-selected='true'] {
+  background: transparent;
+  box-shadow: inset 0 -3px 0 var(--accent);
 }
 .seg > button:disabled {
   opacity: 0.5;

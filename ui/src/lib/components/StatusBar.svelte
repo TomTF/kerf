@@ -43,6 +43,11 @@
     interrupted,
   });
   const shown = $derived(barState(bar));
+  /**
+   * Green "Bereit" only once Start can go (Review-D1 15): while steps of the setup are open the
+   * machine is at rest, said in the text colour, so green never reads as "ready to cut".
+   */
+  const tone = $derived(shown.tone === 'ok' && setup.current.steps.some((s) => !s.done) ? 'text' : shown.tone);
   const held = $derived(st?.state.kind === 'hold');
   const moving = $derived(st?.state.kind === 'run' || st?.state.kind === 'jog' || st?.state.kind === 'home');
   const connected = $derived(machine.link === 'connected');
@@ -87,7 +92,7 @@
   <div class="info" class:noticed={!!notice.current}>
     <button
       type="button"
-      class="state {shown.tone}"
+      class="state {tone}"
       aria-live="polite"
       aria-haspopup="dialog"
       aria-expanded={menuOpen}
@@ -109,13 +114,13 @@
     {:else if thc.link === 'connected' && thc.status && !thc.stale}
       <span class="thc" class:warn={thcFaults(thc.status).length > 0 || (thc.status.code === 0 && thc.status.enable)}>
         {#if thc.status.arcOk}
-          <!-- Cutting: what the THC measures, then its set point: `THC 127,4 V · soll 127 V`. -->
-          THC <span class="mono">{formatVolts(thc.status.volts)} V</span>
+          <!-- Cutting: what the THC measures, then its set point: `Schneidspannung 127,4 V · soll 127 V`. -->
+          {m().status.cutVoltage} <span class="mono">{formatVolts(thc.status.volts)} V</span>
           <span class="soll">· {m().status.setPoint} {num(thc.status.target, 1)} V</span>
         {:else}
-          <!-- At rest only the set point, in plain words (rule 4): `Schneidspannung 127 V`. -->
+          <!-- At rest only the set point, in plain words (rule 4): `Schneidspannung soll 127 V`. -->
           {#if thc.status.code !== 0 || thc.status.enable}THC {thcPhase(thc.status)} ·{/if}
-          <span class="soll">{m().status.cutVoltage} {num(thc.status.target, 1)} V</span>
+          <span class="soll">{m().status.cutVoltage} {m().status.setPoint} {num(thc.status.target, 1)} V</span>
         {/if}
       </span>
     {:else if machine.link === 'connected'}
@@ -316,7 +321,8 @@
     }
   }
   /* The simulator's dot is violet, so "Bereit" there never looks like the real machine's green. */
-  footer.sim .state.ok .dot {
+  footer.sim .state.ok .dot,
+  footer.sim .state.text .dot {
     background: var(--sim);
   }
   .simtag {

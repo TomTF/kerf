@@ -13,7 +13,7 @@
   import { insetPolygon } from '../sheet-shape';
   import { clockTime } from '../job/preflight';
   import { usedLabels, type UsedArea } from '../cam/used-area';
-  import { numbersFit } from '../sheet-view-box';
+  import { numbersFit, sheetBreaks } from '../sheet-view-box';
 
   let {
     sheet,
@@ -70,13 +70,26 @@
   const line = $derived(13 / Math.min(size.w / vw, size.h / (area.maxY - area.minY + 2 * pad)));
   const padTop = $derived(label && area.maxY >= sheet.h ? Math.max(pad, line * 1.8) : pad);
   const padBottom = $derived(area.minY <= 0 ? Math.max(pad, line * 1.8) : pad);
-  const vh = $derived(area.maxY - area.minY + padTop + padBottom);
+  const fitH = $derived(area.maxY - area.minY + padTop + padBottom);
+  /**
+   * A picture taller than the area shows more of the sheet behind it instead of an empty band
+   * (Review-D1 12): the front edge stays at the bottom, the extra height goes on top.
+   */
+  const extra = $derived(Math.max(0, (vw * size.h) / size.w - fitH));
+  const vh = $derived(fitH + extra);
   /** Screen pixels per mm (the view keeps its aspect). */
   const scale = $derived(Math.min(size.w / vw, size.h / vh));
   /** Text 13 px high on screen, whatever the zoom. */
   const font = $derived(13 / scale);
   // In screen coordinates (Y down) the sheet's top edge is at 0.
-  const viewBox = $derived(`${area.minX - pad} ${sheet.h - area.maxY - padTop} ${vw} ${vh}`);
+  const x0 = $derived(area.minX - pad);
+  const y0 = $derived(sheet.h - area.maxY - padTop - extra);
+  const viewBox = $derived(`${x0} ${y0} ${vw} ${vh}`);
+  /**
+   * Where the sheet runs past the picture it ends in a break line, as in a technical drawing
+   * (Nutzer 21.12.): "goes on, cut off here", neither an edge nor something to scroll.
+   */
+  const breaks = $derived(sheetBreaks({ x: x0, y: y0, w: vw, h: vh }, { x: 0, y: 0, w: sheet.w, h: sheet.h }, 1 / scale));
 
   const boxes = $derived(new Map([...parts].map(([id, s]) => [id, contourBox(s.outer)] as const)));
 
@@ -270,6 +283,10 @@
     <!-- The sheet and its size above its upper edge, at the right (S1). -->
     <text class="sizelabel" x={Math.min(sheet.w, area.maxX + pad)} y={-font * 0.5} text-anchor="end" font-size={font}>{label}</text>
   {/if}
+  {#each breaks as b, i (i)}
+    <polygon class="beyond" points={b.cover.map((p) => p.join(',')).join(' ')} />
+    <polyline class="break" points={b.line.map((p) => p.join(',')).join(' ')} />
+  {/each}
   {#if !outline}
     <text class="zero-label" x={font / 2} y={sheet.h + font * 1.3} font-size={font}>{m().cut.board.zero}</text>
   {:else}
@@ -284,6 +301,18 @@
     height: 100%;
     touch-action: none;
     user-select: none;
+  }
+  .beyond {
+    fill: var(--bg);
+    pointer-events: none;
+  }
+  .break {
+    fill: none;
+    stroke: var(--border-strong);
+    stroke-width: 1.5px;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
   }
   .gridline {
     fill: none;

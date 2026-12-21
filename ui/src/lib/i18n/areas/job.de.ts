@@ -90,7 +90,7 @@ export const jobDe = {
     fromSd: 'Läuft von der SD-Karte weiter',
     /** Before the time left (in mono, then "min"): "noch ca. 1:20 min". */
     left: 'noch ca.',
-    arc: 'Lichtbogen',
+    arc: 'Schneidspannung',
     feed: 'Vorschub',
     feedMinus: 'Vorschub minus 10 Prozent',
     feedReset: 'Vorschub zurück auf 100 Prozent',

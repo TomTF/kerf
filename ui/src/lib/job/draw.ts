@@ -5,7 +5,7 @@
 import { arcPoints, positionAt, type Box, type Move, type Program, type Vec3 } from './program';
 import { TRAVEL } from '../machine-limits';
 import { m } from '../i18n/i18n.svelte';
-import { viewBox } from '../sheet-view-box';
+import { sheetBreaks, viewBox } from '../sheet-view-box';
 
 export interface DrawOptions {
   /** Simulation time; moves before it count as done. `Infinity` draws everything as done. */
@@ -284,6 +284,36 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.strokeStyle = c.grid;
     ctx.lineWidth = 1;
     ctx.strokeRect(r.x, r.y, r.w, r.h);
+  }
+  // The sheet of a sheet job: its edge as a line, so it reads apart from the table around it.
+  const sheetRect = o.sheet
+    ? { x: T.x(o.sheet.minX), y: T.y(o.sheet.maxY), w: (o.sheet.maxX - o.sheet.minX) * T.s, h: (o.sheet.maxY - o.sheet.minY) * T.s }
+    : null;
+  if (sheetRect) {
+    ctx.strokeStyle = c.strong;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(sheetRect.x, sheetRect.y, sheetRect.w, sheetRect.h);
+  }
+  // Table or sheet running out of the picture end in a break line there, as in a technical
+  // drawing: "goes on, cut off here", neither an edge nor something to scroll (Nutzer 21.12.).
+  const tableRect = table ? { x: T.x(table.minX), y: T.y(table.maxY), w: (table.maxX - table.minX) * T.s, h: (table.maxY - table.minY) * T.s } : null;
+  const outer = [tableRect, sheetRect].filter((r): r is Rect => !!r);
+  if (outer.length) {
+    const x = Math.min(...outer.map((r) => r.x));
+    const y = Math.min(...outer.map((r) => r.y));
+    const span = { x, y, w: Math.max(...outer.map((r) => r.x + r.w)) - x, h: Math.max(...outer.map((r) => r.y + r.h)) - y };
+    for (const b of sheetBreaks({ x: 0, y: 0, w, h }, span, 1)) {
+      ctx.fillStyle = c.bg;
+      ctx.beginPath();
+      b.cover.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = c.strong;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      b.line.forEach(([px, py], i) => (i ? ctx.lineTo(px, py) : ctx.moveTo(px, py)));
+      ctx.stroke();
+    }
   }
   // Work zero cross.
   ctx.strokeStyle = c.grid;

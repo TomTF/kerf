@@ -340,6 +340,7 @@ class Plate {
     if (this.parts.length === 0) return t.noParts;
     if (this.broken.size) return t.broken;
     if (!this.cut) return t.chooseCut;
+    if (this.cut.edgeStart) return t.edgeStart;
     if (this.clashes.size) return layoutText(this.layoutFaults, this.clearance);
     const thin = this.thinWebs[0];
     return thin ? t.thinWeb(num(thin.w, 1), num(this.thickness, 1), thin.name) : null;

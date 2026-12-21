@@ -12,7 +12,6 @@ import {
   pauseTorch,
   scaledFeed,
   tableEntry,
-  torchLine,
 } from './finish';
 import { locale } from './i18n/i18n.svelte';
 
@@ -110,15 +109,6 @@ describe('the torch in a pause', () => {
   });
 });
 
-describe('the torch after the run', () => {
-  it('stands over the corner, or so far from it, at a height', () => {
-    expect(torchLine({ x: 0.2, y: -0.3, z: 15 })).toBe('Brenner steht über der Ecke links vorne, Höhe 15 mm.');
-    expect(torchLine({ x: 120.04, y: 40, z: 15.25 })).toBe('Brenner steht bei X 120 · Y 40 mm von der Ecke, Höhe 15,3 mm.');
-    expect(torchLine(null)).toBeNull();
-    locale.lang = 'en';
-    expect(torchLine({ x: 0, y: 0, z: 15 })).toBe('Torch is over the front left corner, height 15 mm.');
-  });
-});
 
 describe('the end of a run', () => {
   it('says how many contours in how long', () => {

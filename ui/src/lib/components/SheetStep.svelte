@@ -2,8 +2,12 @@
   import Button from './Button.svelte';
   import EdgeAlign from './EdgeAlign.svelte';
   import FormStep from './FormStep.svelte';
+  import SheetPicture from './SheetPicture.svelte';
   import SpotTarget from './SpotTarget.svelte';
+  import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
+  import { lockedForJob } from '../job/locked-areas';
+  import { smallView } from '../sheet-view-box';
   import { m } from '../i18n/i18n.svelte';
   import type { SheetPart, SheetStep } from '../setup';
   import { setup as live } from '../setup-state.svelte';
@@ -36,15 +40,20 @@
   /** Surface on a free shape: the torch goes to the probe spot first when it is not over the sheet. */
   const toProbe = (p: SheetPart) => free && p.id === 'surface' && p.now && !sheetForm.torchInside && !!sheetForm.probeSpot;
   const fm = $derived(m().machine.form);
+  /**
+   * Below 1180 px the large picture is behind the tab "Job": the sentence gets a small one beside
+   * it, sheet, job and corner (Review-D1 13). Hidden by CSS where the large one stands beside.
+   */
+  const locked = $derived(lockedForJob(plate.used, { fromSheet: job.origin?.kind === 'sheet' || !job.origin, rotation: job.rotation }));
+  const view = $derived(smallView(plate.sheet, live.jobBounds && !job.rotation ? live.jobBounds : null, locked).view);
 </script>
 
 {#snippet hint()}
   <div class="how">
     <!-- The handgrip in one large sentence (D1): the picture of the corner is the large one beside the steps. -->
     <p class="say">{t.how.a}<strong>{t.how.b}</strong>{t.how.c}</p>
-    <div class="tilted">
-      <span class="muted">{t.tilted}</span>
-      <Button variant="text" disabled={!!corner.reason} onclick={() => live.alignOpen()}>{t.alignLink}</Button>
+    <div class="small" aria-hidden="true">
+      <SheetPicture sheet={plate.sheet} job={live.jobBounds} {locked} {view} rotation={job.rotation} width={170} height={110} />
     </div>
   </div>
 {/snippet}
@@ -124,6 +133,14 @@
     </ul>
     {/if}
     <!-- Rechteck is the usual sheet: the free shape is offered as a line (D1, changes 11.7 here). -->
+    {#if how && !free}
+      <!-- Under the points (Review-D1 5): Ausrichten takes the corner as its first point, so it is
+           offered after "Ecke hier", not above it. -->
+      <div class="tilted">
+        <span class="muted">{t.tilted}</span>
+        <Button variant="text" disabled={!!corner.reason} onclick={() => live.alignOpen()}>{t.alignLink}</Button>
+      </div>
+    {/if}
     {#if !corner.done || free}
       <div class="mode">
         {#if free}
@@ -188,6 +205,24 @@
   }
   .how p {
     margin: 0;
+  }
+  /* The small picture beside the sentence, only where the large one is behind a tab. */
+  .small {
+    display: none;
+  }
+  @media (max-width: 1180px) {
+    .how {
+      flex-direction: row;
+      align-items: center;
+      gap: var(--space-4);
+    }
+    .how .say {
+      flex: 1;
+    }
+    .small {
+      display: block;
+      flex: none;
+    }
   }
   /* The handgrip: one large sentence (D1). */
   .how .say {

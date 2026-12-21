@@ -583,9 +583,10 @@
       border-color 150ms var(--ease-out),
       color 150ms var(--ease-out);
   }
+  /* The chosen tool: a surface without a blue rim (12.2 rule 4). */
   .tool.sel {
-    background: var(--accent-bg-strong);
-    border-color: var(--accent);
+    background: var(--surface-3);
+    border-color: transparent;
     color: var(--text);
     font-weight: 600;
   }

@@ -113,8 +113,9 @@ describe('card Einrichten', () => {
   it('the sheet: how to find the corner, "Ausrichten", its points and the free shape as a line', () => {
     const body = html(homed, seen());
     expect(body).toContain('Schritt 3 von 3: Blech, jetzt dran');
-    // D1: the picture is the middle column's, the step keeps no small copy; "jetzt dran" only for screen readers.
-    expect(body).not.toContain('aria-label="Blech mit Job, Ecke links vorne markiert"');
+    // D1: the large picture is the middle column's; the small one beside the sentence shows only
+    // below 1180 px (CSS), where the large one is behind a tab. "jetzt dran" only for screen readers.
+    expect(body).toContain('class="small'); expect(body).toContain('aria-label="Blech mit Job, Ecke links vorne markiert"');
     expect(body).toMatch(/class="state[^"]*"><\/span>/);
     expect(body).toContain('Kein Rechteck?');
     expect(body).toContain('Freie Form abfahren ›');
@@ -154,8 +155,9 @@ describe('card Einrichten', () => {
   it('the cut voltage: its button and what it does, also while an earlier step is open', () => {
     const open = html({}, seen(thc));
     expect(open).toContain('Schneidspannung');
-    expect(open).toContain('THC 120 V');
-    expect(open).toMatch(/class="btn secondary[^"]*"[^>]*>(<!---->)?Auf 127 V</);
+    expect(open).toContain('eingestellt 120 V');
+    // Before its turn a quiet button (Review-D1 5): the open step has the one strong one.
+    expect(open).toMatch(/class="btn quiet[^"]*"[^>]*>(<!---->)?Auf 127 V</);
     expect(open).toContain('Job will 127 V. Damit hält der THC die Höhe.');
     expect(accents(open)).toBe(1);
     // Its turn: the accent.
@@ -174,7 +176,7 @@ describe('card Einrichten', () => {
     const body = html(set, seen({ thc: { ...thc.thc, lock: why } }));
     // Shown once (the line's label for a screen reader names it too).
     expect(body.split(`>${why}<`).length - 1).toBe(1);
-    expect(body).toContain('THC 120 V');
+    expect(body).toContain('eingestellt 120 V');
     expect(body).toMatch(/class="btn secondary[^"]*locked[^"]*"[^>]*disabled[^>]*>(<!---->)?Auf 127 V/);
     // Still the step to do now: the list scrolls to it and Start leads there (keepNext looks for .step.next).
     expect(body).toMatch(/class="step line thc[^"]*\bnext\b[^"]*locked/);
