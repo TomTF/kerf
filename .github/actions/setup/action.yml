@@ -13,7 +13,7 @@ runs:
         rustup toolchain install
         # wasm-bindgen must be the version of the crate exactly.
         echo "WASM_BINDGEN=$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" >> "$GITHUB_ENV"
-        echo "RUSTC=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
+        echo "KERF_RUST=$(rustc --version | cut -d' ' -f2)" >> "$GITHUB_ENV"
     - name: Cargo cache
       uses: actions/cache@v6
       with:
@@ -22,8 +22,8 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/registry/index
           target
-        key: ${{ runner.os }}-${{ github.job }}-${{ env.RUSTC }}-${{ hashFiles('Cargo.lock') }}
-        restore-keys: ${{ runner.os }}-${{ github.job }}-${{ env.RUSTC }}-
+        key: ${{ runner.os }}-${{ github.job }}-${{ env.KERF_RUST }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: ${{ runner.os }}-${{ github.job }}-${{ env.KERF_RUST }}-
     - name: wasm-bindgen
       shell: bash
       run: wasm-bindgen --version | grep -qF "$WASM_BINDGEN" || cargo install wasm-bindgen-cli --version "$WASM_BINDGEN" --locked --force
