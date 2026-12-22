@@ -32,7 +32,7 @@
   scrollbar-gutter: stable;
   /* Dark and of normal width: easy to see and to grab on a touch screen. */
   scrollbar-width: auto;
-  scrollbar-color: var(--border-strong) transparent;
+  scrollbar-color: var(--rim) transparent;
 }
 @media (max-width: 1180px) {
   .draw-grid {

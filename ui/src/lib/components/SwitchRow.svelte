@@ -33,7 +33,7 @@
   }
   .switch:disabled .label,
   .switch:disabled .track {
-    opacity: 0.55;
+    opacity: var(--dim);
   }
   .text {
     display: flex;

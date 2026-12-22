@@ -170,14 +170,14 @@
     border-color: var(--accent);
   }
   .key.moving {
-    background: color-mix(in srgb, var(--warn) 18%, var(--surface-2));
+    background: color-mix(in srgb, var(--warn-fill) 18%, var(--surface-2));
     border: 2px solid var(--warn);
     font-size: 16px;
   }
   .key:disabled {
     color: var(--text-muted);
     border-color: transparent;
-    opacity: 0.5;
+    opacity: var(--dim-soft);
     cursor: not-allowed;
   }
   .center {

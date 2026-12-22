@@ -1085,7 +1085,7 @@
     height: 22px;
     display: grid;
     place-items: center;
-    border: 1.5px solid var(--border-strong);
+    border: 1.5px solid var(--rim);
     border-radius: 5px;
     color: var(--accent);
   }
@@ -1195,7 +1195,7 @@
     cursor: pointer;
   }
   .mat.sel {
-    background: var(--surface-3);
+    background: var(--chosen);
     color: var(--text);
   }
   .mat :global(.swatch) {
@@ -1324,7 +1324,7 @@
      and would cut the surface off at its left edge (Nutzer 21.12.). */
   /* The chosen part: the surface lies under the whole row, − ×2 + included (Review Kanten-Anschnitt, Kann 3). */
   .parts li:has(> .pick.sel) {
-    background: var(--surface-3);
+    background: var(--chosen);
   }
   .pick.clash {
     border-left: 3px solid var(--danger);

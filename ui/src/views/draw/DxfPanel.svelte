@@ -221,7 +221,7 @@
     height: 22px;
     display: grid;
     place-items: center;
-    border: 1.5px solid var(--border-strong);
+    border: 1.5px solid var(--rim);
     border-radius: 5px;
     color: var(--accent);
   }

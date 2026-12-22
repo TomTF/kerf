@@ -72,7 +72,9 @@ describe('the themes', () => {
       need(1.15, '--button', '--bg', '--bg-rail');
       need(4.5, '--on-warn', '--warn-fill');
       need(4.5, '--on-danger', '--danger');
-      need(3, '--done', '--sheet');
+      need(3, '--done', '--sheet', '--canvas');
+      need(4.5, '--text', '--chosen', '--paper');
+      need(4.5, '--text-muted', '--chosen');
       need(3, '--knob', '--track-off');
       for (const fg of ['--done', '--arc', '--laser', '--accent', '--warn', '--danger']) need(3, fg, '--surface');
       for (const fg of ['--arc', '--laser', '--accent']) need(3, fg, '--canvas');

@@ -341,12 +341,12 @@
     fill: var(--bg);
     pointer-events: none;
   }
-  /* On a dark halo: where the words lie on a part, they stay readable and the part's line yields. */
+  /* On a halo in the sheet's colour: where the words lie on a part, they stay readable and the part's line yields. */
   .beyondlabel {
     fill: var(--text-muted);
     pointer-events: none;
     paint-order: stroke;
-    stroke: var(--canvas);
+    stroke: var(--paper);
   }
   .break {
     fill: none;
@@ -439,14 +439,14 @@
     font-weight: 600;
     pointer-events: none;
     paint-order: stroke;
-    stroke: var(--canvas);
+    stroke: var(--paper);
   }
   .num {
     fill: var(--text-2);
     font-family: var(--font-mono);
     pointer-events: none;
     paint-order: stroke;
-    stroke: var(--canvas);
+    stroke: var(--paper);
   }
   .zero {
     fill: none;
@@ -499,7 +499,7 @@
     fill: var(--text-2);
     pointer-events: none;
     paint-order: stroke;
-    stroke: var(--canvas);
+    stroke: var(--paper);
   }
   /* The margin of a free shape: plainer than the faint rectangle line, it is part of the picture. */
   .margin.shape {

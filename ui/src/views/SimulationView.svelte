@@ -402,7 +402,7 @@
   }
   .sw.before {
     height: 2px;
-    background: color-mix(in srgb, var(--done) 60%, transparent);
+    background: color-mix(in srgb, var(--text-muted) 60%, transparent);
   }
   .sw.arc {
     background: var(--arc);

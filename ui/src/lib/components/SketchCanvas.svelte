@@ -1037,7 +1037,7 @@
     opacity: 0.5;
   }
   .part {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     fill-rule: evenodd;
     stroke: none;
   }
@@ -1162,7 +1162,7 @@
     fill: var(--accent);
   }
   .tag.warn rect:not(.tag-hit) {
-    fill: color-mix(in srgb, var(--warn) 16%, var(--canvas));
+    fill: color-mix(in srgb, var(--warn-fill) 16%, var(--canvas));
     stroke: var(--warn);
   }
   .tag.warn text {

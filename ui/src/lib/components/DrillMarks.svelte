@@ -165,7 +165,7 @@
   .bar {
     height: 4px;
     border-radius: 2px;
-    background: var(--surface-3);
+    background: var(--button);
     overflow: hidden;
   }
   .bar i {

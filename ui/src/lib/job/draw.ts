@@ -70,6 +70,8 @@ interface Palette {
   /** Cut already. */
   done: string;
   hatch: string;
+  /** Rim of words that lie on the sheet. */
+  paper: string;
   head: string;
   highlight: string;
   laser: string;
@@ -89,6 +91,7 @@ function palette(el: Element): Palette {
     arc: v('--arc'),
     done: v('--done'),
     hatch: v('--hatch'),
+    paper: v('--paper'),
     head: v('--text'),
     highlight: v('--warn'),
     laser: v('--laser'),
@@ -356,8 +359,8 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
         // Left and right: up along the edge, so the words stay out of the parts.
         if (b.label.turned) ctx.rotate(-Math.PI / 2);
         const words = m().cut.board.beyond(b.side, num(Math.round(b.hidden / T.s / 10) * 10), b.label.turned);
-        // A dark halo, so the words stay readable where they lie on a part.
-        ctx.strokeStyle = c.bg;
+        // A halo in the sheet's colour, so the words stay readable where they lie on a part.
+        ctx.strokeStyle = c.paper;
         ctx.lineWidth = 4;
         ctx.lineJoin = 'round';
         ctx.strokeText(words, 0, 0);
@@ -491,13 +494,13 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
         ctx.stroke();
       }
       // The name centred above the point: beside it, it runs into the part's edge.
-      // A dark rim keeps the name readable where it crosses a contour.
+      // A rim in the sheet's colour keeps the name readable where it crosses a contour.
       const label = `B${i + 1}${done ? ' ✓' : ''}`;
       const ly = py - r - (o.drills!.next === i ? 9 : 4);
       ctx.textAlign = 'center';
       ctx.lineJoin = 'round';
       ctx.lineWidth = 4;
-      ctx.strokeStyle = c.bg;
+      ctx.strokeStyle = c.paper;
       ctx.strokeText(label, px, ly);
       ctx.lineWidth = 1.5;
       ctx.fillStyle = done ? c.rapid : c.open;

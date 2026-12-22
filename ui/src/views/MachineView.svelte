@@ -396,6 +396,12 @@
     scrollbar-width: thin;
     scrollbar-color: var(--border-strong) transparent;
   }
+  /* Room for the tools button, which stands out by its padding: without it the column could be
+     pushed sideways, and its left edge was cut off. */
+  .col {
+    padding-right: var(--space-2);
+    margin-right: calc(-1 * var(--space-2));
+  }
   .col > :global(*),
   .picture > :global(*) {
     flex: none;
@@ -623,7 +629,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: var(--border-strong);
+    background: var(--rim);
   }
   .on .led {
     background: var(--warn-fill);

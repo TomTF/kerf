@@ -99,7 +99,8 @@
       {/if}
     </svg>
   {:else if zoom && target}
-    <!-- A grid of 1 mm squares, as the mockup shows. -->
+    <!-- The sheet close up, with a grid of 1 mm squares. -->
+    <rect class="near" width={ZW * zk} height={ZH * zk} />
     {#each { length: ZW + 1 } as _, i (i)}
       <line class="grid" x1={i * zk} y1="0" x2={i * zk} y2={ZH * zk} />
     {/each}
@@ -180,6 +181,9 @@
   .link {
     stroke: var(--laser);
     opacity: 0.7;
+  }
+  .near {
+    fill: var(--paper);
   }
   .grid {
     stroke: var(--border);

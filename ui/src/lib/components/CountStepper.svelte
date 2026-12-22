@@ -71,7 +71,7 @@
     font-weight: 700;
   }
   .inline .value :global(.field) {
-    background: var(--canvas);
+    background: var(--paper);
     padding: 0 var(--space-2);
   }
 </style>

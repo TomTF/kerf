@@ -16,17 +16,21 @@
   --bg-rail: #12161c;
   --surface: #161b22; /* a card; the sheet and the table in the pictures */
   --surface-2: #1a212b; /* a tile, the open step */
-  --surface-3: #1e2632; /* a part, a chosen tile */
+  --surface-3: #1e2632; /* a part, a quiet tag */
+  --chosen: #1e2632; /* a chosen tile or row */
   --button: #1e2632; /* buttons have no rim, so they stand out by their surface alone */
   --button-quiet: #1a212b;
-  --dim: 0.55; /* opacity of a locked button */
+  --dim: 0.55; /* opacity of what is locked */
+  --dim-soft: 0.5;
+  --rim: #2e3744; /* of boxes to tick, dots to choose, lamps that are off */
   --hover: #161b22;
   --field: #1a212b; /* to type or tap a value in */
   --field-border: #232a34;
   --field-hover: #2e3744;
   --track-off: #2e3744; /* a switch that is off, and the knob on it */
   --knob: #e6eaf0;
-  --sheet: #1e2632; /* the sheet in the small pictures of a step */
+  --sheet: #1e2632; /* the sheet in the small pictures of a step, a part while it is drawn */
+  --paper: #0b0e13; /* the sheet close up, and the rim of words lying on it */
   --hatch: #2e3744; /* locked areas */
   --swatch-rim: #0e1116; /* around the material samples */
   --canvas: #0b0e13; /* behind the pictures */
@@ -80,9 +84,12 @@
   --surface: #ffffff;
   --surface-2: #f8fafc;
   --surface-3: #dde4ec;
+  --chosen: #cce2f9;
   --button: #c8d2de;
   --button-quiet: #dbe2ea;
   --dim: 0.75;
+  --dim-soft: 0.75;
+  --rim: #7a8797;
   --hover: #dde4ec;
   --field: #ffffff;
   --field-border: #7a8797;
@@ -90,6 +97,7 @@
   --track-off: #7a8797;
   --knob: #ffffff;
   --sheet: #ffffff;
+  --paper: #ffffff;
   --hatch: #8f9cab;
   --swatch-rim: #556272;
   --canvas: #e4e9ef;
@@ -104,7 +112,7 @@
   --text: #17202b;
   --text-2: #344150;
   --text-muted: #556272;
-  --done: #8290a0;
+  --done: #74828f;
 
   --accent: #0a63b8;
   --accent-strong: #084a8a;

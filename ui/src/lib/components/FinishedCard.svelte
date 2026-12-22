@@ -211,7 +211,7 @@
     cursor: pointer;
   }
   .tile.sel {
-    background: var(--surface-3);
+    background: var(--chosen);
     color: var(--text);
   }
   /* The line, then its button across the box: the button names value and material. */

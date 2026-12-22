@@ -586,7 +586,7 @@
   }
   /* The chosen tool: a surface without a blue rim (12.2 rule 4). */
   .tool.sel {
-    background: var(--surface-3);
+    background: var(--chosen);
     border-color: transparent;
     color: var(--text);
     font-weight: 600;

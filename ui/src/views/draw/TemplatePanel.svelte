@@ -190,7 +190,7 @@
   }
   .tile.sel {
     border-color: transparent;
-    background: var(--surface-3);
+    background: var(--chosen);
     color: var(--text);
   }
   /* 36 px high: a tile with a two-line name ("Knoten-blech") keeps the height of the others. */
@@ -232,7 +232,7 @@
     }
   }
   .tile path {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     fill-rule: evenodd;
     stroke: currentColor;
     stroke-width: 1.5px;
@@ -245,7 +245,7 @@
     max-height: 520px;
   }
   .draw-preview path {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     fill-rule: evenodd;
     stroke: var(--text);
     stroke-width: 2px;

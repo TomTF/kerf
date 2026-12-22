@@ -122,7 +122,7 @@
     width: 18px;
     height: 18px;
     border-radius: 50%;
-    border: 2px solid var(--border-strong);
+    border: 2px solid var(--rim);
   }
   .sel .dot {
     border-color: var(--accent);

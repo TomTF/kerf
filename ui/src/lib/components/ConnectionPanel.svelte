@@ -160,8 +160,8 @@
     min-height: var(--touch);
     padding: 0 var(--space-3);
     border-radius: 10px;
-    border: 1px solid var(--border-strong);
-    background: var(--surface-2);
+    border: 1px solid var(--rim);
+    background: var(--field);
     color: var(--text);
     user-select: text;
   }

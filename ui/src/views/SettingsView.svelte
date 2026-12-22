@@ -257,7 +257,7 @@
     user-select: text;
   }
   .topic :global(.field input:disabled) {
-    opacity: 0.55;
+    opacity: var(--dim);
   }
   @media (max-width: 900px) {
     .settings {

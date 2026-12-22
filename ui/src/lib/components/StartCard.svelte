@@ -227,7 +227,7 @@
     cursor: pointer;
   }
   .tile:disabled {
-    opacity: 0.55;
+    opacity: var(--dim);
     cursor: not-allowed;
   }
   .tile:active:not(:disabled) {

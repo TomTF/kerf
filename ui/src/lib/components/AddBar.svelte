@@ -23,8 +23,7 @@
     bottom: calc(-1 * var(--space-4));
     margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
     padding: var(--space-3) var(--space-4) var(--space-4);
-    background: var(--surface);
+    background: var(--bg);
     border-top: 1px solid var(--border);
-    border-radius: 0 0 var(--radius-l) var(--radius-l);
   }
 </style>

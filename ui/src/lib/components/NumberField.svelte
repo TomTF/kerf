@@ -173,7 +173,7 @@
     border-color: var(--field-hover);
   }
   .field:disabled {
-    opacity: 0.55;
+    opacity: var(--dim);
     cursor: default;
   }
   .label {

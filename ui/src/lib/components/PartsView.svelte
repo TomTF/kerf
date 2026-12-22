@@ -51,7 +51,7 @@
     max-height: 520px;
   }
   path {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     fill-rule: evenodd;
     stroke: var(--text);
     stroke-width: 2px;

@@ -18,7 +18,7 @@
   }
   .moves {
     color: var(--warn);
-    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    background: color-mix(in srgb, var(--warn-fill) 14%, transparent);
   }
   .offset,
   .mode {

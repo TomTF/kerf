@@ -445,7 +445,7 @@
   .bar {
     height: 6px;
     border-radius: 3px;
-    background: var(--surface-3);
+    background: var(--button);
     overflow: hidden;
   }
   .bar span {
