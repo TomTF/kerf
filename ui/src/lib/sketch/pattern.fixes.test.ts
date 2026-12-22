@@ -6,6 +6,7 @@ import { applyFix, check, circleAt, cutSegments, dissolve, fixes, placeOnCircle,
 import { buildDemo } from './samples';
 import { sketch } from './sketch.svelte';
 import { freedom, solve } from './solve';
+import { quickest } from '../quickest';
 
 /** A sized plate w × h with a hole ⌀ d held from its left and bottom lines, and a grid of it. */
 function holeGrid(w: number, h: number, d: number, nx: number, ny: number, step: number): { s: Sketch; p: Pattern } {
@@ -33,27 +34,19 @@ const demo = (name: Parameters<typeof buildDemo>[0]) => {
   return s;
 };
 
-/** Milliseconds `fn` takes, after one run to warm up. */
-function timed(fn: () => void): number {
-  fn();
-  const t = performance.now();
-  fn();
-  return performance.now() - t;
-}
-
 describe('patterns at scale', () => {
   it('checks a 40 × 40 grid and finds its fixes well within 100 ms', () => {
     const { s } = holeGrid(500, 500, 6, 40, 40, 9);
     const [f] = check(s);
     expect(f?.tight.length).toBeGreaterThan(1000);
-    expect(timed(() => check(s))).toBeLessThan(100);
-    expect(timed(() => fixes(s, f!))).toBeLessThan(100);
+    expect(quickest(100, () => check(s))).toBeLessThan(100);
+    expect(quickest(100, () => fixes(s, f!))).toBeLessThan(100);
   });
 
   it('checks a grid at the cap within 100 ms, and keeps stored grids within it', () => {
     const { s, p } = holeGrid(600, 600, 6, 50, 40, 11);
     expect(total(p)).toBe(MAX_COPIES);
-    expect(timed(() => check(s))).toBeLessThan(100);
+    expect(quickest(100, () => check(s))).toBeLessThan(100);
     const big = repair(JSON.parse(JSON.stringify({ ...s, pats: [{ ...p, nx: 100, ny: 100 }] })) as Sketch);
     expect(total(big.pats[0]!)).toBeLessThanOrEqual(MAX_COPIES);
   });
@@ -88,8 +81,8 @@ describe('the cap counts elements, not places', () => {
   it('keeps a template of 20 holes to 200 places, checked and cut quickly', () => {
     const { s, p } = cluster(20, 10);
     expect(total(p) * p.of.length).toBe(MAX_ELEMENTS);
-    expect(timed(() => check(s))).toBeLessThan(100);
-    expect(timed(() => cutSegments(s))).toBeLessThan(100);
+    expect(quickest(100, () => check(s))).toBeLessThan(100);
+    expect(quickest(100, () => cutSegments(s))).toBeLessThan(100);
     const big = repair(JSON.parse(JSON.stringify({ ...s, pats: [{ ...p, nx: 100, ny: 20 }] })) as Sketch);
     expect(total(big.pats[0]!)).toBeLessThanOrEqual(MAX_ELEMENTS / 20);
   });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { addCon, addEnt, addPoint, between, emptySketch, gap, entity, length, slope, mergePoints, point, radius, repair, sweep, toSegments, type Sketch } from './model';
+import { quickest } from '../quickest';
 import { freedom, pieces, solve } from './solve';
 
 /** A rough rectangle from four lines sharing their corners. */
@@ -421,12 +422,7 @@ describe('freedom, numbers', () => {
       addCon(s, { kind: 'length', e: l[1]!, value: 60 });
     }
     expect(s.ents).toHaveLength(200);
-    let best = Infinity;
-    for (let run = 0; run < 3; run++) {
-      const t = performance.now();
-      expect(freedom(s)).toEqual({ open: 0, free: [] });
-      best = Math.min(best, performance.now() - t);
-    }
-    expect(best).toBeLessThan(50);
+    expect(freedom(s)).toEqual({ open: 0, free: [] });
+    expect(quickest(50, () => freedom(s))).toBeLessThan(50);
   });
 });

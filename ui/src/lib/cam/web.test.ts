@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Contour, Shape } from './types';
+import { quickest } from '../quickest';
 import { thinWeb, webFor } from './web';
 
 /** A round hole as two half circles (bulge 1). */
@@ -44,8 +45,8 @@ describe('narrowest web', () => {
   it('stays quick for a large perforated sheet', () => {
     const holes: Contour[] = [];
     for (let i = 0; i < 50; i++) for (let j = 0; j < 40; j++) holes.push(hole(10 + i * 12, 10 + j * 12, 6));
-    const t = performance.now();
-    expect(thinWeb(plate(620, 500, holes), 8)).toBe(6);
-    expect(performance.now() - t).toBeLessThan(500);
+    const sheet = plate(620, 500, holes);
+    expect(thinWeb(sheet, 8)).toBe(6);
+    expect(quickest(500, () => thinWeb(sheet, 8))).toBeLessThan(500);
   });
 });
