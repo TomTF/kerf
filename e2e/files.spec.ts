@@ -60,6 +60,8 @@ test('an SVG drawing without a size is asked for it, then cut', async ({ page })
   await expect(page.getByText(/320 × 140 mm · 3 Löcher/)).toBeVisible();
   // Half the height: the width goes along.
   await button(page, /^Höhe/).click();
+  // The keypad takes the focus a frame after it opens; keys before that go nowhere.
+  await expect(page.getByRole('dialog', { name: 'Höhe' })).toBeFocused();
   await page.keyboard.type('70');
   await page.keyboard.press('Enter');
   await expect(page.getByText(/160 × 70 mm · 3 Löcher/)).toBeVisible();
