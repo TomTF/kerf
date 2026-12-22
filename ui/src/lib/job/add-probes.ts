@@ -1,14 +1,14 @@
 /**
  * "Antasten einfügen" (Design-Konzept M4, rule 3): a G-code file that ignites without measuring the
  * sheet gets the probe Kerf's own jobs do (crates/kerf-cam gcode.rs) in front of each such pierce:
- * down to the sheet with the float switch, Z0 on the sheet, back to the pierce point at the
+ * down to the sheet with the float switch, back up to where it closed, Z0 on the sheet, back to the pierce point at the
  * height the file had there. The file on disk stays as it is; only the loaded job changes.
  *
  * Lines are only added, never changed, so everything else in the file runs as written. The added
  * lines shift the line numbers after them.
  */
 import { m } from '../i18n/i18n.svelte';
-import { parseLine } from './program';
+import { BACK_TO_CONTACT, parseLine } from './program';
 
 /**
  * The probe of Kerf's own jobs (crates/kerf-cam): it never starts lower than MIN_PROBE_START above
@@ -153,6 +153,7 @@ function probeLines(x: number, y: number, z: number, motion: number, feed: numbe
     `(${t.comment})`,
     ...(z > o.from ? [`G0 Z${fmt(o.from)}`] : []),
     `G38.2 Z${fmt(o.to)} F${fmt(o.feed)}`,
+    BACK_TO_CONTACT,
     `G10 L20 P1 Z${fmt(-o.offset)}`,
     `G0 X${fmt(x)} Y${fmt(y)} Z${fmt(z)}`,
     ...(restore ? [restore] : []),

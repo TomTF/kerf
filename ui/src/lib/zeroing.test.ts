@@ -291,7 +291,7 @@ describe('Z antasten', () => {
     const { machine, job, notice, zeroing, report, end } = await fresh();
     const done = zeroing.probeZ(1.5);
     await answers();
-    expect(fake.started).toEqual([['G91 G21', 'G38.2 Z-87.5 F300', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']]);
+    expect(fake.started).toEqual([['G91 G21', 'G38.2 Z-87.5 F300', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']]);
     expect(fake.sent).toEqual([]); // not past the job lock, so Stopp ends it
     expect(job.busy).toBe(true);
     expect(zeroing.probing).toBe(true);

@@ -5,6 +5,7 @@
 import type { MachineState, Position } from './backend/types';
 import type { RunState } from './job/job.svelte';
 import { m } from './i18n/i18n.svelte';
+import { BACK_TO_CONTACT } from './job/program';
 import { jogRate, TRAVEL } from './machine-limits';
 
 export type Axis = 'x' | 'y' | 'z';
@@ -126,6 +127,7 @@ export function probeZero(mpos: Position | null | undefined, switchTravel: numbe
   return [
     'G91 G21',
     `G38.2 Z${fmt(-room)} F${PROBE_FEED}`,
+    BACK_TO_CONTACT,
     `G10 L20 P1 Z${fmt(-switchTravel)}`,
     // G10 L20 P1 sets G54: the lift is meant in it.
     'G90 G54',

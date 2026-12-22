@@ -40,6 +40,7 @@ describe('Bohrpunkte markieren', () => {
       `G0 X${x} Y${y}`,
       'G0 Z6',
       `G38.2 Z${probe.to} F1000`,
+      'G53 G0 Z#5063',
       'G10 L20 P1 Z-1.5',
       `G0 X${x} Y${y} Z${MARK.height}`,
       'M3 S1000',

@@ -169,6 +169,8 @@ fn read(g: &str) -> Read {
     // After a probe FluidNC takes X/Y from the step counters (a 0.075 mm grid on the Corgi):
     // an arc before X and Y are restated would fail its arc check.
     let mut xy_unsure = false;
+    // The torch stands where the switch closed.
+    let mut at_contact = false;
     for (i, raw) in g.lines().enumerate() {
         let line = i + 1;
         let mut issue = |t: String| r.issues.push(format!("line {line}: {t} [{raw}]"));
@@ -211,6 +213,15 @@ fn read(g: &str) -> Read {
         }
         if ended {
             issue("after the program end".into());
+        }
+        // Back to where the switch closed: only right after the probe.
+        if code == "G53 G0 Z#5063" {
+            if motion != 38.2 || torch {
+                issue("back to the contact, but not after a probe".into());
+            }
+            motion = 0.0;
+            at_contact = true;
+            continue;
         }
         let mut words: Vec<(char, f64)> = Vec::new();
         for tok in code.split(' ') {
@@ -313,6 +324,9 @@ fn read(g: &str) -> Read {
             if torch {
                 issue("G10 with the torch on".into());
             }
+            if !at_contact {
+                issue("G10 where the probe came to a stop, not where it touched".into());
+            }
             if let Some(z) = get('Z') {
                 pos[2] = z;
                 zeroed = true;
@@ -338,6 +352,7 @@ fn read(g: &str) -> Read {
             }
             continue;
         }
+        at_contact = false;
         if !moved && !(g17 && g21 && g90 && g94) {
             issue("motion before G17 G21 G90 G94".into());
         }

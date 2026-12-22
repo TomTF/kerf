@@ -9,6 +9,7 @@
     "build:ui": "npm run build:wasm && vite build",
     "check": "npm run build:wasm && svelte-check --tsconfig ./tsconfig.json",
     "test": "npm run build:wasm && vitest run",
+    "test:fluidnc": "node tools/fluidnc-host/test.mjs",
     "tauri": "tauri",
     "sim": "cargo run -p kerf-sim"
   },

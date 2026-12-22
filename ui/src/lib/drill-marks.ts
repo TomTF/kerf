@@ -5,6 +5,7 @@
  * point, where the operator punches. The rules and the G-code are here; the store with the flow
  * and the machine moves is drill-marks.svelte.ts.
  */
+import { BACK_TO_CONTACT } from './job/program';
 import type { Pt } from './sheet-shape';
 
 export type DrillWay = 'plasma' | 'laser';
@@ -69,6 +70,7 @@ export function dotLines(points: readonly Pt[], probe: Probe, mark: { height: nu
       `G0 X${f(x)} Y${f(y)}`,
       `G0 Z${f(probe.from)}`,
       `G38.2 Z${f(probe.to)} F${f(probe.feed)}`,
+      BACK_TO_CONTACT,
       `G10 L20 P1 Z${f(probe.setZ)}`,
       // Restating X/Y puts the position back on the program's after the probe (see gcode.rs).
       `G0 X${f(x)} Y${f(y)} Z${f(mark.height)}`,
@@ -86,7 +88,7 @@ export const dotSeconds = (n: number): number => n * DOT_SECONDS;
 
 /** Lines of dotLines before the first point, and per point. */
 const DOT_HEAD = 2;
-const DOT_PER_POINT = 9;
+const DOT_PER_POINT = 10;
 
 /** The point (1-based) a dot run of `n` points is at, from the lines the controller took. */
 export function dotAt(acked: number, n: number): number {

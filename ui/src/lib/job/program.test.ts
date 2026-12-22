@@ -340,6 +340,34 @@ describe('checkProgram', () => {
   });
 });
 
+describe('back to the probe contact (Z#5063)', () => {
+  const job = (z: string) => readProgram(`G90 G21\nG0 X10 Y10 Z6\nG38.2 Z-8 F1000\n${z}\nG10 L20 P1 Z-1.5\nG0 X10 Y10 Z3.8\nG0 X50\nG38.2 Z-8 F1000\n${z}\nG10 L20 P1 Z-1.5\nG0 Z15`);
+
+  it('is read as the place where the probe stopped: the same job as without the line', () => {
+    const [a, b] = [job('G53 G0 Z#5063 (zurueck zum Kontakt)'), job('')];
+    expect(a.problems).toEqual([]);
+    expect(a.moves).toEqual(b.moves);
+    expect(a.duration).toBe(b.duration);
+    // Flat sheet: the second probe stops where the first one did.
+    expect(a.moves.filter((m) => m.kind === 'probe').map((m) => m.to[2])).toEqual([0, -1.5]);
+  });
+
+  it('goes back there from elsewhere, also after a new zero', () => {
+    const p = readProgram('G90 G21\nG0 Z6\nG38.2 Z-8 F1000\nG10 L20 P1 Z-1.5\nG0 Z15\nG53 G0 Z#5063');
+    expect(p.problems).toEqual([]);
+    expect(p.moves.at(-1)!.to[2]).toBe(-1.5);
+  });
+
+  it('goes to the controller unchanged', () => {
+    expect(sendableLine('G53 G0 Z#5063 (zurueck zum Kontakt)')).toBe('G53 G0 Z#5063');
+  });
+
+  it('cannot be read without a probe before, without G53, on another axis or with another parameter', () => {
+    for (const l of ['G53 G0 Z#5063', 'G38.2 Z-5 F500\nG0 Z#5063', 'G38.2 Z-5 F500\nG53 G0 X#5063', 'G38.2 Z-5 F500\nG53 G0 Z#5064', 'G38.2 Z-5 F500\nG53 G0 Z#50631'])
+      expect(readProgram(`G90 G21\nG0 Z6\n${l}`).problems, l).toHaveLength(1);
+  });
+});
+
 describe('arcs right after a probe', () => {
   const job = (afterProbe: string, arc: string) =>
     ['G90 G21', 'G0 X100 Y100', 'G38.2 Z-50 F1000', 'G10 L20 P1 Z-1.5', afterProbe, 'M3 S1000', 'G4 P0.5', 'G1 Z1.5 F500', arc, 'M5', 'G0 Z15'].join('\n');

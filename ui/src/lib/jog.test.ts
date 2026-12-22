@@ -24,9 +24,9 @@ describe('jog', () => {
 
   it('"Z antasten" searches down to the soft limit and puts Z0 the switch travel above the trigger point', () => {
     // The same lines the kerf-sim test z_probe_puts_the_work_zero_on_the_sheet sends.
-    expect(probeZero({ x: 300, y: 200, z: -1 }, 1.5)).toEqual(['G91 G21', 'G38.2 Z-98.5 F300', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']);
-    expect(probeZero({ x: 0, y: 0, z: -60 }, 2)?.slice(1, 3)).toEqual(['G38.2 Z-39.5 F300', 'G10 L20 P1 Z-2']);
-    expect(probeZero({ x: 0, y: 0, z: -60 }, 0)?.[2]).toBe('G10 L20 P1 Z0');
+    expect(probeZero({ x: 300, y: 200, z: -1 }, 1.5)).toEqual(['G91 G21', 'G38.2 Z-98.5 F300', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']);
+    expect(probeZero({ x: 0, y: 0, z: -60 }, 2)?.slice(1, 4)).toEqual(['G38.2 Z-39.5 F300', 'G53 G0 Z#5063', 'G10 L20 P1 Z-2']);
+    expect(probeZero({ x: 0, y: 0, z: -60 }, 0)?.[3]).toBe('G10 L20 P1 Z0');
     expect(probeZero({ x: 0, y: 0, z: -99.6 }, 1.5)).toBeNull();
     // Without a machine position the depth is unknown.
     expect(probeZero(null, 1.5)).toBeNull();

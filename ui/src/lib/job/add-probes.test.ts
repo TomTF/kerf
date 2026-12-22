@@ -33,7 +33,7 @@ describe('addProbes', () => {
     // Right before the first M3: down to the sheet, Z0 there, back to the pierce point at its height.
     const lines = r.text.split('\n');
     const at = lines.indexOf('M3 S1000');
-    expect(lines.slice(at - 4, at)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G10 L20 P1 Z-1.5', 'G0 X25 Y20 Z3.8']);
+    expect(lines.slice(at - 5, at)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G0 X25 Y20 Z3.8']);
   });
 
   it('only adds lines: the file is otherwise as it was', () => {
@@ -56,7 +56,7 @@ describe('addProbes', () => {
   it('starts the probe from its own height when the torch ignites higher up', () => {
     const r = addProbes('G90 G21\nG0 X10 Y10 Z12\nM3\nG1 X20 F1000\nM5', opts);
     if (typeof r === 'string') throw new Error(r);
-    expect(r.text.split('\n').slice(2, 7)).toEqual(['(Kerf: Blech antasten)', 'G0 Z6', 'G38.2 Z-8 F1000', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z12']);
+    expect(r.text.split('\n').slice(2, 8)).toEqual(['(Kerf: Blech antasten)', 'G0 Z6', 'G38.2 Z-8 F1000', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z12']);
   });
 
   it('gives back the file feed and motion mode, so a later line without them runs as meant', () => {
@@ -105,7 +105,7 @@ describe('addProbes', () => {
     const r = addProbes('G90 G21\nG0 X10 Y10 Z3\nG91 M3\nG1 X5 F2000\nG90\nM5', opts);
     if (typeof r === 'string') throw new Error(r);
     expect(r.count).toBe(1);
-    expect(r.text.split('\n').slice(2, 6)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z3']);
+    expect(r.text.split('\n').slice(2, 7)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z3']);
     // G90 on the M3 line after G91: the probe would run relative, so it is refused.
     expect(addProbes('G91 G21\nG0 X10 Y10 Z3\nG90 M3', opts)).toBe('relative');
     expect(addProbes('G90 G20\nG0 X1 Y1 Z0.2\nG21 M3', opts)).toBe('inch');
@@ -138,7 +138,7 @@ describe('addProbes', () => {
     expect(readProgram(r.text).problems.map((pr) => pr.line)).toEqual([3]);
     const ok = addProbes('G90 G21\nG0 X10 Y10 Z3\nG1\nM3\nX40 F2000', opts);
     if (typeof ok === 'string') throw new Error(ok);
-    expect(ok.text.split('\n').slice(3, 8)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z3', 'G1']);
+    expect(ok.text.split('\n').slice(3, 9)).toEqual(['(Kerf: Blech antasten)', 'G38.2 Z-8 F1000', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G0 X10 Y10 Z3', 'G1']);
   });
 
   it('searches as deep as the file probes elsewhere, else 20 mm', () => {

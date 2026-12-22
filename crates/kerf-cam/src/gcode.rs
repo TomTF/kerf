@@ -105,7 +105,7 @@ fn spelled(c: char) -> &'static str {
 /// XY position as written.
 struct Out {
     g: String,
-    /// 0…3 for G0…G3, 38 after G38.2.
+    /// 0…3 for G0…G3.
     motion: Option<u8>,
     at: (String, String),
 }
@@ -524,7 +524,14 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             num(o.probe_feed),
             l.pick("Blech antasten", "probe sheet")
         ));
-        out.motion = Some(38);
+        // FluidNC runs on for its step buffer after the switch has closed: 2.3 mm at F1000. G10 L20
+        // takes the place where the torch stands, so it first goes back to where the switch
+        // closed (#5063, machine coordinates). Found by tests/fluidnc_firmware.rs.
+        out.line(format_args!(
+            "G53 G0 Z#5063 ({})",
+            l.pick("zurueck zum Kontakt", "back to the contact")
+        ));
+        out.motion = Some(0);
         out.line(format_args!(
             "G10 L20 P1 Z{} ({})",
             num(-o.probe_offset),
@@ -671,7 +678,7 @@ mod tests {
         let p = plan(&parts, &cut, &o);
         let g = program("Test", &p, &cut, &o).unwrap();
         assert!(g.contains("(THC-Soll: 137 V)"), "{g}");
-        // Per contour: probe, set Z, pierce height, on, delay, down, THC on/off, off.
+        // Per contour: probe, back to the contact, set Z, pierce height, on, delay, down, THC on/off, off.
         assert_eq!(g.matches("G38.2").count(), 2);
         assert_eq!(g.matches("M62 P0").count(), 2);
         assert_eq!(g.matches("M5").count(), 2);
@@ -685,7 +692,7 @@ mod tests {
         let (x, y) = (num(pierce.0), num(pierce.1));
         assert!(
             g.contains(&format!(
-                "\n\n(Kontur 1/2 - Ring: Bohrung 1, D30)\nG0 X{x} Y{y} (zum Einstich)\nG0 Z6 (Antasten ab)\nG38.2 Z-8 F1000 (Blech antasten)\nG10 L20 P1 Z-1.5 (Z0 = Blech)\nG0 X{x} Y{y} Z3.8 (Zuendhoehe)\n"
+                "\n\n(Kontur 1/2 - Ring: Bohrung 1, D30)\nG0 X{x} Y{y} (zum Einstich)\nG0 Z6 (Antasten ab)\nG38.2 Z-8 F1000 (Blech antasten)\nG53 G0 Z#5063 (zurueck zum Kontakt)\nG10 L20 P1 Z-1.5 (Z0 = Blech)\nG0 X{x} Y{y} Z3.8 (Zuendhoehe)\n"
             )),
             "{g}"
         );

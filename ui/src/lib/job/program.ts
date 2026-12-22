@@ -15,6 +15,12 @@ import { arcBlock, chainTimes, lineBlock, type Block } from './motion';
 
 export type Vec3 = [number, number, number];
 
+/**
+ * After a probe: back to where the switch closed (`#5063`, the machine Z FluidNC noted there).
+ * It runs on for a moment (2.3 mm at F1000), and `G10 L20` takes the place where it stands.
+ */
+export const BACK_TO_CONTACT = 'G53 G0 Z#5063';
+
 export type MoveKind = 'rapid' | 'cut' | 'travel' | 'probe';
 
 export interface Move {
@@ -127,6 +133,8 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
    * stopped (the switch travel below the sheet); on a flat sheet the next one stops there too.
    */
   let probeStop = 0;
+  /** Where the last probe touched, in the work coordinates now in force (`#5061`…`#5063`). */
+  let contact: Vec3 | null = null;
   let ended = false;
   /** Moves since the machine last stood, timed once it stands again. */
   let chain: { move: Move; block: Block }[] = [];
@@ -152,6 +160,11 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       return;
     }
     if (!words.length) return;
+    // A probe parameter is a place on the machine: only G53 goes there, each axis by its own.
+    if (words.some((w) => w.param) && !(contact && words.some((w) => w.l === 'G' && w.v === 53) && words.every((w) => !w.param || w.l === 'XYZ'[w.param - 5061]))) {
+      problems.push({ line, text: msg.unreadable });
+      return;
+    }
     const get = (l: string) => words.find((w) => w.l === l)?.v;
     const g = words.filter((w) => w.l === 'G').map((w) => w.v);
     const mc = words.filter((w) => w.l === 'M').map((w) => w.v);
@@ -231,16 +244,20 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
       const z = get('Z');
       const x = get('X');
       const y = get('Y');
-      if (motion === 38.2 && z !== undefined) probeStop = z * scale;
+      // Right after a probe, or back at its contact: that is where the next one stops too.
+      if (z !== undefined && contact && dist(pos, contact) < 1e-9) probeStop = z * scale;
+      const before = pos;
       pos = [x !== undefined ? x * scale : pos[0], y !== undefined ? y * scale : pos[1], z !== undefined ? z * scale : pos[2]];
+      if (contact) contact = contact.map((c, k) => c + pos[k]! - before[k]!) as Vec3;
       mark('offset');
     } else if (has(g, 53)) {
       // Machine coordinates for this line only; the motion mode stays modal.
       for (const code of [0, 1]) if (has(g, code)) motion = code;
       const axes = ['X', 'Y', 'Z'] as const;
       const to = axes.map((a, k) => {
-        const v = get(a);
-        return v === undefined ? pos[k]! : v * scale - wco[k]!;
+        const w = words.find((w) => w.l === a);
+        if (!w) return pos[k]!;
+        return w.param ? contact![k]! : w.v * scale - wco[k]!;
       }) as Vec3;
       if (motion === 0 && torch) problems.push({ line, text: msg.rapidTorchOn });
       if (motion === 0) push('rapid', to, Infinity);
@@ -262,6 +279,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
           sync();
           push('probe', stop, feed);
           sync();
+          contact = [...pos];
           probedSinceOff = true;
         } else if (motion === 1) push(torch ? 'cut' : 'travel', to, feed);
         else pushArc(to, motion === 3, get('I'), get('J'), get('R'));
@@ -428,7 +446,10 @@ function grow(b: Box, p: Vec3) {
 
 interface Word {
   l: string;
+  /** NaN for a parameter. */
   v: number;
+  /** Place of the last probe contact: 5061 X, 5062 Y, 5063 Z (`Z#5063`). */
+  param?: number;
 }
 
 /** Words of one line; `null` if it cannot be read, `[]` for blank or comment-only lines. */
@@ -441,14 +462,14 @@ export function parseLine(raw: string): Word[] | null {
     .replace(/\s+/g, '')
     .toUpperCase();
   if (!cleaned) return [];
-  const re = /([A-Z])([-+]?(?:\d+\.?\d*|\.\d+))/y;
+  const re = /([A-Z])(?:([-+]?(?:\d+\.?\d*|\.\d+))|#(506[123])(?!\d))/y;
   const words: Word[] = [];
   let at = 0;
   while (at < cleaned.length) {
     re.lastIndex = at;
     const match = re.exec(cleaned);
     if (!match) return null;
-    words.push({ l: match[1]!, v: Number(match[2]) });
+    words.push(match[3] ? { l: match[1]!, v: NaN, param: Number(match[3]) } : { l: match[1]!, v: Number(match[2]) });
     at = re.lastIndex;
   }
   return words;

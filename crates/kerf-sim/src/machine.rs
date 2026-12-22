@@ -221,6 +221,8 @@ pub struct Machine {
     outbox: Broadcast,
     /// A line whose `ok` waits for its dwell; FluidNC reads nothing else meanwhile.
     held: Option<Holder>,
+    /// Machine position of the last probe contact (`#5061`…`#5063`).
+    probed: [f64; 3],
     /// `ok`s of held lines that are over, for the client that sent them.
     answers: Vec<String>,
 }
@@ -258,6 +260,7 @@ impl Machine {
             thc_enable: false,
             outbox: Vec::new(),
             held: None,
+            probed: [0.0; 3],
             answers: Vec::new(),
         }
     }
@@ -279,7 +282,7 @@ impl Machine {
             return vec!["error:9".into()];
         }
         let was_held = self.held.is_some();
-        match gcode::words(line) {
+        match gcode::words(&self.probe_parameters(line)) {
             Some(words) => match self.gcode(&words) {
                 // The `ok` comes with take_answers once the dwell is over.
                 Ok(_) if !was_held && self.held.is_some() => Vec::new(),
@@ -288,6 +291,17 @@ impl Machine {
             },
             None => vec!["error:1".into()],
         }
+    }
+
+    /// `#5061`…`#5063` (machine position of the last probe contact) replaced by their values, in
+    /// the units in force. FluidNC's other parameters are not modelled: `error:1`.
+    fn probe_parameters(&self, line: &str) -> String {
+        let mut out = strip_comment(line);
+        for (i, mm) in self.probed.into_iter().enumerate() {
+            let v = if self.inches { mm / 25.4 } else { mm };
+            out = out.replace(&format!("#{}", 5061 + i), &format!("{v:.6}"));
+        }
+        out
     }
 
     fn dollar(&mut self, cmd: &str) -> Vec<String> {
@@ -933,7 +947,10 @@ impl Machine {
                     self.alarm(5, Some("[MSG:ERR: Probe did not touch]"));
                     out.append(&mut self.outbox);
                 }
-                Kind::Probe(Probe::Contact) => self.release(),
+                Kind::Probe(Probe::Contact) => {
+                    self.probed = self.mpos;
+                    self.release();
+                }
                 // The rest of the tick goes on into the next feed move, as the planner blends
                 // them: without it, every short arc segment would lose up to one tick.
                 Kind::Feed if speed > 0.0 => {
@@ -1610,6 +1627,23 @@ mod tests {
     }
 
     #[test]
+    fn a_line_may_name_the_probe_contact() {
+        let mut m = unlocked();
+        for line in [
+            "G38.2 Z-90 F3000",
+            "G0 Z-20",
+            "G20",
+            "G53 G0 Z#5063 (#5063)",
+        ] {
+            let answer = m.execute(line);
+            assert!(!answer.iter().any(|a| a.starts_with("error")), "{answer:?}");
+            settle(&mut m);
+        }
+        assert!((m.mpos[2] - SHEET_Z).abs() < 1e-3, "{:?}", m.mpos);
+        assert_eq!(m.execute("G0 Z#5064"), vec!["error:1"], "not modelled");
+    }
+
+    #[test]
     fn probe_on_the_sheet_raises_alarm_4() {
         let mut m = unlocked();
         m.execute("G38.2 Z-90 F3000");
@@ -1637,6 +1671,7 @@ mod tests {
         for line in [
             "G91 G21",
             "G38.2 Z-98.5 F300",
+            "G53 G0 Z#5063",
             "G10 L20 P1 Z-1.5",
             "G90 G54",
             "G0 Z5",
