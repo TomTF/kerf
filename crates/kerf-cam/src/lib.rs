@@ -18,6 +18,7 @@ pub mod text;
 
 use geom::Contour;
 pub use kerf_i18n::Lang;
+pub use route::way_round;
 use serde::{Deserialize, Serialize};
 
 /// A part: one outline and the holes in it, in part coordinates.

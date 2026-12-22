@@ -104,6 +104,34 @@ pub fn nest_parts(input: &str) -> String {
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WayIn {
+    from: (f64, f64),
+    to: (f64, f64),
+    /// Cut lines of the parts that are free, as closed polygons.
+    free: Vec<Vec<(f64, f64)>>,
+    hard: f64,
+    want: f64,
+    /// Where the torch may go.
+    area: Used,
+}
+
+/// A rapid round free parts, outside a planned job: `{ via: [[x, y]], over }`.
+#[wasm_bindgen(js_name = wayRound)]
+pub fn way_round(input: &str) -> String {
+    run(input, |w: WayIn| {
+        let area = kerf_cam::geom::BBox {
+            min_x: w.area.min_x,
+            min_y: w.area.min_y,
+            max_x: w.area.max_x,
+            max_y: w.area.max_y,
+        };
+        let (via, over) = kerf_cam::way_round(w.from, w.to, &w.free, w.hard, w.want, area);
+        Ok(json!({ "via": via, "over": over }))
+    })
+}
+
 /// A part placed on the sheet, for drawing: `Shape` in sheet coordinates.
 #[wasm_bindgen(js_name = placedShape)]
 pub fn placed_shape(input: &str) -> String {

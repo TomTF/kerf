@@ -18,6 +18,7 @@ import { sourceOf } from '../profile/sources';
 import { moveToLines, pointSegDist, type Pt } from '../sheet-shape';
 import { undoLine } from '../zero-undo';
 import { addProbes, PROBE_MAX, type Probed } from './add-probes';
+import { approachLines } from './approach';
 import { FILE_WITHOUT_PROBE } from './fixtures';
 import { HAS_FIRMWARE, onFirmware, type FirmwareEvent, type FirmwareRun, type Table } from './firmware';
 import { contourSegments, place } from './fit';
@@ -359,6 +360,28 @@ describe.skipIf(!HAS_FIRMWARE).concurrent('on the real FluidNC', { timeout: 60_0
           cutsAsDrawn(r, p, { deg: -5, zero: [300, 200], first: from, pierce: cut.cutHeight, tol: 0.35, cut: cut.cutHeight });
         }),
       );
+    });
+
+    it('goes to where it goes on round the free parts, high up, and cuts the rest', async () => {
+      const cut = steel(3);
+      const text = plan(cut);
+      const p = readProgram(text);
+      // The torch was driven aside after the stop: behind the plate that is cut already.
+      const start: Pt = [520, 250];
+      for (const deg of [0, 7]) {
+        const full = readProgram(rotateProgram(text, deg).text);
+        const at = p.contours.length - 1;
+        const rest = rotateProgram((restFrom(text, p, at, [300, 200, SHEET]) as RestJob).text, deg).text;
+        const from: Pt = [start[0] - 300, start[1] - 200];
+        const way = approachLines({ program: readProgram(rest), full, resumedAt: at + 1, from, wco: [300, 200, SHEET], air: 10, torchRadius: 18, slatSpacing: 60 });
+        const lines = job(rest);
+        const r = await onFirmware(`approach-${deg}`, [lines[0]!, ...way, ...lines.slice(1)], { ...stopped, start });
+        ranThrough(r);
+        expect(drags(r)).toEqual([]);
+        const sideways = r.events.filter((e, i) => i > 0 && Math.hypot(e.x - r.events[i - 1]!.x, e.y - r.events[i - 1]!.y) > XY);
+        expect(sideways[0]!.h, 'sideways before it is up').toBeGreaterThan(60);
+        cutsAsDrawn(r, p, { deg, zero: [300, 200], first: at, pierce: cut.pierceHeight, cut: cut.cutHeight });
+      }
     });
 
     it('goes on in a file that got its probes', async () => {

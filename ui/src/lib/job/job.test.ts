@@ -791,6 +791,24 @@ describe('what start sends', () => {
     expect(sent).toHaveLength(6);
   });
 
+  it('a rest job after its own way there; its lines still count from the file', async () => {
+    const { machine, job } = await fresh();
+    const { sendableLines } = await import('./program');
+    await machine.connect({ kind: 'simulator' });
+    report(machine.session);
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.resumeFrom(1)).toBeNull();
+    await job.start();
+    const sent = fake.started[0]!;
+    const rest = sendableLines(job.effectiveText);
+    expect(sent.slice(-rest.length)).toEqual(rest);
+    // After the modes: torch off, up to the top, then over to where the rest begins.
+    expect(sent.slice(1, 3)).toEqual(['M5', 'G53 G0 Z-1']);
+    expect(sent[sent.length - rest.length - 1]).toBe('G0 X-2 Y0');
+    fake.jobHandler?.({ session: machine.session, event: { type: 'progress', value: { acked: sent.length - rest.length, total: sent.length } } });
+    expect(job.currentLine).toBe(0);
+  });
+
   it('goes by SD card when the controller has a usable one', async () => {
     const { machine, job } = await fresh();
     fake.sd = true;

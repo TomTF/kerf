@@ -725,6 +725,8 @@ export const machineEn: typeof machineDe = {
     contours: (n: number) => (n === 1 ? '1 contour' : `${n} contours`),
     rotated: (deg: string) => `rotated ${deg}°`,
     exact: 'shows exactly the program the machine gets',
+    contoursLeft: (n: number) => `${n === 1 ? '1 contour' : `${n} contours`} left`,
+    exactRest: 'at the start Kerf lays the way there round the cut parts',
     errors: (n: number) => (n === 1 ? '1 error' : `${n} errors`),
     hints: (n: number) => (n === 1 ? '1 hint' : `${n} hints`),
     preview: 'Job preview',

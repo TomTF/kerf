@@ -166,9 +166,9 @@
         <span>
           {[
             job.resumedAt ? tx.resumedFrom(job.resumedAt) : '',
-            tx.contours(p.contours.length),
+            job.resumedAt ? tx.contoursLeft(p.contours.length) : tx.contours(p.contours.length),
             job.rotation ? tx.rotated(num(job.rotation, 2)) : '',
-            tx.exact,
+            job.resumedAt ? tx.exactRest : tx.exact,
           ]
             .filter(Boolean)
             .join(' · ')}
@@ -197,7 +197,7 @@
         <div class="scroll">
         <section class="now" aria-label={tx.now}>
           <span class="label">{tx.now}</span>
-          <strong>{contour ? tx.contour(contour.index + 1, p.contours.length) : tx.beforeFirst}</strong>
+          <strong>{contour ? tx.contour(contour.index + (job.resumedAt || 1), job.fullProgram?.contours.length ?? p.contours.length) : tx.beforeFirst}</strong>
           <span class="phase">{phase}</span>
           {#if head}
             <dl class="mono">

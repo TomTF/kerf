@@ -13,6 +13,7 @@ import init, {
   sketchShapes,
   templateShape,
   textShapes,
+  wayRound,
 } from '../wasm/pkg/kerf_wasm.js';
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
@@ -70,6 +71,9 @@ export const cam = {
   /** Without `options.lang` the program, its warnings and part names come in the UI language. */
   plan: (job: { name: string; parts: Placement[]; cut: CutParams; options?: CamOptions }): PlannedJob =>
     call<PlannedJob>(planJob, { ...job, options: { ...job.options, lang: job.options?.lang ?? locale.lang } }),
+  /** A rapid round the closed polygons `free`, outside a planned job; `over`: there is no way round. */
+  wayRound: (w: { from: [number, number]; to: [number, number]; free: [number, number][][]; hard: number; want: number; area: Box }): { via: [number, number][]; over: boolean } =>
+    call(wayRound, w),
   /**
    * On a free sheet shape (`sheet.outline`) the parts stay inside its polygon and margin; no part's
    * box overlaps a `used` area (cut already, the safety distance inside it).

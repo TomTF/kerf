@@ -860,6 +860,9 @@ export const machineDe = {
     contours: (n: number) => (n === 1 ? '1 Kontur' : `${n} Konturen`),
     rotated: (deg: string) => `gedreht ${deg}°`,
     exact: 'gezeigt wird genau das Programm, das die Maschine bekommt',
+    /** A rest job: how many contours it still cuts, and that its first way is made at the start. */
+    contoursLeft: (n: number) => `noch ${n === 1 ? '1 Kontur' : `${n} Konturen`}`,
+    exactRest: 'die Anfahrt legt Kerf beim Start um die geschnittenen Teile',
     errors: (n: number) => `${n} Fehler`,
     hints: (n: number) => (n === 1 ? '1 Hinweis' : `${n} Hinweise`),
     preview: 'Vorschau des Jobs',

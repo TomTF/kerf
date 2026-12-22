@@ -5,7 +5,7 @@
 import { minus, num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
 import { hasThc, probeSnap, TRAVEL } from '../machine-limits';
-import { arcPoints, arcTolerance, type Box, type Contour, type Program, type Vec3 } from './program';
+import { arcPoints, arcTolerance, type Box, type Contour, type Move, type Program, type Vec3 } from './program';
 
 
 /**
@@ -49,7 +49,15 @@ export interface CheckResult {
   summary: { label: string; ok: boolean; level: 'error' | 'hint' }[];
 }
 
-export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
+/** A rest job: the whole one and how many of its contours were cut before. */
+export interface CutBefore {
+  program: Program;
+  count: number;
+}
+
+export function checkProgram(p: Program, wco: Vec3 | null, before?: CutBefore): CheckResult {
+  // The operator reads the contours as counted in the whole job.
+  const nr = (index: number) => index + 1 + (before?.count ?? 0);
   const t = m().checks;
   const findings: Finding[] = [];
 
@@ -62,9 +70,9 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
 
   // 2. Every pierce probed first, THC off before torch off, torch off at the end.
   for (const c of p.contours) {
-    if (!c.probed) findings.push({ level: 'error', text: t.notProbed(c.index + 1), line: c.firstLine, contour: c.index, fix: 'sheet', unprobed: true });
+    if (!c.probed) findings.push({ level: 'error', text: t.notProbed(nr(c.index)), line: c.firstLine, contour: c.index, fix: 'sheet', unprobed: true });
   }
-  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: t.thcOnAtTorchOff(c + 1), contour: c, fix: 'sheet' });
+  for (const c of p.thcOnAtTorchOff) findings.push({ level: 'error', text: t.thcOnAtTorchOff(nr(c)), contour: c, fix: 'sheet' });
   if (p.torchOnAtEnd) findings.push({ level: 'error', text: t.torchOnAtEnd, fix: 'sheet' });
   for (const a of p.arcsAfterProbe) {
     // The start is off by up to half a step on X and Y. Within the arc tolerance it cannot fail;
@@ -82,11 +90,11 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   if (!hasThc() && p.moves.some((mv) => mv.thc)) findings.push({ level: 'hint', text: t.noThc });
 
   // 3. Inner contours before the outer contour around them.
-  const order = checkOrder(p);
+  const order = checkOrder(p, nr);
   findings.push(...order);
 
   // 4. Rapids across parts that are already cut (they can tip up and catch the torch).
-  const rapids = checkRapidsOverParts(p);
+  const rapids = checkRapidsOverParts(p, nr, before);
   findings.push(...rapids);
 
   const procFindings = findings.filter((f) => !travel.includes(f) && !order.includes(f) && !rapids.includes(f));
@@ -150,14 +158,14 @@ function contains(outer: Box, inner: Box): boolean {
   return outer.minX < inner.minX && outer.minY < inner.minY && outer.maxX > inner.maxX && outer.maxY > inner.maxY;
 }
 
-function checkOrder(p: Program): Finding[] {
+function checkOrder(p: Program, nr: (index: number) => number): Finding[] {
   const out: Finding[] = [];
   for (const outer of p.contours) {
     const late = p.contours.find((inner) => inner.index > outer.index && contains(outer.bbox, inner.bbox));
     if (late) {
       out.push({
         level: 'hint',
-        text: m().checks.innerLate(late.index + 1, outer.index + 1),
+        text: m().checks.innerLate(nr(late.index), nr(outer.index)),
         contour: late.index,
       });
     }
@@ -208,29 +216,41 @@ function rapidOverPart(p: Program, part: Contour, from: Vec3, to: Vec3): boolean
   return false;
 }
 
-function checkRapidsOverParts(p: Program): Finding[] {
+function checkRapidsOverParts(p: Program, nr: (index: number) => number, before?: CutBefore): Finding[] {
   // Only outer contours are parts; holes inside them are not.
-  const parts = p.contours.filter((c) => !p.contours.some((o) => o !== c && contains(o.bbox, c.bbox)));
+  const partsOf = (q: Program) => q.contours.filter((c) => !q.contours.some((o) => o !== c && contains(o.bbox, c.bbox)));
+  const parts = partsOf(p);
   const out: Finding[] = [];
   // A job from Kerf says in its head whether its rapids go round cut parts (M13): then what is left
   // had no room; or they were switched off; or the file is from elsewhere.
-  const first = p.lines.findIndex((l) => /^[GMT]/i.test(l.trim()));
-  const head = (first < 0 ? p.lines : p.lines.slice(0, first)).map((l) => l.trim());
+  const { lines } = before?.program ?? p;
+  const first = lines.findIndex((l) => /^[GMT]/i.test(l.trim()));
+  const head = (first < 0 ? lines : lines.slice(0, first)).map((l) => l.trim());
   const said = head.find((l) => /^\((Eilgaenge|Rapids):/.test(l));
   const mode = !said ? 'other' : /(Luft|air) 0\)$/.test(said) ? 'off' : 'round';
+  const found = (nrOf: number, crossing: Move, contour: number | undefined) =>
+    out.push({
+      level: 'hint',
+      text: m().checks.rapidOverPart(nrOf, num(Math.min(crossing.from[2], crossing.to[2]), 1), mode),
+      line: crossing.line,
+      contour,
+      at: crossing.t0,
+    });
+  if (before) {
+    // Parts cut before the stop. The way to the first place is made at the start, round them
+    // (approach.ts); it counts from the next rapid on.
+    const start = p.moves.findIndex((mv) => mv.from[0] !== mv.to[0] || mv.from[1] !== mv.to[1]);
+    const later = p.moves.slice(start + 1).filter((mv) => mv.kind === 'rapid');
+    for (const part of partsOf(before.program).filter((c) => c.index < before.count)) {
+      const crossing = later.find((mv) => rapidOverPart(before.program, part, mv.from, mv.to));
+      if (crossing) found(part.index + 1, crossing, (p.contours.find((c) => c.t0 >= crossing.t0) ?? p.contours.at(-1))?.index);
+    }
+  }
   for (const part of parts) {
     const crossing = p.moves.find(
       (mv) => mv.kind === 'rapid' && mv.t0 >= part.t1 && rapidOverPart(p, part, mv.from, mv.to),
     );
-    if (crossing) {
-      out.push({
-        level: 'hint',
-        text: m().checks.rapidOverPart(part.index + 1, num(Math.min(crossing.from[2], crossing.to[2]), 1), mode),
-        line: crossing.line,
-        contour: part.index,
-        at: crossing.t0,
-      });
-    }
+    if (crossing) found(nr(part.index), crossing, part.index);
   }
   return out;
 }

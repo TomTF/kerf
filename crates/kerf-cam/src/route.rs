@@ -12,7 +12,7 @@
 //! The way is searched on a grid (A*), then pulled straight; a rapid with no way around stays
 //! straight, and the job check in the UI names it.
 
-use crate::geom::{BBox, Contour, arc_center};
+use crate::geom::{BBox, Contour, Vertex, arc_center};
 use crate::order::{Legs, Node};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap};
@@ -201,6 +201,38 @@ pub(crate) enum Way {
     Around(Vec<P>, usize),
     /// No way around: the straight rapid passes over the part with this id.
     Over(usize),
+}
+
+/// A rapid outside a planned job, e.g. to where a stopped one goes on: the points it goes through
+/// from `from` to `to` (none: straight), past the closed polygons `free` (cut lines of parts that
+/// are free), staying in `area`. `true`: no way round, the straight move passes over a part.
+pub fn way_round(
+    from: P,
+    to: P,
+    free: &[Vec<P>],
+    hard: f64,
+    want: f64,
+    area: BBox,
+) -> (Vec<P>, bool) {
+    let obs: Vec<Obstacle> = free
+        .iter()
+        .enumerate()
+        .filter(|(_, pts)| pts.len() >= 3)
+        .map(|(i, pts)| {
+            let verts = pts.iter().map(|&(x, y)| Vertex::new(x, y, 0.0)).collect();
+            Obstacle::new(i, &Contour { verts })
+        })
+        .collect();
+    let rules = Rules {
+        hard,
+        want: want.max(hard),
+        region: area,
+    };
+    match route(from, to, &obs.iter().collect::<Vec<_>>(), &rules) {
+        Way::Straight => (vec![], false),
+        Way::Around(via, _) => (via, false),
+        Way::Over(_) => (vec![], true),
+    }
 }
 
 /// The obstacles near a rapid with their limits.

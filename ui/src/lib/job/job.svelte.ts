@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { backend } from '../backend';
+import { plate } from '../cam/plate.svelte';
 import type { JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
 import { detachedEnd, storage } from '../connection';
 import { m } from '../i18n/i18n.svelte';
@@ -7,6 +8,7 @@ import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
+import { approachLines } from './approach';
 import { checkProgram, type Finding } from './checks';
 import { frameLines } from './frame';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
@@ -151,10 +153,14 @@ class JobStore {
   effectiveText = $derived(this.#rotated.text);
   /** Read again when the work offset changes: G53 moves depend on it. */
   program = $derived<Program | null>(this.name === null ? null : readProgram(this.effectiveText, { wco: this.wco ?? undefined }));
-  checks = $derived(this.program ? checkProgram(this.program, this.wco) : null);
   /** The whole job while a rest job is loaded (for drawing what is already cut). */
   fullProgram = $derived<Program | null>(
     this.full ? readProgram(rotateProgram(this.full.text, this.rotation).text, { wco: this.wco ?? undefined }) : null,
+  );
+  checks = $derived(
+    this.program
+      ? checkProgram(this.program, this.wco, this.fullProgram && this.resumedAt > 1 ? { program: this.fullProgram, count: this.resumedAt - 1 } : undefined)
+      : null,
   );
   #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line, fix: 'zero', turn: true })));
   /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
@@ -560,8 +566,8 @@ class JobStore {
     if (!this.program || this.errors.length || this.run === 'running' || this.run === 'detached' || machine.offsetPending || !this.wco) return;
     // The panel checks this too, but a start can come late (after the THC set point was awaited).
     if (machine.link !== 'connected' || machine.stale || machine.status?.state.kind !== 'idle') return;
-    const lines: string[] = [JOB_PREAMBLE];
-    const sourceLine = [0];
+    const lines: string[] = [JOB_PREAMBLE, ...this.#approach()];
+    const sourceLine = lines.map(() => 0);
     this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
       const line = sendableLine(raw);
       if (line === null) return;
@@ -569,6 +575,23 @@ class JobStore {
       sourceLine.push(i + 1);
     });
     await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
+  }
+
+  /** Before a rest job: the way from where the torch stands to its first place, round the free parts. */
+  #approach(): string[] {
+    const at = machine.status?.mpos;
+    if (!this.program || !this.fullProgram || !this.wco || !at || this.resumedAt < 2) return [];
+    const { rapidClearance, torchRadius, slatSpacing } = plate.options;
+    return approachLines({
+      program: this.program,
+      full: this.fullProgram,
+      resumedAt: this.resumedAt,
+      from: [at.x - this.wco[0], at.y - this.wco[1]],
+      wco: this.wco,
+      air: rapidClearance,
+      torchRadius,
+      slatSpacing,
+    });
   }
 
   /**
