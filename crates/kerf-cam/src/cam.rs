@@ -167,6 +167,11 @@ impl CamOptions {
     pub fn probe_from(&self) -> f64 {
         self.probe_start.max(MIN_PROBE_START).min(self.safe_z)
     }
+
+    /// Height (work Z) of the way from the probed place to an edge or a start hole beside it.
+    pub fn lift_after_probe(&self, cut: &CutParams) -> f64 {
+        self.probe_from().max(cut.cut_height)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1926,7 +1931,16 @@ pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
         m.line([px, py, -o.probe_offset], o.probe_feed);
         // G10 L20 puts Z0 on the sheet: where the probe stopped is now -probe_offset.
         m.sync();
-        m.line([x, y, cut.pierce_height], f64::INFINITY);
+        if pierce {
+            m.line([x, y, cut.pierce_height], f64::INFINITY);
+        } else {
+            if (px, py) != (x, y) {
+                let lift = o.lift_after_probe(cut);
+                m.line([px, py, lift], f64::INFINITY);
+                m.line([x, y, lift], f64::INFINITY);
+            }
+            m.line([x, y, cut.cut_height], f64::INFINITY);
+        }
         m.dwell(cut.pierce_delay);
         if pierce {
             m.line([x, y, cut.cut_height], o.plunge_feed);

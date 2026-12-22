@@ -369,6 +369,9 @@ fn read(g: &str) -> Read {
             if torch {
                 issue("rapid with the torch on".into());
             }
+            if xy_moved && pos[2] <= 0.0 {
+                issue("drags over the sheet: not lifted after the probe".into());
+            }
             if xy_moved {
                 r.rapids.push(xy);
             }

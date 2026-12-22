@@ -571,7 +571,22 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         } else {
             cut.cut_height
         };
-        out.rapid_to(tp.pierce, Some(start_z), to);
+        if probe_at == tp.pierce {
+            out.rapid_to(tp.pierce, Some(start_z), to);
+        } else {
+            // The torch still presses on the sheet: straight up first, or the tip drags over it.
+            out.rapid(&format!(
+                "Z{} ({})",
+                num(o.lift_after_probe(cut)),
+                l.pick("abheben", "off the sheet")
+            ));
+            let over = match tp.start {
+                Start::Edge => l.pick("zur Blechkante", "to the sheet edge"),
+                _ => l.pick("zur Startbohrung", "to the start hole"),
+            };
+            out.rapid_to(tp.pierce, None, over);
+            out.rapid(&format!("Z{} ({to})", num(start_z)));
+        }
         out.line(format_args!(
             "M3 S1000 ({})",
             l.pick("Brenner ein", "torch on")

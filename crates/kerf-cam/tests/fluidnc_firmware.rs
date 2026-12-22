@@ -237,13 +237,8 @@ fn faults(r: &Run, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Vec<String> 
 
         let touched = way.iter().position(|e| e.what == "touch");
 
-        // On the way there: high over the sheet and the cut parts, then onto the sheet. Where a
-        // cut does not start at the probed place see `known_the_torch_drags_…`.
-        let high = match touched {
-            Some(i) if tp.start != Start::Pierce => &way[..i],
-            _ => way,
-        };
-        for w in high.windows(2) {
+        // On the way there: high over the sheet and the cut parts, never dragging over it.
+        for w in way.windows(2) {
             let xy = (w[1].x - w[0].x).hypot(w[1].y - w[0].y);
             if xy > 0.3 && w[0].h.min(w[1].h) < o.probe_from() - 0.2 {
                 fault(format!(
@@ -430,30 +425,6 @@ fn other_machines_run_too() {
     no_faults("THC on output 2", &faults(&r, &p, &cut, &o));
 }
 
-/// A cut from a start hole or the sheet edge starts beside the probed place. The program goes there
-/// in one move, up and sideways at once, from where the switch closed, the torch still on the sheet: the
-/// first part of the way the tip drags over the sheet.
-#[test]
-#[ignore = "needs FluidNC: npm run test:fluidnc"]
-fn known_the_torch_drags_away_from_the_probed_place() {
-    let (_, parts, cut, o) = jobs()
-        .into_iter()
-        .find(|j| j.0 == "edge20-drill.nc")
-        .unwrap();
-    let g = program("Test", &plan(&parts[..1], &cut, &o), &cut, &o).unwrap();
-    let r = run("drag", &config(), &g, &[]);
-    let touch = r.events.iter().position(|e| e.what == "touch").unwrap();
-    let on = r.events.iter().position(|e| e.what == "torch_on").unwrap();
-    let from = &r.events[touch];
-    let drag = r.events[touch..on]
-        .iter()
-        .filter(|e| e.h < 0.0)
-        .map(|e| (e.x - from.x).hypot(e.y - from.y))
-        .fold(0.0, f64::max);
-    println!("drags {drag:.1} mm");
-    assert!((1.0..20.0).contains(&drag), "{drag}");
-}
-
 /// Speed (mm/min) over the middle half of a cut from X100 Y100.
 fn speed(name: &str, cut: &str) -> f64 {
     let g = format!(
@@ -560,6 +531,21 @@ fn broken_programs_are_noticed() {
         Some(l.replace("G3 ", "G2 "))
     });
     has(&f, "beside the plan");
+    // From the probed place to a start hole without lifting first: the tip drags over the sheet.
+    let (_, parts, cut, o) = jobs()
+        .into_iter()
+        .find(|j| j.0 == "edge20-drill.nc")
+        .unwrap();
+    let p = plan(&parts[..1], &cut, &o);
+    let good = program("Test", &p, &cut, &o).unwrap();
+    let bad: String = good
+        .lines()
+        .filter(|l| !l.contains("(abheben)"))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    assert_ne!(bad, good);
+    let f = faults(&run("bad-drag", &config(), &bad, &[]), &p, &cut, &o);
+    has(&f, "only -");
     let (_, f) = broken("bad-rapid", |l| Some(l.replace("G0 Z15", "G0 Z1")));
     has(&f, "mm over the sheet");
 }
