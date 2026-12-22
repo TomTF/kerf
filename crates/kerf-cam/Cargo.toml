@@ -12,6 +12,7 @@ ttf-parser = "0.25"
 serde.workspace = true
 serde_json.workspace = true
 kerf-i18n.workspace = true
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

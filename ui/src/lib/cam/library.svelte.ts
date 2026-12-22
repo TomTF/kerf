@@ -12,6 +12,7 @@ export type TextSource = TextOptions & { font: string | null; fontName?: string 
  * Where a drawn part came from, so it can be opened again in "Zeichnen". Entries saved before
  * this existed have none and stay as they are.
  */
+/** `dxf`: from a file, DXF or SVG (the name is from when there was only the one). */
 export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string };
 
 export interface LibraryItem {

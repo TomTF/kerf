@@ -302,7 +302,7 @@ export const cutEn: typeof cutDe = {
     kind: {
       sketch: 'Sketch',
       text: 'Sign with text',
-      dxf: 'DXF file',
+      dxf: 'From file',
       own: 'Custom shape',
       holes: 'Holes only',
     },
@@ -322,7 +322,7 @@ export const cutEn: typeof cutDe = {
     edit: 'Change',
     remove: 'Delete',
     removed: (name: string) => `"${name}" deleted.`,
-    dxfNote: (file: string | undefined) => `Parts from a DXF file cannot be changed here: open the file${file ? ` "${file}"` : ''} again in "Draw".`,
+    dxfNote: (file: string | undefined) => `Parts from a file cannot be changed here: open the file${file ? ` "${file}"` : ''} again in "Draw".`,
     notEditable: 'Saved without a sketch or text, so it cannot be changed here: draw it again and save it.',
 
     keep: {

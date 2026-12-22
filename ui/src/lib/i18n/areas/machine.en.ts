@@ -149,7 +149,7 @@ export const machineEn: typeof machineDe = {
         text: (n: number) =>
           `The torch would pierce ${n === 1 ? 'once' : `${n} times`} without measuring the sheet height. Kerf adds the probing before each, your file stays as it is.`,
         fix: 'Add probing',
-        or: 'Or save the drawing as DXF and open it in Draw.',
+        or: 'Or save the drawing as DXF or SVG and open it in Draw.',
         added: (n: number, mm: string) =>
           `Probing added before ${n === 1 ? '1 pierce' : `${n} pierces`}; it searches down to ${mm} mm below the zero. The file itself is unchanged.`,
       },

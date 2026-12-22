@@ -104,7 +104,7 @@ describe('card Einrichten', () => {
     expect(body).toContain('zündet ohne Antasten');
     expect(body).toContain('Der Brenner würde 12-mal zünden');
     expect(body).toMatch(/class="btn primary[^"]*"[^>]*>(<!---->)?Antasten einfügen</);
-    expect(body).toContain('als DXF speichern');
+    expect(body).toContain('als DXF oder SVG speichern');
     // Amber like the box, not red: Kerf can fix it.
     expect(body).toMatch(/class="state[^"]*warn[^"]*">12 Zündungen ohne Antasten</);
     expect(body).not.toMatch(/class="state[^"]*bad/);

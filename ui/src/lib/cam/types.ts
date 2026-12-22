@@ -140,7 +140,7 @@ export type Template =
   | { kind: 'slot'; l: number; w: number }
   | { kind: 'gusset'; a: number; b: number; c: number }
   | { kind: 'angle'; a: number; b: number; t: number }
-  /** A drawn or imported shape (DXF). */
+  /** A drawn or imported shape (DXF, SVG). */
   | { kind: 'custom'; shape: Shape };
 
 /** The built-in templates (not imported shapes). */
@@ -158,6 +158,13 @@ export interface DxfImport {
   parts: ImportedPart[];
   warnings: string[];
   unit: string;
+}
+
+export interface SvgImport extends DxfImport {
+  /** The file states its size in mm, cm, inches or points. */
+  sized: boolean;
+  /** Without a real size: the scale that takes the numbers in the file as mm. */
+  mmScale: number | null;
 }
 
 /** A sketch segment from `a` to `z`; `b` is the bulge (0 = line). */

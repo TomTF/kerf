@@ -76,12 +76,12 @@ describe('draw view', () => {
   it('speaks English', () => {
     locale.lang = 'en';
     const { body } = render(DrawView, { props: { onopensheet: () => {} } });
-    for (const text of ['Template', 'Sketch', 'DXF file', 'Templates', 'Rectangle', 'Gusset', 'Dimensions', 'Width', 'Quantity', 'Add to sheet', 'To library'])
+    for (const text of ['Template', 'Sketch', 'File', 'Templates', 'Rectangle', 'Gusset', 'Dimensions', 'Width', 'Quantity', 'Add to sheet', 'To library'])
       expect(body).toContain(text);
     expect(body).not.toMatch(/Vorlage|Abmessungen|Breite|Anzahl|Aufs Blech|Bibliothek/);
   });
 
-  it('speaks English in the sketch, the text and the DXF panel', () => {
+  it('speaks English in the sketch, the text and the file panel', () => {
     locale.lang = 'en';
     const html = (mode: typeof draw.mode) => {
       draw.mode = mode;
@@ -93,9 +93,9 @@ describe('draw view', () => {
     const tx = html('text');
     for (const text of ['Text and font', 'Letters', 'Sign', 'Height and spacing', 'Cap height', 'Letter spacing']) expect(tx).toContain(text);
     expect(tx).not.toMatch(/Schrift|Buchstaben|Höhe/);
-    const dx = html('dxf');
-    expect(dx).toContain('Open DXF file');
-    expect(dx).toContain('Closed outlines become parts.');
+    const dx = html('file');
+    expect(dx).toContain('Open drawing');
+    expect(dx).toContain('Closed outlines become parts, ');
     expect(dx).not.toMatch(/Zeichnung|öffnen/);
   });
 

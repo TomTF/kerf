@@ -608,13 +608,29 @@ pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
             y: b.min_y,
         });
     }
-    // Reading order: bottom left first.
-    parts.sort_by(|a, b| {
-        (a.y, a.x)
-            .partial_cmp(&(b.y, b.x))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    in_rows(&mut parts);
     parts
+}
+
+/// Reading order: bottom row first, each from the left. A part belongs to a row when its middle
+/// lies beside the lowest part of it, so parts of different height stay in one row.
+fn in_rows(parts: &mut [ImportedPart]) {
+    parts.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+    let mut from = 0;
+    while from < parts.len() {
+        let top = parts[from].y + parts[from].shape.outer.bbox().height();
+        let middle = |p: &ImportedPart| p.y + p.shape.outer.bbox().height() / 2.0;
+        // The parts of the row to the front, the others behind keep their order.
+        parts[from..].sort_by_key(|p| middle(p) > top);
+        let n = parts[from..]
+            .iter()
+            .take_while(|p| middle(p) <= top)
+            .count();
+        // (at least the lowest part itself)
+        let to = from + n.max(1);
+        parts[from..to].sort_by(|a, b| a.x.total_cmp(&b.x));
+        from = to;
+    }
 }
 
 /// The drawing element in the user's words instead of the DXF name.

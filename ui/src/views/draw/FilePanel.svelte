@@ -1,0 +1,390 @@
+<script lang="ts">
+  import Button from '../../lib/components/Button.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
+  import NumberField from '../../lib/components/NumberField.svelte';
+  import SaveChoice from '../../lib/components/SaveChoice.svelte';
+  import PartsView from '../../lib/components/PartsView.svelte';
+  import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, sizeAsMm, takeAsMm } from '../../lib/cam/file.svelte';
+  import { notice } from '../../lib/notice.svelte';
+  import { contourBox } from '../../lib/cam/layout';
+  import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
+  import { plate } from '../../lib/cam/plate.svelte';
+  import type { NextButton } from '../../lib/next-state';
+  import { m } from '../../lib/i18n/i18n.svelte';
+
+  let { onopensheet }: { onopensheet: () => void } = $props();
+
+  let fileInput: HTMLInputElement | undefined = $state();
+  let error = $state<string | null>(null);
+  const t = $derived(m().draw.file);
+
+  async function open(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (file) attempt(openDrawing, file.name, await file.text());
+  }
+
+  /** Runs a change of the drawing; if it cannot be read, the reason shows and all stays. */
+  function attempt<A extends unknown[]>(f: (...a: A) => void, ...a: A) {
+    error = null;
+    try {
+      f(...a);
+    } catch (err) {
+      error = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  $effect(() => {
+    if (plate.ready) rereadDrawing();
+  });
+
+  /** Name a part of the drawing gets on the sheet and in the list. */
+  const partName = (i: number) => {
+    const file = drawing.file ?? t.defaultName;
+    return drawing.result && drawing.result.parts.length === 1 ? file : `${file} ${i + 1}`;
+  };
+
+  const facts = $derived.by(() => {
+    const r = drawing.result;
+    if (!r || r.parts.length === 0) return null;
+    const items = r.parts.map((p, i) => {
+      const box = contourBox(p.shape.outer);
+      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)} mm`, holes: p.shape.holes.length };
+    });
+    return { items, ...drawingSize(r) };
+  });
+  const chosen = $derived(drawing.on.filter(Boolean).length);
+  /** From this many parts on, all of them can be ticked at once. */
+  const MANY = 5;
+  const asMm = $derived(sizeAsMm());
+  let askBox = $state<HTMLElement>();
+  const next = $derived.by((): NextButton => {
+    if (!chosen) return { state: 'locked', why: t.nonePicked };
+    if (drawing.svg?.size === 'ask') return { state: 'open', why: t.sizeFirst };
+    return { state: 'ready', why: null };
+  });
+
+  /** "Aufs Blech"; with the size open it leads to the question instead. */
+  function go() {
+    if (next.state === 'ready') return add();
+    askBox?.scrollIntoView({ block: 'nearest' });
+    askBox?.querySelector('button')?.focus();
+  }
+
+  function add() {
+    const r = drawing.result;
+    if (!r) return;
+    let placed = 0;
+    let wanted = 0;
+    r.parts.forEach((p, i) => {
+      if (!drawing.on[i]) return;
+      wanted += drawing.count;
+      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count);
+    });
+    showPlaced(placedNote(placed, wanted), placed === wanted, onopensheet);
+  }
+
+  /** Saving asks first when a part's name is taken in the library. */
+  let asking = $state<Question | null>(null);
+  $effect(() => {
+    void drawing.result;
+    void [...drawing.on];
+    asking = null;
+  });
+
+  /** The chosen parts, each with the file it came from. */
+  function pieces(): Piece[] {
+    const r = drawing.result;
+    if (!r) return [];
+    const file = drawing.file ?? undefined;
+    return r.parts.flatMap((p, i) =>
+      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: { kind: 'dxf', file } }] : [],
+    );
+  }
+
+  function keep() {
+    const ps = pieces();
+    if (!ps.length) return;
+    asking = question(ps, null);
+    if (!asking) save('replace');
+  }
+
+  function save(how: 'replace' | 'new') {
+    const r = keepParts(pieces(), asking, how);
+    asking = null;
+    notice.show(r.text, null, r.ok ? 'info' : 'warn');
+  }
+</script>
+
+<input bind:this={fileInput} type="file" accept=".dxf,.svg" hidden onchange={open} />
+
+{#if drawing.result && facts}
+  <div class="draw-grid side-foot two">
+    <section class="draw-preview" aria-label={t.drawing(drawing.file ?? '')}>
+      <PartsView parts={drawing.result.parts} on={drawing.on} label={t.drawing(drawing.file ?? '')} />
+      <p class="draw-size">{fmt(facts.w)} × {fmt(facts.h)} mm{#if !drawing.svg}&nbsp;· {t.unit(drawing.result.unit)}{/if}</p>
+    </section>
+
+    <div class="side">
+      <div class="head">
+        <h2 title={drawing.file}>{drawing.file}</h2>
+        <Button variant="text" onclick={() => fileInput?.click()}>{t.openOther} ›</Button>
+      </div>
+      {#if error}<p class="draw-why">{error}</p>{/if}
+
+      <!-- The middle scrolls when it is long, file and "Aufs Blech" stay where they are. -->
+      <div class="middle">
+        {#if drawing.svg}
+          {#if drawing.svg.size === 'ask'}
+            <!-- Both readings of the file side by side: the one shown, and its numbers as mm. -->
+            <div class="ask" role="group" aria-label={asMm ? t.which : t.ask} bind:this={askBox}>
+              <p><strong>{asMm ? t.which : t.ask}</strong> {t.askWhy}</p>
+              <div class="pair">
+                <Button onclick={confirmSize}>{asMm ? t.size(fmt(facts.w), fmt(facts.h)) : t.sizeOk(fmt(facts.w), fmt(facts.h))}</Button>
+                {#if asMm}
+                  <Button onclick={() => attempt(takeAsMm)}>{t.size(fmt(asMm.w), fmt(asMm.h))}</Button>
+                {/if}
+              </div>
+            </div>
+          {/if}
+          <h3>{t.whole}</h3>
+          <div class="pair">
+            <NumberField label={t.width} value={Math.round(facts.w * 10) / 10} min={1} max={3000} onchange={(v) => attempt(resizeDrawing, 'w', v)} />
+            <NumberField label={t.height} value={Math.round(facts.h * 10) / 10} min={1} max={3000} onchange={(v) => attempt(resizeDrawing, 'h', v)} />
+          </div>
+        {/if}
+
+        {#if drawing.result.warnings.length}
+          <ul class="draw-warnings">
+            {#each drawing.result.warnings as w (w)}<li>{w}</li>{/each}
+          </ul>
+        {/if}
+
+        <div class="head">
+          <h3>{facts.items.length > 1 ? t.partsOf(chosen, facts.items.length) : t.parts}</h3>
+          {#if facts.items.length >= MANY}
+            <span class="which">
+              <Button variant="text" disabled={chosen === facts.items.length} onclick={() => (drawing.on = drawing.on.map(() => true))}>{t.all}</Button>
+              <Button variant="text" disabled={chosen === 0} onclick={() => (drawing.on = drawing.on.map(() => false))}>{t.none}</Button>
+            </span>
+          {/if}
+        </div>
+        <ul class="found">
+          {#each facts.items as it (it.i)}
+            <li>
+              <button type="button" class:on={drawing.on[it.i]} aria-pressed={drawing.on[it.i]} onclick={() => (drawing.on[it.i] = !drawing.on[it.i])}>
+                <span class="check" aria-hidden="true">{drawing.on[it.i] ? '✓' : ''}</span>
+                <span class="what">
+                  <!-- The file name stands above; here the number, as in the picture. -->
+                  <span class="pname">{facts.items.length > 1 ? t.part(it.i + 1) : partName(it.i)}</span>
+                  <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}</span>
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      </div>
+
+      <div class="foot">
+        <!-- No name here (the file's): "In Bibliothek" as the library symbol beside the count. The
+             question takes its place, so the parts it is about stay in sight. -->
+        {#if !asking}
+        <div class="draw-namerow">
+          <NumberField label={t.countEach} value={drawing.count} unit="" min={1} max={200} int onchange={(v) => (drawing.count = v)} />
+          <Button variant="quiet" label={m().draw.saveToLibrary} disabled={!chosen} onclick={keep}><Icon name="library" size={22} /></Button>
+        </div>
+        {:else}
+          <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
+        {/if}
+        <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={go}>{m().draw.toSheet}</Button>
+      </div>
+    </div>
+  </div>
+{:else}
+  <div class="empty">
+    <p class="lead">{t.lead}</p>
+    <p class="draw-size">{t.about}</p>
+    <span class="gap" aria-hidden="true"></span>
+    <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>{t.open}</Button>
+    {#if error}<p class="draw-why">{error}</p>{/if}
+    {#if !error}<p class="aside">{t.program}</p>{/if}
+  </div>
+{/if}
+
+<style>
+  .two {
+    grid-template-columns: minmax(300px, 1fr) var(--draw-side);
+  }
+  .empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-3);
+    margin: var(--space-4) var(--space-6) var(--space-5);
+    padding: var(--space-6);
+    background: var(--canvas);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-l);
+    text-align: center;
+  }
+  .gap {
+    height: var(--space-2);
+  }
+  .lead {
+    margin: 0;
+    font-size: 18px;
+    color: var(--text);
+  }
+  .aside {
+    margin: var(--space-3) 0 0;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .side {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    min-width: 0;
+  }
+  h2 {
+    margin: 0;
+    min-width: 0;
+    font-size: 17px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .head > :global(.btn) {
+    flex: none;
+  }
+  /* The words of a text button end where the fields below end. */
+  .head > :global(.btn),
+  .which > :global(.btn:last-child) {
+    padding-right: 0;
+  }
+  .which {
+    display: flex;
+  }
+  .middle {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-color: var(--rim) transparent;
+    /* Fades out at the bottom: there is more to scroll to. The room below lets the end stand clear. */
+    padding-bottom: var(--space-4);
+    mask-image: linear-gradient(to top, transparent, var(--text) var(--space-4));
+  }
+  .middle > * {
+    flex: none;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: var(--space-2);
+  }
+  .ask {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    padding: var(--space-3);
+    border-radius: var(--radius-m);
+    background: color-mix(in srgb, var(--warn) 12%, var(--bg));
+  }
+  /* On the tint a quiet button needs an edge (dark theme). */
+  .ask :global(.btn) {
+    border-color: var(--text-muted);
+  }
+  .ask p {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  .ask strong {
+    display: block;
+    font-size: 16px;
+    color: var(--text);
+  }
+  .foot {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-top: var(--space-3);
+    border-top: 1px solid var(--border);
+  }
+  .found {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .found button {
+    width: 100%;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-1) var(--space-3);
+    text-align: left;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-s);
+    color: var(--text-muted);
+    font: inherit;
+    cursor: pointer;
+  }
+  .found button.on {
+    color: var(--text);
+    border-color: var(--border-strong);
+  }
+  .check {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border: 1.5px solid var(--text-muted);
+    border-radius: 5px;
+    color: var(--accent);
+  }
+  .what {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .pname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .psize {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+</style>

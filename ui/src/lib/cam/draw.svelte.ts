@@ -12,26 +12,13 @@ import { num } from '../i18n/format';
 import { m, type Lang } from '../i18n/i18n.svelte';
 import type { PlacedWhat } from '../i18n/areas/draw.de';
 
-export type DrawMode = 'template' | 'sketch' | 'text' | 'dxf';
+export type DrawMode = 'template' | 'sketch' | 'text' | 'file';
 
 export const draw = $state<{ mode: DrawMode }>({ mode: 'template' });
 
 /** Template sizes, per kind. */
 export const drafts = $state<Partial<Record<TemplateKind, Template>>>({});
 export const current = $state<{ kind: TemplateKind; name: string; count: number }>({ kind: 'rect', name: '', count: 1 });
-
-/**
- * An opened DXF drawing. `source` is the file's text and `lang` the language `result` was read
- * in: its warnings and unit come from the CAM core, so the panel reads it again after a switch.
- */
-export const drawing = $state<{ file: string | null; source: string | null; lang: Lang | null; result: DxfImport | null; on: boolean[]; count: number }>({
-  file: null,
-  source: null,
-  lang: null,
-  result: null,
-  on: [],
-  count: 1,
-});
 
 /** The text the text panel starts with. */
 const TEXT_START: TextOptions & { name: string } = { text: 'KERF', height: 50, spacing: 0, mode: 'letters', margin: 15, radius: 5, bridge: 4, name: '' };
@@ -100,7 +87,7 @@ export function editText(t: TextSource, item: Origin) {
   draw.mode = 'text';
 }
 
-/** Opens a library entry in "Zeichnen"; false if it cannot be edited (DXF, saved without its input). */
+/** Opens a library entry in "Zeichnen"; false if it cannot be edited (from a file, saved without its input). */
 export function editItem(i: LibraryItem): boolean {
   if (i.template.kind !== 'custom') editTemplate(i.template, i.name);
   else if (i.source?.kind === 'sketch') editSketch(i.source.sketch, i);

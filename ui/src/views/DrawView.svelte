@@ -1,8 +1,8 @@
 <script lang="ts">
-  /** "Zeichnen": a part from a template, a free sketch, text, or a DXF file. */
+  /** "Zeichnen": a part from a template, a free sketch, text, or a file (DXF, SVG). */
   import './draw/draw.css';
   import { draw, type DrawMode } from '../lib/cam/draw.svelte';
-  import DxfPanel from './draw/DxfPanel.svelte';
+  import FilePanel from './draw/FilePanel.svelte';
   import SketchPanel from './draw/SketchPanel.svelte';
   import TemplatePanel from './draw/TemplatePanel.svelte';
   import TextPanel from './draw/TextPanel.svelte';
@@ -11,7 +11,7 @@
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
-  const MODES: DrawMode[] = ['template', 'sketch', 'text', 'dxf'];
+  const MODES: DrawMode[] = ['template', 'sketch', 'text', 'file'];
   const th = $derived(m().draw.sketch.holes);
 </script>
 
@@ -41,7 +41,7 @@
   {:else if draw.mode === 'text'}
     <TextPanel {onopensheet} />
   {:else}
-    <DxfPanel {onopensheet} />
+    <FilePanel {onopensheet} />
   {/if}
 </div>
 

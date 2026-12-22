@@ -197,7 +197,7 @@ export const machineDe = {
         text: (n: number) =>
           `Der Brenner würde ${n === 1 ? 'einmal' : `${n}-mal`} zünden, ohne die Blechhöhe zu messen. Kerf setzt das Antasten davor, deine Datei bleibt, wie sie ist.`,
         fix: 'Antasten einfügen',
-        or: 'Oder die Zeichnung als DXF speichern und in Zeichnen öffnen.',
+        or: 'Oder die Zeichnung als DXF oder SVG speichern und in Zeichnen öffnen.',
         added: (n: number, mm: string) =>
           `Antasten vor ${n === 1 ? '1 Zündung' : `${n} Zündungen`} eingefügt, es sucht bis ${mm} mm unter dem Nullpunkt. Die Datei selbst ist unverändert.`,
       },

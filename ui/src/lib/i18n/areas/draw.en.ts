@@ -10,7 +10,7 @@ const NOUN: Record<PlacedWhat, [string, string]> = {
 
 const q = (s: string) => `"${s}"`;
 
-/** English texts for: Draw: sketch, text, DXF, templates, catalog. Same shape as draw.de.ts. */
+/** English texts for: Draw: sketch, text, file, templates, catalog. Same shape as draw.de.ts. */
 export const drawEn: typeof drawDe = {
   draw: {
     modes: {
@@ -18,7 +18,7 @@ export const drawEn: typeof drawDe = {
       template: 'Template',
       sketch: 'Sketch',
       text: 'Text',
-      dxf: 'DXF file',
+      file: 'File',
     },
     name: 'Name',
     count: 'Quantity',
@@ -350,16 +350,32 @@ export const drawEn: typeof drawDe = {
       },
     },
 
-    dxf: {
+    file: {
       defaultName: 'Shape',
       drawing: (file: string) => `Drawing ${file}`,
       unit: (unit: string) => `Unit ${unit}`,
-      fromDrawing: 'From the drawing',
+      parts: 'Parts',
+      partsOf: (on: number, all: number) => `Parts · ${on} of ${all}`,
+      part: (n: number) => `Part ${n}`,
+      all: 'All',
+      none: 'None',
       openOther: 'Another file',
       countEach: 'Quantity per part',
-      lead: 'Open a drawing from your CAD program.',
-      about: 'Closed outlines become parts. Scale and unit come from the file.',
-      open: 'Open DXF file',
+      lead: 'Open a drawing as DXF or SVG.',
+      about: 'Closed outlines become parts, outlines inside them become holes.',
+      program: 'Open finished G-code under "Machine".',
+      isProgram: 'This is a finished program, not a drawing. Open it under "Machine".',
+      open: 'Open drawing',
+      whole: 'Whole drawing',
+      width: 'Width',
+      height: 'Height',
+      ask: 'Is the size right?',
+      which: 'Which size is right?',
+      askWhy: 'The file states no size in mm. For another size tap width or height, the other one follows.',
+      size: (w: string, h: string) => `${w} × ${h} mm`,
+      sizeOk: (w: string, h: string) => `${w} × ${h} mm is right`,
+      sizeFirst: 'check the size first ›',
+      nonePicked: 'no part ticked',
     },
   },
 };

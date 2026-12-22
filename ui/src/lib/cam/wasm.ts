@@ -5,6 +5,7 @@
 import init, {
   fontName,
   importDxf,
+  importSvg,
   initSync,
   nestParts,
   placedShape,
@@ -18,7 +19,7 @@ import init, {
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
 import type { Box } from './layout';
-import type { CamOptions, CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, SketchSeg, Template, TextOptions } from './types';
+import type { CamOptions, CutParams, DxfImport, Placement, PlannedJob, Shape, Sheet, SketchSeg, SvgImport, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -58,6 +59,13 @@ export const cam = {
   dxf: (text: string): DxfImport => {
     speak();
     const out = JSON.parse(importDxf(text)) as DxfImport | { error: string };
+    if ('error' in out) throw new CamError(out.error);
+    return out;
+  },
+  /** Parts in an SVG drawing (text of the file), `scale` times the size it states. */
+  svg: (text: string, scale: number): SvgImport => {
+    speak();
+    const out = JSON.parse(importSvg(text, scale)) as SvgImport | { error: string };
     if ('error' in out) throw new CamError(out.error);
     return out;
   },

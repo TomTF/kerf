@@ -171,7 +171,7 @@
 
   // "Zeichnen" in the browser preview (screenshots), always with `?view=draw`:
   // - Z1 Vorlage: `?view=draw` (the template tab is the first).
-  // - `&draw=sketch|text|dxf` opens that tab. With `&draw=sketch&demo=<name>` the sketch is
+  // - `&draw=sketch|text|file` opens that tab. With `&draw=sketch&demo=<name>` the sketch is
   //   replaced by a sample (lib/sketch/samples.ts), the panel as in the design:
   //   Z2 `demo` or `demo=gusset` (one size open, its line chosen), Z2 all sizes set `demo=plate`,
   //   Z2 with the finding "not closed" `demo=gap`, Z3a `demo=strip`, Z3 row `demo=row`,
@@ -180,7 +180,7 @@
   //   as too many `demo=many` (the cap message in the panel).
   // - Schneiden with a web too thin for the sheet: `?view=cut&demo&web`.
   const drawMode = params.get('draw');
-  if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'dxf')) draw.mode = drawMode;
+  if (!isTauri && (drawMode === 'sketch' || drawMode === 'text' || drawMode === 'file')) draw.mode = drawMode;
   const demoName = params.get('demo') || 'gusset';
   if (!isTauri && drawMode === 'sketch' && params.has('demo') && DEMOS.includes(demoName as DemoName)) showDemo(demoName as DemoName);
   if (!isTauri && drawMode === 'sketch' && demoName === 'many') {

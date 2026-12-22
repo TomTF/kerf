@@ -27,14 +27,47 @@ const DXF = [
 test('a DXF drawing becomes a part on the sheet and a program', async ({ page }) => {
   await firstStart(page);
   await view(page, 'Zeichnen');
-  await button(page, 'DXF-Datei').click();
-  await chooseFile(page, 'DXF-Datei öffnen', 'platte.dxf', DXF);
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Zeichnung öffnen', 'platte.dxf', DXF);
   await expect(page.getByText(/80 × 50 mm/).first()).toBeVisible();
   await button(page, 'Aufs Blech').click();
   await view(page, 'Schneiden');
   await expect(page.getByRole('region', { name: 'Teile (1)' })).toBeVisible();
   await button(page, 'Prüfen und an die Maschine').click();
   await expect(page.getByText(/^2 Konturen/)).toBeVisible();
+  await expect(button(page, '0 Fehler')).toBeVisible();
+});
+
+/** A coat rack as a drawing program writes it: numbers meant as mm, no unit, curves, a text. */
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140">
+  <path fill="#444" fill-rule="evenodd" d="M20 0H300A20 20 0 0 1 320 20V120A20 20 0 0 1 300 140H20A20 20 0 0 1 0 120V20A20 20 0 0 1 20 0Z
+    M160 112C120 84 104 68 104 50A28 28 0 0 1 160 42A28 28 0 0 1 216 50C216 68 200 84 160 112Z"/>
+  <circle cx="42" cy="70" r="8" fill="white"/><circle cx="278" cy="70" r="8" fill="white"/>
+  <text x="40" y="130">Garderobe</text></svg>`;
+
+test('an SVG drawing without a size is asked for it, then cut', async ({ page }) => {
+  await firstStart(page);
+  await view(page, 'Zeichnen');
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Zeichnung öffnen', 'garderobe.svg', SVG);
+  await expect(page.getByText('Welche Größe stimmt?')).toBeVisible();
+  await expect(page.getByText(/1 × Text wird nicht geschnitten/)).toBeVisible();
+  // The main button leads to the question first.
+  await button(page, /^Aufs Blech/).click();
+  await expect(button(page, /^84,7 × 37 mm/)).toBeFocused();
+  await button(page, '320 × 140 mm').click();
+  await expect(page.getByText('Welche Größe stimmt?')).toBeHidden();
+  await expect(page.getByText(/320 × 140 mm · 3 Löcher/)).toBeVisible();
+  // Half the height: the width goes along.
+  await button(page, /^Höhe/).click();
+  await page.keyboard.type('70');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/160 × 70 mm · 3 Löcher/)).toBeVisible();
+  await button(page, 'Aufs Blech').click();
+  await view(page, 'Schneiden');
+  await expect(page.getByRole('region', { name: 'Teile (1)' })).toBeVisible();
+  await button(page, 'Prüfen und an die Maschine').click();
+  await expect(page.getByText(/^4 Konturen/)).toBeVisible();
   await expect(button(page, '0 Fehler')).toBeVisible();
 });
 

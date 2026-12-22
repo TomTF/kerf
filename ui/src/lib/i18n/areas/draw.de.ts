@@ -1,4 +1,4 @@
-/** German texts for: Draw: sketch, text, DXF, templates, catalog. Spread into de.ts; the English twin is draw.en.ts. */
+/** German texts for: Draw: sketch, text, file, templates, catalog. Spread into de.ts; the English twin is draw.en.ts. */
 
 /** What went on the sheet, for the note after "Aufs Blech". */
 export type PlacedWhat = 'part' | 'set' | 'sign' | 'lettering';
@@ -21,7 +21,7 @@ export const drawDe = {
       template: 'Vorlage',
       sketch: 'Skizze',
       text: 'Text',
-      dxf: 'DXF-Datei',
+      file: 'Datei',
     },
     name: 'Name',
     /** How many parts go on the sheet (the pattern's count is "Löcher"). */
@@ -390,18 +390,36 @@ export const drawDe = {
       },
     },
 
-    /** Opening a DXF drawing. */
-    dxf: {
+    /** Opening a drawing: DXF or SVG. */
+    file: {
       /** Name of a part from a drawing without a file name. */
       defaultName: 'Form',
       drawing: (file: string) => `Zeichnung ${file}`,
       unit: (unit: string) => `Einheit ${unit}`,
-      fromDrawing: 'Aus der Zeichnung',
+      parts: 'Teile',
+      partsOf: (on: number, all: number) => `Teile · ${on} von ${all}`,
+      part: (n: number) => `Teil ${n}`,
+      all: 'Alle',
+      none: 'Keine',
       openOther: 'Andere Datei',
       countEach: 'Anzahl je Teil',
-      lead: 'Eine Zeichnung aus dem CAD-Programm öffnen.',
-      about: 'Geschlossene Linien werden zu Teilen. Maßstab und Einheit stehen in der Datei.',
-      open: 'DXF-Datei öffnen',
+      lead: 'Eine Zeichnung als DXF oder SVG öffnen.',
+      about: 'Geschlossene Linien werden zu Teilen, Linien darin zu Löchern.',
+      program: 'Fertigen G-Code öffnest du unter „Maschine“.',
+      isProgram: 'Das ist ein fertiges Programm, keine Zeichnung. Öffne es unter „Maschine“.',
+      open: 'Zeichnung öffnen',
+      /** SVG: size of the whole drawing. */
+      whole: 'Ganze Zeichnung',
+      width: 'Breite',
+      height: 'Höhe',
+      ask: 'Stimmt die Größe?',
+      which: 'Welche Größe stimmt?',
+      askWhy: 'In der Datei steht kein Maß in mm. Für eine andere Größe tippe auf Breite oder Höhe, das andere Maß passt sich an.',
+      size: (w: string, h: string) => `${w} × ${h} mm`,
+      sizeOk: (w: string, h: string) => `${w} × ${h} mm stimmt`,
+      /** Under "Aufs Blech". */
+      sizeFirst: 'erst Größe prüfen ›',
+      nonePicked: 'kein Teil angehakt',
     },
   },
 };

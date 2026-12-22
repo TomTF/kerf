@@ -349,7 +349,7 @@ export const cutDe = {
     kind: {
       sketch: 'Skizze',
       text: 'Schild mit Text',
-      dxf: 'DXF-Datei',
+      dxf: 'Aus Datei',
       own: 'Eigene Form',
       holes: 'Nur Löcher',
     },
@@ -371,7 +371,7 @@ export const cutDe = {
     remove: 'Löschen',
     removed: (name: string) => `„${name}“ gelöscht.`,
     dxfNote: (file: string | undefined) =>
-      `Teile aus einer DXF-Datei lassen sich hier nicht ändern: in „Zeichnen“ die Datei${file ? ` „${file}“` : ''} neu öffnen.`,
+      `Teile aus einer Datei lassen sich hier nicht ändern: in „Zeichnen“ die Datei${file ? ` „${file}“` : ''} neu öffnen.`,
     notEditable: 'Ohne Skizze oder Text gespeichert, daher hier nicht änderbar: neu zeichnen und wieder speichern.',
 
     /** Saving drawn parts (keep.ts) and the question before overwriting (SaveChoice). */

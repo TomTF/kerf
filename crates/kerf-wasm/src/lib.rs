@@ -149,6 +149,16 @@ pub fn import_dxf(text: &str) -> String {
     }
 }
 
+/// Reads an SVG drawing, `scale` times the size it states: as `importDxf`, with `sized` (it states a
+/// real size) and `mmScale` (the scale that takes its numbers as mm).
+#[wasm_bindgen(js_name = importSvg)]
+pub fn import_svg(text: &str, scale: f64) -> String {
+    match kerf_cam::svg::import(text, scale) {
+        Ok(r) => json!(r).to_string(),
+        Err(e) => json!({ "error": e }).to_string(),
+    }
+}
+
 /// Parts from sketch segments `[{a, z, b}]`: `{ parts, warnings, unit }`.
 #[wasm_bindgen(js_name = sketchShapes)]
 pub fn sketch_shapes(input: &str) -> String {
