@@ -1,4 +1,6 @@
 /** German texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Spread into de.ts; the English twin is job.en.ts. */
+import { fittedDe as fitted, type Fitting } from '../fitting';
+
 export const jobDe = {
   /** How a job run ended or stands (job store, run.ts): the result box, the run line, notices. */
   jobRun: {
@@ -118,6 +120,8 @@ export const jobDe = {
       /** Switched on, no arc: a pause during the pierce. */
       torchEnabled: 'Brenner eingeschaltet, kein Lichtbogen',
       torchUnknown: 'Brenner: keine Meldung vom THC',
+      /** A machine without a THC: nothing tells Kerf about the arc. */
+      torchUnseen: 'Der Brenner kann noch an sein',
       /** Hold:0, the axes have come to a stop; before that they still brake. */
       axes: 'Achsen stehen',
       axesBraking: 'Achsen bremsen',
@@ -279,7 +283,8 @@ export const jobDe = {
         cutAgain: (ago: string) => `Mit dieser Ecke lief dieser Job schon (${ago}). Liegt ein neues Blech da?`,
         cutAgainTick: 'Ja, hier liegt ein neues Blech',
         notTouredTick: 'Ich starte, ohne die Löcher abgefahren zu haben',
-        cartridgeBack: (part: string) => `Standard-Kartusche ${part} wieder eingesetzt, Strom des Jobs am Powermax eingestellt`,
+        /** `f` null: marking needs nothing else fitted. */
+        cartridgeBack: (f: Fitting | null, source: string) => (f ? `${fitted(f)} wieder eingesetzt, Strom des Jobs am ${source} eingestellt` : `Strom des Jobs am ${source} eingestellt`),
         drillTick: (n: number) => (n === 1 ? 'Die Startbohrung ⌀ 8 mm ist gebohrt (B1, Liste in Schneiden)' : `Alle ${n} Startbohrungen ⌀ 8 mm sind gebohrt (B1–B${n}, Liste in Schneiden)`),
       },
       open: (list: string) => `Offen: ${list}.`,
@@ -295,6 +300,7 @@ export const jobDe = {
     /** All of them in one line (listFindings): Kerf can add the probes. */
     unprobedAll: (n: number) => `${n === 1 ? '1 Zündung' : `${n} Zündungen`} ohne Antasten. „Antasten einfügen“ im Schritt Job setzt es davor.`,
     thcOnAtTorchOff: (n: number) => `Kontur ${n}: THC ist beim Abschalten des Brenners noch an.`,
+    noThc: 'Der Job schaltet einen THC ein. Im Maschinenprofil gibt es keinen: Der Brenner folgt dem Blech nicht.',
     torchOnAtEnd: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).',
     arcAfterProbe: 'Bogen direkt nach dem Antasten, ohne X/Y davor: die Steuerung kann ihn ablehnen. Die Datei muss nach dem Antasten X/Y neu setzen (im CAM-Programm, Fehler 33).',
     tooBig: (w: string, h: string) => `Der Job ist ${w} × ${h} mm groß und passt nicht auf den Tisch.`,

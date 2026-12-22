@@ -6,13 +6,17 @@
 //! - [`job`]: streams a job line by line, each line waiting for its `ok`.
 //! - [`http`]: commands over HTTP, SD card upload, finding controllers in the network.
 
+#[cfg(feature = "client")]
 pub mod client;
+#[cfg(feature = "client")]
 pub mod http;
+#[cfg(feature = "client")]
 pub mod job;
 pub mod message;
 pub mod realtime;
 pub mod status;
 
+#[cfg(feature = "client")]
 pub use client::{Connection, ConnectionError, Event};
 pub use message::Message;
 pub use realtime::Realtime;

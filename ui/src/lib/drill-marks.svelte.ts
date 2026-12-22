@@ -5,24 +5,26 @@
  * drill-marks.ts.
  */
 import { isTauri } from './backend';
-import { PART_NO, STANDARD_CARTRIDGE, FINECUT } from './cam/cut-overrides';
+import { kindOf } from './cam/cut-overrides';
+import { jobCut } from './finish';
+import type { Fitting } from './i18n/fitting';
 import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { zeroState } from './job/preflight';
 import { startHoles } from './job/start-holes';
 import { machine } from './machine.svelte';
-import { TRAVEL } from './machine-limits';
+import { hasLaser, moveZ, TRAVEL } from './machine-limits';
+import { profiles } from './profile/profile.svelte';
+import { fitting, sourceName } from './profile/words';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
-import { MOVE_Z, type Pt } from './sheet-shape';
+import type { Pt } from './sheet-shape';
 import { sheetForm } from './sheet-form.svelte';
 import { setup } from './setup-state.svelte';
 import { dotAt, dotLines, jobAmps, jobProbe, laserTarget, tourStep, turned, type DrillWay } from './drill-marks';
 
 const WAY_KEY = 'kerf.drill.way';
 
-export const STANDARD_PART = PART_NO[STANDARD_CARTRIDGE] ?? '';
-export const FINECUT_PART = PART_NO[FINECUT] ?? '';
 
 /** The laser tour of one job: the point the crosshair is on, the points left behind (punched). */
 interface Tour {
@@ -44,12 +46,20 @@ function loadWay(): DrillWay {
 class DrillMarks {
   /** The start holes of the loaded job, turned like the job (work mm), B1 … in cut order. */
   points = $derived.by((): Pt[] => (job.program ? turned(startHoles(job.program.lines), job.rotation) : []));
-  /** The row is offered: the job has start holes. */
-  offered = $derived(this.points.length > 0);
+  /** How the plasma source marks; null when it cannot. */
+  marks = $derived(profiles.active.plasma.marking);
+  /** The row is offered: the job has start holes, and the machine a way to show them. */
+  offered = $derived(this.points.length > 0 && (this.marks !== null || hasLaser()));
+  /** What the job is cut with. */
+  #jobKind = $derived(kindOf(jobCut(job.text)?.cartridge ?? ''));
+  /** What to fit for marking; null when the job's own is right. */
+  markFitting = $derived<Fitting | null>(this.marks && this.marks.consumable !== this.#jobKind ? fitting(this.marks.consumable) : null);
+  /** What to put back for the job after marking; null when nothing was changed. */
+  jobFitting = $derived<Fitting | null>(this.markFitting ? fitting(this.#jobKind) : null);
   open = $state(false);
   #way = $state<DrillWay>(loadWay());
   /** Plasma or laser; without a laser offset only plasma. */
-  way = $derived<DrillWay>(sheetForm.laserSet ? this.#way : 'plasma');
+  way = $derived<DrillWay>(this.marks === null ? 'laser' : sheetForm.laserSet ? this.#way : 'plasma');
   /** "FineCut-Kartusche eingesetzt, Powermax auf 9 A" ticked. */
   ticked = $state(false);
   marking = $state(false);
@@ -100,7 +110,13 @@ class DrillMarks {
     const wco = machine.status!.wco!;
     const out = this.points.findIndex(([x, y]) => outside(x + wco.x, y + wco.y));
     if (out >= 0) return t.outside(`B${out + 1}`);
-    return this.ticked ? null : t.needTick;
+    return this.ticked ? null : this.needTick;
+  });
+  /** What the tick confirms: the cartridge or nozzle and the current, or only the current. */
+  needTick = $derived.by((): string => {
+    const t = m().machine.drills;
+    const f = this.markFitting;
+    return !f ? t.needTickAmps : f.nozzle ? t.needTickNozzle : t.needTick;
   });
 
   /** Why the crosshair cannot go to point `i`; null when it can. */
@@ -129,17 +145,18 @@ class DrillMarks {
   /** "B1–B6 markieren": the plasma dots in one run, like a small job. */
   async mark() {
     const probe = this.#probe;
-    if (this.plasmaBlock || !probe) return;
+    const mark = this.marks;
+    if (this.plasmaBlock || !probe || !mark) return;
     const loaded = job.stamps.loadedAt;
     this.marking = true;
-    const why = await job.sequence(dotLines(this.points, probe), () => m().machine.drills.marking);
+    const why = await job.sequence(dotLines(this.points, probe, mark), () => m().machine.drills.marking);
     this.marking = false;
     // Even a stopped run may have fired: the cartridge is the marking one now.
     this.markedFor = loaded;
     this.ticked = false;
     this.again = false;
     if (why) notice.show(`${m().machine.drills.stopped}: ${why}`, null, 'warn');
-    else notice.show(m().machine.drills.marked(this.points.length, STANDARD_PART, this.amps));
+    else notice.show(m().machine.drills.marked(this.points.length, this.jobFitting, this.amps, sourceName()));
   }
 
   /** The crosshair to point `i`: Z up first, then slowly sideways. The point it leaves counts as punched when going on. */
@@ -150,7 +167,7 @@ class DrillMarks {
     const from = t.at;
     const punched = from !== null && i > from && !t.punched.includes(from) ? [...t.punched, from] : t.punched;
     this.#tour = { ...t, going: i, punched };
-    const why = await job.sequence(tourStep(to, MOVE_Z), () => m().machine.drills.moving(i + 1));
+    const why = await job.sequence(tourStep(to, moveZ()), () => m().machine.drills.moving(i + 1));
     const now = this.#tour;
     if (!now) return;
     this.#tour = { ...now, going: null, at: why ? null : i };

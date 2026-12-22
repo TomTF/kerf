@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "id": "own",
+  "name": "",
+  "controller": { "type": "fluidnc", "label": "", "url": "" },
+  "machine": {
+    "travel": { "x": [0, 1000], "y": [0, 1000], "z": [-80, 0] },
+    "maxRate": { "x": 5000, "y": 5000, "z": 1000 },
+    "accel": { "x": 200, "y": 200, "z": 100 },
+    "stepsPerMm": { "x": 80, "y": 80, "z": 400 },
+    "junctionDeviation": 0.01,
+    "jog": { "xy": { "step": 1500, "hold": 2000 }, "z": { "step": 300, "hold": 500 } }
+  },
+  "equipment": {
+    "thc": false,
+    "thcUrl": "",
+    "thcOutput": 0,
+    "laser": false,
+    "arcOk": false,
+    "probeOffset": 1.5,
+    "probeFeed": 500,
+    "torchRadius": 18,
+    "slatSpacing": 60
+  },
+  "plasma": {
+    "name": "",
+    "source": null,
+    "rows": [],
+    "consumable": "nozzle",
+    "consumables": [{ "key": "Standard", "amps": 45 }],
+    "marking": null
+  }
+}

@@ -3,6 +3,7 @@
   import ConfirmBox from './ConfirmBox.svelte';
   import JobPreview from './JobPreview.svelte';
   import LaserRow from './LaserRow.svelte';
+  import { hasLaser } from '../machine-limits';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
   import { listFindings } from '../job/checks';
@@ -228,7 +229,7 @@
     <!-- How the job reaches the machine is said in the start dialog, not here (Design-Konzept 12). -->
     <!-- The laser offset only where this job relies on the crosshair (a free shape traced with it);
          otherwise its check is in Optionen (Design-Konzept 12: no amber line that does not matter now). -->
-    {#if machine.link === 'connected' && !finished && sheetForm.free}<LaserRow />{/if}
+    {#if machine.link === 'connected' && !finished && sheetForm.free && hasLaser()}<LaserRow />{/if}
   </div>
 {/if}
 

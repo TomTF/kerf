@@ -1,3 +1,4 @@
+import { fittedEn as fitted, upperFirst, type Fitting } from '../fitting';
 import type { jobDe } from './job.de';
 
 /** English texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Same shape as job.de.ts. */
@@ -96,6 +97,7 @@ export const jobEn: typeof jobDe = {
       torchOnNote: 'Stop switches it off',
       torchEnabled: 'Torch switched on, no arc',
       torchUnknown: 'Torch: no report from the THC',
+      torchUnseen: 'The torch may still be on',
       axes: 'Axes stopped',
       axesBraking: 'Axes braking',
       sheet: 'Do not move the sheet',
@@ -244,7 +246,7 @@ export const jobEn: typeof jobDe = {
         cutAgain: (ago: string) => `This job already ran with this corner (${ago}). Is a new sheet in place?`,
         cutAgainTick: 'Yes, a new sheet lies here',
         notTouredTick: 'I start without having traced the holes',
-        cartridgeBack: (part: string) => `Standard cartridge ${part} fitted again, the job's current set on the Powermax`,
+        cartridgeBack: (f: Fitting | null, source: string) => (f ? `${upperFirst(fitted(f, true))} fitted again, the job's current set on the ${source}` : `The job's current set on the ${source}`),
         drillTick: (n: number) => (n === 1 ? 'The start hole ⌀ 8 mm is drilled (B1, list in Cut)' : `All ${n} start holes ⌀ 8 mm are drilled (B1–B${n}, list in Cut)`),
       },
       open: (list: string) => `Open: ${list}.`,
@@ -258,6 +260,7 @@ export const jobEn: typeof jobDe = {
     notProbed: (n: number) => `Contour ${n}: pierce without probing first.`,
     unprobedAll: (n: number) => `${n === 1 ? '1 pierce' : `${n} pierces`} without probing. “Add probing” in the Job step puts it in front.`,
     thcOnAtTorchOff: (n: number) => `Contour ${n}: THC still on when the torch goes off.`,
+    noThc: 'The job switches a THC on. The machine profile has none: the torch does not follow the sheet.',
     torchOnAtEnd: 'The torch is still on at the end of the job (M5 missing).',
     arcAfterProbe: 'Arc right after probing, without X/Y before it: the controller may reject it. The file has to set X/Y again after probing (in the CAM program, error 33).',
     tooBig: (w: string, h: string) => `The job is ${w} × ${h} mm and does not fit on the table.`,

@@ -2,13 +2,16 @@
 // the start card and the loss banner, and what may be sent right after connecting.
 import type { Device, MachineState, MachineStatus, Target } from './backend/types';
 import { m } from './i18n/i18n.svelte';
+import { profiles } from './profile/profile.svelte';
 
 /** Address of the last real controller (kept from before the target kind was remembered). */
 export const URL_KEY = 'kerf.controllerUrl';
 /** `simulator` or `controller`: what Kerf connected to last. */
 export const KIND_KEY = 'kerf.lastTarget';
-/** FluidNC's address in a fresh install, shown until another one was used. */
-export const DEFAULT_URL = 'ws://192.168.0.190/';
+/** The address the machine profile suggests, shown until another one was used; '' if it knows none. */
+export const defaultUrl = () => profiles.active.controller.url;
+/** How an address looks, for a machine whose profile names none. */
+const EXAMPLE_URL = 'ws://192.168.0.190/';
 
 export interface KeyStore {
   getItem(key: string): string | null;
@@ -33,9 +36,9 @@ function read(store: KeyStore | null, key: string): string {
   }
 }
 
-/** Address of the last real controller, '' if none was used yet. */
+/** Address of the last real controller of this machine, '' if none was used yet. */
 export function readSavedUrl(store: KeyStore | null): string {
-  return read(store, URL_KEY);
+  return read(store, profiles.key(URL_KEY));
 }
 
 /** What to connect to at start. Before the kind was stored only a URL was: that means the controller. */
@@ -50,7 +53,7 @@ export function readLastTarget(store: KeyStore | null): Target | null {
 export function saveLastTarget(store: KeyStore | null, target: Target) {
   try {
     store?.setItem(KIND_KEY, target.kind);
-    if (target.kind === 'controller') store?.setItem(URL_KEY, target.url);
+    if (target.kind === 'controller') store?.setItem(profiles.key(URL_KEY), target.url);
   } catch {
     // No storage: Kerf simply starts without connecting.
   }
@@ -90,7 +93,7 @@ export function connectFailure(target: Target, raw: string): string {
   if (/verweiger|refused|10061|111\)/i.test(raw)) return t.refused(host);
   // The backend's own words in either language ("Adresse nicht lesbar" / "address not readable").
   if (!/^wss?:\/\/[^/\s]+/i.test(target.url.trim()) || /URL error|Adresse nicht lesbar|not readable|relative URL|invalid/i.test(raw)) {
-    return t.badAddress(target.url.trim(), DEFAULT_URL);
+    return t.badAddress(target.url.trim(), defaultUrl() || EXAMPLE_URL);
   }
   return t.noAnswer(host);
 }

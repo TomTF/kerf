@@ -16,7 +16,9 @@ import type { EdgeError } from './job/transform';
 import { machine } from './machine.svelte';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
-import { MOVE_Z, moveToLines } from './sheet-shape';
+import { moveZ } from './machine-limits';
+import { partText } from './profile/words';
+import { moveToLines } from './sheet-shape';
 import { sheetForm } from './sheet-form.svelte';
 import { zeroing } from './zeroing.svelte';
 
@@ -63,7 +65,7 @@ class HoleSetup {
   });
   /** Why the tour cannot run: as for any move, it needs the zero and the job, and every hole in the travel. */
   tourBlock = $derived.by(() => {
-    const t = m().machine.part;
+    const t = partText();
     if (sheetForm.moveBlock) return sheetForm.moveBlock;
     if (!this.#targets) return m().machine.setup.noWco;
     if (this.touring) return t.touring;
@@ -113,7 +115,7 @@ class HoleSetup {
     if (this.tourBlock || !targets) return;
     const facts = this.#facts();
     this.touring = true;
-    const why = await job.sequence(tourLines(targets, MOVE_Z), () => m().machine.part.touring);
+    const why = await job.sequence(tourLines(targets, moveZ()), () => partText().touring);
     this.touring = false;
     if (why) {
       notice.show(why, null, 'warn');

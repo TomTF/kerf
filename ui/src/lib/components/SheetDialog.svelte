@@ -8,7 +8,7 @@
   import { plate } from '../cam/plate.svelte';
   import { m } from '../i18n/i18n.svelte';
   import { num } from '../i18n/format';
-  import { TRAVEL } from '../machine-limits';
+  import { tableSize } from '../machine-limits';
 
   let { onclose, onnew, newBlock = null }: { onclose: () => void; onnew?: () => void; newBlock?: string | null } = $props();
 
@@ -22,8 +22,8 @@
 <div class="dialog k-pop" role="dialog" aria-label={t.title}>
   <h2>{t.title}</h2>
   <div class="two">
-    <NumberField label={t.width} value={plate.sheet.w} min={50} max={TRAVEL.x[1]} onchange={(v) => plate.setSheet({ w: v })} />
-    <NumberField label={t.height} value={plate.sheet.h} min={50} max={TRAVEL.y[1]} onchange={(v) => plate.setSheet({ h: v })} />
+    <NumberField label={t.width} value={plate.sheet.w} min={50} max={tableSize().w} onchange={(v) => plate.setSheet({ w: v })} />
+    <NumberField label={t.height} value={plate.sheet.h} min={50} max={tableSize().h} onchange={(v) => plate.setSheet({ h: v })} />
     <NumberField label={t.margin} value={plate.sheet.margin} min={0} max={100} onchange={(v) => plate.setSheet({ margin: v })} />
     <NumberField label={t.gap} value={plate.sheet.gap} min={2} max={100} onchange={(v) => plate.setSheet({ gap: v })} />
   </div>

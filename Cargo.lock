@@ -1746,7 +1746,9 @@ name = "kerf-wasm"
 version = "0.1.0"
 dependencies = [
  "kerf-cam",
+ "kerf-fluidnc",
  "kerf-i18n",
+ "kerf-sim",
  "serde",
  "serde_json",
  "wasm-bindgen",

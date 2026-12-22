@@ -280,3 +280,27 @@ fn thick_sheet_edge_start_runs_on_the_controller() {
         }
     }
 }
+
+/// A smaller machine without a THC (Kerf's machine profile): its own travel, sheet and rapid.
+#[test]
+fn another_machine_runs_its_own_program() {
+    use kerf_sim::machine::Config;
+    let config = Config {
+        min: [0.0, 0.0, -60.0],
+        max: [600.0, 400.0, 0.0],
+        rapid_mm_min: 5000.0,
+        steps_per_mm: [80.0, 80.0, 400.0],
+        thc_output: 0,
+    };
+    let mut m = Machine::new(config);
+    assert_eq!(config.sheet_z(), -48.0);
+    m.execute("$X");
+    m.execute("G38.2 Z-55 F1000");
+    while m.holds_answer() {
+        m.tick(0.01);
+    }
+    assert_eq!(m.mpos, [0.0, 0.0, -48.0]);
+    m.take_answers();
+    m.execute("G53 G0 X601");
+    assert_eq!(m.state, State::Alarm, "outside its travel");
+}

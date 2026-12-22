@@ -9,6 +9,7 @@ use crate::geom::{
     BBox, Contour, MIN_SEGMENT, QUARTER, Vertex, arc_center, end_tangent, point_on,
     segment_nearest, start_tangent,
 };
+use crate::machine::Machine;
 use crate::motion::Planner;
 use crate::order::{self, Node};
 use crate::route;
@@ -91,6 +92,8 @@ pub struct CamOptions {
     /// Distance of the table slats (mm), a machine value: a slug wider than this can stay
     /// standing, so a hole that wide counts as a part for the rapids; 0: none does.
     pub slat_spacing: f64,
+    /// The machine the job is for: rates and accelerations for the time, THC or none.
+    pub machine: Machine,
 }
 
 /// Holes in a sheet too thick to pierce (Entwurf Kanten-Anschnitt, decided 21.12.2026).
@@ -142,6 +145,7 @@ impl Default for CamOptions {
             rapid_clearance: 10.0,
             torch_radius: 18.0,
             slat_spacing: 60.0,
+            machine: Machine::default(),
         }
     }
 }
@@ -291,7 +295,11 @@ struct PartCut {
 /// pierce beyond the sheet edge, still give a plan (a lead that touches a neighbour gives a
 /// warning). The UI keeps parts that far apart and on the sheet before it plans.
 pub fn plan(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Plan {
-    plan_with(parts, cut, o, true)
+    let mut p = plan_with(parts, cut, o, true);
+    if !o.machine.thc {
+        p.toolpaths.iter_mut().for_each(|t| t.thc = false);
+    }
+    p
 }
 
 /// [`plan`], with the order improved afterwards or not (to compare).
@@ -1889,19 +1897,6 @@ fn overburn(path: &Contour, mut len: f64) -> Vec<Vertex> {
     out
 }
 
-/// Rapid rate of X and Y (mm/min), mirroring max_rate_mm_per_min in Corgi/config.yaml: X (the
-/// long axis) has 8000, Y 10000; the slower one stands for both (the UI's `MAX_XY_RATE`).
-pub const RAPID_RATE_XY: f64 = 8000.0;
-/// Rapid rate of Z (mm/min), max_rate_mm_per_min in Corgi/config.yaml (the UI's `MAX_Z_RATE`).
-pub const RAPID_RATE_Z: f64 = 2500.0;
-/// Acceleration of X and Y (mm/s²), mirroring acceleration_mm_per_sec2 in Corgi/config.yaml: X
-/// has 400, Y 500; the slower one stands for both (the UI's `ACCEL_XY`).
-pub const ACCEL_XY: f64 = 400.0;
-/// Acceleration of Z (mm/s²), acceleration_mm_per_sec2 in Corgi/config.yaml (the UI's `ACCEL_Z`).
-pub const ACCEL_Z: f64 = 250.0;
-/// junction_deviation_mm in Corgi/config.yaml: how fast the planner takes a corner.
-pub const JUNCTION_DEVIATION: f64 = 0.01;
-
 /// Seconds for the whole plan, move by move as the program writes them, with acceleration
 /// ([`Planner`]): rapid to the pierce, down to the probe start, probe to the surface plus the
 /// switch travel, up to pierce height, pierce, plunge to cut height, cut, up to safe height.
@@ -1909,7 +1904,7 @@ pub const JUNCTION_DEVIATION: f64 = 0.01;
 /// counted by either.
 pub fn estimate_seconds(plan: &Plan, cut: &CutParams, o: &CamOptions) -> f64 {
     let probe_from = o.probe_from();
-    let mut m = Planner::default();
+    let mut m = Planner::new(o.machine);
     // The program starts with a rapid to safe height.
     m.line([0.0, 0.0, o.safe_z], f64::INFINITY);
     for tp in &plan.toolpaths {

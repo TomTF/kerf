@@ -1,5 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import { formText } from '../profile/words';
   import ConfirmBox from './ConfirmBox.svelte';
   import SpotTarget from './SpotTarget.svelte';
   import { job } from '../job/job.svelte';
@@ -20,7 +21,7 @@
    */
   let { part, onsheet, how = true }: { part: SheetPart; onsheet: () => void; how?: boolean } = $props();
 
-  const t = $derived(m().machine.form);
+  const t = $derived(formText());
   const f = sheetForm;
   const n = $derived(f.points.length);
   /** "4–5": the line from point a to the next one, numbered from 1. */

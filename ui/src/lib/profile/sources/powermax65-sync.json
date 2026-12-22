@@ -1,0 +1,209 @@
+{
+  "label": "Powermax65 SYNC",
+  "maker": "Hypertherm",
+  "name": "Powermax",
+  "chart": "810500MU",
+  "torches": ["Maschinenbrenner", "Handbrenner"],
+  "consumable": "cartridge",
+  "consumables": [
+    { "key": "65 A", "part": "428930" },
+    { "key": "45 A", "part": "428925" },
+    { "key": "FineCut", "part": "428926", "slow": "FineCut langsam",
+      "hint": { "de": "FineCut: für feine Konturen in dünnem Blech bis 4 mm.", "en": "FineCut: for fine contours in thin sheet up to 4 mm." },
+      "limit": { "de": "FineCut gibt es nur für Baustahl und Edelstahl bis 4 mm.", "en": "FineCut only exists for mild steel and stainless steel up to 4 mm." }
+    }
+  ],
+  "marking": null,
+  "tables": [
+    {
+      "consumable": "65 A",
+      "material": "Baustahl",
+      "current": 65,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [3, 3.8, 0.1, 5330, 133, 1.3],
+        [4, 3.8, 0.1, 4220, 133, 1.4],
+        [6, 3.8, 0.2, 2570, 133, 1.5],
+        [8, 3.8, 0.5, 1550, 135, 1.7],
+        [10, 3.8, 0.7, 1040, 137, 1.9],
+        [12, 3.8, 1.2, 840, 139, 2],
+        [16, 6.4, 2, 560, 145, 2.3]
+      ]
+    },
+    {
+      "consumable": "65 A",
+      "material": "Baustahl",
+      "current": 65,
+      "cutHeight": 3.2,
+      "edgeStart": true,
+      "columns": ["thickness", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [20, 2.3, 380, 151, 2.5],
+        [25, 2.6, 200, 155, 2.8]
+      ]
+    },
+    {
+      "consumable": "65 A",
+      "material": "Edelstahl",
+      "current": 65,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [2, 3.8, 0.1, 8760, 132, 0.8],
+        [3, 3.8, 0.1, 7650, 132, 1.1],
+        [4, 3.8, 0.1, 5160, 133, 1.3],
+        [6, 3.8, 0.2, 2440, 133, 1.6],
+        [8, 3.8, 0.5, 1350, 135, 1.8],
+        [10, 4.8, 0.7, 940, 137, 2],
+        [12, 4.8, 1.2, 740, 139, 2.1]
+      ]
+    },
+    {
+      "consumable": "65 A",
+      "material": "Edelstahl",
+      "current": 65,
+      "cutHeight": 3.2,
+      "edgeStart": true,
+      "columns": ["thickness", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [16, 1.5, 480, 144, 2.2],
+        [20, 1.7, 330, 149, 2.5]
+      ]
+    },
+    {
+      "consumable": "65 A",
+      "material": "Aluminium",
+      "current": 65,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [2, 3.8, 0.1, 9270, 134, 1.4],
+        [3, 3.8, 0.1, 7540, 134, 1.5],
+        [4, 3.8, 0.1, 5380, 135, 1.5],
+        [6, 3.8, 0.2, 2900, 137, 1.6],
+        [8, 3.8, 0.5, 1780, 139, 1.7],
+        [10, 4.8, 0.7, 1220, 142, 1.8],
+        [12, 4.8, 1.2, 940, 145, 1.9]
+      ]
+    },
+    {
+      "consumable": "65 A",
+      "material": "Aluminium",
+      "current": 65,
+      "cutHeight": 3.2,
+      "edgeStart": true,
+      "columns": ["thickness", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [16, 1.5, 610, 151, 2.1],
+        [20, 1.7, 380, 157, 2.4]
+      ]
+    },
+    {
+      "consumable": "45 A",
+      "material": "Baustahl",
+      "current": 45,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 3.8, 0, 8890, 137, 1.1],
+        [1, 3.8, 0.1, 8890, 138, 1.4],
+        [1.5, 3.8, 0.1, 8890, 138, 1.5],
+        [2, 3.8, 0.2, 6600, 139, 1.7],
+        [3, 3.8, 0.4, 3630, 141, 1.8],
+        [4, 3.8, 0.4, 2260, 142, 1.9],
+        [6, 3.8, 0.6, 1240, 141, 1.9]
+      ]
+    },
+    {
+      "consumable": "45 A",
+      "material": "Edelstahl",
+      "current": 45,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 3.8, 0, 8890, 127, 1.1],
+        [1, 3.8, 0.1, 8890, 134, 0.8],
+        [1.5, 3.8, 0.1, 8890, 138, 0.7],
+        [2, 3.8, 0.2, 6220, 140, 0.8],
+        [3, 3.8, 0.4, 3230, 141, 1.4],
+        [4, 3.8, 0.5, 1960, 140, 2.2],
+        [6, 3.8, 0.6, 860, 142, 2.4]
+      ]
+    },
+    {
+      "consumable": "45 A",
+      "material": "Aluminium",
+      "current": 45,
+      "cutHeight": 3.2,
+      "columns": ["thickness", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [1, 3.8, 0, 8260, 131, 1.6],
+        [2, 3.8, 0.1, 5970, 140, 1.8],
+        [3, 3.8, 0.1, 3350, 146, 1.9],
+        [4, 3.8, 0.1, 2210, 150, 1.9],
+        [6, 3.8, 0.2, 1240, 151, 2]
+      ]
+    },
+    {
+      "consumable": "FineCut",
+      "material": "Baustahl",
+      "columns": ["thickness", "current", "cutHeight", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 40, 3.5, 3.5, 0, 8900, 90, 0.8],
+        [0.6, 40, 3.5, 3.5, 0, 8900, 90, 0.8],
+        [0.8, 40, 3.5, 3.5, 0, 8900, 90, 0.6],
+        [1, 40, 3.5, 3.5, 0, 8890, 90, 0.6],
+        [1.5, 45, 3.5, 3.5, 0.2, 6550, 88, 0.5],
+        [2, 45, 3.5, 3.5, 0.3, 5260, 88, 0.5],
+        [3, 45, 3.5, 3.5, 0.4, 2750, 90, 0.8],
+        [4, 45, 3.5, 3.5, 0.6, 2250, 88, 0.8]
+      ]
+    },
+    {
+      "consumable": "FineCut langsam",
+      "material": "Baustahl",
+      "columns": ["thickness", "current", "cutHeight", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 30, 3.5, 3.5, 0, 3800, 98, 1],
+        [0.6, 30, 3.5, 3.5, 0, 3800, 97, 1],
+        [0.8, 35, 3.5, 3.5, 0, 3800, 95, 1],
+        [1, 35, 3.5, 3.5, 0, 3800, 95, 0.9],
+        [1.5, 40, 3.5, 3.5, 0.2, 3800, 94, 1],
+        [2, 40, 3.5, 3.5, 0.3, 2370, 93, 1.1],
+        [3, 45, 3.5, 3.5, 0.4, 2750, 90, 0.8],
+        [4, 45, 3.5, 3.5, 0.6, 2250, 88, 0.8]
+      ]
+    },
+    {
+      "consumable": "FineCut",
+      "material": "Edelstahl",
+      "columns": ["thickness", "current", "cutHeight", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 40, 0.5, 3.5, 0, 8900, 64, 0.7],
+        [0.6, 40, 0.5, 3.5, 0, 8900, 65, 0.6],
+        [0.8, 40, 0.5, 3.5, 0, 8900, 65, 0.5],
+        [1, 40, 0.5, 3.5, 0.1, 8890, 64, 0.4],
+        [1.5, 45, 0.5, 3.5, 0.3, 6320, 64, 0.4],
+        [2, 45, 0.5, 3.5, 0.4, 4830, 65, 0.4],
+        [3, 45, 0.5, 3.5, 0.5, 2550, 71, 0.6],
+        [4, 45, 0.5, 3.5, 0.7, 1050, 71, 0.5]
+      ]
+    },
+    {
+      "consumable": "FineCut langsam",
+      "material": "Edelstahl",
+      "columns": ["thickness", "current", "cutHeight", "pierceHeight", "pierceDelay", "feed", "volts", "kerf"],
+      "rows": [
+        [0.5, 30, 0.5, 3.5, 0, 3800, 74, 0.9],
+        [0.6, 30, 0.5, 3.5, 0, 3800, 73, 0.8],
+        [0.8, 30, 0.5, 3.5, 0, 3800, 71, 0.7],
+        [1, 40, 0.5, 3.5, 0.1, 3770, 71, 0.7],
+        [1.5, 40, 0.5, 3.5, 0.3, 3570, 71, 0.6],
+        [2, 40, 0.5, 3.5, 0.4, 2830, 71, 0.7],
+        [3, 45, 0.5, 3.5, 0.5, 2550, 71, 0.6],
+        [4, 45, 0.5, 3.5, 0.7, 1050, 71, 0.5]
+      ]
+    }
+  ]
+}

@@ -132,6 +132,7 @@ export const drawEn: typeof drawDe = {
         change: 'Change',
         changing: 'Cancel',
         refWhat: 'At the machine you move the laser crosshair onto this point. The part lies as in the picture: the front is at the bottom.',
+        refWhatTorch: 'At the machine you move the torch tip onto this point. The part lies as in the picture: the front is at the bottom.',
         noRefWhat: 'No reference yet. Two helper lines meeting at a corner give it; or "Change" and tap a point or a circle.',
         helpWhat: 'Helper lines (dashed) carry sizes, Kerf does not cut them. A chosen line becomes one with "As helper line".',
         asHelp: 'As helper line',

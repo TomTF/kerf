@@ -2,6 +2,7 @@
   import { fade, fly } from 'svelte/transition';
   import { cubicOut } from 'svelte/easing';
   import { motion } from '../motion';
+  import { hasThc } from '../machine-limits';
   import { thc } from '../thc.svelte';
   import { formatVolts, jobThcTarget, sameVolts, thcFaults, thcPhase } from '../thc-format';
   import Button from './Button.svelte';
@@ -23,10 +24,11 @@
   import { setup } from '../setup-state.svelte';
   import { tourMissing } from '../holes-setup';
   import { startHoles } from '../job/start-holes';
+  import { sourceName } from '../profile/words';
   import { holeSetup } from '../hole-setup.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { phase } from '../phase-state.svelte';
-  import { drillMarks, STANDARD_PART } from '../drill-marks.svelte';
+  import { drillMarks } from '../drill-marks.svelte';
 
   /**
    * Start at the end of "Einrichten", its confirmation, and how the last run ended. Start has the
@@ -65,8 +67,8 @@
   const running = $derived(job.run === 'running');
   /** Connected to the simulator: the confirmation says so, so it is never taken for a real cut. */
   const simulated = $derived(machine.targetKind === 'simulator');
-  /** The job switches the THC on (M62/M64 P0). */
-  const usesThc = $derived(!!job.program?.moves.some((mv) => mv.thc));
+  /** The job switches the THC on (M62/M64), and there is one. */
+  const usesThc = $derived(hasThc() && !!job.program?.moves.some((mv) => mv.thc));
   const thcFaultList = $derived(thc.status && !thc.stale ? thcFaults(thc.status) : []);
   /** Set point the job was made for (Kerf jobs only). */
   const jobTarget = $derived(jobThcTarget(job.text));
@@ -243,7 +245,7 @@
       {#if back}
         <label class="tick">
           <input type="checkbox" checked={backOk} onchange={(e) => (backOk = e.currentTarget.checked)} />
-          <span>{m().preflight.confirm.sheet.cartridgeBack(STANDARD_PART)}</span>
+          <span>{m().preflight.confirm.sheet.cartridgeBack(drillMarks.jobFitting, sourceName())}</span>
         </label>
       {/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}

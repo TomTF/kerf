@@ -8,7 +8,7 @@
  */
 import { num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
-import { TRAVEL } from '../machine-limits';
+import { thcOutput, TRAVEL } from '../machine-limits';
 import { parseLine, type Program, type Vec3 } from './program';
 
 /** Safe height for the first move of a rest job (mm above work zero), as for framing. */
@@ -53,7 +53,9 @@ export function restFrom(text: string, program: Program, index: number, wco: Vec
   const state = modalStateBefore(lines, startLine);
   // Relative moves would start from wherever the machine stopped.
   if (!state.absolute) return t.relative;
-  const usesThc = lines.some((l) => /M6[24]\s*P0*(?!\d)/i.test(l.replace(/\(.*?\)/g, '')));
+  const output = thcOutput();
+  const switchesThc = new RegExp(String.raw`M6[24]\s*P0*${output || ''}(?!\d)`, 'i');
+  const usesThc = lines.some((l) => switchesThc.test(l.replace(/\(.*?\)/g, '')));
   const top = wco ? TRAVEL.z[1] - 1 - wco[2] : REST_Z;
   const liftZ = Math.min(REST_Z, top);
 
@@ -79,7 +81,7 @@ export function restFrom(text: string, program: Program, index: number, wco: Vec
   const head = [
     `(${t.head(index + 1, program.contours.length)})`,
     'M5',
-    ...(usesThc ? ['M63 P0'] : []),
+    ...(usesThc ? [`M63 P${output}`] : []),
     'G90 G21',
     `G0 Z${fmt(liftZ)}`,
     ...(xySetBeforeTorch ? [] : [`G0 X${fmt(sx)} Y${fmt(sy)}`]),

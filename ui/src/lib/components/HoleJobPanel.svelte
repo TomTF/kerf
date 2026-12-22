@@ -8,7 +8,9 @@
   import { job } from '../job/job.svelte';
   import { durationText } from '../job/preflight';
   import { sheetMatch } from '../job/sheet-job';
+  import { hasLaser } from '../machine-limits';
   import { nav } from '../nav.svelte';
+  import { partText } from '../profile/words';
   import { phase } from '../phase-state.svelte';
   import { setup } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
@@ -19,7 +21,7 @@
    * "Bezug = Laserkreuz" after; how many holes and how long; what the zero is and when to align;
    * and the laser offset the crosshair is measured with ("Ändern" opens the setting).
    */
-  const t = $derived(m().machine.part);
+  const t = $derived(partText());
   const corner = $derived(setup.current.sheet.parts.find((p) => p.id === 'corner'));
   /** The reference is set, or was for the part just cut (Fertig). */
   const set = $derived(!!corner?.set || phase.current === 'finished');
@@ -43,7 +45,7 @@
   <div class="rule"></div>
   <div class="laser">
     <span>{laserSet ? t.laser : t.noLaser}</span>
-    <Button variant="quiet" onclick={() => (nav.settings = 'laser')}>{t.change}</Button>
+    {#if hasLaser()}<Button variant="quiet" onclick={() => (nav.settings = 'laser')}>{t.change}</Button>{/if}
   </div>
 </div>
 

@@ -14,8 +14,8 @@ vi.stubGlobal('localStorage', {
 });
 
 /** The CAM core: a rectangle part, and a job with Kerf's head line for the THC (127 V, as kerf-cam writes it). */
-vi.mock('../cam/wasm', () => {
-  class CamError extends Error {}
+/** The chart of the plasma source. */
+vi.mock('../profile/sources', async (original) => {
   const entry = (thickness: number): CutParams => ({
     torch: 'Maschinenbrenner',
     cartridge: 'Standard',
@@ -30,6 +30,12 @@ vi.mock('../cam/wasm', () => {
     volts: 127,
     checked: false,
   });
+  const real = await original<typeof import('../profile/sources')>();
+  return { ...real, sourceOf: (id: string | null) => ({ ...real.sourceOf(id)!, rows: [entry(3)] }) };
+});
+
+vi.mock('../cam/wasm', () => {
+  class CamError extends Error {}
   const shape = (t: Template): Shape => {
     if (t.kind !== 'rect') throw new CamError('Maße ungültig');
     const verts = [
@@ -41,7 +47,6 @@ vi.mock('../cam/wasm', () => {
     return { outer: { verts }, holes: [] };
   };
   const cam = {
-    cutTable: () => [entry(3)],
     shape,
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
     plan: (job: { cut: CutParams }) => ({

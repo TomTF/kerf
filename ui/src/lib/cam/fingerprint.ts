@@ -18,6 +18,8 @@ export interface SheetState {
   holes?: true;
   /** Holes of a sheet too thick to pierce; absent otherwise, so other keys stay as they were. */
   edgeHoles?: string;
+  /** What of the machine goes into the program; absent for the one Kerf was built for. */
+  machine?: object;
 }
 
 /** Numbers closer than this count as equal: float noise from a drag or a conversion is no change. */
@@ -71,6 +73,7 @@ export function sheetFingerprint(s: SheetState): string {
       cut: s.cut,
       holes: s.holes,
       edgeHoles: s.edgeHoles,
+      machine: s.machine,
     }),
   );
 }

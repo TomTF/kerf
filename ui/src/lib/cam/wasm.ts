@@ -3,7 +3,6 @@
  * JSON text; an `{error}` answer becomes a thrown `CamError` with the reason in the UI language.
  */
 import init, {
-  cutTable,
   fontName,
   importDxf,
   initSync,
@@ -53,7 +52,6 @@ function call<T>(fn: (input: string) => string, input: unknown): T {
 }
 
 export const cam = {
-  cutTable: (): CutParams[] => JSON.parse(cutTable()) as CutParams[],
   shape: (t: Template): Shape => call<Shape>(templateShape, t),
   /** Parts in a DXF drawing (text of the file). */
   dxf: (text: string): DxfImport => {

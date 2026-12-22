@@ -9,18 +9,14 @@ import type { Pt } from './sheet-shape';
 
 export type DrillWay = 'plasma' | 'laser';
 
-/**
- * Hypertherm cut charts 810500MU rev. 4, p. 65, "Marking – Powermax45 SYNC": the FineCut cartridge
- * 428926 at 9 A, 3.5 mm above the sheet, no delay.
+/*
+ * What is fitted, the current, the height and the time per dot come from the machine profile
+ * (`plasma.marking`). For the Powermax45 SYNC: Hypertherm cut charts 810500MU rev. 4, p. 65,
+ * "Marking – Powermax45 SYNC": the FineCut cartridge 428926 at 9 A, 3.5 mm above the sheet, no
+ * delay. The chart marks lines, a dot is not in it: its 0.3 s are a first guess until the test on
+ * scrap (Hardware-ToDo H22) gives the value.
  */
-export const MARK_CARTRIDGE = '428926';
-export const MARK_AMPS = 9;
-export const MARK_HEIGHT = 3.5;
-/**
- * How long the torch stands on a dot (s). The chart marks lines, a dot is not in it: a first guess
- * until the test on scrap (Hardware-ToDo H22) gives the value.
- */
-export const DOT_DWELL = 0.3;
+
 /** Work Z between the dots: the job's safe height. */
 export const DOT_SAFE_Z = 15;
 /** Feed of the laser between two points (mm/min): slow, a hand may be near the sheet. */
@@ -63,10 +59,10 @@ export function jobProbe(lines: readonly string[]): Probe | null {
 
 /**
  * The plasma dots, in work coordinates: per point probe as the job does, up to the marking height,
- * torch on, stand, off, up. THC stays off (too short). The torch must carry the FineCut cartridge
- * and the Powermax be set to 9 A: the operator confirms that before.
+ * torch on, stand, off, up. THC stays off (too short). The torch must carry the marking cartridge
+ * and the plasma source be set to its current: the operator confirms that before.
  */
-export function dotLines(points: readonly Pt[], probe: Probe, dwell = DOT_DWELL): string[] {
+export function dotLines(points: readonly Pt[], probe: Probe, mark: { height: number; dwell: number }): string[] {
   const out = ['G90 G21 G17 G94 G54', `G0 Z${f(DOT_SAFE_Z)}`];
   for (const [x, y] of points) {
     out.push(
@@ -75,9 +71,9 @@ export function dotLines(points: readonly Pt[], probe: Probe, dwell = DOT_DWELL)
       `G38.2 Z${f(probe.to)} F${f(probe.feed)}`,
       `G10 L20 P1 Z${f(probe.setZ)}`,
       // Restating X/Y puts the position back on the program's after the probe (see gcode.rs).
-      `G0 X${f(x)} Y${f(y)} Z${f(MARK_HEIGHT)}`,
+      `G0 X${f(x)} Y${f(y)} Z${f(mark.height)}`,
       'M3 S1000',
-      `G4 P${f(dwell)}`,
+      `G4 P${f(mark.dwell)}`,
       'M5',
       `G0 Z${f(DOT_SAFE_Z)}`,
     );

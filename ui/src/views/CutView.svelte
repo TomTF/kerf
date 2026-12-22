@@ -3,7 +3,7 @@
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
   import MaterialSwatch from '../lib/components/MaterialSwatch.svelte';
-  import { dataName, m } from '../lib/i18n/i18n.svelte';
+  import { dataName, locale, m } from '../lib/i18n/i18n.svelte';
   import { num } from '../lib/i18n/format';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -16,7 +16,13 @@
   import CutDataPage from '../lib/components/CutDataPage.svelte';
   import HolePicture from '../lib/components/HolePicture.svelte';
   import { templateSize } from '../lib/cam/catalog';
-  import { FINECUT, FINECUT_SLOW, KINDS, PART_NO, STANDARD_CARTRIDGE, checkedText, kindOf } from '../lib/cam/cut-overrides';
+  import { checkedText, consumables, kindOf, partNo as partOf, standardKey } from '../lib/cam/cut-overrides';
+  import CutRowDialog from '../lib/components/CutRowDialog.svelte';
+  import { hasThc, maxXyRate, tooFast } from '../lib/machine-limits';
+  import { OWN_TORCH } from '../lib/profile/profile';
+  import { sourceOf } from '../lib/profile/sources';
+  import { profiles } from '../lib/profile/profile.svelte';
+  import { fitting, sourceName } from '../lib/profile/words';
   import { groupParts, lastPlaced, nextInGroup, type PartGroup } from '../lib/cam/groups';
   import type { Box } from '../lib/cam/layout';
   import { DRILL_DIAMETER } from '../lib/cam/types';
@@ -162,37 +168,62 @@
   const planned = $derived(sheetPlan());
   const sel = $derived(plate.parts.find((p) => p.id === plate.selected) ?? null);
   const cut = $derived(plate.cut);
-  /** FineCut charts (fast, slow) the table has for this torch, material and thickness. */
-  const fineCharts = $derived(plate.cartridges.filter((k) => kindOf(k) === FINECUT));
+  /** The preset of the plasma source, with its chart; null: cut values of the operator's own. */
+  const chart = $derived(sourceOf(profiles.active.plasma.source));
+  /** Every thickness is cut with the first cartridge unless another one is wanted (Powermax45 SYNC). */
+  const oneForAll = $derived(chart?.keepCartridge === true);
+  const nozzles = $derived(profiles.active.plasma.consumable === 'nozzle');
+  /** Charts of a cartridge or nozzle the table has for this torch, material and thickness (FineCut: fast, slow). */
+  const chartsOf = (k: string) => plate.cartridges.filter((c) => kindOf(c) === k);
+  const fineCharts = $derived(plate.cartridges.filter((k) => kindOf(k) !== standardKey()));
   /** The table has FineCut rows, but not for this material or thickness: the switch says why it is off. */
-  const cartridgeLocked = $derived(plate.table.some((c) => c.cartridge !== STANDARD_CARTRIDGE) && fineCharts.length === 0);
+  const cartridgeLocked = $derived(oneForAll && plate.table.some((c) => c.cartridge !== standardKey()) && fineCharts.length === 0);
   const kind = $derived(kindOf(plate.cartridge));
+  const slow = $derived(consumables().find((c) => c.key === kind)?.slow);
+  /** With only one cartridge or nozzle nothing asks for it. */
+  const showKinds = $derived(consumables().length > 1 && (oneForAll ? fineCharts.length > 0 || cartridgeLocked : plate.table.length > 0));
+  /** What the cartridge is for, or why the switch is off. */
+  const kindHint = $derived.by(() => {
+    const c = consumables().find((k) => k.key === kind && k.hint) ?? consumables().find((k) => k.hint);
+    return (chartsOf(c?.key ?? '').length ? c?.hint : (c?.limit ?? c?.hint))?.[locale.lang];
+  });
+  /** The first cartridge goes without saying only where it cuts everything. */
+  const named = (k: string | undefined) => k !== standardKey() || (chart !== null && !oneForAll);
   /** Hypertherm part number: 428925 / 428926 are the machine torch cartridges (Nutzer 21.12.). */
-  const partNo = (k: string) => (plate.torch === 'Maschinenbrenner' ? (PART_NO[k] ?? '') : '');
-  /** Two cartridges: Standard 428925 and FineCut 428926. Changing it means a swap at the torch and another current. */
+  const partNo = (k: string) => (plate.torch === OWN_TORCH ? partOf(k) : '');
+  /** Another cartridge or nozzle means a swap at the torch and often another current. */
   function pickKind(k: string) {
     if (k === kind) return;
-    const to = k === STANDARD_CARTRIDGE ? k : fineCharts.includes(FINECUT) ? FINECUT : fineCharts[0];
-    plate.setCut(plate.torch, plate.material, plate.thickness, to);
+    plate.setCut(plate.torch, plate.material, plate.thickness, chartsOf(k)[0]);
   }
+  /** The form for a row of the cut table: a new one, or the own one chosen now. */
+  let rowForm = $state<'new' | 'edit' | null>(null);
   /**
    * Whatever changed the cartridge (this switch, a material without FineCut, a loaded sheet): it is
-   * swapped at the torch and the current set on the Powermax, so say so every time.
+   * swapped at the torch and the current set on the Powermax, so say so every time. With several
+   * cartridges or own rows the current may change with the thickness alone.
    */
   let shownKind = untrack(() => kindOf(plate.cartridge));
+  let shownAmps = untrack(() => plate.cut?.current);
   $effect(() => {
     const k = kind;
-    if (k === shownKind) return;
+    const amps = oneForAll ? undefined : plate.cut?.current;
+    const swapped = k !== shownKind;
+    const set = amps !== undefined && shownAmps !== undefined && amps !== shownAmps;
     shownKind = k;
+    shownAmps = amps ?? shownAmps;
+    if (!swapped && !set) return;
     untrack(() => {
-      if (plate.cut) notice.show(t.material.cartridgeSet(dataName(k), partNo(k), num(plate.cut.current, 0)));
+      if (!plate.cut) return;
+      const now = num(plate.cut.current, 0);
+      notice.show(swapped ? t.material.cartridgeSet({ ...fitting(k), part: partNo(k) }, now, sourceName()) : t.material.speedSet(now, sourceName()));
     });
   });
   /** The two FineCut charts differ for this sheet; at 3 and 4 mm Hypertherm gives the same values. */
   const chartsDiffer = $derived.by(() => {
     const row = (k: string) => plate.table.find((c) => c.torch === plate.torch && c.cartridge === k && c.material === plate.material && c.thickness === plate.thickness);
-    const a = row(FINECUT);
-    const b = row(FINECUT_SLOW);
+    const a = row(kind);
+    const b = slow ? row(slow) : undefined;
     if (!a || !b) return false;
     return a.feed !== b.feed || a.current !== b.current || a.volts !== b.volts || a.cutHeight !== b.cutHeight || a.pierceHeight !== b.pierceHeight || a.pierceDelay !== b.pierceDelay || a.kerf !== b.kerf;
   });
@@ -201,7 +232,7 @@
     if (k === plate.cartridge) return;
     const before = plate.cut?.current;
     plate.setCut(plate.torch, plate.material, plate.thickness, k);
-    if (plate.cut && plate.cut.current !== before) notice.show(t.material.speedSet(num(plate.cut.current, 0)));
+    if (plate.cut && plate.cut.current !== before) notice.show(t.material.speedSet(num(plate.cut.current, 0), sourceName()));
   }
   const torches = $derived([...new Set(plate.table.map((c) => c.torch))]);
   const groups = $derived(groupParts(plate.parts));
@@ -421,6 +452,7 @@
     {#if newOpen}<NewSheetDialog onclose={() => (newOpen = false)} {onmachine} />{/if}
   </section>
   {/if}
+  {#if rowForm}<CutRowDialog was={rowForm === 'edit' ? plate.ownRow : null} onclose={() => (rowForm = null)} />{/if}
 
   <aside class="side" class:below={sideBelow} bind:this={sideEl} onscroll={sideEdge}>
     <!-- Closed, the surface with the sheet in cross-section is its own heading (Nutzer 21.12.);
@@ -436,9 +468,9 @@
           <MaterialSwatch material={cut.material} thickness={cut.thickness} />
           <span class="mtext">
             <span class="mname"><strong>{dataName(cut.material)} {n(cut.thickness)}&nbsp;mm</strong></span>
-            <span class="mdata">{dataName(cut.torch)}{#if cut.cartridge !== STANDARD_CARTRIDGE}&nbsp;· {dataName(cut.cartridge)}{/if}</span>
+            <span class="mdata">{dataName(cut.torch)}{#if named(cut.cartridge)}&nbsp;· {dataName(cut.cartridge)}{/if}</span>
             <!-- Non-breaking before each dot, so a wrapped line never starts with one. -->
-            <span class="mdata mono"><span class="nw">{n(cut.feed)}&nbsp;mm/min&nbsp;·</span> <span class="nw">{n(cut.volts)}&nbsp;V&nbsp;·</span> <span class="nw">{t.material.kerfShort}&nbsp;{n(cut.kerf)}</span></span>
+            <span class="mdata mono"><span class="nw">{n(cut.feed)}&nbsp;mm/min&nbsp;·</span> {#if hasThc()}<span class="nw">{n(cut.volts)}&nbsp;V&nbsp;·</span>{/if} <span class="nw">{t.material.kerfShort}&nbsp;{n(cut.kerf)}</span></span>
           </span>
           <span class="change">{t.material.change}&nbsp;›</span>
         </button>
@@ -453,7 +485,7 @@
             </button>
           {/each}
         </div>
-        <span class="label">{t.material.thickness}</span>
+        {#if plate.thicknesses.length}<span class="label">{t.material.thickness}</span>{/if}
         <div class="chips seg mono" role="group" aria-label={t.material.thicknessLabel}>
           {#each plate.thicknesses.filter((th) => !edgeOnly.has(th)) as th (th)}
             <button type="button" class:sel={plate.thickness === th} aria-pressed={plate.thickness === th} onclick={() => plate.setCut(plate.torch, plate.material, th)}>{n(th)}</button>
@@ -471,9 +503,9 @@
           <!-- The values as a grid of figures: the number large on top, what it is below (column-reverse). -->
           <dl class="vals">
             <div><dt>{t.material.feed}</dt><dd>{n(cut.feed)}<small>&nbsp;mm/min</small></dd></div>
-            <div><dt>{t.material.volts}</dt><dd>{n(cut.volts)}<small>&nbsp;V</small></dd></div>
+            {#if hasThc()}<div><dt>{t.material.volts}</dt><dd>{n(cut.volts)}<small>&nbsp;V</small></dd></div>{/if}
             <div><dt>{t.material.kerf}</dt><dd>{n(cut.kerf)}<small>&nbsp;mm</small></dd></div>
-            <div><dt>{t.material.current}{#if cut.cartridge !== STANDARD_CARTRIDGE}<small class="cur-hint">{t.material.currentHint}</small>{/if}</dt><dd>{n(cut.current)}<small>&nbsp;A</small></dd></div>
+            <div><dt>{t.material.current}{#if !chart || named(cut.cartridge)}<small class="cur-hint">{t.material.currentHint(sourceName())}</small>{/if}</dt><dd>{n(cut.current)}<small>&nbsp;A</small></dd></div>
             {#if cut.edgeStart}
               <!-- No pierce: the torch fires at cut height over the edge and waits there. -->
               <div><dt>{t.material.cutHeight}</dt><dd>{n(cut.cutHeight)}<small>&nbsp;mm</small></dd></div>
@@ -493,22 +525,28 @@
             {/each}
           </div>
         {/if}
-        {#if fineCharts.length > 0 || cartridgeLocked}
-          <span class="label">{t.material.cartridge}</span>
-          <div class="seg cartridge" role="group" aria-label={t.material.cartridge}>
-            {#each KINDS as k (k)}
-              <button type="button" class:sel={kind === k} aria-pressed={kind === k} disabled={k === FINECUT ? fineCharts.length === 0 : !plate.cartridges.includes(k)} onclick={() => pickKind(k)}>{dataName(k)}{#if partNo(k)}<small>{partNo(k)}</small>{/if}</button>
+        {#if showKinds}
+          <span class="label">{nozzles ? t.material.nozzle : t.material.cartridge}</span>
+          <div class="seg cartridge" role="group" aria-label={nozzles ? t.material.nozzle : t.material.cartridge}>
+            {#each consumables().map((c) => c.key) as k (k)}
+              <button type="button" class:sel={kind === k} aria-pressed={kind === k} disabled={chartsOf(k).length === 0} onclick={() => pickKind(k)}>{dataName(k)}{#if partNo(k)}<small>{partNo(k)}</small>{/if}</button>
             {/each}
           </div>
-          {#if kind === FINECUT && chartsDiffer}
+          {#if slow && chartsDiffer}
             <span class="label">{t.material.speed}</span>
             <div class="seg" role="group" aria-label={t.material.speed}>
-              {#each [[FINECUT, t.material.speedFast], [FINECUT_SLOW, t.material.speedSlow]] as const as [k, label] (k)}
+              {#each [[kind, t.material.speedFast], [slow, t.material.speedSlow]] as const as [k, label] (k)}
                 <button type="button" class:sel={plate.cartridge === k} aria-pressed={plate.cartridge === k} disabled={!fineCharts.includes(k)} onclick={() => pickChart(k)}>{label}</button>
               {/each}
             </div>
           {/if}
-          <p class="muted">{cartridgeLocked ? t.material.cartridgeLocked : kind === FINECUT && chartsDiffer ? t.material.speedHelp : t.material.cartridgeHelp}</p>
+          {#if slow && chartsDiffer}<p class="muted">{t.material.speedHelp}</p>{:else if kindHint}<p class="muted">{kindHint}</p>{/if}
+        {/if}
+        {#if plate.ready}
+          <div class="adjust">
+            {#if plate.ownRow}<Button variant="text" onclick={() => (rowForm = 'edit')}>{t.material.rowEdit} ›</Button>{/if}
+            <Button variant="text" onclick={() => (rowForm = 'new')}>{t.material.rowNew} ›</Button>
+          </div>
         {/if}
       {/if}
       {#if cut?.checked && plate.cutOverride?.checkedAt}
@@ -516,12 +554,17 @@
       {:else if cut && ownValues}
         <p class="guide"><strong>{t.material.ownTitle}</strong> {t.material.ownHint}</p>
       {:else if cut}
-        <p class="guide"><strong>{t.material.guideTitle}</strong> {t.material.guideHint}</p>
+        <p class="guide">
+          {#if plate.ownRow}<strong>{t.material.rowTitle}</strong> {t.material.ownHint}{:else if chart}<strong>{t.material.guideTitle(chart.maker)}</strong> {t.material.guideHint(chart.chart)}{:else}<strong>{t.material.estimateTitle}</strong> {t.material.estimateHint}{/if}
+        </p>
+      {/if}
+      {#if cut && tooFast(cut.feed)}
+        <p class="guide"><strong>{t.material.tooFastTitle}</strong> {t.material.tooFast(n(maxXyRate()))}</p>
       {/if}
       {#if cut?.edgeStart}
         <!-- Hypertherm "Edge Start" (Entwurf Kanten-Anschnitt): outlines from the sheet edge,
              holes from drilled start holes or left. -->
-        <p class="guide"><strong>{t.material.edgeTitle}</strong> {t.material.edgeHint}</p>
+        <p class="guide"><strong>{t.material.edgeTitle}</strong> {plate.ownRow || !chart ? t.material.edgeHintOwn : t.material.edgeHint(chart.maker)}</p>
         {#if !holes && plate.partsHaveHoles}
           <span class="label">{t.material.edgeHoles}</span>
           <div class="seg" role="group" aria-label={t.material.edgeHoles}>
@@ -1424,5 +1467,10 @@
   }
   .at.stale {
     color: var(--warn);
+  }
+  /* Up to five cartridges (Powermax105 SYNC): on to a second row. */
+  .cartridge {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(84px, 1fr));
   }
 </style>

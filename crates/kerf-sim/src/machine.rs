@@ -26,21 +26,58 @@
 //! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
 use crate::gcode::{self, Word};
+use serde::Deserialize;
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-/// Machine coordinate range per axis (see `Corgi/config.yaml`): X/Y home at their minimum
-/// (`mpos_mm: 0`), Z homes at the top, so Z runs from -100 to 0. X is the long axis with the two
-/// motors (1500 mm, to the right as the operator stands at the long side), Y the gantry (1000 mm,
-/// to the back): right-handed with Z up (Hardware-ToDo H21, 21.12.2026).
-pub const MIN: [f64; 3] = [0.0, 0.0, -100.0];
-pub const MAX: [f64; 3] = [1500.0, 1000.0, 0.0];
-/// Machine Z where the floating head touches the sheet when probing.
+/// The machine that is simulated. [`Config::default`] is the one Kerf was built for
+/// (`Corgi/config.yaml`): X/Y home at their minimum (`mpos_mm: 0`), Z homes at the top, so Z runs
+/// from -100 to 0. X is the long axis with the two motors (1500 mm, to the right as the operator
+/// stands at the long side), Y the gantry (1000 mm, to the back): right-handed with Z up
+/// (Hardware-ToDo H21, 21.12.2026). Kerf's machine profile gives another one.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Config {
+    /// Machine coordinate range per axis.
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub rapid_mm_min: f64,
+    /// Steps per mm; a probe ends on this grid.
+    pub steps_per_mm: [f64; 3],
+    /// The digital output that enables the THC (`M62 P…`).
+    pub thc_output: u8,
+}
+
+/// Machine Z where the floating head touches the sheet when probing, on the default machine.
 pub const SHEET_Z: f64 = -80.0;
-const RAPID_MM_MIN: f64 = 8000.0;
 /// Steps per mm of X, Y and Z in `Corgi/config.yaml`: X/Y move in 0.075 mm steps.
 pub const STEPS_PER_MM: [f64; 3] = [13.333, 13.333, 320.0];
 const HOMING_MM_MIN: f64 = 1500.0;
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            min: [0.0, 0.0, -100.0],
+            max: [1500.0, 1000.0, 0.0],
+            rapid_mm_min: 8000.0,
+            steps_per_mm: STEPS_PER_MM,
+            thc_output: 0,
+        }
+    }
+}
+
+impl Config {
+    /// Machine Z of the sheet: a fifth of the Z travel above its lower end.
+    pub fn sheet_z(&self) -> f64 {
+        self.min[2] + 0.2 * (self.max[2] - self.min[2])
+    }
+
+    /// Where homing ends: X and Y at their minimum, Z at the top.
+    fn home(&self) -> [f64; 3] {
+        [self.min[0], self.min[1], self.max[2]]
+    }
+}
+
 /// An SD job reads ahead until this many motions are queued, like the planner buffer.
 const SD_LOOKAHEAD: usize = 4;
 const AXES: [char; 3] = ['X', 'Y', 'Z'];
@@ -162,6 +199,7 @@ pub struct Machine {
     pub soft_limits: bool,
     /// Steps per mm per axis; a probe ends on this grid ([`STEPS_PER_MM`] by default).
     pub steps_per_mm: [f64; 3],
+    config: Config,
     relative: bool,
     /// G20: words are in inches.
     inches: bool,
@@ -192,12 +230,20 @@ pub type Broadcast = Vec<String>;
 
 impl Default for Machine {
     fn default() -> Self {
+        Self::new(Config::default())
+    }
+}
+
+impl Machine {
+    /// Locked after power-on, standing where homing would leave it.
+    pub fn new(config: Config) -> Self {
         Self {
             state: State::Alarm,
-            mpos: [0.0; 3],
+            mpos: config.home(),
             wco: [0.0; 3],
             soft_limits: true,
-            steps_per_mm: STEPS_PER_MM,
+            steps_per_mm: config.steps_per_mm,
+            config,
             relative: false,
             inches: false,
             motion: 0,
@@ -215,9 +261,7 @@ impl Default for Machine {
             answers: Vec::new(),
         }
     }
-}
 
-impl Machine {
     /// Executes one command line and returns the response lines for the sender. A line that
     /// raises an alarm gets no answer; the alarm goes to every client.
     pub fn execute(&mut self, line: &str) -> Vec<String> {
@@ -263,7 +307,7 @@ impl Machine {
                 }
                 self.state = State::Home;
                 self.current = Some(Motion {
-                    target: [0.0; 3],
+                    target: self.config.home(),
                     mm_per_min: HOMING_MM_MIN,
                     kind: Kind::Home,
                     wait: 0.0,
@@ -274,7 +318,11 @@ impl Machine {
             ("I", None) | ("Build/Info", None) => vec![
                 "[VER:4.0 FluidNC v4.0.3 (kerf-sim) :]".into(),
                 "[OPT:PHS]".into(),
-                "[MSG:Machine: CNC-Plasma 1500x1000 (Simulator)]".into(),
+                format!(
+                    "[MSG:Machine: CNC-Plasma {}x{} (Simulator)]",
+                    self.config.max[0] - self.config.min[0],
+                    self.config.max[1] - self.config.min[1]
+                ),
                 "ok".into(),
             ],
             ("G", None) => vec![self.gc_state(), "ok".into()],
@@ -415,7 +463,10 @@ impl Machine {
         if self.soft_limits {
             // Like FluidNC v4: the jog stops at the limit; outside the travel it may only go back in.
             for i in 0..3 {
-                target[i] = target[i].clamp(MIN[i].min(start[i]), MAX[i].max(start[i]));
+                target[i] = target[i].clamp(
+                    self.config.min[i].min(start[i]),
+                    self.config.max[i].max(start[i]),
+                );
             }
         }
         if target != start {
@@ -453,7 +504,7 @@ impl Machine {
             }
         }
         // Outputs. M3/M5 and M62/M63 wait for the moves before them; M64/M65 act at once.
-        let p0 = gcode::get(words, 'P').unwrap_or(0.0) == 0.0;
+        let thc = gcode::get(words, 'P').unwrap_or(0.0) == f64::from(self.config.thc_output);
         let end = gcode::has(words, 'M', 2.0) || gcode::has(words, 'M', 30.0);
         let outputs = [
             (
@@ -467,22 +518,22 @@ impl Machine {
                 true,
             ),
             (
-                p0 && gcode::has(words, 'M', 62.0),
+                thc && gcode::has(words, 'M', 62.0),
                 Output::ThcEnable(true),
                 true,
             ),
             (
-                p0 && gcode::has(words, 'M', 63.0),
+                thc && gcode::has(words, 'M', 63.0),
                 Output::ThcEnable(false),
                 true,
             ),
             (
-                p0 && gcode::has(words, 'M', 64.0),
+                thc && gcode::has(words, 'M', 64.0),
                 Output::ThcEnable(true),
                 false,
             ),
             (
-                p0 && gcode::has(words, 'M', 65.0),
+                thc && gcode::has(words, 'M', 65.0),
                 Output::ThcEnable(false),
                 false,
             ),
@@ -604,7 +655,11 @@ impl Machine {
         }
         self.enqueue(Motion {
             target,
-            mm_per_min: if rapid { RAPID_MM_MIN } else { self.feed },
+            mm_per_min: if rapid {
+                self.config.rapid_mm_min
+            } else {
+                self.feed
+            },
             kind: Kind::Feed,
             wait: 0.0,
         });
@@ -619,10 +674,11 @@ impl Machine {
         if self.out_of_travel(&[target]) {
             return self.soft_limit_alarm();
         }
-        let (target, end) = if start[2] <= SHEET_Z + 1e-6 {
+        let sheet = self.config.sheet_z();
+        let (target, end) = if start[2] <= sheet + 1e-6 {
             (start, Probe::AlreadyOn)
-        } else if target[2] <= SHEET_Z {
-            let t = (start[2] - SHEET_Z) / (start[2] - target[2]);
+        } else if target[2] <= sheet {
+            let t = (start[2] - sheet) / (start[2] - target[2]);
             let at = |i: usize| start[i] + (target[i] - start[i]) * t;
             // It stops on a step, and the parser takes that position over.
             let step = |i: usize, v: f64| {
@@ -634,7 +690,7 @@ impl Machine {
                 }
             };
             (
-                [step(0, at(0)), step(1, at(1)), step(2, SHEET_Z)],
+                [step(0, at(0)), step(1, at(1)), step(2, sheet)],
                 Probe::Contact,
             )
         } else {
@@ -652,10 +708,11 @@ impl Machine {
 
     /// True if soft limits are on and any point lies outside the travel.
     fn out_of_travel(&self, points: &[[f64; 3]]) -> bool {
+        let (min, max) = (self.config.min, self.config.max);
         self.soft_limits
             && points
                 .iter()
-                .any(|p| (0..3).any(|i| p[i] < MIN[i] - 1e-6 || p[i] > MAX[i] + 1e-6))
+                .any(|p| (0..3).any(|i| p[i] < min[i] - 1e-6 || p[i] > max[i] + 1e-6))
     }
 
     /// FluidNC stops (a feed hold, then a reset) and locks before the move starts. The line gets

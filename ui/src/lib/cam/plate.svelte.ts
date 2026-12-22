@@ -6,7 +6,7 @@ import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, shapePath
 import { templateInfo } from './catalog';
 import { centreIn, cutAreas, onArea, readUsed, type UsedArea } from './used-area';
 import { sheetFingerprint } from './fingerprint';
-import { CARTRIDGES, STANDARD_CARTRIDGE, applyOverride, cartridgeOf, cutKey, markChecked, readOverrides, setValue, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
+import { applyOverride, cartridgeKeys, cartridgeOf, cutKey, markChecked, readOverrides, setValue, standardKey, type CutField, type CutOverride, type CutOverrides } from './cut-overrides';
 import type { CamOptions, CutParams, EdgeHoles, PlannedJob, Shape, Sheet, Template } from './types';
 import { cam, CamError, loadCam } from './wasm';
 import { thinWeb, webFor } from './web';
@@ -14,7 +14,11 @@ import { dataName, locale, m, type Lang } from '../i18n/i18n.svelte';
 import { holePlacement, readHolePattern, type HolePattern } from '../sketch/holes';
 import { num } from '../i18n/format';
 import { joinWarnings } from './warnings';
-import { turnToTable } from '../machine-limits';
+import { camMachine, tableSize, turnToTable } from '../machine-limits';
+import { CAM_KEYS, HOME_ID, OWN_TORCH, templateOf } from '../profile/profile';
+import { profiles } from '../profile/profile.svelte';
+import { estimateRows, withIgnition } from '../profile/estimate';
+import { sourceOf } from '../profile/sources';
 
 export interface Part {
   id: number;
@@ -52,6 +56,7 @@ export interface Spot {
   rot: number;
 }
 
+/** The four about the machine (CAM_KEYS) come from the machine profile. */
 export const DEFAULT_OPTIONS: CamOptions = {
   leadIn: 4,
   leadOut: 2,
@@ -69,10 +74,10 @@ export const DEFAULT_OPTIONS: CamOptions = {
 };
 
 const KEY = 'kerf.plate';
-/** The operator's own cut values, apart from the sheet: they hold for every sheet. */
-const CUTS_KEY = 'kerf.cuts';
-/** A full sheet on the table: X 1500 to the right, Y 1000 to the back. */
-const DEFAULT_SHEET: Sheet = { w: 1500, h: 1000, margin: 10, gap: 10 };
+/** The operator's own cut values, apart from the sheet: they hold for every sheet cut on this machine. */
+const cutsKey = () => profiles.cutsKey;
+/** A full sheet on the table (X to the right, Y to the back). */
+const fullSheet = (): Sheet => ({ ...tableSize(), margin: 10, gap: 10 });
 /** Why the layout holds the job back; "Anordnen" next to it fixes all four. */
 export function layoutText(f: { beyond: Set<number>; edge: Set<number>; close: Set<number>; used?: Set<number> }, clearance: number): string {
   const t = m().cut.blocker;
@@ -115,7 +120,7 @@ function read(): Partial<Saved> {
 
 function readCuts(): CutOverrides {
   try {
-    return readOverrides(JSON.parse(localStorage.getItem(CUTS_KEY) ?? '{}'));
+    return readOverrides(JSON.parse(localStorage.getItem(cutsKey()) ?? '{}'));
   } catch {
     return {};
   }
@@ -123,12 +128,24 @@ function readCuts(): CutOverrides {
 
 /** A stored sheet: its numbers, and a free shape only when every point is two numbers. */
 function readSheet(raw: Partial<Sheet>): Sheet {
-  const { outline, ...rest } = { ...DEFAULT_SHEET, ...raw };
-  if (![rest.w, rest.h, rest.margin, rest.gap].every(finite)) return { ...DEFAULT_SHEET };
+  const { outline, ...rest } = { ...fullSheet(), ...raw };
+  if (![rest.w, rest.h, rest.margin, rest.gap].every(finite)) return fullSheet();
   const sheet: Sheet = { w: rest.w, h: rest.h, margin: rest.margin, gap: rest.gap };
   const ok = Array.isArray(outline) && outline.length >= 3 && outline.every((p) => Array.isArray(p) && p.length === 2 && p.every(finite));
   return ok ? { ...sheet, outline } : sheet;
 }
+
+const sameRow = (a: CutParams, b: CutParams) => cutKey(a) === cutKey(b);
+
+/** A row of the table that is neither from a chart nor the operator's own (estimate.ts). */
+function isEstimate(c: CutParams): boolean {
+  const { source, rows } = profiles.active.plasma;
+  return source === null && !rows.includes(c);
+}
+
+/** What of the machine goes into a program, as one text. */
+const machineText = (m: object) => JSON.stringify(m);
+const HOME_MACHINE = machineText(camMachine(templateOf(HOME_ID)!));
 
 class Plate {
   /** The WASM core is loaded. */
@@ -136,15 +153,36 @@ class Plate {
   /** Why the WASM core did not load (its own message); `loadError` says it in the UI language. */
   loadFailure = $state<string | null>(null);
   loadError = $derived(this.loadFailure === null ? null : m().cut.blocker.loadError(this.loadFailure));
-  table = $state<CutParams[]>([]);
+  /**
+   * The table of the machine in use: the chart of its plasma source and the own rows. Without a
+   * chart, estimated values stand in wherever there is no own row.
+   */
+  table = $derived.by((): CutParams[] => {
+    const { plasma, equipment } = profiles.active;
+    const { rows } = plasma;
+    const given = sourceOf(plasma.source)?.rows;
+    const chart = given && !equipment.arcOk ? withIgnition(given) : given;
+    if (!chart) return [...rows, ...this.#estimates.filter((e) => !rows.some((r) => sameRow(r, e)))];
+    return [...chart, ...rows.filter((r) => !chart.some((c) => sameRow(c, r)))];
+  });
+
+  #estimates = $derived.by((): CutParams[] => {
+    const { plasma, equipment } = profiles.active;
+    return plasma.source === null ? plasma.consumables.flatMap((c) => (c.amps ? estimateRows(c.key, c.amps, equipment.arcOk) : [])) : [];
+  });
 
   parts = $state<Part[]>([]);
-  sheet = $state<Sheet>({ ...DEFAULT_SHEET });
-  torch = $state('Maschinenbrenner');
-  cartridge = $state<string>(STANDARD_CARTRIDGE);
+  sheet = $state<Sheet>(fullSheet());
+  torch = $state(OWN_TORCH as string);
+  cartridge = $state<string>(standardKey());
   material = $state('Baustahl');
   thickness = $state(3);
-  options = $state<CamOptions>({ ...DEFAULT_OPTIONS });
+  #options = $state<CamOptions>({ ...DEFAULT_OPTIONS });
+  /** The CAM options; the ones about the machine are kept in its profile. */
+  options = $derived.by((): CamOptions => {
+    const { probeOffset, probeFeed, torchRadius, slatSpacing } = profiles.active.equipment;
+    return { ...this.#options, probeOffset, probeFeed, torchRadius, slatSpacing };
+  });
   selected = $state<number | null>(null);
   /** Own cut values and "checked" marks, by `cutKey`. */
   overrides = $state<CutOverrides>(readCuts());
@@ -191,7 +229,7 @@ class Plate {
     if (s.edgeHoles === 'skip') this.edgeHoles = 'skip';
     if (s.options) {
       const merged = { ...DEFAULT_OPTIONS, ...s.options };
-      this.options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
+      this.#options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
     }
     this.#nextId = this.parts.length + 1;
   }
@@ -199,7 +237,6 @@ class Plate {
   async load() {
     try {
       await loadCam();
-      this.table = cam.cutTable();
       this.ready = true;
       // A stored choice the table no longer has falls back to the nearest entry.
       const torch = this.table.some((c) => c.torch === this.torch) ? this.torch : (this.table[0]?.torch ?? this.torch);
@@ -232,14 +269,31 @@ class Plate {
   /** All materials of the torch, whatever the cartridge: choosing aluminium leaves FineCut (setCut). */
   materials = $derived([...new Set(this.table.filter((c) => c.torch === this.torch).map((c) => c.material))]);
   thicknesses = $derived(
-    this.table.filter((c) => c.torch === this.torch && cartridgeOf(c) === this.cartridge && c.material === this.material).map((c) => c.thickness),
+    [
+      ...new Set(
+        this.table
+          .filter((c) => c.torch === this.torch && (this.#anyNozzle || cartridgeOf(c) === this.cartridge) && c.material === this.material)
+          .map((c) => c.thickness),
+      ),
+    ].sort((a, b) => a - b),
   );
+  /**
+   * A thickness often has just one nozzle or cartridge, so every thickness is offered and the
+   * nozzle follows it. Not where the first cartridge has them all (`keepCartridge`).
+   */
+  get #anyNozzle(): boolean {
+    return !sourceOf(profiles.active.plasma.source)?.keepCartridge;
+  }
   /** The cartridges the table has an entry for with this torch, material and thickness (switch of Schneiden). */
   cartridges = $derived(
-    CARTRIDGES.filter((k) => this.table.some((c) => c.torch === this.torch && cartridgeOf(c) === k && c.material === this.material && c.thickness === this.thickness)),
+    cartridgeKeys().filter((k) => this.table.some((c) => c.torch === this.torch && cartridgeOf(c) === k && c.material === this.material && c.thickness === this.thickness)),
   );
   /** The cut table entry (guide values) for torch, material and thickness. */
   tableCut = $derived(this.table.find((c) => c.torch === this.torch && cartridgeOf(c) === this.cartridge && c.material === this.material && c.thickness === this.thickness) ?? null);
+  /** The chosen entry is a row of the operator's own. */
+  ownRow = $derived(this.tableCut && profiles.active.plasma.rows.includes(this.tableCut) ? this.tableCut : null);
+  /** The chosen entry is only estimated from current and thickness. */
+  estimated = $derived(this.tableCut !== null && isEstimate(this.tableCut));
   /** The operator's changes to it, if any. */
   cutOverride = $derived(this.tableCut ? this.overrides[cutKey(this.tableCut)] : undefined);
   /** The cut data the job is planned with: the table entry with the operator's values. */
@@ -397,7 +451,7 @@ class Plate {
         cut: this.cut,
         // Not part of the stored options or the fingerprint: a switch changes no sheet. The
         // program zero of a hole pattern is its reference point (see holePlacement).
-        options: { ...this.options, lang, ...(holes ? { holesOnly: true } : {}), ...this.#edge(!!holes) },
+        options: { ...this.options, lang, machine: camMachine(), ...(holes ? { holesOnly: true } : {}), ...this.#edge(!!holes) },
       });
     } catch (e) {
       return { error: e instanceof CamError ? e.message : String(e) };
@@ -419,12 +473,14 @@ class Plate {
       parts: this.holes ? [{ ...holePlacement(this.holes), template: { kind: 'custom', shape: this.holes.shape } }] : this.parts,
       holes: this.holes ? true : undefined,
       torch: this.torch,
-      cartridge: this.cartridge === STANDARD_CARTRIDGE ? undefined : this.cartridge,
+      cartridge: this.cartridge === 'Standard' ? undefined : this.cartridge,
       material: this.material,
       thickness: this.thickness,
       options: this.options,
       cut: this.cut,
       ...(this.cut?.edgeStart && !this.holes ? { edgeHoles: this.edgeHoles } : {}),
+      // Absent for the machine Kerf was built for, so the keys of its jobs stay as they were.
+      machine: machineText(camMachine()) === HOME_MACHINE ? undefined : camMachine(),
     }),
   );
 
@@ -650,9 +706,10 @@ class Plate {
     this.torch = torch;
     const mats = [...new Set(this.table.filter((c) => c.torch === torch).map((c) => c.material))];
     this.material = mats.includes(material) ? material : (mats[0] ?? material);
-    const has = this.table.some((c) => c.torch === torch && cartridgeOf(c) === cartridge && c.material === this.material);
-    this.cartridge = has ? cartridge : STANDARD_CARTRIDGE;
-    const ts = this.table.filter((c) => c.torch === torch && cartridgeOf(c) === this.cartridge && c.material === this.material).map((c) => c.thickness);
+    const rows = this.table.filter((c) => c.torch === torch && c.material === this.material);
+    const has = (k: string) => rows.some((c) => cartridgeOf(c) === k);
+    this.cartridge = has(cartridge) ? cartridge : standardKey();
+    const ts = rows.filter((c) => this.#anyNozzle || cartridgeOf(c) === this.cartridge).map((c) => c.thickness);
     // Keep the thickness if it exists, else the nearest one; of two as near the thicker, whose
     // values surely cut through.
     const nearer = (a: number, b: number) => {
@@ -661,6 +718,10 @@ class Plate {
       return db < da || (db === da && b > a) ? b : a;
     };
     this.thickness = ts.length ? ts.reduce(nearer) : thickness;
+    if (this.#anyNozzle) {
+      const here = rows.filter((c) => c.thickness === this.thickness).map(cartridgeOf);
+      if (here.length && !here.includes(cartridge)) this.cartridge = cartridgeKeys().find((k) => here.includes(k)) ?? standardKey();
+    }
     this.save();
   }
 
@@ -716,7 +777,7 @@ class Plate {
     else delete next[key];
     this.overrides = next;
     try {
-      localStorage.setItem(CUTS_KEY, JSON.stringify(next));
+      localStorage.setItem(cutsKey(), JSON.stringify(next));
     } catch {
       // Private mode: the own values are just not remembered.
     }
@@ -848,7 +909,78 @@ class Plate {
   }
 
   setOptions(o: Partial<CamOptions>) {
-    this.options = { ...this.options, ...o };
+    const machine = CAM_KEYS.filter((k) => o[k] !== undefined && o[k] !== this.options[k]);
+    if (machine.length) {
+      profiles.update((p) => {
+        for (const k of machine) p.equipment[k] = o[k]!;
+      });
+    }
+    this.#options = { ...this.#options, ...o };
+    this.save();
+  }
+
+  /**
+   * True if the table has an entry for the same material, thickness and nozzle (or cartridge) as
+   * `row`; an estimated one gives way.
+   */
+  taken(row: CutParams, was: CutParams | null): boolean {
+    return this.table.some((c) => sameRow(c, row) && !isEstimate(c) && !(was && sameRow(c, was)));
+  }
+
+  /** Drops what was changed in the estimated values of the nozzle `key`: they are for its old current. */
+  forgetEstimates(key: string) {
+    for (const c of this.table) if (cartridgeOf(c) === key && isEstimate(c)) this.#setOverride(cutKey(c), undefined);
+  }
+
+  /**
+   * Keeps an own row in the machine profile (in place of `was`, when that one was changed) and
+   * chooses it. Its values are new: own changes and the "checked" mark of before are gone.
+   */
+  saveRow(row: CutParams, was: CutParams | null = null) {
+    profiles.update((p) => {
+      p.plasma.rows = [...p.plasma.rows.filter((r) => !(was && sameRow(r, was))), row];
+    });
+    this.#setOverride(cutKey(row), undefined);
+    if (was) this.#setOverride(cutKey(was), undefined);
+    this.setCut(row.torch, row.material, row.thickness, cartridgeOf(row));
+  }
+
+  /** Takes an own row out of the machine profile. */
+  removeRow(row: CutParams) {
+    profiles.update((p) => {
+      p.plasma.rows = p.plasma.rows.filter((r) => !sameRow(r, row));
+    });
+    this.#setOverride(cutKey(row), undefined);
+    this.refresh();
+  }
+
+  /** The cartridge or nozzle `from` is called `to` now: the operator's values and marks go with it. */
+  renameCartridge(from: string, to: string, chosen: boolean) {
+    for (const c of this.table.filter((r) => cartridgeOf(r) === to)) {
+      const old = this.overrides[cutKey({ ...c, cartridge: from })];
+      if (!old) continue;
+      this.#setOverride(cutKey(c), old);
+      this.#setOverride(cutKey({ ...c, cartridge: from }), undefined);
+    }
+    if (chosen) this.setCut(this.torch, this.material, this.thickness, to);
+  }
+
+  /** After a change of the machine's table: what it no longer has falls back to the nearest entry. */
+  refresh() {
+    if (this.ready) this.setCut(this.table.some((c) => c.torch === this.torch) ? this.torch : (this.table[0]?.torch ?? OWN_TORCH), this.material, this.thickness, this.cartridge);
+  }
+
+  /**
+   * Another machine is in use, or its table has another size; `before` is the size it had. A full
+   * sheet becomes a full sheet on this one, a larger one shrinks to the table.
+   */
+  useMachine(before: { w: number; h: number }) {
+    this.overrides = readCuts();
+    const size = tableSize();
+    const { w, h, outline } = this.sheet;
+    const full = w === before.w && h === before.h;
+    if (!outline) this.sheet = { ...this.sheet, ...(full ? size : { w: Math.min(w, size.w), h: Math.min(h, size.h) }) };
+    this.refresh();
     this.save();
   }
 }

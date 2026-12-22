@@ -20,6 +20,7 @@ import { phase } from './phase-state.svelte';
 import { setupSteps, type FormFacts, type OnUsed } from './setup';
 import { sheetForm } from './sheet-form.svelte';
 import { laserPoint } from './sheet-shape';
+import { hasThc } from './machine-limits';
 import { thc } from './thc.svelte';
 import { jobThcTarget } from './thc-format';
 import { zeroing } from './zeroing.svelte';
@@ -176,9 +177,10 @@ class SetupState {
   thcFacts = $derived(this.#jobVolts !== null && this.#thcSet !== null ? { job: this.#jobVolts, set: this.#thcSet } : null);
   /**
    * The step "Schneidspannung": with a THC connected, or a job that uses one (it switches it on or
-   * names a set point); null otherwise.
+   * names a set point); null otherwise, and for a machine without a THC.
    */
   thcStep = $derived.by(() => {
+    if (!hasThc()) return null;
     const uses = this.#jobVolts !== null || !!job.program?.moves.some((mv) => mv.thc);
     if (this.#thcSet === null && !uses) return null;
     return {

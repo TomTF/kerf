@@ -1,4 +1,6 @@
 /** German texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Spread into de.ts; the English twin is machine.en.ts. */
+import { fittedDe as fitted, type Fitting } from '../fitting';
+
 export const machineDe = {
   /** Maschine: the view, the jog pad, zeroing and the sheet edge (MachineView, JogPad, EdgeAlign, zeroing). */
   machine: {
@@ -14,7 +16,13 @@ export const machineDe = {
      * The tools for checking and fault finding (D1): one quiet button above the position opens them
      * as a page over the steps (while a job runs, beside the run display).
      */
-    tools: { open: 'THC · Eingänge · Konsole', title: 'THC, Eingänge und Konsole', close: 'Schließen' },
+    tools: {
+      open: 'THC · Eingänge · Konsole',
+      title: 'THC, Eingänge und Konsole',
+      openNoThc: 'Eingänge · Konsole',
+      titleNoThc: 'Eingänge und Konsole',
+      close: 'Schließen',
+    },
     /** Under the large position values: what they are. */
     workUnit: 'mm · Werkstück',
     /** Column heads of the position card. */
@@ -266,6 +274,18 @@ export const machineDe = {
       /** Under a locked button while the controller takes a new zero (at most a few seconds). */
       zeroWait: 'wird übernommen …',
       step: 'Teil',
+      /** The same texts for a machine without a laser crosshair (profile/words.ts puts them in place). */
+      torch: {
+        how: 'Brennerspitze auf den Bezug fahren (magenta im Bild rechts).',
+        later: 'Danach: Löcher mit dem Brenner abfahren (empfohlen), dann Oberfläche antasten.',
+        unknown: 'Kerf kennt den Umriss des Teils nicht. Der Brenner fährt jedes Loch an, ohne zu zünden: so siehst du, ob alle auf dem Teil liegen.',
+        tour: 'Löcher mit dem Brenner abfahren',
+        touring: 'Brenner fährt die Löcher ab …',
+        alignHow: 'Brennerspitze weiter rechts an die Kante vorne fahren, dann „Punkt 2 hier“.',
+        outside: (n: number) => `Loch ${n} liegt für den Brenner außerhalb des Verfahrwegs`,
+        isCross: 'Bezug = Brennerspitze',
+        noLaser: 'Gemessen mit der Brennerspitze',
+      },
       /** M10: where the laser crosshair goes, by how the reference was chosen in the sketch. */
       how: 'Laserkreuz auf den Bezug fahren (magenta im Bild rechts).',
       refHere: 'Bezug hier',
@@ -413,6 +433,14 @@ export const machineDe = {
     /** The free sheet shape (Design-Konzept 4a, M9, M9b, M9c, M9d): traced with the laser crosshair. */
     form: {
       choice: 'Form des Blechs',
+      /** The same texts for a machine without a laser crosshair (profile/words.ts puts them in place). */
+      torch: {
+        how: 'Brennerspitze an die nächste Blechecke fahren, dann „Punkt hier“. Gerade Kanten: nur die Endpunkte. Schließen ab 3\u00a0Punkten.',
+        checkTitle: 'Brenner steht auf Punkt 1?',
+        checkText:
+          'Die Motoren melden ihre Lage nicht zurück. Kerf fährt Punkt 1 an: Steht die Brennerspitze genau auf der Blechecke, bestätigst du. Sonst neu abfahren.',
+        noLaser: 'Gemessen mit der Brennerspitze',
+      },
       rect: 'Rechteck',
       free: 'Freie Form',
       /** The rectangle is the usual sheet (D1): the free shape is a line under the step, not a switch above it. */
@@ -675,26 +703,31 @@ export const machineDe = {
       laser: 'Laserkreuz',
       /** No laser offset yet: one quiet line at the foot, with the way to Optionen. */
       noLaser: 'Laserkreuz statt Plasma: erst den Laserversatz eintragen,',
+      /** The same when the plasma source cannot mark: the crosshair is the only way. */
+      needLaser: 'Zum Zeigen der Bohrpunkte erst den Laserversatz eintragen,',
       toOptions: 'Optionen ›',
       plasmaSay: (n: number) =>
         n === 1
           ? 'Kerf fährt B1 an und setzt einen Plasmapunkt. Hände weg vom Tisch.'
           : `Kerf fährt ${n === 2 ? 'B1 und B2' : `B1 bis B${n}`} an und setzt je einen Plasmapunkt. Hände weg vom Tisch.`,
-      plasmaValues: (amps: string, height: string, time: string) => `FineCut · ${amps}\u00a0A · ${height}\u00a0mm über dem Blech · etwa ${time}`,
-      tick: (part: string, amps: string) => `FineCut-Kartusche ${part} drin, Powermax auf ${amps}\u00a0A`,
+      plasmaValues: (name: string, amps: string, height: string, time: string) => `${name ? `${name} · ` : ''}${amps}\u00a0A · ${height}\u00a0mm über dem Blech · etwa ${time}`,
+      /** `f` null: there is only one nozzle, so only the current is to set. */
+      tick: (f: Fitting | null, amps: string, source: string) => `${f ? `${fitted(f)} drin, ` : ''}${source} auf ${amps}\u00a0A`,
       markAll: (n: number) => (n === 1 ? 'B1 markieren' : n === 2 ? 'B1 und B2 markieren' : `B1–B${n} markieren`),
       running: (i: number, n: number) => `Markiert B${i} von ${n}. Hände weg vom Tisch.`,
       runningKeys: 'Pause und Stopp unten rechts, wie bei jedem Job.',
       doneHead: 'Jetzt vor dem Schneiden:',
-      doneCartridge: (part: string) => `Standard-Kartusche ${part} einsetzen`,
-      doneAmps: (amps: string | null) => (amps ? `Powermax zurück auf ${amps}\u00a0A` : 'Powermax zurück auf den Strom des Jobs'),
+      doneCartridge: (f: Fitting) => `${fitted(f)} einsetzen`,
+      doneAmps: (amps: string | null, source: string) => `${source} zurück auf ${amps ? `${amps}\u00a0A` : 'den Strom des Jobs'}`,
       moved: 'Blech zum Bohren abnehmen? Danach die Ecke neu setzen.',
       again: 'Nochmal markieren ›',
       marking: 'Bohrpunkte werden markiert …',
-      marked: (n: number, part: string, amps: string | null) =>
-        `${n === 1 ? 'B1' : `B1–B${n}`} markiert. Jetzt Standard-Kartusche ${part} einsetzen, Powermax zurück auf ${amps ? `${amps}\u00a0A` : 'den Strom des Jobs'}.`,
+      marked: (n: number, f: Fitting | null, amps: string | null, source: string) =>
+        `${n === 1 ? 'B1' : `B1–B${n}`} markiert. Jetzt ${f ? `${fitted(f)} einsetzen, ` : ''}${source} zurück auf ${amps ? `${amps}\u00a0A` : 'den Strom des Jobs'}.`,
       stopped: 'Markieren gestoppt',
       needTick: 'Erst Kartusche und Strom bestätigen.',
+      needTickNozzle: 'Erst Düse und Strom bestätigen.',
+      needTickAmps: 'Erst den Strom bestätigen.',
       needSurface: 'Erst die Oberfläche antasten.',
       noProbe: 'Dieser Job tastet nicht an: markieren nur mit dem Laserkreuz.',
       outside: (name: string) => `${name} liegt außerhalb des Verfahrwegs.`,

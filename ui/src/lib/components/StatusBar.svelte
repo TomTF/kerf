@@ -10,6 +10,7 @@
   import { notice } from '../notice.svelte';
   import { phase } from '../phase-state.svelte';
   import { barAlarmed, barState, formatMm, stopLook, type BarFacts } from '../machine-format';
+  import { hasThc } from '../machine-limits';
   import { thc } from '../thc.svelte';
   import { formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
@@ -123,7 +124,7 @@
           <span class="soll">{m().status.cutVoltage} {m().status.setPoint} {num(thc.status.target, 1)} V</span>
         {/if}
       </span>
-    {:else if machine.link === 'connected'}
+    {:else if machine.link === 'connected' && hasThc()}
       <span class="thc lost"><span class="tdot"></span>{m().status.thcOff}</span>
     {/if}
     {#if !inMachine && st?.wpos && !machine.stale}

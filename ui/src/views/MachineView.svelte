@@ -21,6 +21,7 @@
   import type { Axis } from '../lib/jog';
   import { machine } from '../lib/machine.svelte';
   import { lossNote, lossText, showStartCard } from '../lib/connection';
+  import { hasThc } from '../lib/machine-limits';
   import { nav } from '../lib/nav.svelte';
   import { formatMm } from '../lib/machine-format';
   import SpotTarget from '../lib/components/SpotTarget.svelte';
@@ -49,7 +50,7 @@
    * while a job runs).
    */
   type Tool = 'thc' | 'inputs' | 'console';
-  const TOOLS: Tool[] = ['thc', 'inputs', 'console'];
+  const TOOLS = $derived<Tool[]>(hasThc() ? ['thc', 'inputs', 'console'] : ['inputs', 'console']);
   const NARROW = '(max-width: 1180px)';
   const t = $derived(m().machine);
   const narrowAtStart = typeof matchMedia !== 'undefined' && matchMedia(NARROW).matches;
@@ -66,7 +67,7 @@
   const previewTab = new URLSearchParams(isTauri ? '' : location.search).get('tab');
   let tab = $state<Tab>(previewTab === 'job' ? 'job' : 'flow');
   /** The tools page, open on one of its tabs, or closed. */
-  let tools = $state<Tool | null>(TOOLS.includes(previewTab as Tool) ? (previewTab as Tool) : null);
+  let tools = $state<Tool | null>(untrack(() => TOOLS).includes(previewTab as Tool) ? (previewTab as Tool) : null);
   /** The operator asked for the page without a connection (a preview tab): no start card. */
   let manual = $state(previewTab !== null);
   let wasConnected = machine.link === 'connected';
@@ -237,13 +238,13 @@
     type="button"
     class="toolslink"
     aria-expanded={!!tools}
-    onclick={() => (tools = tools ? null : activeInputs.length ? 'inputs' : 'thc')}
+    onclick={() => (tools = tools ? null : activeInputs.length ? 'inputs' : TOOLS[0]!)}
   >
-    {#if activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}{t.tools.open}<span aria-hidden="true">›</span>
+    {#if activeInputs.length}<span class="dot" aria-hidden="true"></span>{/if}{hasThc() ? t.tools.open : t.tools.openNoThc}<span aria-hidden="true">›</span>
   </button>
 {/snippet}
 {#snippet toolsPage(open: Tool)}
-  <section class="tools" aria-label={t.tools.title}>
+  <section class="tools" aria-label={hasThc() ? t.tools.title : t.tools.titleNoThc}>
     <div class="toolshead">
       <div class="tabs seg" role="tablist">
         {#each TOOLS as id (id)}

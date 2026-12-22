@@ -23,7 +23,9 @@
   import { cutSegments } from './lib/sketch/pattern';
   import { cam } from './lib/cam/wasm';
   import { nav } from './lib/nav.svelte';
-  import { DEFAULT_URL } from './lib/connection';
+  import { defaultUrl } from './lib/connection';
+  import ProfileChoice from './lib/components/ProfileChoice.svelte';
+  import { profiles } from './lib/profile/profile.svelte';
   import { restoreSheetJob, sheetPlan, takeSheet } from './lib/job/take-sheet';
   import { lockCut } from './lib/finish-state.svelte';
   import { SYMPTOMS, type Symptom } from './lib/cam/cut-help';
@@ -55,8 +57,11 @@
   // The app connects once to the last target at start. `?start` plays that in the browser against
   // the mock: a controller at the default address that does not answer (`?start=wait`: the attempt
   // never ends, `?start=sim`: the simulator). Without a param the start card waits for a choice.
-  if (isTauri) void machine.startup(machine.lastTarget);
-  else if (params.has('start')) void machine.startup(params.get('start') === 'sim' ? { kind: 'simulator' } : { kind: 'controller', url: DEFAULT_URL });
+  if (isTauri) {
+    // Not before the machine was chosen: its travel and rates are not known.
+    if (profiles.chosen) void machine.startup(machine.lastTarget);
+  }
+  else if (params.has('start')) void machine.startup(params.get('start') === 'sim' ? { kind: 'simulator' } : { kind: 'controller', url: defaultUrl() });
   // Screenshots of a loaded job:
   // - `?job` loads a test job from a file; `?job=sheet` takes the sheet (with `?demo` on an empty
   //   one), `?job=stale` too, but as if the sheet changed since; `?job=noprobe` a file that
@@ -331,6 +336,11 @@
     job.detachedReport(machine.target, machine.status);
   });
   /** The torch may burn while Kerf cannot reach the machine: red on every view. */
+  /**
+   * The first start asks for the machine. A preview with URL params does not (screenshots), but
+   * `?first` shows it.
+   */
+  const askMachine = $derived(!profiles.chosen && (isTauri || params.size === 0 || params.has('first')));
   const arc = $derived(arcAlarm({ machineLink: machine.link, machineSilentMs: machine.silentMs, thc }));
 </script>
 
@@ -397,6 +407,8 @@
     <StatusBar inMachine={view === 'machine' && !simulating} onaddress={() => (nav.settings = 'address')} />
   </div>
 </div>
+
+{#if askMachine}<ProfileChoice />{/if}
 
 <style>
   .app {

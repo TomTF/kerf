@@ -4,7 +4,7 @@
  * (mm); the rules here know nothing of the machine: when the shape is closed, whether a new line
  * crosses an old one, the margin kept inside the sheet edge, and whether points lie inside it.
  */
-import { TRAVEL } from './machine-limits';
+import { moveZ } from './machine-limits';
 
 export type Pt = [number, number];
 
@@ -260,8 +260,6 @@ export function probeSpot(poly: readonly Pt[], margin: number, near: Pt | null, 
   return best;
 }
 
-/** Z of the move to a point (machine, mm): 1 mm below the top of the travel, clear of the sheet. */
-export const MOVE_Z = TRAVEL.z[1] - 1;
 
 /**
  * Moves the torch to machine X/Y `p` ("Zu Punkt 1 fahren", "Zum Antastpunkt"): Z up first, then
@@ -269,5 +267,5 @@ export const MOVE_Z = TRAVEL.z[1] - 1;
  */
 export function moveToLines(p: Pt): string[] {
   const f = (v: number) => String(Math.round(v * 1000) / 1000);
-  return ['G90 G21', `G53 G0 Z${f(MOVE_Z)}`, `G53 G0 X${f(p[0])} Y${f(p[1])}`];
+  return ['G90 G21', `G53 G0 Z${f(moveZ())}`, `G53 G0 X${f(p[0])} Y${f(p[1])}`];
 }

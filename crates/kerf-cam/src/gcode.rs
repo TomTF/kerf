@@ -196,7 +196,7 @@ pub(crate) fn as_line(a: Vertex, b: Vertex) -> bool {
 
 /// "Kontur 3/27 - Fussplatte 1: Bohrung 1, D14" ("Contour 3/27 - …: round hole 1, D14") for each
 /// toolpath.
-fn labels(plan: &Plan, cut: &CutParams, l: Lang) -> Vec<String> {
+fn labels(plan: &Plan, cut: &CutParams, thc: bool, l: Lang) -> Vec<String> {
     let total = plan.toolpaths.len();
     // Pieces of the same hole (or the part's voids): how many, and which one this is.
     let same = |a: &Toolpath, b: &Toolpath| {
@@ -230,7 +230,11 @@ fn labels(plan: &Plan, cut: &CutParams, l: Lang) -> Vec<String> {
                         what += &format!(", {} {piece}/{pieces}", l.pick("Stueck", "piece"));
                     }
                     if tp.kind == PathKind::SmallHole {
-                        what += l.pick(", klein, ohne THC", ", small, no THC");
+                        what += if thc {
+                            l.pick(", klein, ohne THC", ", small, no THC")
+                        } else {
+                            l.pick(", klein", ", small")
+                        };
                     }
                     what
                 }
@@ -280,12 +284,14 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     let _ = writeln!(g, "%");
     // Kerf reads the THC voltage from the start of the file, to set and check it before the
     // start.
-    let _ = writeln!(
-        g,
-        "({}: {} V)",
-        l.pick("THC-Soll", "THC target"),
-        num(cut.volts)
-    );
+    if o.machine.thc {
+        let _ = writeln!(
+            g,
+            "({}: {} V)",
+            l.pick("THC-Soll", "THC target"),
+            num(cut.volts)
+        );
+    }
     let _ = writeln!(
         g,
         "{}",
@@ -468,7 +474,12 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
     );
     out.rapid(&safe);
 
-    for (n, (tp, label)) in plan.toolpaths.iter().zip(labels(plan, cut, l)).enumerate() {
+    for (n, (tp, label)) in plan
+        .toolpaths
+        .iter()
+        .zip(labels(plan, cut, o.machine.thc, l))
+        .enumerate()
+    {
         out.line(format_args!(""));
         out.line(format_args!("({label})"));
         let pierce = tp.start == Start::Pierce;
@@ -579,7 +590,11 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             out.segment(*a, b, &mut feed, note);
         }
         if tp.thc {
-            out.line(format_args!("M62 P0 ({})", l.pick("THC ein", "THC on")));
+            out.line(format_args!(
+                "M62 P{} ({})",
+                o.machine.thc_output,
+                l.pick("THC ein", "THC on")
+            ));
         }
         let n = tp.path.verts.len();
         for i in 0..n {
@@ -588,7 +603,8 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
         }
         if tp.thc {
             out.line(format_args!(
-                "M63 P0 ({})",
+                "M63 P{} ({})",
+                o.machine.thc_output,
                 l.pick("THC aus, Hoehe halten", "THC off, hold height")
             ));
         }

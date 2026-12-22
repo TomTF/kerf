@@ -38,8 +38,9 @@ const PROBE_ALARM = 5;
 const SHEET_Z = -17.3;
 
 /**
- * Stand-in for the browser preview (`npm run dev:ui` without Tauri), used for UI work and screenshots.
- * Answers like an idle, unlocked machine. The real simulator is `kerf-sim` behind the Tauri backend.
+ * Stand-in for screenshots of the browser preview, asked for by a URL param (backend/index.ts): it
+ * stands in a given state and only ticks a job's lines off, nothing moves. The simulator that
+ * drives is `kerf-sim`, behind the Tauri backend and in the browser (sim.ts).
  */
 /**
  * `alarm`: 'start' = locked after power-on with unwired limit switches, 'code' = soft-limit alarm.

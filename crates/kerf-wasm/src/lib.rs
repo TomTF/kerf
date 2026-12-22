@@ -4,7 +4,9 @@
 //! `setLanguage` (German until then). `planJob` speaks the language of its CAM options
 //! (`options.lang`), like the program it writes.
 
-use kerf_cam::cam::{CamOptions, RAPID_RATE_XY, plan};
+mod sim;
+
+use kerf_cam::cam::{CamOptions, plan};
 use kerf_cam::nest::{Sheet, Used, arrange_around};
 use kerf_cam::table::CutParams;
 use kerf_cam::templates::Template;
@@ -30,12 +32,6 @@ fn run<T: for<'de> Deserialize<'de>>(
 #[wasm_bindgen(js_name = setLanguage)]
 pub fn set_language(lang: &str) {
     kerf_i18n::set(if lang == "en" { Lang::En } else { Lang::De });
-}
-
-/// The built-in cut table.
-#[wasm_bindgen(js_name = cutTable)]
-pub fn cut_table() -> String {
-    serde_json::to_string(&kerf_cam::table::builtin()).unwrap_or_else(|_| "[]".into())
 }
 
 /// `Template` → `Shape`.
@@ -65,8 +61,18 @@ pub fn plan_job(input: &str) -> String {
                 .pick("Keine Teile auf der Tafel", "No parts on the sheet")
                 .into());
         }
+        if !j.options.machine.usable() {
+            return Err(j
+                .options
+                .lang
+                .pick(
+                    "Maschinenprofil mit ungültigen Achswerten",
+                    "Machine profile with invalid axis values",
+                )
+                .into());
+        }
         // The chart has feeds above what the machine drives (thin sheet); FluidNC would clip them.
-        j.cut.feed = j.cut.feed.min(RAPID_RATE_XY);
+        j.cut.feed = j.cut.feed.min(j.options.machine.rate_xy);
         let p = plan(&j.parts, &j.cut, &j.options);
         let gcode = gcode::program(&j.name, &p, &j.cut, &j.options)?;
         Ok(json!({ "gcode": gcode, "toolpaths": p.toolpaths, "warnings": p.warnings }))

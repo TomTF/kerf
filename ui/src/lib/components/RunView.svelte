@@ -10,6 +10,7 @@
   import { finish } from '../finish-state.svelte';
   import { machine } from '../machine.svelte';
   import { phase } from '../phase-state.svelte';
+  import { hasThc } from '../machine-limits';
   import { thc } from '../thc.svelte';
   import { formatOffset, formatVolts, thcFaults, thcPhase } from '../thc-format';
   import { m } from '../i18n/i18n.svelte';
@@ -89,20 +90,20 @@
           {:else if arc === 'enabled'}
             <strong class="warn">{t.pause.torchEnabled}</strong>
           {:else}
-            <strong class="warn">{t.pause.torchUnknown}</strong>
+            <strong class="warn">{hasThc() ? t.pause.torchUnknown : t.pause.torchUnseen}</strong>
           {/if}
           · {still ? t.pause.axes : t.pause.axesBraking} · <span class="muted">{t.pause.sheet}</span>
         </span>
       </div>
     {/if}
-    <div class="facts">
+    <div class="facts" class:noarc={!hasThc()}>
       <div class="fact" role="status">
         <span class="k">{job.run === 'detached' ? t.fromSd : t.progress}</span>
         <strong class="v">{contourText(r)}</strong>
         <span class="sub">{t.left} <span class="mono">{minutesText(r.remaining)}</span> min · {r.percent} %</span>
         <span class="bar" aria-hidden="true"><span style:width="{r.percent}%"></span></span>
       </div>
-      {#if showArc}
+      {#if showArc && hasThc()}
       <div class="fact" aria-label="THC">
         <span class="k">{t.arc}</span>
         {#if st}
@@ -226,6 +227,9 @@
     display: grid;
     grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
     gap: var(--space-3) var(--space-5);
+  }
+  .facts.noarc {
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .fact {
     min-width: 0;

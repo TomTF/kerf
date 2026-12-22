@@ -1,3 +1,4 @@
+import { fittedEn as fitted, upperFirst, type Fitting } from '../fitting';
 import type { machineDe } from './machine.de';
 
 /** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as machine.de.ts. */
@@ -9,7 +10,13 @@ export const machineEn: typeof machineDe = {
     startLockText: 'The machine does not know its position yet: home the machine, or unlock without homing.',
     limits: (axes: string) => `Limit switches ${axes} report "triggered": homing is not possible like this, check the wiring.`,
     position: 'Position',
-    tools: { open: 'THC · Inputs · Console', title: 'THC, inputs and console', close: 'Close' },
+    tools: {
+      open: 'THC · Inputs · Console',
+      title: 'THC, inputs and console',
+      openNoThc: 'Inputs · Console',
+      titleNoThc: 'Inputs and console',
+      close: 'Close',
+    },
     workUnit: 'mm · work',
     work: 'Work',
     mach: 'Machine',
@@ -198,6 +205,17 @@ export const machineEn: typeof machineDe = {
     part: {
       zeroWait: 'applying …',
       step: 'Part',
+      torch: {
+        how: 'Move the torch tip onto the reference (magenta in the picture on the right).',
+        later: 'Then: trace the holes with the torch (recommended), then probe the surface.',
+        unknown: 'Kerf does not know the outline of the part. The torch goes to every hole without firing: so you see whether all of them lie on the part.',
+        tour: 'Trace the holes with the torch',
+        touring: 'Torch is tracing the holes …',
+        alignHow: 'Move the torch tip further right onto the front edge, then "Point 2 here".',
+        outside: (n: number) => `Hole ${n} lies outside the travel for the torch`,
+        isCross: 'Reference = torch tip',
+        noLaser: 'Measured with the torch tip',
+      },
       how: 'Move the laser crosshair onto the reference (magenta in the picture on the right).',
       refHere: 'Reference here',
       ref: 'Reference',
@@ -321,6 +339,13 @@ export const machineEn: typeof machineDe = {
       toFree: 'Not a rectangle?',
       toFreeLink: 'Trace a free shape ›',
       toRect: 'A rectangle after all ›',
+      torch: {
+        how: 'Jog the torch tip to the next sheet corner, then "Point here". Straight edges: only their end points. Close from 3\u00a0points on.',
+        checkTitle: 'Torch on point 1?',
+        checkText:
+          'The motors do not report their position. Kerf moves to point 1: if the torch tip sits exactly on the sheet corner, confirm. Otherwise trace again.',
+        noLaser: 'Measured with the torch tip',
+      },
       how: 'Jog the laser crosshair to the next sheet corner, then "Point here". Straight edges: only their end points. Close from 3\u00a0points on.',
       pointHere: (n: number) => `Point ${n} here`,
       removeLast: 'Delete last',
@@ -555,26 +580,29 @@ export const machineEn: typeof machineDe = {
       plasma: 'Plasma',
       laser: 'Laser crosshair',
       noLaser: 'Laser crosshair instead of plasma: enter the laser offset first,',
+      needLaser: 'To show the drill points, enter the laser offset first,',
       toOptions: 'Options ›',
       plasmaSay: (n: number) =>
         n === 1
           ? 'Kerf goes to B1 and sets a plasma dot. Hands off the table.'
           : `Kerf goes to ${n === 2 ? 'B1 and B2' : `B1 to B${n}`} and sets a plasma dot at each. Hands off the table.`,
-      plasmaValues: (amps: string, height: string, time: string) => `FineCut · ${amps}\u00a0A · ${height}\u00a0mm above the sheet · about ${time}`,
-      tick: (part: string, amps: string) => `FineCut cartridge ${part} fitted, Powermax at ${amps}\u00a0A`,
+      plasmaValues: (name: string, amps: string, height: string, time: string) => `${name ? `${name} · ` : ''}${amps}\u00a0A · ${height}\u00a0mm above the sheet · about ${time}`,
+      tick: (f: Fitting | null, amps: string, source: string) => upperFirst(`${f ? `${fitted(f)} fitted, ` : ''}${source} at ${amps}\u00a0A`),
       markAll: (n: number) => (n === 1 ? 'Mark B1' : n === 2 ? 'Mark B1 and B2' : `Mark B1–B${n}`),
       running: (i: number, n: number) => `Marking B${i} of ${n}. Hands off the table.`,
       runningKeys: 'Pause and Stop at the bottom right, as for every job.',
       doneHead: 'Now, before cutting:',
-      doneCartridge: (part: string) => `Fit the standard cartridge ${part}`,
-      doneAmps: (amps: string | null) => (amps ? `Powermax back to ${amps}\u00a0A` : "Powermax back to the job's current"),
+      doneCartridge: (f: Fitting) => `Fit the ${fitted(f, true)}`,
+      doneAmps: (amps: string | null, source: string) => upperFirst(`${source} back to ${amps ? `${amps}\u00a0A` : "the job's current"}`),
       moved: 'Taking the sheet off to drill? Set the corner again afterwards.',
       again: 'Mark again ›',
       marking: 'Marking drill points …',
-      marked: (n: number, part: string, amps: string | null) =>
-        `${n === 1 ? 'B1' : `B1–B${n}`} marked. Now fit the standard cartridge ${part}, Powermax back to ${amps ? `${amps}\u00a0A` : "the job's current"}.`,
+      marked: (n: number, f: Fitting | null, amps: string | null, source: string) =>
+        `${n === 1 ? 'B1' : `B1–B${n}`} marked. Now ${f ? `fit the ${fitted(f, true)}, ` : 'set the '}${source} back to ${amps ? `${amps}\u00a0A` : "the job's current"}.`,
       stopped: 'Marking stopped',
       needTick: 'Confirm cartridge and current first.',
+      needTickNozzle: 'Confirm nozzle and current first.',
+      needTickAmps: 'Confirm the current first.',
       needSurface: 'Probe the surface first.',
       noProbe: 'This job does not probe: mark with the laser crosshair only.',
       outside: (name: string) => `${name} lies outside the travel.`,

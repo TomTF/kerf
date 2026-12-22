@@ -31,6 +31,7 @@
   import { isHelp } from '../../lib/sketch/model';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
+  import { hasLaser } from '../../lib/machine-limits';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -419,7 +420,7 @@
               <span class="v">{ref ? th.refName[ref.how] : th.refMissing}</span>
               <Button variant="quiet" onclick={() => sketch.pickRef()}>{sketch.refFor ? th.changing : th.change}</Button>
             </div>
-            <p class="hint">{ref ? th.refWhat : th.noRefWhat}</p>
+            <p class="hint">{!ref ? th.noRefWhat : hasLaser() ? th.refWhat : th.refWhatTorch}</p>
             <div class="extra" class:open={more}>
               <p class="hint">{th.what}</p>
               <p class="hint">{th.helpWhat}</p>

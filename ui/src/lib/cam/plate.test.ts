@@ -28,6 +28,12 @@ const entry = (material: string, thickness: number): CutParams => ({
 
 const fake = vi.hoisted(() => ({ table: [] as CutParams[], warn: false, loadFails: false, nestUsed: null as unknown, hole: false, options: null as unknown }));
 
+/** The chart of the plasma source. */
+vi.mock('../profile/sources', async (original) => {
+  const real = await original<typeof import('../profile/sources')>();
+  return { ...real, sourceOf: (id: string | null) => ({ ...real.sourceOf(id)!, rows: fake.table }) };
+});
+
 vi.mock('./wasm', () => {
   class CamError extends Error {}
   /** A rectangle w × h from (0, 0); a negative size cannot be made. */
@@ -58,7 +64,6 @@ vi.mock('./wasm', () => {
     };
   };
   const cam = {
-    cutTable: () => fake.table,
     shape,
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
     /** With `fake.warn`, one planner warning in the language of the options, as the core words it. */

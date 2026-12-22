@@ -4,10 +4,12 @@
  * like the table values (`applyOverride`), so they also change the sheet fingerprint.
  */
 import { m } from '../i18n/i18n.svelte';
-import { MAX_XY_RATE } from '../machine-limits';
+import { maxXyRate } from '../machine-limits';
+import { consumableKeys, ROW_LIMITS, type Consumable } from '../profile/profile';
+import { profiles } from '../profile/profile.svelte';
 import type { CutParams } from './types';
 
-/** The values the operator may change. Current stays as the table says: it is set on the Powermax. */
+/** The values the operator may change. Current stays as the table says: it is set on the plasma source. */
 export const CUT_FIELDS = ['feed', 'volts', 'kerf', 'pierceDelay', 'pierceHeight', 'cutHeight'] as const;
 export type CutField = (typeof CUT_FIELDS)[number];
 export type CutValues = Pick<CutParams, CutField>;
@@ -26,9 +28,15 @@ export type CutOverrides = Record<string, CutOverride>;
  * of 15 mm; the fields keep the two apart (see `fieldRange`).
  */
 export const CUT_LIMITS: Record<CutField, { min: number; max: number }> = {
-  feed: { min: 50, max: MAX_XY_RATE },
+  /** Up to what the machine in use drives. */
+  feed: {
+    min: 50,
+    get max() {
+      return maxXyRate();
+    },
+  },
   volts: { min: 60, max: 200 },
-  kerf: { min: 0.3, max: 5 },
+  kerf: { min: 0.3, max: 6 },
   pierceDelay: { min: 0, max: 5 },
   pierceHeight: { min: 0.5, max: 10 },
   cutHeight: { min: 0.3, max: 9.9 },
@@ -37,22 +45,24 @@ export const CUT_LIMITS: Record<CutField, { min: number; max: number }> = {
 /** Pierce height may equal the cut height (FineCut on mild steel: 3,5 / 3,5 mm), never be below it. */
 const HEIGHT_GAP = 0;
 
-/**
- * The cut table keys: the standard cartridge and the two FineCut charts (Hypertherm "High Speed" and
- * "Low Speed"). Saved data without one is the standard cartridge.
- */
-export const CARTRIDGES = ['Standard', 'FineCut', 'FineCut langsam'] as const;
-export const STANDARD_CARTRIDGE = CARTRIDGES[0];
-export const FINECUT = CARTRIDGES[1];
-export const FINECUT_SLOW = CARTRIDGES[2];
-/** The two cartridges that exist for the Powermax45 SYNC machine torch, in the order of the switch. */
-export const KINDS = [STANDARD_CARTRIDGE, FINECUT] as const;
-/** Hypertherm part numbers of the two cartridges. */
-export const PART_NO: Record<string, string> = { [STANDARD_CARTRIDGE]: '428925', [FINECUT]: '428926' };
-/** The cartridge a table key needs: both FineCut charts use the FineCut cartridge. */
-export const kindOf = (k: string): string => (k === STANDARD_CARTRIDGE ? STANDARD_CARTRIDGE : FINECUT);
+/** The key saved data without one means: what was fitted before there was a choice. */
+const FIRST_KEY = 'Standard';
 
-export const cartridgeOf = (c: { cartridge?: string }): string => c.cartridge ?? STANDARD_CARTRIDGE;
+/**
+ * What can be fitted to the torch, from the machine profile, in the order of the switch: the two
+ * cartridges of a Powermax SYNC, the nozzles of another plasma cutter.
+ */
+export const consumables = (): readonly Consumable[] => profiles.active.plasma.consumables;
+/** The cut table keys of all of them (Hypertherm has two FineCut charts for one cartridge). */
+export const cartridgeKeys = (): string[] => consumableKeys(consumables());
+/** What is fitted unless something else is chosen. */
+export const standardKey = (): string => consumables()[0]!.key;
+/** What a table key needs fitted: both FineCut charts use the FineCut cartridge. */
+export const kindOf = (k: string): string => consumables().find((c) => c.key === k || c.slow === k)?.key ?? standardKey();
+/** Its part number, '' without one. */
+export const partNo = (k: string): string => consumables().find((c) => c.key === k)?.part ?? '';
+
+export const cartridgeOf = (c: { cartridge?: string }): string => c.cartridge ?? FIRST_KEY;
 
 /**
  * Key of a cut table entry. The standard cartridge keeps the old key, so stored values from before
@@ -60,7 +70,7 @@ export const cartridgeOf = (c: { cartridge?: string }): string => c.cartridge ??
  */
 export function cutKey(c: { torch: string; cartridge?: string; material: string; thickness: number }): string {
   const base = `${c.torch}|${c.material}|${c.thickness}`;
-  return cartridgeOf(c) === STANDARD_CARTRIDGE ? base : `${base}|${c.cartridge}`;
+  return cartridgeOf(c) === FIRST_KEY ? base : `${base}|${c.cartridge}`;
 }
 
 /**
@@ -125,7 +135,10 @@ export function readOverrides(raw: unknown): CutOverrides {
     if (values && typeof values === 'object') {
       for (const f of CUT_FIELDS) {
         const v = (values as Record<string, unknown>)[f];
-        if (typeof v === 'number' && Number.isFinite(v) && v >= CUT_LIMITS[f].min && v <= CUT_LIMITS[f].max) kept[f] = v;
+        // A feed above what the machine drives stays: the profile may change again, and the CAM
+        // core caps it as it does with the table's.
+        const max = f === 'feed' ? ROW_LIMITS.feed.max : CUT_LIMITS[f].max;
+        if (typeof v === 'number' && Number.isFinite(v) && v >= CUT_LIMITS[f].min && v <= max) kept[f] = v;
       }
     }
     // Heights that crossed over are dropped together; the table's pair is safe.

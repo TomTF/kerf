@@ -69,10 +69,19 @@ pub struct Thc {
     arc: bool,
     enable: bool,
     up: f64,
+    /// Machine Z of the sheet.
+    sheet_z: f64,
 }
 
 impl Default for Thc {
     fn default() -> Self {
+        Self::new(SHEET_Z)
+    }
+}
+
+impl Thc {
+    /// A THC over a sheet at machine Z `sheet_z`.
+    pub fn new(sheet_z: f64) -> Self {
         let defaults = [
             ("targetVolts", 120.0),
             ("deadbandVolts", 1.0),
@@ -100,11 +109,10 @@ impl Default for Thc {
             arc: false,
             enable: false,
             up: 0.0,
+            sheet_z,
         }
     }
-}
 
-impl Thc {
     fn setting(&self, name: &str) -> f64 {
         self.settings
             .get(name)
@@ -118,7 +126,7 @@ impl Thc {
         self.enable = enable;
         self.torch_on_for = if torch { self.torch_on_for + dt } else { 0.0 };
         // The correction lifts the torch (+ = up) on top of the machine's Z.
-        let gap = (mz - SHEET_Z + self.offset).max(0.0);
+        let gap = (mz - self.sheet_z + self.offset).max(0.0);
         self.arc = self.torch_on_for >= ARC_DELAY && gap <= ARC_REACH;
         // A little ripple, so the display moves like a real arc.
         let ripple = (self.up * 37.0).sin() * 0.3;

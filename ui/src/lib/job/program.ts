@@ -10,6 +10,7 @@
  */
 import { fixed } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
+import { thcOutput } from '../machine-limits';
 import { arcBlock, chainTimes, lineBlock, type Block } from './motion';
 
 export type Vec3 = [number, number, number];
@@ -117,6 +118,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   let feed = 0;
   let torch = false;
   let thc = false;
+  const thcOut = thcOutput();
   let t = 0;
   let contour = -1;
   let probedSinceOff = false;
@@ -178,13 +180,14 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
 
     const mark = (kind: MarkKind) => marks.push({ kind, at: [...pos], t, line, contour });
 
-    // THC enable is digital output P0 (M62/M64 on, M63/M65 off).
+    // THC enable is a digital output (P0 unless the machine profile says otherwise): M62/M64 on,
+    // M63/M65 off.
     const p = get('P');
-    if ((has(mc, 62) || has(mc, 64)) && (p ?? 0) === 0) {
+    if ((has(mc, 62) || has(mc, 64)) && (p ?? 0) === thcOut) {
       thc = true;
       mark('thcOn');
     }
-    if ((has(mc, 63) || has(mc, 65)) && (p ?? 0) === 0) {
+    if ((has(mc, 63) || has(mc, 65)) && (p ?? 0) === thcOut) {
       thc = false;
       mark('thcOff');
     }

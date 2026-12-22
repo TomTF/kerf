@@ -4,10 +4,11 @@
   import Icon from './Icon.svelte';
   import { backend } from '../backend';
   import type { Device, Target } from '../backend/types';
-  import { connectBlock, DEFAULT_URL, lossNote } from '../connection';
+  import { connectBlock, defaultUrl, lossNote } from '../connection';
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
+  import { profiles } from '../profile/profile.svelte';
 
   /** `start`: the side to show first (the start card asks for an address); else the one that failed or was used last. */
   let { start }: { start?: 'simulator' | 'controller' } = $props();
@@ -15,7 +16,7 @@
   // Only the first side comes from `start`; the operator switches after that.
   // svelte-ignore state_referenced_locally
   let mode = $state<'simulator' | 'controller'>(start ?? machine.failure?.target.kind ?? machine.lastTarget?.kind ?? 'controller');
-  let url = $state(machine.savedUrl || DEFAULT_URL);
+  let url = $state(machine.savedUrl || defaultUrl());
   const connected = $derived(machine.link === 'connected');
   const busy = $derived(machine.link === 'connecting' || machine.reconnect !== null);
 
@@ -62,7 +63,7 @@
 <div class="conn">
   <div class="seg" role="radiogroup" aria-label={m().connection.panel.target}>
     <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'simulator')}>Simulator</button>
-    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>Corgi</button>
+    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>{profiles.active.controller.label || m().connection.panel.controller}</button>
   </div>
   {#if mode === 'controller'}
     <label class="field">
@@ -135,7 +136,7 @@
     </p>
   {/if}
   {#if mode === 'simulator'}
-    <p class="hint">{m().connection.panel.simHint}</p>
+    <p class="hint">{m().connection.panel.simHint(profiles.active.controller.label)}</p>
   {/if}
 </div>
 

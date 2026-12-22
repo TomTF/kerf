@@ -7,7 +7,7 @@
   import { clockTime } from '../job/preflight';
   import { m } from '../i18n/i18n.svelte';
   import { sheetForm } from '../sheet-form.svelte';
-  import { TRAVEL, turnToTable } from '../machine-limits';
+  import { hasLaser, tableSize, turnToTable } from '../machine-limits';
 
   /**
    * "Neues Blech …" in Schneiden (Design-Konzept 4, 4a, S4): a rectangle W × H, a free shape to
@@ -20,8 +20,8 @@
   type Way = 'rect' | 'free' | 'last';
   let way = $state<Way>(sheetForm.free && sheetForm.last ? 'last' : 'rect');
   const lastRect = sheetForm.rect ? turnToTable(sheetForm.rect) : null;
-  let w = $state(plate.sheet.outline ? (lastRect?.w ?? TRAVEL.x[1]) : plate.sheet.w);
-  let h = $state(plate.sheet.outline ? (lastRect?.h ?? TRAVEL.y[1]) : plate.sheet.h);
+  let w = $state(plate.sheet.outline ? (lastRect?.w ?? tableSize().w) : plate.sheet.w);
+  let h = $state(plate.sheet.outline ? (lastRect?.h ?? tableSize().h) : plate.sheet.h);
   const last = $derived(sheetForm.last);
 
   /**
@@ -53,9 +53,9 @@
       </button>
       {#if way === 'rect'}
         <div class="size">
-          <NumberField label={t.width} value={w} min={50} max={TRAVEL.x[1]} onchange={(v) => (w = v)} />
+          <NumberField label={t.width} value={w} min={50} max={tableSize().w} onchange={(v) => (w = v)} />
           <span aria-hidden="true">×</span>
-          <NumberField label={t.height} value={h} min={50} max={TRAVEL.y[1]} onchange={(v) => (h = v)} />
+          <NumberField label={t.height} value={h} min={50} max={tableSize().h} onchange={(v) => (h = v)} />
         </div>
       {/if}
     </div>
@@ -70,7 +70,7 @@
         <button type="button" class="pick" role="radio" aria-checked={way === 'last'} onclick={() => (way = 'last')}>
           <span class="dot" aria-hidden="true"></span><strong>{t.last}</strong><span class="sub">· {t.lastSub(last.points.length, clockTime(last.at))}</span>
         </button>
-        <p class="text">{t.lastText}</p>
+        <p class="text">{hasLaser() ? t.lastText : t.lastTextTorch}</p>
       </div>
     {/if}
   </div>

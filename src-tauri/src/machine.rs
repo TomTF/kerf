@@ -9,6 +9,7 @@ use kerf_fluidnc::job::{self, JobEnd, Progress};
 use kerf_fluidnc::{Connection, Event, Message, Realtime};
 use kerf_i18n::pick;
 use kerf_sim::Simulator;
+use kerf_sim::machine::Config as SimConfig;
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -136,6 +137,7 @@ impl MachineState {
         &self,
         events: Arc<dyn Events>,
         target: Target,
+        sim: Option<SimConfig>,
     ) -> CmdResult<Connected> {
         let _one_at_a_time = self.connecting.lock().await;
         if let Some(live) = self.take_over(&target) {
@@ -145,14 +147,15 @@ impl MachineState {
 
         let (url, sim) = match target {
             Target::Simulator => {
-                let sim = Simulator::start(([127, 0, 0, 1], 0).into())
-                    .await
-                    .map_err(|e| {
-                        pick(
-                            format!("Simulator konnte nicht starten: {e}"),
-                            format!("The simulator could not start: {e}"),
-                        )
-                    })?;
+                let sim =
+                    Simulator::start_with(([127, 0, 0, 1], 0).into(), sim.unwrap_or_default())
+                        .await
+                        .map_err(|e| {
+                            pick(
+                                format!("Simulator konnte nicht starten: {e}"),
+                                format!("The simulator could not start: {e}"),
+                            )
+                        })?;
                 (sim.ws_url(), Some(sim))
             }
             Target::Controller { url } => (url, None),
@@ -592,13 +595,15 @@ async fn controller_name(url: String) -> Option<String> {
 /// Errors reach the UI as plain German text.
 type CmdResult<T = ()> = Result<T, String>;
 
+/// `sim`: the machine the simulator plays, from Kerf's machine profile (the default one without).
 #[tauri::command]
 pub async fn machine_connect(
     app: AppHandle,
     state: State<'_, MachineState>,
     target: Target,
+    sim: Option<SimConfig>,
 ) -> CmdResult<Connected> {
-    state.connect(Arc::new(app), target).await
+    state.connect(Arc::new(app), target, sim).await
 }
 
 /// `stop` false leaves a file job on the controller running (see [`close`]). Returns whether a

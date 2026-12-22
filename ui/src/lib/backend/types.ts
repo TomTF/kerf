@@ -86,6 +86,15 @@ export interface Device {
 
 export type Target = { kind: 'simulator' } | { kind: 'controller'; url: string };
 
+/** The machine the simulator plays (kerf-sim's `Config`), from the machine profile. */
+export interface SimConfig {
+  min: [number, number, number];
+  max: [number, number, number];
+  rapidMmMin: number;
+  stepsPerMm: [number, number, number];
+  thcOutput: number;
+}
+
 export type JobEnd =
   | { kind: 'done' }
   | { kind: 'rejected'; index: number; code: number }
@@ -104,7 +113,7 @@ export interface SessionJobEvent {
   event: JobEvent;
 }
 
-/** The UI's only way to the machine. Implemented by Tauri (real app) and a mock (browser preview). */
+/** The UI's only way to the machine. Implemented by Tauri (real app), the simulator in the browser (sim.ts) and a stand-in for screenshots (mock.ts). */
 export interface MachineBackend {
   connect(target: Target): Promise<Connected>;
   /**

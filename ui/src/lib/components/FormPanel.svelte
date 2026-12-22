@@ -1,11 +1,13 @@
 <script lang="ts">
   import Button from './Button.svelte';
+  import { formText } from '../profile/words';
   import FormPicture from './FormPicture.svelte';
   import NumberField from './NumberField.svelte';
   import { plate } from '../cam/plate.svelte';
   import { job } from '../job/job.svelte';
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
+  import { hasLaser } from '../machine-limits';
   import { nav } from '../nav.svelte';
   import { sheetForm } from '../sheet-form.svelte';
 
@@ -14,7 +16,7 @@
    * M9c, M9d): the shape large, its state in one line and what to do about it, the laser offset
    * it is measured with ("Ändern" opens the setting), and once closed the margin.
    */
-  const t = $derived(m().machine.form);
+  const t = $derived(formText());
   const f = sheetForm;
   /** The picture takes the room left over (as the job preview does), so nothing runs out below. */
   let w = $state(360);
@@ -58,7 +60,7 @@
   {:else}
     <div class="laser">
       <span>{laserSet ? t.laser : t.noLaser}</span>
-      <Button variant="quiet" onclick={() => (nav.settings = 'laser')}>{t.change}</Button>
+      {#if hasLaser()}<Button variant="quiet" onclick={() => (nav.settings = 'laser')}>{t.change}</Button>{/if}
     </div>
   {/if}
 </div>

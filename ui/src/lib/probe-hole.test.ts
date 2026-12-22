@@ -1,6 +1,7 @@
+import { sourceOf } from './profile/sources';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_OPTIONS } from './cam/plate.svelte';
-import { cam, loadCamSync } from './cam/wasm';
+import { loadCamSync } from './cam/wasm';
 import { readProgram } from './job/program';
 import {
   CLEAR_CHECKED,
@@ -127,7 +128,7 @@ describe('holeArea', () => {
 
 describe('probeHoleProgram', () => {
   it('cuts one hole centred on the spot, with a pierce and no other part', () => {
-    const cut = cam.cutTable().find((c) => c.material === 'Baustahl' && c.thickness === 3)!;
+    const cut = sourceOf('powermax45-sync')!.rows.find((c) => c.material === 'Baustahl' && c.thickness === 3)!;
     const text = probeHoleProgram({ centre: [250, 300], dia: holeDiameter(3), cut, options: { ...DEFAULT_OPTIONS } });
     const p = readProgram(text);
     expect(p.contours).toHaveLength(1);

@@ -4,14 +4,9 @@
  */
 import { minus, num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
-import { TRAVEL } from '../machine-limits';
+import { hasThc, probeSnap, TRAVEL } from '../machine-limits';
 import { arcPoints, arcTolerance, type Box, type Contour, type Program, type Vec3 } from './program';
 
-/**
- * How far (mm) the position can be off the program after a probe: half a step on X and on Y
- * (Corgi: 13.333 steps/mm), as FluidNC takes the position from the step counters.
- */
-const PROBE_SNAP = Math.hypot(0.5 / 13.333, 0.5 / 13.333);
 
 /**
  * Who can fix an error: `zero` at the machine (X/Y work zero, sheet rotation), `zeroZ` at the
@@ -74,7 +69,7 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
   for (const a of p.arcsAfterProbe) {
     // The start is off by up to half a step on X and Y. Within the arc tolerance it cannot fail;
     // beyond it, it fails or not depending on where the probe stopped.
-    if (PROBE_SNAP <= arcTolerance(a.radius)) continue;
+    if (probeSnap() <= arcTolerance(a.radius)) continue;
     findings.push({
       level: 'error',
       text: t.arcAfterProbe,
@@ -82,6 +77,9 @@ export function checkProgram(p: Program, wco: Vec3 | null): CheckResult {
       fix: 'sheet',
     });
   }
+
+  // A file made for another machine: nothing follows the sheet here, whatever it switches.
+  if (!hasThc() && p.moves.some((mv) => mv.thc)) findings.push({ level: 'hint', text: t.noThc });
 
   // 3. Inner contours before the outer contour around them.
   const order = checkOrder(p);

@@ -5,15 +5,13 @@
 import type { MachineState, Position } from './backend/types';
 import type { RunState } from './job/job.svelte';
 import { m } from './i18n/i18n.svelte';
-import { TRAVEL } from './machine-limits';
+import { jogRate, TRAVEL } from './machine-limits';
 
 export type Axis = 'x' | 'y' | 'z';
 export type Dir = 1 | -1;
 
 export const STEPS = [0.1, 1, 10, 100] as const;
 
-/** mm/min for steps and for continuous jogging. */
-export const JOG_RATE = { xy: { step: 2000, hold: 3000 }, z: { step: 500, hold: 800 } } as const;
 
 /** Keep this far from the soft limit on continuous jogs (mm). */
 const LIMIT_MARGIN = 0.5;
@@ -22,7 +20,7 @@ const LIMIT_MARGIN = 0.5;
 export const HOLD_MS = 400;
 
 function rate(axis: Axis, kind: 'step' | 'hold'): number {
-  return JOG_RATE[axis === 'z' ? 'z' : 'xy'][kind];
+  return jogRate(axis === 'z' ? 'z' : 'xy', kind);
 }
 
 export function stepJog(axis: Axis, dir: Dir, step: number): string {

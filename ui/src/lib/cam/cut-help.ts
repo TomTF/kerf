@@ -83,12 +83,20 @@ function voltsBy(cut: CutParams, dv: number): Change | null {
   return differs(to, cut.volts) ? { field: 'volts', from: cut.volts, to, pct: null } : null;
 }
 
+/** The cut height by `dh` mm, for a machine without a THC, within its range. */
+function heightBy(cut: CutParams, dh: number): Change | null {
+  const r = fieldRange('cutHeight', cut);
+  const to = Math.min(r.max, Math.max(r.min, Math.round((cut.cutHeight + dh) * 10) / 10));
+  return differs(to, cut.cutHeight) ? { field: 'cutHeight', from: cut.cutHeight, to, pct: null } : null;
+}
+
 /**
  * The suggestion per symptom, as plasma cut guides give it: dross below means too slow (faster),
  * dross on top and not through too fast (slower), a bevelled edge a torch too high (lower cut
- * voltage). Null when the value is at the edge of its range already.
+ * voltage, or without a THC a lower cut height). Null when the value is at the edge of its range
+ * already.
  */
-export function suggest(symptom: Symptom, cut: CutParams): Change | null {
+export function suggest(symptom: Symptom, cut: CutParams, thc = true): Change | null {
   switch (symptom) {
     case 'drossBelow':
       return feedBy(cut, 10);
@@ -96,6 +104,6 @@ export function suggest(symptom: Symptom, cut: CutParams): Change | null {
     case 'notThrough':
       return feedBy(cut, -10);
     case 'bevel':
-      return voltsBy(cut, -3);
+      return thc ? voltsBy(cut, -3) : heightBy(cut, -0.2);
   }
 }

@@ -1,4 +1,5 @@
 /** German texts for: Cut view, sheet dialog, plate, sheet view, library. Spread into de.ts; the English twin is cut.en.ts. */
+import { fittedDe as fitted, type Fitting } from '../fitting';
 
 const two = (n: number) => String(n).padStart(2, '0');
 
@@ -78,17 +79,19 @@ export const cutDe = {
       title: 'Material',
       torch: 'Brenner',
       cartridge: 'Kartusche',
-      cartridgeHelp: 'FineCut: für feine Konturen in dünnem Blech bis 4 mm.',
-      cartridgeLocked: 'FineCut gibt es nur für Baustahl und Edelstahl bis 4 mm.',
-      /** After a switch: another cartridge at the torch, and the current set on the Powermax. */
-      cartridgeSet: (name: string, part: string, amps: string) => `${name}-Kartusche${part ? ` ${part}` : ''} einsetzen, am Powermax ${amps} A einstellen.`,
+      /** Other plasma sources than a Powermax SYNC have nozzles (machine profile). */
+      nozzle: 'Düse',
+      /** The plasma source, when the machine profile has no name for it. */
+      source: 'Plasmaschneider',
+      /** After a switch: another cartridge or nozzle at the torch, and the current set on the plasma source. */
+      cartridgeSet: (f: Fitting, amps: string, source: string) => `${fitted(f)} einsetzen, am ${source} ${amps} A einstellen.`,
       /** FineCut has a fast and a slow chart (Hypertherm "High Speed" / "Low Speed"), same cartridge. */
       speed: 'Tempo',
       speedFast: 'Schnell',
       speedSlow: 'Langsam',
       speedHelp: 'Gleiche Kartusche. Langsam: für kleine Löcher und enge Bögen.',
-      speedSet: (amps: string) => `Am Powermax ${amps} A einstellen.`,
-      currentHint: 'am Powermax einstellen',
+      speedSet: (amps: string, source: string) => `Am ${source} ${amps} A einstellen.`,
+      currentHint: (source: string) => `am ${source} einstellen`,
       kerfShort: 'Fuge',
       change: 'Ändern',
       /** A cut rated in Fertig (other than "Gut"), at the top of the open cut data. */
@@ -111,10 +114,20 @@ export const cutDe = {
       ownPrefix: 'Eigene Werte · ',
       ownTitle: 'Eigene Werte.',
       ownHint: 'Nach einem Probeschnitt als geprüft markieren.',
-      guideTitle: 'Werte von Hypertherm.',
-      guideHint: 'Schnitttabelle 810500MU. Ein Probeschnitt entscheidet.',
+      guideTitle: (maker: string) => `Werte von ${maker}.`,
+      guideHint: (chart: string) => `Schnitttabelle ${chart}. Ein Probeschnitt entscheidet.`,
       edgeTitle: 'Zu dick zum Einstechen.',
-      edgeHint: 'Jede Außenkontur beginnt an der Blechkante (Hypertherm: Edge Start). Teile darum nahe an die Kante legen.',
+      edgeHint: (maker: string) => `Jede Außenkontur beginnt an der Blechkante (${maker}: Edge Start). Teile darum nahe an die Kante legen.`,
+      /** The same for a row of the operator's own. */
+      edgeHintOwn: 'Jede Außenkontur beginnt an der Blechkante. Teile darum nahe an die Kante legen.',
+      /** A row of the operator's own in the cut table (machine profile). */
+      rowTitle: 'Eigene Schnittwerte.',
+      estimateTitle: 'Geschätzte Werte.',
+      tooFastTitle: 'Zu schnell für die Maschine.',
+      tooFast: (max: string) => `Sie fährt höchstens ${max} mm/min, der Schnitt wird unsauber. Nimm weniger Strom.`,
+      estimateHint: 'Berechnet aus Material, Dicke und Strom. Mach zuerst einen Probeschnitt und passe die Werte an.',
+      rowNew: 'Schnittwerte anlegen',
+      rowEdit: 'Schnittwerte bearbeiten',
       edgeHoles: 'Löcher',
       edgeDrill: 'Startbohrungen',
       edgeSkip: 'Nur Außenkontur',
@@ -124,11 +137,31 @@ export const cutDe = {
       drillAt: (x: string, y: string) => `von links ${x} mm · von vorne ${y} mm`,
     },
 
+    /** The form for a row of the operator's own in the cut table (CutRowDialog). */
+    row: {
+      thickness: 'Blechdicke',
+      pierceDelay: 'Einstechzeit',
+      edgeStart: 'Zu dick zum Einstechen: Anschnitt an der Blechkante',
+      noArcOk: 'Dein Plasmaschneider meldet den Lichtbogen nicht (kein Arc OK). Die Einstechzeit muss deshalb auch die Zeit zum Zünden enthalten.',
+      manual: 'Nimm die Werte aus dem Handbuch deines Plasmaschneiders und prüfe sie mit einem Probeschnitt.',
+      taken: 'Für dieses Material und diese Dicke gibt es schon Schnittwerte.',
+      pierceLow: 'Die Einstechhöhe darf nicht unter der Schnitthöhe liegen.',
+      save: 'Speichern',
+      remove: 'Löschen',
+      removed: (material: string, mm: number) => `Schnittwerte für ${material} ${String(mm).replace('.', ',')} mm gelöscht.`,
+    },
+
     /** The cut data page (S2): each value with what it does, own values, help per cut edge. */
     cutData: {
       label: 'Schnittdaten',
       back: 'Schneiden',
-      guide: 'Werte von Hypertherm, ein Probeschnitt entscheidet',
+      guide: (maker: string) => `Werte von ${maker}, ein Probeschnitt entscheidet`,
+      guideEstimate: 'Geschätzt, mach zuerst einen Probeschnitt',
+      guideOwn: 'Eigene Schnittwerte, ein Probeschnitt entscheidet',
+      /** For a machine without a THC: the torch keeps the height it probed. */
+      cutHeightNoThc: 'Abstand beim Schneiden. Ohne THC folgt der Brenner dem Blech nicht.',
+      /** For a plasma source that does not report its arc: M3 does not wait for it. */
+      pierceNoArcOk: 'Länger, bis der Strahl sicher durch ist. Die Zeit zum Zünden zählt mit.',
       own: (n: number) => (n === 1 ? '1 Wert geändert, ↺ setzt ihn zurück' : `${n} Werte geändert, ↺ setzt einzeln zurück`),
       /** Marks the values as checked: the test cut was good. */
       testGood: 'Probeschnitt gut',
@@ -143,7 +176,7 @@ export const cutDe = {
         overburn: { name: 'Nachlauf', term: 'Overburn', effect: 'Fährt über den Anfang hinaus, damit das Teil frei ist.' },
         cutHeight: { name: 'Schnitthöhe', term: '', effect: 'Abstand beim Anschneiden, danach regelt der THC.' },
         feed: { name: 'Vorschub', term: '', effect: 'Zu langsam: Bart unten. Zu schnell: Bart oben.' },
-        current: { name: 'Strom', term: '', effect: 'Nur am Powermax einstellbar, passend zur Düse.' },
+        current: { name: 'Strom', term: '', effect: (source: string) => `Nur am ${source} einstellbar, passend zur Düse.` },
         volts: { name: 'Schneidspannung', term: 'THC-Soll', effect: 'Höher hebt den Brenner, der THC regelt danach.' },
         kerf: { name: 'Schnittbreite', term: 'Fuge', effect: 'Die Bahn läuft um die halbe Breite außen herum.' },
       },
@@ -169,8 +202,9 @@ export const cutDe = {
           drossBelow: 'Bleibt der Bart: Schnitthöhe prüfen, Düse und Elektrode ansehen.',
           drossAbove: 'Bleibt er: Schneidspannung etwas senken, dann fährt der Brenner tiefer.',
           bevel: 'Bleibt sie: Düse und Elektrode ansehen, abgenutzte Teile schneiden schräg.',
-          notThrough: (amps: string) => `Bleibt es: am Powermax ${amps} A prüfen und ob die Masseklemme fest sitzt.`,
+          notThrough: (amps: string, source: string) => `Bleibt es: am ${source} ${amps} A prüfen und ob die Masseklemme fest sitzt.`,
         },
+        drossAboveNoThc: 'Bleibt er: Schnitthöhe etwas senken.',
         propose: 'Vorschlag:',
         /** Why the cut voltage goes down. */
         lower: 'Brenner tiefer',
@@ -287,6 +321,7 @@ export const cutDe = {
       last: 'Zuletzt gemessene Form',
       lastSub: (n: number, time: string) => `${n} Punkte, ${time}`,
       lastText: 'Kerf fährt zuerst Punkt 1 an. Steht das Laserkreuz auf der Blechecke, bestätigst du an der Maschine. Sonst neu abfahren.',
+      lastTextTorch: 'Kerf fährt zuerst Punkt 1 an. Steht der Brenner auf der Blechecke, bestätigst du an der Maschine. Sonst neu abfahren.',
       take: 'Übernehmen',
       toMachine: 'Weiter zur Maschine ›',
       /** Why "Neues Blech …" is locked. */

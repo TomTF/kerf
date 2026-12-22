@@ -152,6 +152,7 @@ export const drawDe = {
         change: 'Ändern',
         changing: 'Abbrechen',
         refWhat: 'An der Maschine fährst du diesen Punkt mit dem Laserkreuz an. Das Teil liegt dabei so wie im Bild: vorne ist unten.',
+        refWhatTorch: 'An der Maschine fährst du diesen Punkt mit der Brennerspitze an. Das Teil liegt dabei so wie im Bild: vorne ist unten.',
         noRefWhat: 'Noch kein Bezug. Zwei Hilfslinien, die sich in einer Ecke treffen, geben ihn; oder „Ändern“ und einen Punkt oder Kreis antippen.',
         helpWhat: 'Hilfslinien (gestrichelt) tragen Maße, Kerf schneidet sie nicht. Eine Linie wird zur Hilfslinie über „Als Hilfslinie“, wenn sie gewählt ist.',
         asHelp: 'Als Hilfslinie',

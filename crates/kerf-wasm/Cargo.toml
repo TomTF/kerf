@@ -1,6 +1,6 @@
 [package]
 name = "kerf-wasm"
-description = "kerf-cam for the web view (WebAssembly, JSON in and out)"
+description = "kerf-cam and the simulator for the web view (WebAssembly, JSON in and out)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kerf-cam = { path = "../kerf-cam" }
+kerf-fluidnc = { path = "../kerf-fluidnc", default-features = false }
+kerf-sim = { path = "../kerf-sim", default-features = false }
 kerf-i18n.workspace = true
 wasm-bindgen = "=0.2.130"
 serde.workspace = true

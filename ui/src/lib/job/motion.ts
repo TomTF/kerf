@@ -5,12 +5,14 @@
  *
  * kerf-cam's `motion.rs` does the same for the time in the program header; both must agree.
  */
-import { ACCEL_XY, ACCEL_Z, JUNCTION_DEVIATION, MAX_XY_RATE, MAX_Z_RATE } from '../machine-limits';
+import { motionLimits, type MotionLimits } from '../machine-limits';
 
 type V3 = readonly [number, number, number];
 
-const MAX_RATE: V3 = [MAX_XY_RATE / 60, MAX_XY_RATE / 60, MAX_Z_RATE / 60];
-const MAX_ACCEL: V3 = [ACCEL_XY, ACCEL_XY, ACCEL_Z];
+/** Highest rate per axis (mm/s). */
+const maxRate = (l: MotionLimits): V3 => [l.rateXy / 60, l.rateXy / 60, l.rateZ / 60];
+/** Acceleration per axis (mm/s²). */
+const maxAccel = (l: MotionLimits): V3 => [l.accelXy, l.accelXy, l.accelZ];
 
 /** One planned move: length (mm), cruise speed (mm/s), acceleration (mm/s²), direction at its ends. */
 export interface Block {
@@ -34,7 +36,8 @@ export function lineBlock(from: V3, to: V3, rate: number): Block | null {
   const length = Math.hypot(d[0], d[1], d[2]);
   if (length < 1e-9) return null;
   const u: V3 = [d[0] / length, d[1] / length, d[2] / length];
-  return { length, speed: Math.min(rate / 60, byAxes(u, MAX_RATE)), accel: byAxes(u, MAX_ACCEL), start: u, end: u };
+  const limits = motionLimits();
+  return { length, speed: Math.min(rate / 60, byAxes(u, maxRate(limits))), accel: byAxes(u, maxAccel(limits)), start: u, end: u };
 }
 
 /**
@@ -48,10 +51,11 @@ export function arcBlock(from: V3, to: V3, cx: number, cy: number, ccw: boolean,
     const [x, y] = [(p[0] - cx) / r, (p[1] - cy) / r];
     return ccw ? [-y, x, 0] : [y, -x, 0];
   };
+  const { rateXy, accelXy } = motionLimits();
   return {
     length,
-    speed: Math.min(rate / 60, MAX_RATE[0], Math.sqrt(ACCEL_XY * r)),
-    accel: ACCEL_XY,
+    speed: Math.min(rate / 60, rateXy / 60, Math.sqrt(accelXy * r)),
+    accel: accelXy,
     start: tangent(from),
     end: tangent(to),
   };
@@ -64,9 +68,10 @@ function junction(a: V3, b: V3): number {
   if (cos < -0.999999) return Infinity; // straight on
   const d: V3 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const n = Math.hypot(d[0], d[1], d[2]);
-  const accel = byAxes([d[0] / n, d[1] / n, d[2] / n], MAX_ACCEL);
+  const limits = motionLimits();
+  const accel = byAxes([d[0] / n, d[1] / n, d[2] / n], maxAccel(limits));
   const s = Math.sqrt(0.5 * (1 - cos));
-  return Math.sqrt((accel * JUNCTION_DEVIATION * s) / (1 - s));
+  return Math.sqrt((accel * limits.junctionDeviation * s) / (1 - s));
 }
 
 /** Seconds for `length` at up to `speed`, entering at `entry`, leaving at `exit`. */

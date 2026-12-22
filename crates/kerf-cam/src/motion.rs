@@ -4,16 +4,9 @@
 //!
 //! The UI's job reader (`ui/src/lib/job/motion.ts`) does the same; both must agree.
 
-use crate::cam::{ACCEL_XY, ACCEL_Z, JUNCTION_DEVIATION, RAPID_RATE_XY, RAPID_RATE_Z};
+use crate::machine::Machine;
 
 type V3 = [f64; 3];
-
-const MAX_RATE: V3 = [
-    RAPID_RATE_XY / 60.0,
-    RAPID_RATE_XY / 60.0,
-    RAPID_RATE_Z / 60.0,
-];
-const MAX_ACCEL: V3 = [ACCEL_XY, ACCEL_XY, ACCEL_Z];
 
 /// One planned move: length (mm), cruise speed (mm/s), acceleration (mm/s²) and its direction
 /// where it starts and ends.
@@ -37,7 +30,7 @@ fn by_axes(u: V3, limit: V3) -> f64 {
 
 /// Highest speed (mm/s) at the junction from a move ending in direction `a` into one starting in
 /// direction `b` (Grbl's junction deviation).
-fn junction(a: V3, b: V3) -> f64 {
+fn junction(machine: &Machine, a: V3, b: V3) -> f64 {
     let cos = -(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
     if cos > 0.999_999 {
         return 0.0; // reverses
@@ -47,9 +40,9 @@ fn junction(a: V3, b: V3) -> f64 {
     }
     let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    let accel = by_axes([d[0] / n, d[1] / n, d[2] / n], MAX_ACCEL);
+    let accel = by_axes([d[0] / n, d[1] / n, d[2] / n], machine.max_accel());
     let s = (0.5 * (1.0 - cos)).sqrt();
-    (accel * JUNCTION_DEVIATION * s / (1.0 - s)).sqrt()
+    (accel * machine.junction_deviation * s / (1.0 - s)).sqrt()
 }
 
 /// Seconds for `length` at up to `speed`, entering at `entry`, leaving at `exit`.
@@ -68,14 +61,14 @@ fn trapezoid(length: f64, entry: f64, exit: f64, speed: f64, accel: f64) -> f64 
 }
 
 /// Seconds for a chain of moves that starts and ends standing.
-fn chain_seconds(blocks: &[Block]) -> f64 {
+fn chain_seconds(machine: &Machine, blocks: &[Block]) -> f64 {
     let n = blocks.len();
     // Entry speed of each move: at most what the junction allows, then what braking to the end
     // (backward) and accelerating from the start (forward) allow.
     let mut entry: Vec<f64> = (0..n)
         .map(|i| match i {
             0 => 0.0,
-            _ => junction(blocks[i - 1].end, blocks[i].start)
+            _ => junction(machine, blocks[i - 1].end, blocks[i].start)
                 .min(blocks[i - 1].speed)
                 .min(blocks[i].speed),
         })
@@ -105,9 +98,17 @@ pub struct Planner {
     pub pos: V3,
     chain: Vec<Block>,
     secs: f64,
+    machine: Machine,
 }
 
 impl Planner {
+    pub fn new(machine: Machine) -> Self {
+        Self {
+            machine,
+            ..Self::default()
+        }
+    }
+
     /// A straight move to `to` at `rate` mm/min (`f64::INFINITY` for a rapid: the axes decide).
     pub fn line(&mut self, to: V3, rate: f64) {
         let d = [
@@ -123,8 +124,8 @@ impl Planner {
         let u = [d[0] / length, d[1] / length, d[2] / length];
         self.chain.push(Block {
             length,
-            speed: (rate / 60.0).min(by_axes(u, MAX_RATE)),
-            accel: by_axes(u, MAX_ACCEL),
+            speed: (rate / 60.0).min(by_axes(u, self.machine.max_rate())),
+            accel: by_axes(u, self.machine.max_accel()),
             start: u,
             end: u,
         });
@@ -153,8 +154,10 @@ impl Planner {
         };
         self.chain.push(Block {
             length,
-            speed: (rate / 60.0).min(MAX_RATE[0]).min((ACCEL_XY * r).sqrt()),
-            accel: ACCEL_XY,
+            speed: (rate / 60.0)
+                .min(self.machine.max_rate()[0])
+                .min((self.machine.accel_xy * r).sqrt()),
+            accel: self.machine.accel_xy,
             start: tangent(from),
             end: tangent(to),
         });
@@ -162,7 +165,7 @@ impl Planner {
 
     /// A line that waits for the moves before it (M3, M5, G4, G38.2, G10 …): they end standing.
     pub fn sync(&mut self) {
-        self.secs += chain_seconds(&self.chain);
+        self.secs += chain_seconds(&self.machine, &self.chain);
         self.chain.clear();
     }
 
@@ -233,7 +236,7 @@ mod tests {
         p.arc([-50.0, 0.0, 0.0], (0.0, 0.0), true, 3000.0);
         p.arc([50.0, 0.0, 0.0], (0.0, 0.0), true, 3000.0);
         let v = 50.0;
-        let expected = 100.0 * std::f64::consts::PI / v + v / ACCEL_XY;
+        let expected = 100.0 * std::f64::consts::PI / v + v / Machine::default().accel_xy;
         assert!((p.seconds() - expected).abs() < 1e-9);
         // A tight one is slower than its feed: r 2 allows √(400·2) ≈ 28 mm/s.
         let mut p = Planner {

@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "corgi-powermax45",
+  "name": "Elecrow Corgi 1500 × 1000, Powermax 45 SYNC",
+  "controller": { "type": "fluidnc", "label": "Corgi", "url": "ws://192.168.0.190/" },
+  "machine": {
+    "travel": { "x": [0, 1500], "y": [0, 1000], "z": [-100, 0] },
+    "maxRate": { "x": 8000, "y": 10000, "z": 2500 },
+    "accel": { "x": 400, "y": 500, "z": 250 },
+    "stepsPerMm": { "x": 13.333, "y": 13.333, "z": 320 },
+    "junctionDeviation": 0.01,
+    "jog": { "xy": { "step": 2000, "hold": 3000 }, "z": { "step": 500, "hold": 800 } }
+  },
+  "equipment": {
+    "thc": true,
+    "thcUrl": "ws://thc-plasma.local:81/",
+    "thcOutput": 0,
+    "laser": true,
+    "arcOk": true,
+    "probeOffset": 1.5,
+    "probeFeed": 1000,
+    "torchRadius": 18,
+    "slatSpacing": 60
+  },
+  "plasma": { "source": "powermax45-sync", "rows": [] }
+}

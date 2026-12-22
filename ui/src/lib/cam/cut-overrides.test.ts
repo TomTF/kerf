@@ -1,9 +1,10 @@
+import { sourceOf } from '../profile/sources';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { KINDS, PART_NO, applyOverride, checkedText, cutKey, fieldRange, kindOf, markChecked, readOverrides, setValue } from './cut-overrides';
+import { applyOverride, checkedText, cutKey, fieldRange, consumables, kindOf, markChecked, partNo, readOverrides, setValue } from './cut-overrides';
 import { sheetFingerprint, type SheetState } from './fingerprint';
 import type { CamOptions, CutParams } from './types';
 import { cam, loadCamSync } from './wasm';
-import { MAX_XY_RATE } from '../machine-limits';
+import { maxXyRate } from '../machine-limits';
 import { locale } from '../i18n/i18n.svelte';
 
 const base: CutParams = {
@@ -40,7 +41,7 @@ describe('cut overrides', () => {
   });
 
   it('knows two cartridges: both FineCut charts need the FineCut cartridge 428926', () => {
-    expect(KINDS.map((k) => PART_NO[k])).toEqual(['428925', '428926']);
+    expect(consumables().map((c) => partNo(c.key))).toEqual(['428925', '428926']);
     expect(kindOf('Standard')).toBe('Standard');
     expect(kindOf('FineCut')).toBe('FineCut');
     expect(kindOf('FineCut langsam')).toBe('FineCut');
@@ -111,17 +112,19 @@ describe('cut overrides', () => {
   });
 
   it('never lets the feed go above what the machine can drive', () => {
-    expect(fieldRange('feed', base).max).toBe(MAX_XY_RATE);
-    expect(readOverrides({ a: { values: { feed: MAX_XY_RATE + 1 } } })).toEqual({});
-    expect(readOverrides({ a: { values: { feed: MAX_XY_RATE } } })).toEqual({ a: { values: { feed: MAX_XY_RATE } } });
+    expect(fieldRange('feed', base).max).toBe(maxXyRate());
+    // A stored feed above it stays (another machine profile may drive it); the core caps it.
+    expect(readOverrides({ a: { values: { feed: maxXyRate() + 1 } } })).toEqual({ a: { values: { feed: maxXyRate() + 1 } } });
+    expect(readOverrides({ a: { values: { feed: 1e9 } } })).toEqual({});
+    expect(readOverrides({ a: { values: { feed: maxXyRate() } } })).toEqual({ a: { values: { feed: maxXyRate() } } });
     // Only thin sheet in the chart is faster; planJob caps those feeds at the machine rate.
-    expect(cam.cutTable().filter((c) => c.feed > MAX_XY_RATE).every((c) => c.thickness <= 1.5)).toBe(true);
+    expect(sourceOf('powermax45-sync')!.rows.filter((c) => c.feed > maxXyRate()).every((c) => c.thickness <= 1.5)).toBe(true);
   });
 
   it('keeps the pierce height at or above the cut height', () => {
     expect(fieldRange('pierceHeight', base)).toEqual({ min: 1.5, max: 10 });
     expect(fieldRange('cutHeight', base)).toEqual({ min: 0.3, max: 3.8 });
-    expect(fieldRange('feed', base)).toEqual({ min: 50, max: MAX_XY_RATE });
+    expect(fieldRange('feed', base)).toEqual({ min: 50, max: maxXyRate() });
     // A stored pair that crossed over falls back to the table's pair.
     const c = applyOverride(base, { values: { pierceHeight: 1.2 } });
     expect([c.pierceHeight, c.cutHeight]).toEqual([3.8, 1.5]);
@@ -170,7 +173,7 @@ describe('own cut values in the job', () => {
       }).gcode;
 
     it('cuts with the own values, like with table values', () => {
-      const table = cam.cutTable().find((c) => cutKey(c) === cutKey(base))!;
+      const table = sourceOf('powermax45-sync')!.rows.find((c) => cutKey(c) === cutKey(base))!;
       let o = setValue(table, undefined, 'feed', 3456);
       o = setValue(table, o, 'pierceDelay', 0.7);
       o = setValue(table, o, 'pierceHeight', 4.2);
@@ -185,7 +188,7 @@ describe('own cut values in the job', () => {
     });
 
     it('drops the guide-value note once checked', () => {
-      const table = cam.cutTable().find((c) => cutKey(c) === cutKey(base))!;
+      const table = sourceOf('powermax45-sync')!.rows.find((c) => cutKey(c) === cutKey(base))!;
       const g = plan(applyOverride(table, markChecked(undefined, day)));
       expect(g).not.toContain('Richtwerte');
     });

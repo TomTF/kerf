@@ -62,6 +62,11 @@ export interface CamOptions {
   /** Distance of the table slats (mm), a machine value: a hole wider than this counts as a part for rapids. */
   slatSpacing: number;
   /**
+   * The machine the job is for (profile/): its rates set feed and time, its THC the M62/M63.
+   * Set per plan, never stored here. Missing: the machine Kerf was built for.
+   */
+  machine?: { rateXy: number; rateZ: number; accelXy: number; accelZ: number; junctionDeviation: number; thc: boolean; thcOutput: number };
+  /**
    * Language of the G-code comments, plan warnings, default part names and errors. Not stored
    * with the other options and not part of the sheet's fingerprint: a switch changes no job.
    */

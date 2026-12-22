@@ -6,6 +6,7 @@
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
+  import { hasThc } from '../machine-limits';
   import { thc } from '../thc.svelte';
   import { thcSummary } from '../thc-format';
 
@@ -59,7 +60,7 @@
   {#if detail}<p class="detail">{detail}</p>{/if}
   {#if machine.reconnect && machine.targetKind === 'controller'}<p class="detail">{lossNote()}</p>{/if}
   {#if note.head}<p class="detail">{note.head}</p>{/if}
-  <p class="thc">{thcSummary(thc)}</p>
+  {#if hasThc()}<p class="thc">{thcSummary(thc)}</p>{/if}
   <div class="actions">
     {#each actions as a (a.label)}
       {#if a.kind === 'disconnect'}

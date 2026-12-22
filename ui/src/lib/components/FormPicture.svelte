@@ -1,5 +1,6 @@
 <script lang="ts">
   import { formPicture } from '../form-picture';
+  import { formText } from '../profile/words';
   import { num } from '../i18n/format';
   import { m } from '../i18n/i18n.svelte';
   import { sheetForm } from '../sheet-form.svelte';
@@ -14,7 +15,7 @@
    */
   let { width, height, small = false }: { width: number; height: number; small?: boolean } = $props();
 
-  const t = $derived(m().machine.form);
+  const t = $derived(formText());
   const f = sheetForm;
   const foot = $derived(small || !f.closed ? 0 : 16);
   const p = $derived(

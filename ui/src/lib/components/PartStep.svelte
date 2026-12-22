@@ -10,6 +10,7 @@
   import { zeroing } from '../zeroing.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
+  import { partText } from '../profile/words';
 
   /**
    * The body of the step "Teil" for a hole pattern (Design-Konzept 6b, M10, M10b). Until the
@@ -20,7 +21,7 @@
    */
   let { sheet }: { sheet: SheetStep } = $props();
 
-  const t = $derived(m().machine.part);
+  const t = $derived(partText());
   const s = $derived(m().machine.setup);
   const corner = $derived(sheet.parts[0]!);
   const surface = $derived(sheet.parts[1]!);

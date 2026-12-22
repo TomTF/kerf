@@ -1,5 +1,6 @@
 import { createMockBackend, type MockRun } from './mock';
 import { createMockThc } from './mock-thc';
+import { createSimBackend } from './sim';
 import { tauriBackend, tauriThc } from './tauri';
 import type { MachineBackend, ThcBackend } from './types';
 
@@ -9,6 +10,13 @@ export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in
 /** Preview URL params; none outside a browser (unit tests). */
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 
+/**
+ * The params that put the machine into a state for a screenshot: a stand-in (mock.ts) plays it.
+ * Without any of them a browser has the real simulator (sim.ts), as in the web demo.
+ */
+const STAGED = ['connect', 'start', 'alarm', 'locked', 'sd', 'drop', 'adopt', 'late', 'ztop', 'feed', 'run', 'interrupted', 'ready', 'cutting', 'nothc', 'thc'];
+const sim = isTauri || typeof window === 'undefined' || STAGED.some((k) => params.has(k)) ? null : createSimBackend();
+
 // Browser preview: `?alarm` shows a soft-limit alarm, `?locked` the start lock, `?sd` a usable SD card,
 // `?drop` a link that drops and does not come back. `?start` plays the app start against a
 // controller that does not answer (`?start=wait`: the attempt never ends); the network search
@@ -16,7 +24,7 @@ const params = new URLSearchParams(typeof location === 'undefined' ? '' : locati
 // which a job runs (as after a reload mid-job); `?late=3` lets the first status report come 3 s late.
 // `?ztop` leaves the Z zero at the top of the travel, as before "Z antasten". `?feed=90` starts
 // with the feed override at 90 %.
-const mock = isTauri
+const mock = isTauri || sim
   ? null
   : createMockBackend({
       alarm: mockAlarm(params),
@@ -32,19 +40,21 @@ const mock = isTauri
       zTop: params.has('ztop'),
       feed: params.has('feed') ? Number(params.get('feed')) || 100 : undefined,
     });
-export const backend: MachineBackend = mock ?? tauriBackend;
+export const backend: MachineBackend = sim?.machine ?? mock ?? tauriBackend;
 
 // Browser preview: the THC cuts while the preview machine runs a job (`?run` holds one), so before
 // the start it is off and takes a set point; `?cutting` shows it mid-cut without a job, `?nothc` an
 // unreachable THC.
-export const thcBackend: ThcBackend = isTauri
+export const thcBackend: ThcBackend =
+  sim?.thc ??
+  (isTauri
   ? tauriThc
   : createMockThc({
       cutting: () => params.has('cutting') || !!mock?.cutting(),
       absent: params.has('nothc'),
       // `&thc=hold`: while it cuts, holding the height with the longest reason (screenshots).
       hold: params.get('thc') === 'hold',
-    });
+    }));
 
 /**
  * `?run=7&end=stop`: see MockRun. `?interrupted` stops in contour 7, `?interrupted=alarm` aborts

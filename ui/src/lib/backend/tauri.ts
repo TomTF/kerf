@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { simConfig } from '../machine-limits';
 import type { Connected, Device, MachineBackend, SessionEvent, SessionJobEvent, ThcBackend, ThcEvent, ThcSettings } from './types';
 
 /** Must match `EVENT` in src-tauri/src/machine.rs. */
@@ -7,7 +8,7 @@ const EVENT = 'machine://event';
 const JOB_EVENT = 'machine://job';
 
 export const tauriBackend: MachineBackend = {
-  connect: (target) => invoke<Connected>('machine_connect', { target }),
+  connect: (target) => invoke<Connected>('machine_connect', { target, sim: target.kind === 'simulator' ? simConfig() : null }),
   disconnect: (stop) => invoke<boolean>('machine_disconnect', { stop }),
   send: (line) => invoke('machine_send', { line }),
   realtime: (command) => invoke('machine_realtime', { command }),

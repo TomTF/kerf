@@ -195,6 +195,17 @@ class MachineStore {
     await this.#connect(target);
   }
 
+  /** Another machine profile is in use (nothing is connected then): its own addresses hold. */
+  useMachine() {
+    this.savedUrl = readSavedUrl(storage());
+    this.lastTarget = readLastTarget(storage());
+    this.failure = null;
+    this.target = null;
+    this.zero = NO_ZERO;
+    this.cutAt = null;
+    this.#setHoming(NOT_HOMED);
+  }
+
   /**
    * At app start: one attempt at the last target, no retries. Connecting only reads (status
    * polls); nothing is unlocked, reset or held.

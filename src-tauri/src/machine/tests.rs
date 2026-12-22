@@ -55,6 +55,7 @@ async fn connected(url: &str) -> (MachineState, Arc<Recorder>) {
             Target::Controller {
                 url: url.to_owned(),
             },
+            None,
         )
         .await
         .unwrap();
@@ -221,7 +222,7 @@ async fn disconnect_right_after_connect_stops_a_file_job_not_seen_yet() {
     let state = MachineState::default();
     let rec = Arc::new(Recorder::default());
     state
-        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() }, None)
         .await
         .unwrap();
     let reset = state.disconnect(true).await;
@@ -239,7 +240,7 @@ async fn a_taken_over_session_says_a_file_job_runs() {
     let sim = sim().await;
     let (state, rec) = file_job_running(&sim).await;
     let again = state
-        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() }, None)
         .await
         .unwrap();
     assert_eq!(again.session, 1);
@@ -265,7 +266,7 @@ async fn connect_to_the_same_target_during_a_job_takes_the_session_over() {
     let (state, rec) = cutting(&sim).await;
     let (_watch, mut rx) = observer(&sim.ws_url()).await;
     let again = state
-        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() }, None)
         .await
         .unwrap();
     assert_eq!(again.session, 1);
@@ -357,7 +358,7 @@ async fn job_waits_for_the_console_answer() {
     let state = MachineState::default();
     let rec = Arc::new(Recorder::default());
     state
-        .connect(rec.clone(), Target::Controller { url: ctl.ws_url() })
+        .connect(rec.clone(), Target::Controller { url: ctl.ws_url() }, None)
         .await
         .unwrap();
     let script = async {
@@ -391,7 +392,7 @@ async fn events_carry_their_session() {
     let sim = sim().await;
     let (state, rec) = connected(&sim.ws_url()).await;
     let again = state
-        .connect(rec.clone(), Target::Controller { url: sim.ws_url() })
+        .connect(rec.clone(), Target::Controller { url: sim.ws_url() }, None)
         .await
         .unwrap();
     assert_eq!(again.session, 2);

@@ -4,6 +4,7 @@
  * with the planned toolpaths: same contours, same pierce points, every end point within 0.01 mm,
  * arcs in the planned direction and the same cut length.
  */
+import { sourceOf } from '../profile/sources';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { cam, loadCamSync } from '../cam/wasm';
 import type { Placement, Toolpath, Vertex } from '../cam/types';
@@ -16,7 +17,7 @@ beforeAll(async () => {
   loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
 });
 
-const steel = (t: number) => cam.cutTable().find((c) => c.material === 'Baustahl' && c.thickness === t && c.torch === 'Maschinenbrenner')!;
+const steel = (t: number) => sourceOf('powermax45-sync')!.rows.find((c) => c.material === 'Baustahl' && c.thickness === t && c.torch === 'Maschinenbrenner')!;
 
 /** Length of the segment from `a` to `b` (line, or arc by `a.b`). */
 function segLength(a: Vertex, b: Vertex): number {

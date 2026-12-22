@@ -22,6 +22,7 @@ import { probeZeroBlock } from './jog';
 import { clockTime, FRAME_REQUIRED, xyZeroAt, type PreflightItem, type ZeroTimes } from './job/preflight';
 import { nextButton, type NextButton } from './next-state';
 import { tourMissing, type Tour } from './holes-setup';
+import { partText } from './profile/words';
 import { sameVolts } from './thc-format';
 
 export type StepId = 'home' | 'job' | 'sheet' | 'thc';
@@ -474,7 +475,7 @@ function sheetStep(f: SetupFacts, j: JobFacts, jog: string | null): SheetStep {
           : now === 'surface'
             ? ''
             : s.later;
-  const pt = m().machine.part;
+  const pt = partText();
   const tourState = (h: HoleFacts) =>
     h.tour === 'done' && h.tourAt !== null
       ? pt.touredAt(clockTime(h.tourAt))

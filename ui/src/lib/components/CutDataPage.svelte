@@ -5,12 +5,16 @@
   import CutEdge from './CutEdge.svelte';
   import NumberField from './NumberField.svelte';
   import { cutRow, GROUPS, suggest, SYMPTOMS, type CutRow, type RowId, type Symptom } from '../cam/cut-help';
-  import { checkedText, fieldRange } from '../cam/cut-overrides';
+  import { checkedText, fieldRange, standardKey } from '../cam/cut-overrides';
   import { DEFAULT_OPTIONS, plate, type CutBefore } from '../cam/plate.svelte';
   import { num } from '../i18n/format';
   import { dataName, m } from '../i18n/i18n.svelte';
+  import { hasThc } from '../machine-limits';
   import { nav } from '../nav.svelte';
   import { notice, undoAction } from '../notice.svelte';
+  import { profiles } from '../profile/profile.svelte';
+  import { sourceOf } from '../profile/sources';
+  import { sourceName } from '../profile/words';
 
   /**
    * The cut data of the chosen material (Design-Konzept section 5, S2): the values in the order of
@@ -22,6 +26,7 @@
   let { onclose }: { onclose: () => void } = $props();
 
   const t = $derived(m().cut.cutData);
+  const chart = $derived(sourceOf(profiles.active.plasma.source));
   const cut = $derived(plate.cut);
   const table = $derived(plate.tableCut);
   const cutName = $derived(`${dataName(plate.material)} ${num(plate.thickness, 3)} mm`);
@@ -29,7 +34,9 @@
   const rows = $derived.by(() => {
     if (!cut || !table) return null;
     const row = (id: RowId) => cutRow(id, cut, table, overburn);
-    return { pierce: GROUPS.pierce.map(row), end: GROUPS.end.map(row), cut: GROUPS.cut.map(row) };
+    // The cut voltage is the THC's set point: without one it does nothing.
+    const cutting = GROUPS.cut.filter((id) => id !== 'volts' || hasThc());
+    return { pierce: GROUPS.pierce.map(row), end: GROUPS.end.map(row), cut: cutting.map(row) };
   });
   // The overburn is one value for every material: it is not this material's change, and
   // "Zurücksetzen" leaves it (its own ↺ sets it back).
@@ -42,7 +49,7 @@
     const seen = nav.cutHelp?.rating;
     if (seen) untrack(() => pick(seen));
   });
-  const change = $derived(symptom && cut ? suggest(symptom, cut) : null);
+  const change = $derived(symptom && cut ? suggest(symptom, cut, hasThc()) : null);
   /** The suggestion taken over, until another edge is picked; its undo in the box. */
   let applied = $state<{ symptom: Symptom; name: string; to: number; unit: string; before: CutBefore } | null>(null);
 
@@ -99,8 +106,16 @@
   /** `+10 %`, `−10 %`, or why the cut voltage changes. */
   const why = (pct: number | null) => (pct === null ? t.help.lower : `${pct > 0 ? '+' : '−'}${Math.abs(pct)} %`);
   const tip = (s: Symptom) => {
+    if (s === 'drossAbove' && !hasThc()) return t.help.drossAboveNoThc;
     const x = t.help.tip[s];
-    return typeof x === 'function' ? x(n(cut?.current ?? 0)) : x;
+    return typeof x === 'function' ? x(n(cut?.current ?? 0), sourceName()) : x;
+  };
+  /** What a value does, on this machine. */
+  const effectOf = (id: RowId) => {
+    if (id === 'cutHeight' && !hasThc()) return t.cutHeightNoThc;
+    if (id === 'pierceDelay' && !profiles.active.equipment.arcOk) return t.pierceNoArcOk;
+    const x = t.rows[id].effect;
+    return typeof x === 'function' ? x(sourceName()) : x;
   };
 </script>
 
@@ -110,7 +125,7 @@
   <div class="row" class:hit={change?.field === r.id}>
     <div class="text">
       <span class="name">{text.name}{#if text.term}&nbsp;<small>({text.term})</small>{/if}</span>
-      <span class="effect">{text.effect}</span>
+      <span class="effect">{effectOf(r.id)}</span>
       {#if r.id === 'overburn'}<span class="scope">{t.allMaterials}</span>{/if}
     </div>
     <div class="value" class:own={r.changed}>
@@ -129,10 +144,10 @@
 <div class="page">
   <header class="head">
     <Button variant="text" onclick={onclose}>‹ {t.back}</Button>
-    <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}{#if cut.cartridge !== 'Standard'}&nbsp;· {dataName(cut.cartridge)}{/if}</span>{/if}</h2>
+    <h2><strong>{cutName}</strong>{#if cut}<span class="torch">&nbsp;· {dataName(cut.torch)}{#if cut.cartridge !== standardKey() || (chart && !chart.keepCartridge)}&nbsp;· {dataName(cut.cartridge)}{/if}</span>{/if}</h2>
     <span class="spacer"></span>
     <span class="state" class:ok={cut?.checked && plate.cutOverride?.checkedAt}>
-      {#if cut?.checked && plate.cutOverride?.checkedAt}✓ {checkedText(plate.cutOverride.checkedAt)}{:else if changed}{t.own(changed)}{:else}{t.guide}{/if}
+      {#if cut?.checked && plate.cutOverride?.checkedAt}✓ {checkedText(plate.cutOverride.checkedAt)}{:else if changed}{t.own(changed)}{:else}{plate.ownRow ? t.guideOwn : chart ? t.guide(chart.maker) : t.guideEstimate}{/if}
     </span>
     {#if cut && !plate.cutOverride?.checkedAt}<Button label={t.testGoodLabel} onclick={testGood}>{t.testGood}</Button>{/if}
     <Button variant="quiet" label={t.resetLabel} disabled={changed === 0} onclick={resetAll}>{t.reset}</Button>
@@ -180,7 +195,7 @@
             </p>
             <Button variant="primary" label={t.help.applyLabel(name(change.field), n(change.to), unit, cutName)} onclick={take}>{t.help.apply}</Button>
           {:else}
-            <p>{t.help.atEdge(name(symptom === 'bevel' ? 'volts' : 'feed'))}</p>
+            <p>{t.help.atEdge(name(symptom !== 'bevel' ? 'feed' : hasThc() ? 'volts' : 'cutHeight'))}</p>
           {/if}
           <p class="muted">{tip(symptom)}</p>
         </div>

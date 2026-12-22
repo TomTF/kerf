@@ -1,8 +1,10 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { drillMarks, FINECUT_PART, STANDARD_PART } from '../drill-marks.svelte';
-  import { MARK_AMPS, MARK_HEIGHT, dotSeconds } from '../drill-marks';
-  import { m } from '../i18n/i18n.svelte';
+  import { drillMarks } from '../drill-marks.svelte';
+  import { dotSeconds } from '../drill-marks';
+  import { dataName, m } from '../i18n/i18n.svelte';
+  import { hasLaser } from '../machine-limits';
+  import { sourceName } from '../profile/words';
   import { num } from '../i18n/format';
   import { nav } from '../nav.svelte';
   import { sheetForm } from '../sheet-form.svelte';
@@ -31,7 +33,7 @@
 </script>
 
 <div class="open" role="group" aria-label={t.name}>
-  {#if sheetForm.laserSet && !busy}
+  {#if sheetForm.laserSet && drillMarks.marks && !busy}
     <div class="seg way" role="radiogroup" aria-label={t.name}>
       {#each [['plasma', t.plasma], ['laser', t.laser]] as const as [w, label] (w)}
         <button type="button" role="radio" aria-checked={drillMarks.way === w} class:sel={drillMarks.way === w} onclick={() => drillMarks.setWay(w)}
@@ -49,25 +51,28 @@
     {:else if plasmaDone}
       <p class="head">{t.doneHead}</p>
       <ul class="todo">
-        <li>{t.doneCartridge(STANDARD_PART)}</li>
-        <li>{t.doneAmps(drillMarks.amps)}</li>
+        {#if drillMarks.jobFitting}<li>{t.doneCartridge(drillMarks.jobFitting)}</li>{/if}
+        <li>{t.doneAmps(drillMarks.amps, sourceName())}</li>
       </ul>
       <p class="meta">{t.moved}</p>
       <div><Button variant="text" onclick={() => (drillMarks.again = true)}>{t.again}</Button></div>
-    {:else}
+    {:else if drillMarks.marks}
+      {@const mark = drillMarks.marks}
       <p class="say">{t.plasmaSay(n)}</p>
-      <p class="facts">{t.plasmaValues(num(MARK_AMPS, 0), num(MARK_HEIGHT, 1), clock(dotSeconds(n)))}</p>
+      <p class="facts">{t.plasmaValues(drillMarks.markFitting ? dataName(mark.consumable) : '', num(mark.amps, 0), num(mark.height, 1), clock(dotSeconds(n)))}</p>
       <label class="tick">
         <input type="checkbox" checked={drillMarks.ticked} onchange={(e) => (drillMarks.ticked = e.currentTarget.checked)} />
-        <span>{t.tick(FINECUT_PART, num(MARK_AMPS, 0))}</span>
+        <span>{t.tick(drillMarks.markFitting, num(mark.amps, 0), sourceName())}</span>
       </label>
       <Button variant="primary" disabled={!!drillMarks.plasmaBlock} onclick={() => void drillMarks.mark()}><span class="moves-dot"></span>{t.markAll(n)}</Button>
       <!-- Why it waits, when it is not the tick right above (which says it itself). -->
-      {#if drillMarks.plasmaBlock && drillMarks.plasmaBlock !== t.needTick}<p class="meta">{drillMarks.plasmaBlock}</p>{/if}
-      {#if !sheetForm.laserSet}
+      {#if drillMarks.plasmaBlock && drillMarks.plasmaBlock !== drillMarks.needTick}<p class="meta">{drillMarks.plasmaBlock}</p>{/if}
+      {#if hasLaser() && !sheetForm.laserSet}
         <p class="meta">{t.noLaser} <button type="button" class="to" onclick={() => (nav.settings = 'laser')}>{t.toOptions}</button></p>
       {/if}
     {/if}
+  {:else if !sheetForm.laserSet}
+    <p class="meta">{t.needLaser} <button type="button" class="to" onclick={() => (nav.settings = 'laser')}>{t.toOptions}</button></p>
   {:else if laserDone}
     <p class="say">{t.allPunched(n)}</p>
     <p class="meta">{t.moved}</p>

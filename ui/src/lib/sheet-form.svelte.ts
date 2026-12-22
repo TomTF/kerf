@@ -33,11 +33,14 @@ import {
   type Crossing,
   type Pt,
 } from './sheet-shape';
+import { hasLaser } from './machine-limits';
+import { profiles } from './profile/profile.svelte';
 import { zeroing } from './zeroing.svelte';
 
 const KEY = 'kerf.form';
-const LASER_KEY = 'kerf.laser';
-const LASER_META_KEY = 'kerf.laser.meta';
+/** Measured at the machine, so kept per machine profile. */
+const laserKey = () => profiles.key('kerf.laser');
+const laserMetaKey = () => profiles.key('kerf.laser.meta');
 const LASER_USE_KEY = 'kerf.laser.use';
 
 /** What goes onto the corner, or round the outline: the laser crosshair or the torch (Optionen). */
@@ -128,7 +131,9 @@ class SheetForm {
   last = $state<Saved['last']>(null);
   rect = $state<Saved['rect']>(null);
   /** The laser crosshair's offset to the torch (mm): a point is the torch position plus it. */
-  laser = $state({ x: 0, y: 0 });
+  #laser = $state({ x: 0, y: 0 });
+  /** The offset in use: none on a machine without a laser crosshair, whatever was entered once. */
+  laser = $derived(hasLaser() ? this.#laser : { x: 0, y: 0 });
   /** The laser offset the points were traced with; null without points. */
   tracedWith = $state<Offset | null>(null);
   laserMeta = $state<LaserMeta>({ at: null, checkedAt: null, thickness: null });
@@ -163,14 +168,28 @@ class SheetForm {
     if (s.last && isPts(s.last.points) && s.last.points.length >= 3 && finite(s.last.at)) this.last = s.last;
     if (s.rect && finite(s.rect.w) && finite(s.rect.h)) this.rect = s.rect;
     if (s.tracedWith && finite(s.tracedWith.x) && finite(s.tracedWith.y)) this.tracedWith = { x: s.tracedWith.x, y: s.tracedWith.y };
-    const l = read<{ x: number; y: number }>(LASER_KEY);
-    if (finite(l.x) && finite(l.y)) this.laser = { x: l.x, y: l.y };
-    const lm = read<LaserMeta>(LASER_META_KEY);
-    const time = (v: unknown) => (finite(v) ? v : null);
-    this.laserMeta = { at: time(lm.at), checkedAt: time(lm.checkedAt), thickness: time(lm.thickness) };
+    this.#readLaser();
     const use = read<{ corner?: unknown; trace?: unknown }>(LASER_USE_KEY);
     if (use.corner === 'torch') this.cornerBy = 'torch';
     if (use.trace === 'torch') this.traceBy = 'torch';
+  }
+
+  #readLaser() {
+    const l = read<{ x: number; y: number }>(laserKey());
+    this.#laser = finite(l.x) && finite(l.y) ? { x: l.x, y: l.y } : { x: 0, y: 0 };
+    const lm = read<LaserMeta>(laserMetaKey());
+    const time = (v: unknown) => (finite(v) ? v : null);
+    this.laserMeta = { at: time(lm.at), checkedAt: time(lm.checkedAt), thickness: time(lm.thickness) };
+  }
+
+  /**
+   * Another machine profile is in use: its own laser offset holds, and a shape traced on the other
+   * machine is checked at point 1 before it counts.
+   */
+  useMachine() {
+    this.#readLaser();
+    if (this.taken) this.taken = { ...this.taken, recheck: true };
+    this.#save();
   }
 
   /** Optionen: laser crosshair or torch for the corner and for "Umriss abfahren"; kept. */
@@ -523,11 +542,11 @@ class SheetForm {
    */
   setLaser(x: number, y: number, meta?: LaserMeta) {
     const changed = x !== this.laser.x || y !== this.laser.y;
-    this.laser = { x, y };
-    write(LASER_KEY, this.laser);
+    this.#laser = { x, y };
+    write(laserKey(), this.#laser);
     // Typed in: a new value nobody checked yet. A measured one comes with its own facts.
     if (meta || changed) this.laserMeta = meta ?? { at: Date.now(), checkedAt: null, thickness: null };
-    write(LASER_META_KEY, this.laserMeta);
+    write(laserMetaKey(), this.laserMeta);
     if (this.taken && this.tracedWith && !sameOffset(this.tracedWith, this.laser)) {
       this.taken = { ...this.taken, recheck: true };
       this.#save();

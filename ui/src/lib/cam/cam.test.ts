@@ -1,3 +1,4 @@
+import { sourceOf } from '../profile/sources';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { checkProgram } from '../job/checks';
 import { readProgram } from '../job/program';
@@ -13,7 +14,7 @@ beforeAll(async () => {
   loadCamSync(readFileSync(new URL('../wasm/pkg/kerf_wasm_bg.wasm', import.meta.url)));
 });
 
-const steel3 = () => cam.cutTable().find((c) => c.material === 'Baustahl' && c.thickness === 3)!;
+const steel3 = () => sourceOf('powermax45-sync')!.rows.find((c) => c.material === 'Baustahl' && c.thickness === 3)!;
 
 describe('kerf-cam in the web view', () => {
   it('builds templates and reports bad dimensions in German', () => {

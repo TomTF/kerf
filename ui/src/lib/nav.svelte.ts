@@ -14,7 +14,8 @@ export interface CutHelp {
  * Requests between views that do not know each other. App opens the view for each; taken and cleared
  * by SettingsView:
  * - `settings`: open Einstellungen, taken by SettingsView: `address` from the chip menu (the machine
- *   card on "Corgi"), `laser` from "Ändern" beside the laser offset (its card in view);
+ *   connection on the controller), `laser` from "Ändern" beside the laser offset, `plasma` or `axes`
+ *   after the first start (what is left to enter);
  * By MachineView:
  * - `jobTab`: the job progress in the status bar asks for the job tab of Maschine. App opens
  *   the machine view for it (and closes the preview);
@@ -22,4 +23,4 @@ export interface CutHelp {
  * - `cutHelp`: open the cut data for a cut rated in Fertig (see CutHelp); kept until the cut data
  *   are closed again.
  */
-export const nav = $state({ settings: null as 'address' | 'laser' | null, jobTab: false, cutHelp: null as CutHelp | null });
+export const nav = $state({ settings: null as 'address' | 'laser' | 'plasma' | 'axes' | null, jobTab: false, cutHelp: null as CutHelp | null });

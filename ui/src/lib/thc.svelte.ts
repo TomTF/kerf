@@ -4,11 +4,14 @@ import type { MachineStatus, ThcSettings, ThcStatus, ThcTarget } from './backend
 import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { machine } from './machine.svelte';
+import { hasThc } from './machine-limits';
+import { profiles } from './profile/profile.svelte';
 import { RestWatch } from './rest-watch';
 import { reloadPageOnHotUpdate } from './hot-reload';
 
-export const DEFAULT_THC_URL = 'ws://thc-plasma.local:81/';
-const URL_KEY = 'kerf.thcUrl';
+/** The address the machine profile suggests; '' if it knows none. */
+export const defaultThcUrl = () => profiles.active.equipment.thcUrl;
+const urlKey = () => profiles.key('kerf.thcUrl');
 /** Ten reports a second come from the THC; this much silence means its values are old. */
 const STALE_AFTER_MS = 1500;
 /** After this much silence the connection counts as lost, even without word from the backend. */
@@ -24,9 +27,9 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function readUrl(): string {
   try {
-    return localStorage.getItem(URL_KEY) || DEFAULT_THC_URL;
+    return localStorage.getItem(urlKey()) || defaultThcUrl();
   } catch {
-    return DEFAULT_THC_URL;
+    return defaultThcUrl();
   }
 }
 
@@ -80,9 +83,15 @@ class ThcStore {
     return this.off && !job.busy && machine.status?.state.kind === 'idle';
   }
 
-  /** Called when the machine connection changes. */
+  /** Called when the machine connection changes. A machine without a THC has nothing to follow. */
   follow(kind: 'simulator' | 'controller' | null) {
-    const want: ThcTarget | null = kind === 'simulator' ? { kind: 'simulator' } : kind === 'controller' ? { kind: 'url', url: this.url } : null;
+    const want: ThcTarget | null = !hasThc()
+      ? null
+      : kind === 'simulator'
+        ? { kind: 'simulator' }
+        : kind === 'controller' && this.url
+          ? { kind: 'url', url: this.url }
+          : null;
     if (JSON.stringify(want) === JSON.stringify(this.#wanted)) return;
     this.#wanted = want;
     if (want) void this.#connect(want);
@@ -91,9 +100,9 @@ class ThcStore {
 
   /** Changes the THC address (real THC only) and connects there. */
   setUrl(url: string) {
-    this.url = url.trim() || DEFAULT_THC_URL;
+    this.url = url.trim() || defaultThcUrl();
     try {
-      localStorage.setItem(URL_KEY, this.url);
+      localStorage.setItem(urlKey(), this.url);
     } catch {
       // Private mode: the address is just not remembered.
     }
@@ -101,6 +110,12 @@ class ThcStore {
       this.#wanted = { kind: 'url', url: this.url };
       void this.#connect(this.#wanted);
     }
+  }
+
+  /** Another machine profile is in use: its THC's address holds, and the last report was another's. */
+  useMachine() {
+    this.url = readUrl();
+    this.last = null;
   }
 
   /** The machine was seen at rest or was reset: a torch that was on last is off now. */

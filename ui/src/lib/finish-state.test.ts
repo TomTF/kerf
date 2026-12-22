@@ -69,8 +69,8 @@ vi.mock('./backend', () => {
 });
 
 /** The CAM core: one rectangle part, and a job with Kerf's head lines for the cut data. */
-vi.mock('./cam/wasm', () => {
-  class CamError extends Error {}
+/** The chart of the plasma source. */
+vi.mock('./profile/sources', async (original) => {
   const entry = (thickness: number): CutParams => ({
     torch: 'Maschinenbrenner',
     cartridge: 'Standard',
@@ -85,6 +85,12 @@ vi.mock('./cam/wasm', () => {
     volts: 120,
     checked: false,
   });
+  const real = await original<typeof import('./profile/sources')>();
+  return { ...real, sourceOf: (id: string | null) => ({ ...real.sourceOf(id)!, rows: [entry(3), entry(5)] }) };
+});
+
+vi.mock('./cam/wasm', () => {
+  class CamError extends Error {}
   const shape = (t: Template): Shape => {
     if (t.kind !== 'rect') throw new CamError('Maße ungültig');
     return {
@@ -100,7 +106,6 @@ vi.mock('./cam/wasm', () => {
     };
   };
   const cam = {
-    cutTable: () => [entry(3), entry(5)],
     shape,
     placed: (p: Placement): Shape => ({ outer: { verts: p.shape.outer.verts.map((v) => ({ ...v, x: v.x + p.x, y: v.y + p.y })) }, holes: [] }),
     // The parts' places in a comment: another layout is another job.
