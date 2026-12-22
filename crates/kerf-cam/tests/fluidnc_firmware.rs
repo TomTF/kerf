@@ -406,13 +406,17 @@ fn every_job_is_cut_as_planned() {
 #[test]
 #[ignore = "needs FluidNC: npm run test:fluidnc"]
 fn random_jobs_are_cut_as_planned() {
+    random_jobs(&config(), 40);
+}
+
+fn random_jobs(config: &str, many: u64) {
     let (from, to) = std::env::var("KERF_SEEDS")
         .ok()
         .and_then(|s| {
             let (a, b) = s.split_once("..")?;
             Some((a.parse().ok()?, b.parse().ok()?))
         })
-        .unwrap_or((0u64, 40u64));
+        .unwrap_or((0u64, many));
     const THREADS: u64 = 6;
     let all: Vec<String> = std::thread::scope(|s| {
         let threads: Vec<_> = (0..THREADS)
@@ -420,7 +424,7 @@ fn random_jobs_are_cut_as_planned() {
                 s.spawn(move || {
                     (from..to)
                         .filter(|n| n % THREADS == t)
-                        .flat_map(random_job)
+                        .flat_map(|n| random_job(n, config))
                         .collect::<Vec<_>>()
                 })
             })
@@ -433,16 +437,16 @@ fn random_jobs_are_cut_as_planned() {
     no_faults("random jobs", &all);
 }
 
-fn random_job(seed: u64) -> Vec<String> {
+fn random_job(seed: u64, config: &str) -> Vec<String> {
     let j = random::job(seed);
     let p = plan(&j.parts, &j.cut, &j.options);
     if p.toolpaths.is_empty() {
         return Vec::new();
     }
-    let watched = config().replace("soft_limits: false", "soft_limits: true");
+    let watched = config.replace("soft_limits: false", "soft_limits: true");
     let r = run(
         // One name per thread is enough, the files are written again for each job.
-        &format!("random-{}", seed % 6),
+        &format!("random-{}-{}", config.len(), seed % 6),
         &watched,
         &program("Test", &p, &j.cut, &j.options).unwrap(),
         &[
@@ -500,12 +504,12 @@ fn other_machines_run_too() {
 }
 
 /// Speed (mm/min) over the middle half of a cut from X100 Y100.
-fn speed(name: &str, cut: &str) -> f64 {
+fn speed(name: &str, config: &str, cut: &str) -> f64 {
     let g = format!(
         "G17 G21 G90 G94\nG0 X100 Y100 Z6\nG38.2 Z-8 F1000\nG10 L20 P1 Z-1.5\n\
          G0 X100 Y100 Z3\nM3 S1000\n{cut}\nM5\nG0 Z15\nM30\n"
     );
-    let r = run(name, &config(), &g, &[]);
+    let r = run(name, config, &g, &[]);
     assert_eq!((r.end.as_str(), r.refused), ("done", None));
     let from = r.events.iter().position(|e| e.what == "torch_on").unwrap();
     let way: Vec<&Event> = r.events[from..]
@@ -524,7 +528,7 @@ fn speed(name: &str, cut: &str) -> f64 {
 #[test]
 #[ignore = "needs FluidNC: npm run test:fluidnc"]
 fn known_slow_feeds_run_too_fast() {
-    let v = |f: u32| speed(&format!("slow-{f}"), &format!("G1 X160 F{f}"));
+    let v = |f: u32| speed(&format!("slow-{f}"), &config(), &format!("G1 X160 F{f}"));
     assert!((v(250) - 250.0).abs() < 3.0);
     assert!((v(102) - SLOWEST).abs() < 3.0);
     assert!((v(60) - SLOWEST).abs() < 3.0);
@@ -539,6 +543,7 @@ fn known_small_circles_run_too_slow() {
     let v = |r: f64| {
         speed(
             &format!("circle-{r}"),
+            &config(),
             &format!("G3 X100 Y100 I-{r} J0 F3500"),
         )
     };
@@ -546,6 +551,22 @@ fn known_small_circles_run_too_slow() {
     println!("r 6.6: {small:.0}, r 100: {large:.0} mm/min");
     assert!((0.4..0.65).contains(&(small / 3500.0)), "{small}");
     assert!(large > 0.95 * 3500.0, "{large}");
+}
+
+/// Settings that bring the small circles up to their feed, found by trying (not on the machine
+/// yet, Hardware-ToDo H26). The acceleration allows about 3080 mm/min on this circle. The cuts lie
+/// as close to the plan as before.
+#[test]
+#[ignore = "needs FluidNC: npm run test:fluidnc"]
+fn small_circles_with_coarser_arcs_keep_their_feed() {
+    let c = config()
+        .replace("arc_tolerance_mm: 0.002", "arc_tolerance_mm: 0.01")
+        .replace("junction_deviation_mm: 0.01", "junction_deviation_mm: 0.02");
+    assert!(c.contains("arc_tolerance_mm: 0.01") && c.contains("junction_deviation_mm: 0.02"));
+    let v = speed("circle-coarse", &c, "G3 X100 Y100 I-6.6 J0 F3500");
+    println!("r 6.6: {v:.0} mm/min");
+    assert!(v > 0.85 * 3500.0, "{v}");
+    random_jobs(&c, 24);
 }
 
 // ---------------------------------------------------------------------------------------------
