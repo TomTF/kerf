@@ -1,0 +1,63 @@
+# Everything that can be tested without the machine, on every push and pull request.
+name: Tests
+
+on:
+  push:
+    branches-ignore: [gh-pages]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: Rust and the desktop app
+    # The app is released for Windows.
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: cargo fmt --all --check
+      # The app takes the built UI in.
+      - run: npm run build:ui
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  ui:
+    name: UI and whole ways in the browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: npm run check
+      - run: npm test
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-tests
+          path: target/e2e
+          if-no-files-found: ignore
+
+  firmware:
+    name: G-code on the real FluidNC
+    # g++ 13, as tools/fluidnc-host needs it.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/kerf-fluidnc-host
+          key: fluidnc-host-${{ hashFiles('tools/fluidnc-host/**') }}
+      - run: npm run test:fluidnc

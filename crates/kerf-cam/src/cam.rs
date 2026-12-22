@@ -19,6 +19,9 @@ use cavalier_contours::core::math::Vector2;
 use cavalier_contours::polyline::{PlineSource, Polyline};
 use serde::{Deserialize, Serialize};
 
+/// X and Y (mm).
+type Pt = (f64, f64);
+
 /// Pierce points stay this far from the part edge (mm): the pierce crater is about 3 mm wide.
 const PIERCE_CLEAR: f64 = 2.5;
 /// Start hole for a sheet too thick to pierce (mm): drilled before the job, the torch starts over
@@ -580,18 +583,17 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     // A sheet too thick to pierce: where each outline's lead from the edge starts and where it
     // reaches the outline, so the order sees the real rapids (the final lead may differ a little,
     // it faces the next part).
-    let edge_pre: std::collections::HashMap<usize, ((f64, f64), (f64, f64))> =
-        if edge && !o.holes_only {
-            prepared
-                .iter()
-                .filter_map(|(i, _, c)| {
-                    let t = edge_outer(*i, c, sheet, centre(c), cut, o, &others[*i])?;
-                    Some((*i, (t.pierce, (t.path.verts[0].x, t.path.verts[0].y))))
-                })
-                .collect()
-        } else {
-            Default::default()
-        };
+    let edge_pre: std::collections::HashMap<usize, (Pt, Pt)> = if edge && !o.holes_only {
+        prepared
+            .iter()
+            .filter_map(|(i, _, c)| {
+                let t = edge_outer(*i, c, sheet, centre(c), cut, o, &others[*i])?;
+                Some((*i, (t.pierce, (t.path.verts[0].x, t.path.verts[0].y))))
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
     let mut out = Vec::new();
     let mut at = (0.0, 0.0);
     let mut done: Vec<BBox> = Vec::new();
@@ -1399,7 +1401,7 @@ fn edge_outer(
     // part with other parts between it and the nearest side starts from another side.
     // Of about equally short ones, the one facing the next part (`towards`): the rapid from the
     // part's end, at its start, then does not cross the part just cut.
-    let mut cands: Vec<(f64, f64, usize, f64, (f64, f64))> = Vec::new();
+    let mut cands: Vec<(f64, f64, usize, f64, Pt)> = Vec::new();
     for i in 0..n {
         let (a, b) = (cw.verts[i], cw.verts[(i + 1) % n]);
         let m = ((segment_length(a, b) / step).ceil() as usize).max(1);
