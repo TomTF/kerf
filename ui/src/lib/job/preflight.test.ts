@@ -97,7 +97,7 @@ describe('zeroAxes', () => {
     expect(zeroAxes('g10 l20 p1 y-1.5')).toEqual(['y']);
     expect(zeroAxes('G10 L20 P2 X0')).toEqual([]);
     // A zero put on a given machine position (the free sheet shape's corner).
-    expect(zeroAxes('G10 L2 P1 X200 Y280')).toEqual(['x', 'y']);
+    expect(zeroAxes('G10 L2 P1 X200 Y280 G21')).toEqual(['x', 'y']);
     expect(zeroAxes('G0 X0 Y0')).toEqual([]);
   });
 });

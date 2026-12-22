@@ -8,6 +8,7 @@ import { TRAVEL } from '../machine-limits';
 import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
 import { checkProgram, type Finding } from './checks';
+import { frameLines } from './frame';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
 import { endReason, endText, lineEnds, openContour, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind, type RunNote } from './run';
 import type { RestMade } from './preflight';
@@ -610,15 +611,7 @@ class JobStore {
     }
     // Z15 above work zero may be above the top of travel when the zero sits high.
     const z = Math.min(FRAME_Z, TRAVEL.z[1] - FRAME_TOP_MARGIN - wco[2]);
-    const lines = [
-      'G90 G21 G54',
-      `G0 Z${n(z)}`,
-      `G0 X${n(x0)} Y${n(y0)}`,
-      `G0 X${n(x1)}`,
-      `G0 Y${n(y1)}`,
-      `G0 X${n(x0)}`,
-      `G0 Y${n(y0)}`,
-    ];
+    const lines = frameLines({ minX: x0, minY: y0, maxX: x1, maxY: y1 }, z);
     await this.#send(lines, lines.map(() => 0), 'stream', 'frame', () => m().jobRun.task.frame);
   }
 
@@ -742,10 +735,6 @@ class JobStore {
 /** Limit switches that report "triggered" now, e.g. `X, Y`. */
 function activeLimits(): string {
   return (['X', 'Y', 'Z'] as const).filter((a) => machine.status?.pins[`limit${a}`]).join(', ');
-}
-
-function n(v: number): string {
-  return String(Math.round(v * 1000) / 1000);
 }
 
 export const job = new JobStore();

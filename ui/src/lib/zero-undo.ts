@@ -115,10 +115,11 @@ export function axisList(axes: Axis[]): string {
 
 /**
  * Sets the work offset (G54) of the zeroed axes back to `before`. The controller reports the
- * offset including G92 and tool length; Kerf uses neither, so it is the G54 value.
+ * offset including G92 and tool length; Kerf uses neither, so it is the G54 value. G21: after a
+ * program in inches the controller still reads inches.
  */
 export function undoLine(u: ZeroUndo): string {
-  return `G10 L2 P1 ${u.axes.map((a) => `${a.toUpperCase()}${fmt(u.before[a])}`).join(' ')}`;
+  return `G10 L2 P1 ${u.axes.map((a) => `${a.toUpperCase()}${fmt(u.before[a])}`).join(' ')} G21`;
 }
 
 function fmt(v: number): string {

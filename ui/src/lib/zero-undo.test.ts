@@ -22,9 +22,9 @@ describe('zero undo', () => {
   });
 
   it('sets the old offset of the zeroed axes back, without a move', () => {
-    expect(undoLine(take(['x']))).toBe('G10 L2 P1 X5.853');
-    expect(undoLine(take(['x', 'y']))).toBe('G10 L2 P1 X5.853 Y25.802');
-    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, wpos, NO_ZERO, null, 0, 1))).toBe('G10 L2 P1 Z-15.8');
+    expect(undoLine(take(['x']))).toBe('G10 L2 P1 X5.853 G21');
+    expect(undoLine(take(['x', 'y']))).toBe('G10 L2 P1 X5.853 Y25.802 G21');
+    expect(undoLine(takeUndo(['z'], { x: 0, y: 0, z: -15.80049 }, wpos, NO_ZERO, null, 0, 1))).toBe('G10 L2 P1 Z-15.8 G21');
   });
 
   it('is offered only for a zero the controller took', () => {
@@ -74,7 +74,7 @@ describe('zero undo', () => {
 describe('Z antasten', () => {
   it('undoes the Z offset alone', () => {
     const u = takeUndo(['z'], { x: 5.853, y: 25.802, z: 0 }, { x: 1, y: 2, z: -3 }, NO_ZERO, null, 0, 1);
-    expect(undoLine(u)).toBe('G10 L2 P1 Z0');
+    expect(undoLine(u)).toBe('G10 L2 P1 Z0 G21');
   });
 
   it('says why it ended early', () => {

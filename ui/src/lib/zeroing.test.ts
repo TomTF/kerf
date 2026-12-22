@@ -108,7 +108,7 @@ describe('zero with undo', () => {
     const stamp = { ...machine.zero };
     notice.act();
     await answers();
-    expect(fake.sent.at(-1)).toBe('G10 L2 P1 X5.853');
+    expect(fake.sent.at(-1)).toBe('G10 L2 P1 X5.853 G21');
     await report(OLD);
     expect(machine.offsetPending).toBe(false);
     expect(machine.zero).not.toEqual(stamp); // the stamp from before the zero
@@ -132,7 +132,7 @@ describe('zero with undo', () => {
     await report({ x: MPOS.x, y: MPOS.y, z: OLD.z });
     zeroing.inlineUndo(['x', 'y'])!.run();
     await answers();
-    expect(fake.sent.at(-1)).toBe('G10 L2 P1 X5.853 Y25.802');
+    expect(fake.sent.at(-1)).toBe('G10 L2 P1 X5.853 Y25.802 G21');
     expect(zeroing.inlineUndo(['x', 'y'])).toBeNull();
     await report(OLD);
     expect(machine.offsetPending).toBe(false);
@@ -309,7 +309,7 @@ describe('Z antasten', () => {
 
     notice.act();
     await answers();
-    expect(fake.sent.at(-1)).toBe('G10 L2 P1 Z-15.8');
+    expect(fake.sent.at(-1)).toBe('G10 L2 P1 Z-15.8 G21');
     await report(OLD);
     expect(machine.offsetPending).toBe(false);
     expect(machine.zero.z).toBeNull(); // the stamp from before

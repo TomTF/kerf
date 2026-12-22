@@ -285,7 +285,7 @@ describe('Ecke mit dem Laserkreuz', () => {
     await f.at(100, 50);
     f.setup.zeroXY();
     await answers();
-    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30']);
+    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30 G21']);
   });
 
   it('Ausrichten: point 1 is where the laser crosshair stands', async () => {
@@ -294,7 +294,7 @@ describe('Ecke mit dem Laserkreuz', () => {
     f.setup.alignOpen();
     const done = f.setup.alignPoint1();
     await answers();
-    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30']);
+    expect(fake.sent).toEqual(['G10 L2 P1 X130 Y30 G21']);
     await f.at(100, 50, { x: 130, y: 30, z: OLD.z });
     await done;
     expect(f.setup.align).toEqual({ step: 2, p1: [130, 30], error: null });
