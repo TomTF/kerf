@@ -97,7 +97,6 @@ export const de = {
         nameMissing: 'Der Name fehlt.',
       },
       name: 'Name',
-      label: 'Kurzname',
       config: 'Aus config.yaml übernehmen',
       configHint: 'Liest die Werte unten und Arc OK aus der Konfigurationsdatei der FluidNC.',
       configTaken: (name: string) => `Werte aus ${name} übernommen.`,
@@ -346,8 +345,6 @@ export const de = {
     /** Maschine › Verbindung. */
     panel: {
       target: 'Ziel',
-      /** The controller's side of the switch, when the machine profile has no short name. */
-      controller: 'Maschine',
       address: 'Adresse',
       noneFound: 'Keine Steuerung gefunden.',
       found: 'Gefundene Steuerungen',
@@ -359,7 +356,7 @@ export const de = {
       connectNow: 'Jetzt verbinden',
       sdReady: 'Jobs laufen von der SD-Karte: ein WLAN-Aussetzer unterbricht den Schnitt nicht.',
       sdNone: 'SD-Karte nicht lesbar: Jobs gehen Zeile für Zeile über WLAN. Ein Aussetzer stoppt den Job.',
-      simHint: (machine: string) => `Der Simulator verhält sich wie ${machine ? `der ${machine}` : 'deine Maschine'} und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.`,
+      simHint: 'Der Simulator verhält sich wie deine Maschine und fährt nichts. Damit lassen sich Jobs gefahrlos ausprobieren.',
     },
   },
 

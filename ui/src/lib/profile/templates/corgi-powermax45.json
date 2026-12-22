@@ -2,7 +2,7 @@
   "format": 1,
   "id": "corgi-powermax45",
   "name": "Elecrow Corgi 1500 × 1000, Powermax 45 SYNC",
-  "controller": { "type": "fluidnc", "label": "Corgi", "url": "ws://192.168.0.190/" },
+  "controller": { "type": "fluidnc", "url": "ws://192.168.0.190/" },
   "machine": {
     "travel": { "x": [0, 1500], "y": [0, 1000], "z": [-100, 0] },
     "maxRate": { "x": 8000, "y": 10000, "z": 2500 },

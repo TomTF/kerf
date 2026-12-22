@@ -38,6 +38,12 @@ describe('machine profile', () => {
     expect(readProfile({ ...copy(OWN_ID), plasma: { ...short, source: 'powermax85-sync' } }).plasma.consumables.map((c) => c.key)).toEqual(['85 A', '65 A', '45 A', 'FineCut']);
   });
 
+  it('still reads a file from alpha.2, where the controller had a short name', () => {
+    const old = copy() as unknown as { controller: object };
+    old.controller = { ...old.controller, label: 'Corgi' };
+    expect(readProfile(old)).toEqual(copy());
+  });
+
   it('names the field that does not fit', () => {
     expect(field(null)).toBe('');
     expect(field({ format: 2 })).toBe('');

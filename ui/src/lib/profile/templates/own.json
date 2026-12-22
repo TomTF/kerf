@@ -2,7 +2,7 @@
   "format": 1,
   "id": "own",
   "name": "",
-  "controller": { "type": "fluidnc", "label": "", "url": "" },
+  "controller": { "type": "fluidnc", "url": "" },
   "machine": {
     "travel": { "x": [0, 1000], "y": [0, 1000], "z": [-80, 0] },
     "maxRate": { "x": 5000, "y": 5000, "z": 1000 },

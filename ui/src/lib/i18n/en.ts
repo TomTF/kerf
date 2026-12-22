@@ -107,7 +107,6 @@ export const en: Messages = {
         nameMissing: 'The name is missing.',
       },
       name: 'Name',
-      label: 'Short name',
       config: 'Take from config.yaml',
       configHint: "Reads the values below and arc OK from FluidNC's configuration file.",
       configTaken: (name: string) => `Values taken from ${name}.`,
@@ -339,7 +338,6 @@ export const en: Messages = {
     jobOnSd: 'A job from the SD card is still running on the controller.',
     panel: {
       target: 'Target',
-      controller: 'Machine',
       address: 'Address',
       noneFound: 'No controller found.',
       found: 'Controllers found',
@@ -351,7 +349,7 @@ export const en: Messages = {
       connectNow: 'Connect now',
       sdReady: 'Jobs run from the SD card: a Wi-Fi dropout does not interrupt the cut.',
       sdNone: 'SD card not readable: jobs go line by line over Wi-Fi. A dropout stops the job.',
-      simHint: (machine: string) => `The simulator behaves like ${machine ? `the ${machine}` : 'your machine'} and moves nothing. Use it to try out jobs without risk.`,
+      simHint: 'The simulator behaves like your machine and moves nothing. Use it to try out jobs without risk.',
     },
   },
 

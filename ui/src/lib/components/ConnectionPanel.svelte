@@ -8,7 +8,6 @@
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { machine } from '../machine.svelte';
-  import { profiles } from '../profile/profile.svelte';
 
   /** `start`: the side to show first (the start card asks for an address); else the one that failed or was used last. */
   let { start }: { start?: 'simulator' | 'controller' } = $props();
@@ -63,7 +62,7 @@
 <div class="conn">
   <div class="seg" role="radiogroup" aria-label={m().connection.panel.target}>
     <button type="button" role="radio" aria-checked={mode === 'simulator'} class:sel={mode === 'simulator'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'simulator')}>Simulator</button>
-    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>{profiles.active.controller.label || m().connection.panel.controller}</button>
+    <button type="button" role="radio" aria-checked={mode === 'controller'} class:sel={mode === 'controller'} disabled={connected || !!machine.reconnect} onclick={() => (mode = 'controller')}>FluidNC</button>
   </div>
   {#if mode === 'controller'}
     <label class="field">
@@ -136,7 +135,7 @@
     </p>
   {/if}
   {#if mode === 'simulator'}
-    <p class="hint">{m().connection.panel.simHint(profiles.active.controller.label)}</p>
+    <p class="hint">{m().connection.panel.simHint}</p>
   {/if}
 </div>
 

@@ -63,10 +63,7 @@
 
 <section>
   <h3>{t.names}</h3>
-  <div class="two">
-    <label class="field"><span>{t.name}</span><input value={p.name} maxlength="80" disabled={locked} spellcheck="false" autocomplete="off" onchange={(e) => { const v = e.currentTarget.value; edit((d) => (d.name = v)); }} /></label>
-    <label class="field"><span>{t.label}</span><input value={p.controller.label} placeholder={m().connection.panel.controller} maxlength="24" disabled={locked} spellcheck="false" autocomplete="off" onchange={(e) => { const v = e.currentTarget.value; edit((d) => (d.controller.label = v)); }} /></label>
-  </div>
+  <label class="field"><span>{t.name}</span><input value={p.name} maxlength="80" disabled={locked} spellcheck="false" autocomplete="off" onchange={(e) => { const v = e.currentTarget.value; edit((d) => (d.name = v)); }} /></label>
 </section>
 
 <section>

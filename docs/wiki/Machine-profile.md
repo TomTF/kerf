@@ -29,7 +29,7 @@ Later you find all of it under **Settings**: machine profile, plasma source, axe
 | Machine | travel, top speed, acceleration and steps per mm for X, Y and Z; junction deviation; jog speeds |
 | Equipment | THC and its output (`M62 P…`), laser crosshair, arc OK |
 | Plasma source | name, nozzles or cartridges, own cut values, marking with plasma |
-| Controller | short name, address |
+| Controller | address |
 
 Switch travel, probe feed, torch diameter and slat spacing belong to the profile too. You set them in **Cut › Lead-ins, holes, rapids**.
 

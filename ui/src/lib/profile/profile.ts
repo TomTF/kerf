@@ -25,8 +25,6 @@ export interface MachineProfile {
   name: string;
   controller: {
     type: 'fluidnc';
-    /** What the operator calls the machine, e.g. on the switch beside "Simulator"; '' = "Maschine". */
-    label: string;
     /** The address suggested until another was used; '' = none known. */
     url: string;
   };
@@ -155,7 +153,7 @@ export function readProfile(raw: unknown): MachineProfile {
     format: 1,
     id,
     name: text(p, 'name', ''),
-    controller: { type: 'fluidnc', label: text(c, 'label', 'controller', 24), url: address(c, 'url', 'controller') },
+    controller: { type: 'fluidnc', url: address(c, 'url', 'controller') },
     machine: {
       travel: { x: range(tr, 'x', 'machine.travel'), y: range(tr, 'y', 'machine.travel'), z: range(tr, 'z', 'machine.travel') },
       maxRate: perAxis(mc, 'maxRate'),
