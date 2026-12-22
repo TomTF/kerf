@@ -10,6 +10,9 @@
 //! The simulator puts the position on the step grid after each probe, as FluidNC does: Kerf
 //! restates X and Y after probing, or the first arc would fail with `error:33`.
 
+#[path = "../../kerf-cam/tests/common/random.rs"]
+mod random;
+
 use kerf_cam::cam::{CamOptions, EdgeHoles, plan};
 use kerf_cam::gcode::program;
 use kerf_cam::nest::{Sheet, arrange};
@@ -303,4 +306,35 @@ fn another_machine_runs_its_own_program() {
     m.take_answers();
     m.execute("G53 G0 X601");
     assert_eq!(m.state, State::Alarm, "outside its travel");
+}
+
+/// The random jobs of the G-code audit: the simulator, soft limits on, takes every line as the
+/// firmware does (`fluidnc_firmware.rs` runs the same jobs).
+#[test]
+fn random_jobs_run_to_the_end() {
+    let faults: Vec<String> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..4u64)
+            .map(|t| {
+                s.spawn(move || {
+                    (0..60u64)
+                        .filter(|n| n % 4 == t)
+                        .filter_map(|seed| {
+                            let j = random::job(seed);
+                            let p = plan(&j.parts, &j.cut, &j.options);
+                            if p.toolpaths.is_empty() {
+                                return None;
+                            }
+                            let g = program("Sim", &p, &j.cut, &j.options).unwrap();
+                            run(&g, true).err().map(|e| format!("seed {seed}: {e}"))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect()
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

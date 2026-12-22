@@ -412,6 +412,20 @@ fn plan_with(
                 }
             }
         }
+        for (what, web) in thin_webs(s, cut.kerf, skip_holes, o.holes_only) {
+            let (a, b) = (what.0 + 1, what.1.map(|n| n + 1));
+            let de = b.map_or("dem Rand".into(), |b| format!("Loch {b}"));
+            let en = b.map_or("the edge".into(), |b| format!("hole {b}"));
+            warnings.push(l.pick(
+                format!(
+                    "{name}: Steg zwischen Loch {a} und {de} nur {} mm, schmaler als die Fuge, brennt weg",
+                    format!("{web:.1}").replace('.', ",")
+                ),
+                format!(
+                    "{name}: web between hole {a} and {en} only {web:.1} mm, narrower than the kerf, burns away"
+                ),
+            ));
+        }
         // A hole pattern's outline is never cut: the holes are planned around it as drawn.
         let offset = if o.holes_only {
             Offset::Done(vec![s.outer.with_ccw(true)])
@@ -1790,6 +1804,49 @@ fn hole_size(h: &Contour) -> f64 {
     })
 }
 
+/// A hole and the hole or the edge (`None`) beside it.
+type Beside = (usize, Option<usize>);
+
+/// Webs of a part narrower than the kerf, between a hole and the edge or two holes: both cuts keep
+/// off them, but what is left between two kerfs burns away. Each with its width.
+fn thin_webs(s: &Shape, kerf: f64, skip_holes: bool, holes_only: bool) -> Vec<(Beside, f64)> {
+    let mut out = Vec::new();
+    if skip_holes || kerf <= 0.0 {
+        return out;
+    }
+    // Distance of a hole to `e` if below the kerf, from points close enough that none is missed.
+    let web = |h: &Contour, e: &Edges, zone: Option<BBox>| {
+        let n = h.verts.len();
+        let mut near = f64::INFINITY;
+        for i in 0..n {
+            let (a, b) = (h.verts[i], h.verts[(i + 1) % n]);
+            let steps = (segment_length(a, b) / (kerf / 2.0)).ceil().max(1.0) as usize;
+            for k in 0..steps {
+                let p = point_on(a, b, k as f64 / steps as f64);
+                if zone.is_none_or(|z| z.holds(p)) {
+                    near = near.min(e.distance(p, kerf));
+                }
+            }
+        }
+        (near < kerf).then_some(near)
+    };
+    let boxes: Vec<BBox> = s.holes.iter().map(|h| h.bbox().grown(kerf)).collect();
+    let edge = (!holes_only).then(|| Edges::new([&s.outer]));
+    for (i, h) in s.holes.iter().enumerate() {
+        if let Some(w) = edge.as_ref().and_then(|e| web(h, e, None)) {
+            out.push(((i, None), w));
+        }
+        for j in i + 1..s.holes.len() {
+            if boxes[i].overlaps(&boxes[j])
+                && let Some(w) = web(h, &Edges::new([&s.holes[j]]), Some(boxes[j]))
+            {
+                out.push(((i, Some(j)), w));
+            }
+        }
+    }
+    out
+}
+
 /// How a hole's leads came out.
 enum HoleNote {
     Fine,
@@ -1843,6 +1900,9 @@ fn hole_path(
         HoleNote::NoPierce
     } else if others.clear(&all_lead_points(&path, &lead_in, &lead_out)) {
         HoleNote::Fine
+    } else if let Some(tp) = hole_with_lead_in(part, &c, room, cut, o, others) {
+        // A part lies in the middle of the hole: start at the wall beside it.
+        return (tp, HoleNote::Fine);
     } else {
         HoleNote::Touches
     };

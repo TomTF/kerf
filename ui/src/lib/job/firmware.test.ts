@@ -24,8 +24,11 @@ import { HAS_FIRMWARE, onFirmware, type FirmwareEvent, type FirmwareRun, type Ta
 import { contourSegments, place } from './fit';
 import { frameLines } from './frame';
 import { JOB_PREAMBLE } from './job.svelte';
-import { readProgram, sendableLines, type Program } from './program';
+import { readProgram, sendableLines, type Move, type Program } from './program';
+import { randomJob } from './random-job';
 import { restFrom, rotateProgram, type RestJob } from './transform';
+
+const node = (globalThis as unknown as { process: { env: Record<string, string | undefined> } }).process;
 
 /** One motor step (0.075 mm on X and Y) on both axes: closer the motors cannot follow. */
 const XY = 0.11;
@@ -85,12 +88,29 @@ function drags(r: FirmwareRun, least = 0.5): string[] {
   return out;
 }
 
+/** Distance of a point from a drawn move turned by `deg` around `zero`; an arc is measured as one, not by chords. */
+function distanceTo(mv: Move, deg: number, zero: Pt): (p: Pt) => number {
+  const at = (x: number, y: number) => place([x, y], deg, zero);
+  const [a, b] = [at(mv.from[0], mv.from[1]), at(mv.to[0], mv.to[1])];
+  const { arc } = mv;
+  if (!arc) return (p) => pointSegDist(p, a, b);
+  const c = at(arc.cx, arc.cy);
+  const radius = Math.hypot(a[0] - c[0], a[1] - c[1]);
+  const turn = (from: Pt, to: Pt) => {
+    const w = Math.atan2(to[1] - c[1], to[0] - c[0]) - Math.atan2(from[1] - c[1], from[0] - c[0]);
+    return (((arc.ccw ? w : -w) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  };
+  const sweep = turn(a, b) < 1e-6 ? 2 * Math.PI : turn(a, b);
+  return (p) => (turn(a, p) <= sweep ? Math.abs(Math.hypot(p[0] - c[0], p[1] - c[1]) - radius) : Math.min(Math.hypot(p[0] - a[0], p[1] - a[1]), Math.hypot(p[0] - b[0], p[1] - b[1])));
+}
+
 /**
  * The burns cut the contours of `program` (from `first` on), turned by `deg` around `zero`: nothing
  * off the drawn line, no drawn point left out.
  */
 function cutsAsDrawn(r: FirmwareRun, program: Program, { deg = 0, zero = [0, 0] as Pt, first = 0, pierce = 0, cut = 0, tol = 0.05 }) {
   const drawn = [...contourSegments(program)].slice(first).map(([, segs]) => segs.map(([a, b]) => [place(a, deg, zero), place(b, deg, zero)] as [Pt, Pt]));
+  const lines = [...contourSegments(program).keys()].slice(first).map((c) => program.moves.filter((mv) => mv.contour === c && mv.kind !== 'rapid').map((mv) => distanceTo(mv, deg, zero)));
   const all = burns(r);
   expect(all.length).toBe(drawn.length);
   all.forEach((b, i) => {
@@ -98,7 +118,8 @@ function cutsAsDrawn(r: FirmwareRun, program: Program, { deg = 0, zero = [0, 0] 
     const from = segs[0]![0];
     expect(Math.hypot(b.on.x - from[0], b.on.y - from[1]), `contour ${i}: lit beside its start`).toBeLessThan(XY);
     expect(Math.abs(b.on.h - pierce), `contour ${i}: pierced at ${b.on.h}`).toBeLessThan(tol);
-    const off = Math.max(...b.way.map((e) => Math.min(...segs.map(([p, q]) => pointSegDist([e.x, e.y], p, q)))));
+    const exact = lines[i]!;
+    const off = Math.max(...b.way.map((e) => Math.min(...exact.map((l) => l([e.x, e.y])))));
     expect(off, `contour ${i}: off the line`).toBeLessThan(XY + 0.05);
     const way = b.way.map((e): Pt => [e.x, e.y]).concat([[b.off.x, b.off.y]]);
     const missed = Math.max(...segs.map(([, q]) => Math.min(...way.slice(1).map((p, k) => pointSegDist(q, way[k]!, p)))));
@@ -383,6 +404,33 @@ describe.skipIf(!HAS_FIRMWARE).concurrent('on the real FluidNC', { timeout: 60_0
         cutsAsDrawn(r, p, { deg, zero: [300, 200], first: at, pierce: cut.pierceHeight, cut: cut.cutHeight });
       }
     });
+
+    it('random sheets go on from any contour, from anywhere on the table', async () => {
+      const zero: Pt = [160, 140];
+      const seeds = Array.from({ length: Number(node.env.KERF_RANDOM ?? 24) }, (_, i) => i);
+      const wrong: string[] = [];
+      const one = async (seed: number) => {
+        const j = randomJob(seed);
+        const p = readProgram(j.text);
+        const full = readProgram(rotateProgram(j.text, j.deg).text);
+        const wco: [number, number, number] = [...zero, SHEET];
+        const rest = rotateProgram((restFrom(j.text, p, j.index, wco) as RestJob).text, j.deg).text;
+        const start: Pt = [TRAVEL.x[0] + 1 + j.at[0] * (TRAVEL.x[1] - TRAVEL.x[0] - 2), TRAVEL.y[0] + 1 + j.at[1] * (TRAVEL.y[1] - TRAVEL.y[0] - 2)];
+        const { rapidClearance: air, torchRadius, slatSpacing } = j.options;
+        const way = approachLines({ program: readProgram(rest), full, resumedAt: j.index + 1, from: [start[0] - zero[0], start[1] - zero[1]], wco, air, torchRadius, slatSpacing });
+        const lines = job(rest);
+        const r = await onFirmware(`random-${seed % 6}`, [lines[0]!, ...way, ...lines.slice(1)], { zero, start, height: 1.5, switchTravel: j.options.probeOffset });
+        ranThrough(r);
+        expect(drags(r, 4)).toEqual([]);
+        cutsAsDrawn(r, p, { deg: j.deg, zero, first: j.index, pierce: j.cut.pierceHeight, cut: j.cut.cutHeight });
+      };
+      await Promise.all(
+        [0, 1, 2, 3, 4, 5].map(async (t) => {
+          for (const seed of seeds.filter((n) => n % 6 === t)) await one(seed).catch((e: unknown) => wrong.push(`seed ${seed}: ${String(e).slice(0, 200)}`));
+        }),
+      );
+      expect(wrong).toEqual([]);
+    }, 300_000);
 
     it('goes on in a file that got its probes', async () => {
       const { text } = addProbes(FILE_WITHOUT_PROBE, { from: 6, to: -PROBE_MAX, feed: 1000, offset: 1.5 }) as Probed;

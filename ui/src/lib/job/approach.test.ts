@@ -3,10 +3,12 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_OPTIONS } from '../cam/plate.svelte';
 import type { CutParams, Placement } from '../cam/types';
 import { cam, loadCamSync } from '../cam/wasm';
+import { TRAVEL } from '../machine-limits';
 import { sourceOf } from '../profile/sources';
 import { approachLines, cutLine, firstPlace, freeContours } from './approach';
 import { checkProgram } from './checks';
 import { readProgram, type Program, type Vec3 } from './program';
+import { randomJob } from './random-job';
 import { restFrom, rotateProgram, type RestJob } from './transform';
 
 type Pt = [number, number];
@@ -79,6 +81,28 @@ describe('the first way of a rest job', () => {
       expect(straightOver).toBeGreaterThan(3);
     });
   }
+
+  it('random sheets: never over a free part when there is a way round', () => {
+    const over: string[] = [];
+    let straightOver = 0;
+    for (let seed = 0; seed < 60; seed++) {
+      const j = randomJob(seed);
+      const { torchRadius, slatSpacing } = j.options;
+      const full = readProgram(rotateProgram(j.text, j.deg).text);
+      const wco: Vec3 = [160, 140, -80];
+      const rest = restFrom(j.text, readProgram(j.text), j.index, wco) as RestJob;
+      const program = readProgram(rotateProgram(rest.text, j.deg).text, { wco });
+      const from: Pt = [TRAVEL.x[0] + j.at[0] * (TRAVEL.x[1] - TRAVEL.x[0]) - wco[0], TRAVEL.y[0] + j.at[1] * (TRAVEL.y[1] - TRAVEL.y[0]) - wco[1]];
+      // The torch may stand over a free part itself: then the first bit is over it, whatever the way.
+      const free = freeContours(full, j.index, slatSpacing).map((c) => cutLine(full, c));
+      if (free.some((f) => inside(from, f))) continue;
+      const facts = { program, full, resumedAt: j.index + 1, from, wco, torchRadius, slatSpacing };
+      if (overFree(from, goes(approachLines({ ...facts, air: 0 })), full, j.index)) straightOver++;
+      if (overFree(from, goes(approachLines({ ...facts, air: 10 })), full, j.index)) over.push(`seed ${seed}, contour ${j.index + 1}`);
+    }
+    expect(straightOver).toBeGreaterThan(8);
+    expect(over).toEqual([]);
+  }, 30_000);
 
   it('is straight, still at the top, with the detours switched off', () => {
     const text = cam.plan({ name: 'T', parts: row(), cut: steel, options: DEFAULT_OPTIONS }).gcode;

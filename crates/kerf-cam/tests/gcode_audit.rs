@@ -7,6 +7,9 @@
 //! the scrap, pierce clearance, holes before their outline, arc radii as FluidNC checks them,
 //! and the words FluidNC v4 accepts. The "Fixed bugs" section holds the cases this audit found.
 
+#[path = "common/random.rs"]
+mod random;
+
 use kerf_cam::cam::{
     CamOptions, DRILL_DIAMETER, EdgeHoles, PathKind, Plan, Start, Toolpath, placed, plan,
 };
@@ -3155,4 +3158,228 @@ fn thick_sheet_lead_goes_round_an_area_cut_before() {
         "from the left edge: {:?}",
         t.pierce
     );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Endurance: random jobs
+// ---------------------------------------------------------------------------------------------
+
+/// Rapids over parts that are cut free although a way round them at `keep` from their cut line
+/// exists. The way is searched on a grid here, independent of the planner's own search.
+fn needless_rapids_over_parts(plan: &Plan, o: &CamOptions, keep: f64) -> Vec<String> {
+    const CELL: f64 = 3.0;
+    let mut out = Vec::new();
+    let mut free: Vec<(usize, Vec<P>)> = Vec::new();
+    let area = |f: fn(f64, f64) -> f64, x: bool, s: f64| {
+        plan.toolpaths
+            .iter()
+            .flat_map(|t| {
+                let b = t.path.bbox();
+                let v = if x {
+                    [b.min_x, b.max_x]
+                } else {
+                    [b.min_y, b.max_y]
+                };
+                let p = if x { t.pierce.0 } else { t.pierce.1 };
+                [v[0], v[1], p]
+            })
+            .chain(o.sheet.iter().flatten().map(|p| if x { p.0 } else { p.1 }))
+            .fold(s, f)
+    };
+    let (x0, x1) = (
+        area(f64::min, true, f64::INFINITY),
+        area(f64::max, true, f64::NEG_INFINITY),
+    );
+    let (y0, y1) = (
+        area(f64::min, false, f64::INFINITY),
+        area(f64::max, false, f64::NEG_INFINITY),
+    );
+    for (i, tp) in plan.toolpaths.iter().enumerate() {
+        if i > 0 {
+            let from = plan.toolpaths[i - 1].end();
+            let to = tp.probe.unwrap_or(tp.pierce);
+            let mut at = from;
+            let mut over = None;
+            for &q in tp.via.iter().chain([&to]) {
+                let n = (dist(at, q) / 0.5).ceil().max(1.0) as usize;
+                for k in 0..=n {
+                    let f = k as f64 / n as f64;
+                    let p = (at.0 + (q.0 - at.0) * f, at.1 + (q.1 - at.1) * f);
+                    over = over.or(free.iter().find(|(_, c)| inside(c, p)).map(|(j, _)| *j));
+                }
+                at = q;
+            }
+            if let Some(j) = over {
+                // Flood from the start: cells far enough from every free part, or near the ends.
+                let (nx, ny) = (
+                    ((x1 - x0) / CELL) as usize + 1,
+                    ((y1 - y0) / CELL) as usize + 1,
+                );
+                let cell = |p: P| {
+                    (
+                        (((p.0 - x0) / CELL).round().max(0.0) as usize).min(nx - 1),
+                        (((p.1 - y0) / CELL).round().max(0.0) as usize).min(ny - 1),
+                    )
+                };
+                let open = |c: (usize, usize)| {
+                    let p = (x0 + c.0 as f64 * CELL, y0 + c.1 as f64 * CELL);
+                    free.iter()
+                        .all(|(_, f)| !inside(f, p) && polyline_dist(f, p, true) > keep)
+                };
+                let (a, b) = (cell(from), cell(to));
+                let mut seen = vec![false; nx * ny];
+                let mut todo = vec![a];
+                while let Some(c) = todo.pop() {
+                    for (dx, dy) in [(1i64, 0i64), (-1, 0), (0, 1), (0, -1)] {
+                        let (u, v) = (c.0 as i64 + dx, c.1 as i64 + dy);
+                        if u < 0 || v < 0 || u >= nx as i64 || v >= ny as i64 {
+                            continue;
+                        }
+                        let d = (u as usize, v as usize);
+                        if !seen[d.0 * ny + d.1] && open(d) {
+                            seen[d.0 * ny + d.1] = true;
+                            todo.push(d);
+                        }
+                    }
+                }
+                if seen[b.0 * ny + b.1] {
+                    out.push(format!(
+                        "rapid to cut {i} from {from:?} to {to:?} goes over cut {j}, a way round exists"
+                    ));
+                }
+            }
+        }
+        let b = tp.path.bbox();
+        if tp.kind == PathKind::Outer
+            || (o.slat_spacing > 0.0 && b.width().min(b.height()) > o.slat_spacing)
+        {
+            free.push((i, contour_points(&tp.path, 2.0)));
+        }
+    }
+    out
+}
+
+/// Random jobs through the whole audit. `KERF_SEEDS=from..to` runs others than the usual ones.
+#[test]
+fn random_jobs() {
+    let (from, to) = std::env::var("KERF_SEEDS")
+        .ok()
+        .and_then(|s| {
+            let (a, b) = s.split_once("..")?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((0u64, 60u64));
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().min(8)) as u64;
+    let faults: Vec<String> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..threads)
+            .map(|t| {
+                s.spawn(move || {
+                    let mut out = Vec::new();
+                    for seed in (from..to).filter(|n| n % threads == t) {
+                        let done = std::panic::catch_unwind(|| {
+                            let j = random::job(seed);
+                            let a = audit(&j.parts, &j.cut, &j.options);
+                            let mut f = a.faults.clone();
+                            // Pierced at cut height the move down to it is none; it does no harm.
+                            if j.cut.pierce_height == j.cut.cut_height {
+                                f.retain(|t| !t.contains("move to the current position"));
+                            }
+                            // A web narrower than the kerf cannot be cut clean; the plan says so.
+                            for p in &j.parts {
+                                let web = |w: &String| w.starts_with(&format!("{}: Steg", p.name));
+                                if a.plan.warnings.iter().any(web) {
+                                    let i = j.parts.iter().position(|q| q.name == p.name).unwrap();
+                                    f.retain(|t| {
+                                        !(t.contains(&format!("(part {},", i + 1))
+                                            && t.contains(&format!("cuts into part {} ", i + 1))
+                                            || t.contains(&format!("(part {},", i + 1))
+                                                && t.contains("pierce clearance"))
+                                    });
+                                }
+                            }
+                            if j.options.rapid_clearance > 0.0 {
+                                f.extend(needless_rapids_over_parts(&a.plan, &j.options, 9.0));
+                            }
+                            f
+                        });
+                        match done {
+                            Ok(f) => out.extend(f.into_iter().map(|t| format!("seed {seed}: {t}"))),
+                            Err(_) => out.push(format!("seed {seed}: panics")),
+                        }
+                    }
+                    out
+                })
+            })
+            .collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(
+        faults.is_empty(),
+        "{} faults:\n{}",
+        faults.len(),
+        faults.join("\n")
+    );
+}
+
+/// A disc in the hole of a ring that counts as small (below 2.5 times the thickness, or as set) used to be pierced
+/// in its middle.
+#[test]
+fn small_hole_with_a_part_in_it_starts_beside_the_part() {
+    let parts = vec![
+        at(
+            tpl(Template::Ring {
+                d: 160.0,
+                d_in: 38.0,
+            }),
+            20.0,
+            20.0,
+            0.0,
+            "Ring",
+        ),
+        at(
+            tpl(Template::Circle { d: 14.0 }),
+            93.0,
+            93.0,
+            0.0,
+            "Scheibe",
+        ),
+    ];
+    let o = CamOptions {
+        hole_factor: 5.0,
+        ..CamOptions::default()
+    };
+    let a = audit(&parts, &steel(10.0), &o);
+    a.assert_clean();
+    assert_eq!(a.read.cuts.len(), 3);
+}
+
+/// Two kerfs with less than a kerf between them: nothing stays there, and the plan says so.
+#[test]
+fn webs_narrower_than_the_kerf_are_named() {
+    let plate = |x: f64| {
+        let mut s = tpl(Template::Rect {
+            w: 100.0,
+            h: 60.0,
+            r: 0.0,
+        });
+        s.holes = vec![
+            Contour::circle(x, 30.0, 10.0),
+            Contour::circle(60.0, 30.0, 10.0),
+        ];
+        vec![at(s, 20.0, 20.0, 0.0, "Platte")]
+    };
+    let webs = |x: f64| {
+        let mut w = plan(&plate(x), &steel(3.0), &CamOptions::default()).warnings;
+        w.retain(|w| w.contains("Steg"));
+        w
+    };
+    assert_eq!(
+        webs(10.5),
+        ["Platte: Steg zwischen Loch 1 und dem Rand nur 0,5 mm, schmaler als die Fuge, brennt weg"]
+    );
+    assert_eq!(
+        webs(39.6),
+        ["Platte: Steg zwischen Loch 1 und Loch 2 nur 0,4 mm, schmaler als die Fuge, brennt weg"]
+    );
+    assert_eq!(webs(25.0), [""; 0]);
 }

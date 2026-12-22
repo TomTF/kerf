@@ -10,6 +10,8 @@
 //! `cargo test`. `npm run test:fluidnc` builds it and runs them.
 
 mod common;
+#[path = "common/random.rs"]
+mod random;
 
 use common::{Job, cut, demo, jobs};
 use kerf_cam::cam::{CamOptions, Plan, Start, Toolpath, estimate_seconds, plan};
@@ -177,6 +179,18 @@ fn planned(tp: &Toolpath) -> Vec<(f64, f64)> {
     out
 }
 
+/// Distance of `p` from the line a–b.
+fn line_dist(a: (f64, f64), b: (f64, f64), p: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let l2 = dx * dx + dy * dy;
+    let t = if l2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / l2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (a.0 + t * dx - p.0).hypot(a.1 + t * dy - p.1)
+}
+
 /// Follows the torch along the plan: every place it burned lies on the plan, in the planned order,
 /// and it gets to the end.
 fn follow(burned: &[&Event], plan: &[(f64, f64)]) -> Result<(), String> {
@@ -186,7 +200,12 @@ fn follow(burned: &[&Event], plan: &[(f64, f64)]) -> Result<(), String> {
     for e in burned {
         let far = (i + AHEAD).min(plan.len() - 1);
         let (k, d) = (i..=far)
-            .map(|k| (k, (plan[k].0 - e.x).hypot(plan[k].1 - e.y)))
+            .map(|k| {
+                (
+                    k,
+                    line_dist(plan[k], plan[(k + 1).min(plan.len() - 1)], (e.x, e.y)),
+                )
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .unwrap();
         if d > XY_TOL {
@@ -331,7 +350,7 @@ fn no_faults(name: &str, f: &[String]) {
         f.is_empty(),
         "{name}: {} faults\n  {}",
         f.len(),
-        f[..f.len().min(12)].join("\n  ")
+        f[..f.len().min(30)].join("\n  ")
     );
 }
 
@@ -381,6 +400,61 @@ fn every_job_is_cut_as_planned() {
             .collect()
     });
     no_faults("jobs", &all);
+}
+
+/// Random jobs on the firmware, a few at a time. `KERF_SEEDS=from..to` runs others.
+#[test]
+#[ignore = "needs FluidNC: npm run test:fluidnc"]
+fn random_jobs_are_cut_as_planned() {
+    let (from, to) = std::env::var("KERF_SEEDS")
+        .ok()
+        .and_then(|s| {
+            let (a, b) = s.split_once("..")?;
+            Some((a.parse().ok()?, b.parse().ok()?))
+        })
+        .unwrap_or((0u64, 40u64));
+    const THREADS: u64 = 6;
+    let all: Vec<String> = std::thread::scope(|s| {
+        let threads: Vec<_> = (0..THREADS)
+            .map(|t| {
+                s.spawn(move || {
+                    (from..to)
+                        .filter(|n| n % THREADS == t)
+                        .flat_map(random_job)
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .flat_map(|t| t.join().unwrap())
+            .collect()
+    });
+    no_faults("random jobs", &all);
+}
+
+fn random_job(seed: u64) -> Vec<String> {
+    let j = random::job(seed);
+    let p = plan(&j.parts, &j.cut, &j.options);
+    if p.toolpaths.is_empty() {
+        return Vec::new();
+    }
+    let watched = config().replace("soft_limits: false", "soft_limits: true");
+    let r = run(
+        // One name per thread is enough, the files are written again for each job.
+        &format!("random-{}", seed % 6),
+        &watched,
+        &program("Test", &p, &j.cut, &j.options).unwrap(),
+        &[
+            "--sheet=-75",
+            "--arc-delay=0.3",
+            &format!("--switch={}", j.options.probe_offset),
+        ],
+    );
+    faults(&r, &p, &j.cut, &j.options)
+        .into_iter()
+        .map(|t| format!("seed {seed}: {t}"))
+        .collect()
 }
 
 /// Every cut finds its own height: the sheet lies 3 mm higher at the far corner.
