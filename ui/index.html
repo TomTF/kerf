@@ -73,7 +73,9 @@
         opacity: 0;
         animation: show 0.35s ease-out 1.2s forwards;
       }
+      /* The way of the spark stands here, not in a style attribute: the app's CSP blocks those. */
       #splash .spark {
+        offset-path: path('M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z M92 32V88 M126 32 92 66 M105 53 128 88 M178 32H144V88H178 M144 60H172 M194 88V32H214A14 14 0 0 1 214 60H194 M212 60 230 88 M280 32H246V88 M246 60H274');
         fill: var(--s-core);
         opacity: 0;
         transform-box: view-box;
@@ -151,11 +153,7 @@
           d="M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z M92 32V88 M126 32 92 66 M105 53 128 88 M178 32H144V88H178 M144 60H172 M194 88V32H214A14 14 0 0 1 214 60H194 M212 60 230 88 M280 32H246V88 M246 60H274"
         />
         <path class="bolt" d="M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z" />
-        <circle
-          class="spark"
-          r="4"
-          style="offset-path: path('M34.7 33.3 10.7 65.3H29.3L26.7 86.7 50.7 54.7H32Z M92 32V88 M126 32 92 66 M105 53 128 88 M178 32H144V88H178 M144 60H172 M194 88V32H214A14 14 0 0 1 214 60H194 M212 60 230 88 M280 32H246V88 M246 60H274')"
-        />
+        <circle class="spark" r="4" />
       </svg>
       <!-- German here; splash.js swaps in data-en for English (the bundle with the messages is not loaded yet). -->
       <p id="splash-words" data-en="PLASMA · DRAW · CUT">PLASMA · ZEICHNEN · SCHNEIDEN</p>
