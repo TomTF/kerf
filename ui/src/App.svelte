@@ -444,7 +444,7 @@
     font-weight: 700;
   }
   .arc.warn {
-    background: var(--warn);
+    background: var(--warn-fill);
     color: var(--on-warn);
   }
   h1 {

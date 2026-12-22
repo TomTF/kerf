@@ -1,5 +1,6 @@
 <script lang="ts">
   import { drawProgram, type DrawOptions } from '../job/draw';
+  import { theme } from '../theme/theme.svelte';
   import type { Box, Program, Vec3 } from '../job/program';
   import { m } from '../i18n/i18n.svelte';
 
@@ -67,6 +68,8 @@
 
   $effect(() => {
     void size;
+    // The colours are read from the page when it draws.
+    void theme.current;
     if (canvas) drawProgram(canvas, program, { t, wco, head, highlight, ghost, current, torch, laser, lead, drills, mark, zeroLocked, corner, locked, sheet, zoom, whole, lockText: m().jobPreview.zeroLocked });
   });
 </script>

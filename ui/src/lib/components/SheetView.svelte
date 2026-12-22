@@ -468,7 +468,7 @@
     pointer-events: none;
   }
   .hatch {
-    stroke: var(--border-strong);
+    stroke: var(--hatch);
     stroke-width: 1px;
     vector-effect: non-scaling-stroke;
   }

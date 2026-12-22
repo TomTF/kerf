@@ -21,8 +21,8 @@
     gap: var(--space-3);
     min-height: var(--touch);
     padding: 0 var(--space-3);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+    background: var(--field);
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-s);
     color: var(--text-2);
   }

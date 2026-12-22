@@ -4,6 +4,7 @@
   import LanguageSwitch from '../lib/components/LanguageSwitch.svelte';
   import LaserSettings from '../lib/components/LaserSettings.svelte';
   import SwitchRow from '../lib/components/SwitchRow.svelte';
+  import ThemePicker from '../lib/components/ThemePicker.svelte';
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
   import PlasmaSettings from '../lib/components/settings/PlasmaSettings.svelte';
@@ -21,6 +22,7 @@
   import { sheetForm } from '../lib/sheet-form.svelte';
   import { thc } from '../lib/thc.svelte';
   import { thcSummary } from '../lib/thc-format';
+  import { theme } from '../lib/theme/theme.svelte';
 
   /**
    * Einstellungen (E8, concept 11.10): what is set once and rarely changed, reachable whether the
@@ -62,10 +64,13 @@
       { id: 'thc', now: p.equipment.thc ? thcSummary(thc) : t.none },
       { id: 'laser', now: !p.equipment.laser ? t.none : sheetForm.laserSet ? `X ${num(sheetForm.laser.x)} · Y ${num(sheetForm.laser.y)} mm` : t.noOffset },
     ],
-    [{ id: 'language', now: LANG_NAMES[locale.lang] }],
+    [
+      { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
+      { id: 'language', now: LANG_NAMES[locale.lang] },
+    ],
   ]);
   /** The topics whose values belong to the machine profile: nothing changes while connected. */
-  const ofProfile = $derived(topic !== 'connection' && topic !== 'language');
+  const ofProfile = $derived(topic !== 'connection' && topic !== 'theme' && topic !== 'language');
 </script>
 
 <div class="settings">
@@ -103,6 +108,8 @@
             <SwitchRow label={t.profile.laser} hint={t.profile.laserHint} on={p.equipment.laser} disabled={block !== null} onchange={(v) => edit((d) => (d.equipment.laser = v))} />
           </section>
           {#if p.equipment.laser}<section><LaserSettings /></section>{/if}
+        {:else if topic === 'theme'}
+          <ThemePicker />
         {:else}
           <div class="lang"><LanguageSwitch /></div>
         {/if}
@@ -149,7 +156,7 @@
     cursor: pointer;
   }
   nav button:hover {
-    background: var(--surface);
+    background: var(--hover);
   }
   nav button.sel {
     background: var(--accent-bg);
@@ -216,7 +223,7 @@
     color: var(--text-muted);
   }
   .topic :global(.seg) {
-    background: var(--surface);
+    background: var(--band-page);
     border: 1px solid var(--border);
   }
   .topic :global(section > .row) {
@@ -243,8 +250,8 @@
     min-height: var(--touch);
     padding: 0 var(--space-3);
     border-radius: var(--radius-s);
-    border: 1px solid var(--border);
-    background: var(--surface-2);
+    border: 1px solid var(--field-border);
+    background: var(--field);
     color: var(--text);
     font-size: 15px;
     user-select: text;

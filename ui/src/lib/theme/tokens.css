@@ -1,42 +1,5 @@
-/* Kerf design tokens (dark theme). Taken from the approved UI draft.
-   Status colours differ in lightness, not only hue, so they stay distinguishable in spark light. */
+/* Kerf design tokens: type, sizes and motion. The colours are in themes.css, one block per theme. */
 :root {
-  color-scheme: dark;
-
-  --bg: #0e1116;
-  --bg-rail: #12161c;
-  --surface: #161b22;
-  --surface-2: #1a212b;
-  --surface-3: #1e2632;
-  --canvas: #0b0e13;
-  --chip: #17202a;
-  --logo-bg: #1b2633;
-  --border: #232a34;
-  --border-strong: #2e3744;
-
-  --text: #e6eaf0;
-  --text-2: #c9d1db;
-  --text-muted: #9aa4b2;
-
-  --accent: #4cc2ff; /* selection, operation */
-  --accent-strong: #8ad8ff;
-  --accent-bg: #1e2a38;
-  --accent-bg-strong: #1e3a52;
-  --on-accent: #04121c;
-  --arc: #ff9f43; /* torch on, lead-ins, the contour under the torch */
-  --laser: #ff5ce1; /* laser crosshair, reference cross, "here" target (11.2) */
-
-  --ok: #3ddc84;
-  --on-ok: #0b1f12;
-  --warn: #ffc247;
-  --on-warn: #2a1d00;
-  --danger: #ff5c5c;
-  --on-danger: #2a0606;
-  --danger-bg: #3a1618;
-  /* Simulator: calm violet, never mistaken for a state (green, amber, red) of the real machine. */
-  --sim: #b9a7f0;
-  --sim-bg: #231f38;
-
   --font-ui: 'Inter', system-ui, sans-serif;
   --font-display: 'Space Grotesk', 'Inter', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -90,7 +53,7 @@ select {
 }
 
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -101,7 +64,7 @@ select {
 
 /*
  * One look for every switch between two to four options, the jog step included (11.7, changed by
- * 12.2 rule 4): a dark band, the chosen one a light surface without a blue rim, 48 px high. Blue
+ * 12.2 rule 4): a band, the chosen one a lighter surface without a blue rim, 48 px high. Blue
  * stays for what is to do now. Use `class="seg"` on the row; tabs add `tabs` (below).
  */
 .seg {
@@ -109,7 +72,7 @@ select {
   gap: var(--space-1);
   padding: 3px;
   border-radius: var(--radius-m);
-  background: var(--bg);
+  background: var(--band);
 }
 .seg > button {
   flex: 1;
@@ -126,7 +89,7 @@ select {
   outline-offset: -2px;
 }
 .seg > button.sel {
-  background: var(--surface-3);
+  background: var(--band-on);
   color: var(--text);
 }
 /*
@@ -205,7 +168,7 @@ select {
     translate: 0 -12px;
   }
 }
-/* A backdrop darkens, a question appears in place. */
+/* A veil falls, a question appears in place. */
 .k-fade {
   animation: k-fade 200ms var(--ease-out);
 }

@@ -57,11 +57,18 @@ export const de = {
       axes: { title: 'Achsen', text: 'Wie weit und wie schnell die Maschine fährt.' },
       thc: { title: 'THC', text: 'Höhenregelung mit WLAN, die Kerf anzeigt und einstellt.' },
       laser: { title: 'Laserkreuz', text: 'Zeigt am Blech, wo der Brenner steht.' },
+      theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
       language: { title: 'Sprache', text: 'Gilt sofort, auch für die Kommentare im G-Code.' },
     },
     /** In the list, for a THC or a laser crosshair the machine has not. */
     none: 'Nicht vorhanden',
     noOffset: 'Versatz fehlt',
+    /** Einstellungen › Darstellung: the themes, and the one that follows the system. */
+    theme: {
+      label: 'Farben',
+      names: { dark: 'Dunkel', light: 'Hell', system: 'Wie das System' },
+      texts: { dark: 'für die dunkle Halle', light: 'für Tageslicht', system: 'folgt der Einstellung von Windows' },
+    },
     /** Einstellungen › machine profile (components/settings) and the first start (ProfileChoice). */
     profile: {
       changed: 'angepasst',

@@ -911,7 +911,7 @@
     min-height: var(--touch);
     border: 1px solid transparent;
     border-radius: var(--radius-m);
-    background: var(--surface-3);
+    background: var(--button);
     color: var(--text);
     font: inherit;
     font-size: 20px;
@@ -1338,7 +1338,7 @@
     min-height: var(--touch);
     display: grid;
     place-items: center;
-    background: var(--surface-3);
+    background: var(--button);
     border: none;
     border-radius: var(--radius-s);
     color: var(--text);
@@ -1445,8 +1445,8 @@
     height: 16px;
     margin-right: 6px;
     border-radius: 50%;
-    background: var(--warn);
-    color: var(--bg);
+    background: var(--warn-fill);
+    color: var(--on-warn);
     font-weight: 700;
     font-size: 11px;
     vertical-align: 1px;

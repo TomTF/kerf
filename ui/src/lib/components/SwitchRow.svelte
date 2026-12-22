@@ -52,7 +52,7 @@
     height: 28px;
     padding: 3px;
     border-radius: 14px;
-    background: var(--border-strong);
+    background: var(--track-off);
     transition: background-color 150ms var(--ease-out);
   }
   .track.on {
@@ -63,7 +63,7 @@
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    background: var(--text);
+    background: var(--knob);
     transition: transform 150ms var(--ease-out);
   }
   .on .knob {

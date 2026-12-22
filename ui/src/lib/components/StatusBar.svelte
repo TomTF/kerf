@@ -252,7 +252,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
   .thc.warn {
     color: var(--warn);
@@ -260,7 +261,7 @@
   /* Always there and a touch high: the row's height, so the others centre on it. A tap opens the
      connection menu above it. */
   .state[aria-expanded='true'] {
-    background: var(--surface-2);
+    background: var(--button-quiet);
   }
   .state {
     min-height: var(--touch);
@@ -288,6 +289,10 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .warn .dot {
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
   .danger {
     color: var(--danger);

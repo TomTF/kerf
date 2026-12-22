@@ -36,12 +36,12 @@
     display: block;
   }
   .face {
-    stroke: var(--bg);
+    stroke: var(--swatch-rim);
     stroke-width: 1;
   }
   .topface,
   .side {
-    stroke: var(--bg);
+    stroke: var(--swatch-rim);
     stroke-width: 1;
   }
   .steel .face {

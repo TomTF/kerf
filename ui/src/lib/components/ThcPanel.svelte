@@ -167,7 +167,8 @@
     background: var(--text-muted);
   }
   .lost .dot {
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
   .lost .head strong {
     color: var(--warn);

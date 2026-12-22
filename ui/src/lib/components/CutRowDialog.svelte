@@ -113,7 +113,7 @@
     inset: 0 0 var(--statusbar-h) 0;
     z-index: 9;
     border: none;
-    background: rgb(0 0 0 / 55%);
+    background: var(--veil);
     cursor: default;
   }
   .dialog {
@@ -129,7 +129,7 @@
     border-radius: var(--radius-l);
     border: 1px solid var(--border-strong);
     background: var(--surface);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+    box-shadow: var(--shadow);
     display: flex;
     flex-direction: column;
     gap: var(--space-3);

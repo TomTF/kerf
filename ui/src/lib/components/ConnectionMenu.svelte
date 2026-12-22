@@ -93,7 +93,7 @@
     border-radius: var(--radius-l);
     border: 1px solid var(--border-strong);
     background: var(--surface-2);
-    box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+    box-shadow: var(--shadow);
     /* It grows out of the chip it opens from. */
     transform-origin: top right;
     display: flex;

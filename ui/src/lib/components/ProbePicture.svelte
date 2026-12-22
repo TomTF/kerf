@@ -134,7 +134,7 @@
     border-radius: var(--radius-s);
   }
   .sheet {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     stroke: var(--text-muted);
   }
   .part {
@@ -147,7 +147,7 @@
     stroke: var(--text-muted);
   }
   .hatch {
-    stroke: var(--border-strong);
+    stroke: var(--hatch);
   }
   .corner {
     fill: var(--accent);
@@ -159,7 +159,7 @@
     fill: var(--accent);
   }
   .torch-name {
-    fill: var(--arc);
+    fill: var(--arc-text);
   }
   .laser-name {
     fill: var(--laser);

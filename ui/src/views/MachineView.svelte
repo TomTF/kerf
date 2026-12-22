@@ -439,7 +439,7 @@
   }
   .toolslink[aria-expanded='true'],
   .toolslink:active {
-    background: var(--surface-2);
+    background: var(--button-quiet);
     color: var(--text);
   }
   /* While a job runs: at the top left, over the run display's corner (the overview sits top right). */
@@ -626,8 +626,8 @@
     background: var(--border-strong);
   }
   .on .led {
-    background: var(--warn);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 35%, transparent);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn), 0 0 0 3px color-mix(in srgb, var(--warn) 35%, transparent);
   }
   .val {
     margin-left: auto;
@@ -639,7 +639,8 @@
     width: 8px;
     height: 8px;
     border-radius: 50%;
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
     vertical-align: middle;
   }
   .tabs .dot {

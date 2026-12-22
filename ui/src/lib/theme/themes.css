@@ -1,0 +1,135 @@
+/*
+ * The colours of the themes: one block per theme, the same roles in each. A role is what a colour
+ * means, never where it is used. A new theme is a block here and a line in themes.ts; its tile in
+ * Einstellungen comes by itself. themes.test.ts checks that every role is there and readable.
+ *
+ * The blocks match on any element, not only on <html>: a tile shows its theme by carrying
+ * `data-theme` itself.
+ */
+
+/* Status colours differ in lightness, not only hue, so they stay distinguishable in spark light. */
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+
+  --bg: #0e1116;
+  --bg-rail: #12161c;
+  --surface: #161b22; /* a card; the sheet and the table in the pictures */
+  --surface-2: #1a212b; /* a tile, the open step */
+  --surface-3: #1e2632; /* a part, a chosen tile */
+  --button: #1e2632; /* buttons have no rim, so they stand out by their surface alone */
+  --button-quiet: #1a212b;
+  --dim: 0.55; /* opacity of a locked button */
+  --hover: #161b22;
+  --field: #1a212b; /* to type or tap a value in */
+  --field-border: #232a34;
+  --field-hover: #2e3744;
+  --track-off: #2e3744; /* a switch that is off, and the knob on it */
+  --knob: #e6eaf0;
+  --sheet: #1e2632; /* the sheet in the small pictures of a step */
+  --hatch: #2e3744; /* locked areas */
+  --swatch-rim: #0e1116; /* around the material samples */
+  --canvas: #0b0e13; /* behind the pictures */
+  --band: #0e1116; /* a switch between options, on the page itself, and the chosen one on it */
+  --band-page: #161b22;
+  --band-on: #1e2632;
+  --chip: #17202a;
+  --logo-bg: #1b2633;
+  --border: #232a34;
+  --border-strong: #2e3744;
+
+  --text: #e6eaf0;
+  --text-2: #c9d1db; /* also contours still to cut */
+  --text-muted: #9aa4b2;
+  --done: #9aa4b2; /* contours cut already */
+
+  --accent: #4cc2ff; /* selection, operation */
+  --accent-strong: #8ad8ff;
+  --accent-bg: #1e2a38;
+  --accent-bg-strong: #1e3a52;
+  --on-accent: #04121c;
+  --focus: #4cc2ff; /* rim of what the keyboard is on */
+  --arc: #ff9f43; /* torch on, lead-ins, the contour under the torch */
+  --arc-text: #ff9f43; /* words in the torch's colour */
+  --laser: #ff5ce1; /* laser crosshair, reference cross, "here" target (11.2) */
+
+  --ok: #3ddc84; /* words and ticks */
+  --ok-fill: #3ddc84; /* a filled button, with --on-ok on it; next to Stopp it has to differ in lightness */
+  --on-ok: #0b1f12;
+  --warn: #ffc247; /* words, lines and dots */
+  --warn-fill: #ffc247; /* a filled button or banner, with --on-warn on it */
+  --on-warn: #2a1d00;
+  --danger: #ff5c5c;
+  --on-danger: #2a0606;
+  --danger-bg: #3a1618;
+  /* Simulator: calm violet, never mistaken for a state (green, amber, red) of the real machine. */
+  --sim: #b9a7f0;
+  --sim-bg: #231f38;
+
+  --veil: rgb(0 0 0 / 55%); /* over the page behind a question */
+  --shadow: 0 12px 32px rgb(0 0 0 / 45%); /* under what lies above the page */
+  --scroll-shade: rgb(0 0 0 / 50%); /* at an edge with more to scroll */
+  --press: brightness(1.15); /* a button while it is pressed */
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #eef1f5;
+  --bg-rail: #e4e9ef;
+  --surface: #ffffff;
+  --surface-2: #f8fafc;
+  --surface-3: #dde4ec;
+  --button: #c8d2de;
+  --button-quiet: #dbe2ea;
+  --dim: 0.75;
+  --hover: #dde4ec;
+  --field: #ffffff;
+  --field-border: #7a8797;
+  --field-hover: #556272;
+  --track-off: #7a8797;
+  --knob: #ffffff;
+  --sheet: #ffffff;
+  --hatch: #8f9cab;
+  --swatch-rim: #556272;
+  --canvas: #e4e9ef;
+  --band: #dde4ec;
+  --band-page: #dde4ec;
+  --band-on: #ffffff;
+  --chip: #dde4ec;
+  --logo-bg: #d3dde8;
+  --border: #d3dae3;
+  --border-strong: #a9b4c2;
+
+  --text: #17202b;
+  --text-2: #344150;
+  --text-muted: #556272;
+  --done: #8290a0;
+
+  --accent: #0a63b8;
+  --accent-strong: #084a8a;
+  --accent-bg: #cce2f9;
+  --accent-bg-strong: #a8d0f5;
+  --on-accent: #ffffff;
+  --focus: #17202b;
+  --arc: #c04f00;
+  --arc-text: #a84400;
+  --laser: #b5128f;
+
+  --ok: #0f7434;
+  --ok-fill: #3dbb78;
+  --on-ok: #06210f;
+  --warn: #855200;
+  --warn-fill: #ffc247;
+  --on-warn: #2a1d00;
+  --danger: #c0262b;
+  --on-danger: #ffffff;
+  --danger-bg: #fbe0e0;
+  --sim: #4a2f9c;
+  --sim-bg: #e9e3fa;
+
+  --veil: rgb(23 32 43 / 40%);
+  --shadow: 0 12px 32px rgb(23 32 43 / 22%);
+  --scroll-shade: rgb(23 32 43 / 22%);
+  --press: brightness(0.93);
+}

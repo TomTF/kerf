@@ -231,7 +231,7 @@
     cursor: not-allowed;
   }
   .tile:active:not(:disabled) {
-    filter: brightness(1.15);
+    filter: var(--press);
   }
   .tile.machine {
     border-color: var(--accent);

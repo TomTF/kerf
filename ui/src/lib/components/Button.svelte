@@ -87,14 +87,14 @@
       color 150ms var(--ease-out);
   }
   .btn:active:not(:disabled) {
-    filter: brightness(1.15);
+    filter: var(--press);
   }
   /* Disabled looks neutral in every variant, so "not available" never reads as a dimmed colour. */
   .btn:disabled {
-    background: var(--surface-2);
+    background: var(--button-quiet);
     border-color: transparent;
     color: var(--text-muted);
-    opacity: 0.55;
+    opacity: var(--dim);
     cursor: not-allowed;
   }
   .btn:disabled :global(.moves-dot) {
@@ -120,7 +120,7 @@
   /* A surface without a rim (Design-Konzept 12): one step lighter than coloured actions. */
   .secondary {
     font-weight: 600;
-    background: var(--surface-3);
+    background: var(--button);
     color: var(--text);
   }
   .primary {
@@ -128,11 +128,11 @@
     color: var(--on-accent);
   }
   .ok {
-    background: var(--ok);
+    background: var(--ok-fill);
     color: var(--on-ok);
   }
   .warn {
-    background: var(--warn);
+    background: var(--warn-fill);
     color: var(--on-warn);
   }
   .danger {
@@ -149,7 +149,7 @@
      or under fields ("Auf 137 V", "Nochmal", "Muster auflösen"). */
   .quiet {
     font-weight: 600;
-    background: var(--surface-2);
+    background: var(--button-quiet);
     color: var(--text);
   }
   .quiet:disabled {
@@ -164,7 +164,7 @@
     color: var(--text);
   }
   .text:active:not(:disabled) {
-    background: var(--surface-2);
+    background: var(--button-quiet);
   }
   .text:disabled {
     background: transparent;
@@ -190,7 +190,7 @@
   .btn.open {
     justify-content: flex-start;
     padding: 0 var(--space-5);
-    background: var(--surface-2);
+    background: var(--button-quiet);
     border-color: transparent;
     color: var(--text);
     font-weight: 600;

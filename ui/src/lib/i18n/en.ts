@@ -70,10 +70,16 @@ export const en: Messages = {
       axes: { title: 'Axes', text: 'How far and how fast the machine moves.' },
       thc: { title: 'THC', text: 'Torch height control with Wi-Fi that Kerf shows and sets.' },
       laser: { title: 'Laser crosshair', text: 'Shows on the sheet where the torch is.' },
+      theme: { title: 'Appearance', text: 'The colours of the app on this device. Holds at once, also while a job runs.' },
       language: { title: 'Language', text: 'Holds at once, also for the comments in the G-code.' },
     },
     none: 'Not fitted',
     noOffset: 'Offset missing',
+    theme: {
+      label: 'Colours',
+      names: { dark: 'Dark', light: 'Light', system: 'As the system' },
+      texts: { dark: 'for a dark workshop', light: 'for daylight', system: 'follows the Windows setting' },
+    },
     profile: {
       changed: 'changed',
       now: (name: string) => `Kerf now works for ${name}.`,

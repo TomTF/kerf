@@ -164,7 +164,8 @@
     border-radius: 50%;
   }
   .suggest .dot.moves {
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
   .suggest .mono {
     flex-shrink: 0;

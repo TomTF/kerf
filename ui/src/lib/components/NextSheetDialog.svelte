@@ -68,7 +68,7 @@
     position: absolute;
     inset: 0;
     z-index: 20;
-    background: rgb(0 0 0 / 55%);
+    background: var(--veil);
   }
   .dialog {
     position: absolute;
@@ -86,7 +86,7 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-l);
     background: var(--surface);
-    box-shadow: 0 16px 40px rgb(0 0 0 / 50%);
+    box-shadow: var(--shadow);
   }
   h2 {
     margin: 0;

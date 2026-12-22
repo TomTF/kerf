@@ -64,9 +64,12 @@ interface Palette {
   strong: string;
   rapid: string;
   open: string;
-  /** Blue: chosen, do now. Never for what is cut (that is `rapid` grey, 11.3 B). */
+  /** Blue: chosen, do now. Never for what is cut (that is `done` grey, 11.3 B). */
   accent: string;
   arc: string;
+  /** Cut already. */
+  done: string;
+  hatch: string;
   head: string;
   highlight: string;
   laser: string;
@@ -84,6 +87,8 @@ function palette(el: Element): Palette {
     open: v('--text-2'),
     accent: v('--accent'),
     arc: v('--arc'),
+    done: v('--done'),
+    hatch: v('--hatch'),
     head: v('--text'),
     highlight: v('--warn'),
     laser: v('--laser'),
@@ -401,7 +406,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     for (const mv of o.ghost.moves) if (mv.kind === 'cut') path(mv);
     ctx.globalAlpha = 1;
   }
-  if (o.locked?.length) lockedAreas(ctx, o.locked, T, c.rapid, c.strong);
+  if (o.locked?.length) lockedAreas(ctx, o.locked, T, c.rapid, c.hatch);
   for (const mv of p.moves) {
     const zOnly = !mv.arc && Math.hypot(mv.to[0] - mv.from[0], mv.to[1] - mv.from[1]) < 1e-9;
     if (mv.kind === 'probe' || zOnly) continue;
@@ -419,7 +424,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
       const cur = mv.contour === o.current;
       // Contours before the current one are cut, also when no run of this program says so (after a restart).
       const cut = (mv.t1 <= o.t || mv.contour < o.current) && !cur;
-      ctx.strokeStyle = cur ? c.arc : cut ? c.rapid : c.open;
+      ctx.strokeStyle = cur ? c.arc : cut ? c.done : c.open;
       ctx.lineWidth = cur ? 3.5 : cut ? CUT_WIDTH : 2;
       path(mv);
       continue;
@@ -429,7 +434,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     ctx.strokeStyle = lit ? c.highlight : c.open;
     path(mv);
     if (mv.t0 < o.t) {
-      ctx.strokeStyle = lit ? c.highlight : mv.t1 <= o.t ? c.rapid : c.arc;
+      ctx.strokeStyle = lit ? c.highlight : mv.t1 <= o.t ? c.done : c.arc;
       ctx.lineWidth = lit ? 3.5 : mv.t1 <= o.t ? CUT_WIDTH : 2.5;
       path(mv, o.t);
     }
@@ -442,7 +447,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
     // simulation the same by the playhead; a picture of the whole job (t infinite) lights them all.
     const done = run ? ct.index < o.current! : Number.isFinite(o.t) && ct.t1 <= o.t;
     const now = run ? ct.index === o.current : !Number.isFinite(o.t) || (ct.t0 <= o.t && o.t < ct.t1);
-    ctx.fillStyle = now ? c.arc : done ? c.rapid : c.open;
+    ctx.fillStyle = now ? c.arc : done ? c.done : c.open;
     ctx.globalAlpha = done ? 0.6 : 1;
     ctx.beginPath();
     ctx.arc(T.x(ct.pierce[0]), T.y(ct.pierce[1]), 3.5, 0, Math.PI * 2);
@@ -463,7 +468,7 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
   if (mark && o.mark) {
     ctx.font = `600 13px ${font}`;
     const pt = { x: T.x(mark.pierce[0]), y: T.y(mark.pierce[1]) };
-    tag(ctx, labelSpot(pt, { w: ctx.measureText(o.mark).width + 16, h: 22 }, w, h), o.mark, c.arc, c.bg, 8);
+    tag(ctx, labelSpot(pt, { w: ctx.measureText(o.mark).width + 16, h: 22 }, w, h), o.mark, c.arc, c.table, 8);
   }
   if (o.drills?.at.length) {
     const r = Math.max((DRILL_MM / 2) * T.s, 5);

@@ -110,7 +110,7 @@
     stroke-width: 2;
   }
   .edge.closed {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     stroke: var(--text-muted);
     stroke-width: 1.5;
   }

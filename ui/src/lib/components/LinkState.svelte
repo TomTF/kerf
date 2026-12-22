@@ -48,10 +48,12 @@
     color: var(--warn);
   }
   .wait .dot {
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
     animation: pulse 1s ease-in-out infinite alternate;
   }
   .lost .dot {
-    background: var(--warn);
+    background: var(--warn-fill);
+    box-shadow: inset 0 0 0 1px var(--warn);
   }
 </style>

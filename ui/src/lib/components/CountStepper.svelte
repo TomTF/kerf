@@ -52,7 +52,7 @@
     place-items: center;
     min-height: var(--touch);
     min-width: var(--touch);
-    background: var(--surface-2);
+    background: var(--button-quiet);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-s);
     color: var(--text);

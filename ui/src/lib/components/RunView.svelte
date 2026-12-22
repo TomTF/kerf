@@ -166,7 +166,7 @@
     min-height: var(--touch);
     border: 1px solid transparent;
     border-radius: var(--radius-m);
-    background: var(--surface-3);
+    background: var(--button);
     color: var(--text);
     font: inherit;
     font-size: 20px;

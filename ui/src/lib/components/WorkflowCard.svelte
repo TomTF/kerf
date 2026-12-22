@@ -671,8 +671,8 @@
     background:
       linear-gradient(var(--bg) 30%, transparent) top / 100% 24px no-repeat local,
       linear-gradient(transparent, var(--bg) 70%) bottom / 100% 24px no-repeat local,
-      radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.5), transparent) top / 100% 10px no-repeat scroll,
-      radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.5), transparent) bottom / 100% 10px no-repeat scroll;
+      radial-gradient(farthest-side at 50% 0, var(--scroll-shade), transparent) top / 100% 10px no-repeat scroll,
+      radial-gradient(farthest-side at 50% 100%, var(--scroll-shade), transparent) bottom / 100% 10px no-repeat scroll;
   }
   /* The open step's own background hides the shade: the rows fade out at the edge instead. */
   .steps.below {

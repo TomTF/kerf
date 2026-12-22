@@ -77,7 +77,7 @@
     border-radius: var(--radius-s);
   }
   .sheet {
-    fill: var(--surface-3);
+    fill: var(--sheet);
     stroke: var(--text-muted);
     stroke-width: 1.5;
   }
@@ -89,7 +89,7 @@
     stroke-dasharray: 3 2;
   }
   .hatch {
-    stroke: var(--border-strong);
+    stroke: var(--hatch);
     stroke-width: 1;
   }
   .job {

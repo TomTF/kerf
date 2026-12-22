@@ -148,8 +148,8 @@
     width: 100%;
     min-height: var(--touch);
     padding: 0 var(--space-3);
-    background: var(--surface-2);
-    border: 1px solid var(--border);
+    background: var(--field);
+    border: 1px solid var(--field-border);
     border-radius: var(--radius-s);
     color: var(--text-2);
     font: inherit;
@@ -170,7 +170,7 @@
     white-space: nowrap;
   }
   .field:hover:not(:disabled) {
-    border-color: var(--border-strong);
+    border-color: var(--field-hover);
   }
   .field:disabled {
     opacity: 0.55;
@@ -198,7 +198,7 @@
   .backdrop {
     position: fixed;
     inset: 0 0 var(--statusbar-h) 0;
-    background: rgb(0 0 0 / 0.55);
+    background: var(--veil);
     display: grid;
     place-items: center;
     z-index: 20;
@@ -247,7 +247,7 @@
     min-height: var(--touch-l);
     font-size: 22px;
     font-family: var(--font-mono);
-    background: var(--surface-3);
+    background: var(--button);
     color: var(--text);
     border: 1px solid var(--border);
     border-radius: var(--radius-s);

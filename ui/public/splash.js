@@ -17,6 +17,18 @@
   const words = document.getElementById('splash-words');
   if (words && lang === 'en') words.textContent = words.dataset.en || words.textContent;
 
+  // The theme as ui/src/lib/theme/theme.svelte.ts picks it: `?theme`, the saved choice, else dark.
+  let theme = new URLSearchParams(location.search).get('theme');
+  if (!theme) {
+    try {
+      theme = localStorage.getItem('kerf.theme');
+    } catch {
+      theme = null;
+    }
+  }
+  if (theme === 'system') theme = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  document.documentElement.dataset.theme = theme || 'dark';
+
   const START = 0.15;
   const CUT = 1.1;
   const whole = document.getElementById('cut');

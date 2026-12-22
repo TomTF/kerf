@@ -320,7 +320,7 @@
   }
   .more-link:disabled {
     cursor: not-allowed;
-    opacity: 0.55;
+    opacity: var(--dim);
   }
   /* The rows share one grid: the button column is as wide as the widest button, so "Ecke hier",
      "Nochmal" and "Umriss abfahren" stand one under the other in one width. */

@@ -398,11 +398,11 @@
   /* As drawn (11.3 B): cut is a thin grey line, cut in an earlier run the same, fainter. */
   .sw.done {
     height: 2px;
-    background: var(--text-muted);
+    background: var(--done);
   }
   .sw.before {
     height: 2px;
-    background: color-mix(in srgb, var(--text-muted) 60%, transparent);
+    background: color-mix(in srgb, var(--done) 60%, transparent);
   }
   .sw.arc {
     background: var(--arc);

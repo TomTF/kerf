@@ -158,7 +158,7 @@
   .key {
     border-radius: var(--radius-m);
     border: 1px solid transparent;
-    background: var(--surface-3);
+    background: var(--button);
     font-family: var(--font-display);
     font-size: 20px;
     font-weight: 700;
