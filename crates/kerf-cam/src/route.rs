@@ -88,7 +88,7 @@ impl Obstacle {
 
     /// Distance from the contour, negative inside, when it is less than `reach`; else a value of
     /// at least `reach` with the right sign. Asks only the edges near `p`.
-    fn near(&self, p: P, reach: f64) -> f64 {
+    pub fn near(&self, p: P, reach: f64) -> f64 {
         let m = self.pts.len();
         let edge = |i: u32| (self.pts[i as usize], self.pts[(i as usize + 1) % m]);
         let row = |y: f64| ((y - self.bbox.min_y) / BAND).floor();
@@ -201,6 +201,44 @@ pub(crate) enum Way {
     Around(Vec<P>, usize),
     /// No way around: the straight rapid passes over the part with this id.
     Over(usize),
+}
+
+/// The rapid from `a` to `b` as it will go: over a part with no way round (1) or not (0), and its
+/// length. Straight past the free parts (closer than wanted perhaps, never into the closed zone)
+/// it needs no search. Ways are searched as long as `searches` is below `max`; past that a closed
+/// move is guessed a little longer than straight.
+pub(crate) fn leg(
+    a: P,
+    b: P,
+    obs: &[&Obstacle],
+    r: &Rules,
+    searches: &mut usize,
+    max: usize,
+) -> (usize, f64) {
+    let straight = dist(a, b);
+    if obs
+        .iter()
+        .all(|o| o.clear(a, b, r.hard.min(o.dist(a)).min(o.dist(b)) - 1e-6))
+    {
+        return (0, straight);
+    }
+    if *searches >= max {
+        return (0, straight + 2.0 * r.want);
+    }
+    *searches += 1;
+    match route(a, b, obs, r) {
+        Way::Straight => (0, straight),
+        Way::Around(via, _) => {
+            let mut at = a;
+            let mut len = 0.0;
+            for &p in via.iter().chain([&b]) {
+                len += dist(at, p);
+                at = p;
+            }
+            (0, len)
+        }
+        Way::Over(_) => (1, straight),
+    }
 }
 
 /// A rapid outside a planned job, e.g. to where a stopped one goes on: the points it goes through
@@ -630,36 +668,7 @@ impl Legs for Detours {
             .filter(|&(k, _)| mask & (1 << k) != 0)
             .filter_map(|(_, &x)| obs[x].as_ref())
             .collect();
-        // Straight past the free parts (closer than wanted perhaps, never into the closed zone):
-        // its length; a way round is searched only where the straight move is closed.
-        let hard = self.rules.hard;
-        if free
-            .iter()
-            .all(|o| o.clear(a, b, hard.min(o.dist(a)).min(o.dist(b)) - 1e-6))
-        {
-            self.known.insert((f, to, mask), (0, straight));
-            return (0, straight);
-        }
-        // Past the budget, a closed move counts as a way round of about twice the distance.
-        if self.searches >= SEARCHES {
-            let c = (0, straight + 2.0 * self.rules.want);
-            self.known.insert((f, to, mask), c);
-            return c;
-        }
-        self.searches += 1;
-        let c = match route(a, b, &free, &self.rules) {
-            Way::Straight => (0, straight),
-            Way::Around(via, _) => {
-                let mut len = 0.0;
-                let mut at = a;
-                for &p in via.iter().chain([&b]) {
-                    len += dist(at, p);
-                    at = p;
-                }
-                (0, len)
-            }
-            Way::Over(_) => (1, straight),
-        };
+        let c = leg(a, b, &free, &self.rules, &mut self.searches, SEARCHES);
         self.known.insert((f, to, mask), c);
         c
     }

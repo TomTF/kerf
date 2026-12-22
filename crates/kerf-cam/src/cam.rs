@@ -303,15 +303,22 @@ struct PartCut {
 /// pierce beyond the sheet edge, still give a plan (a lead that touches a neighbour gives a
 /// warning). The UI keeps parts that far apart and on the sheet before it plans.
 pub fn plan(parts: &[Placement], cut: &CutParams, o: &CamOptions) -> Plan {
-    let mut p = plan_with(parts, cut, o, true);
+    let mut p = plan_with(parts, cut, o, true, true);
     if !o.machine.thc {
         p.toolpaths.iter_mut().for_each(|t| t.thc = false);
     }
     p
 }
 
-/// [`plan`], with the order improved afterwards or not (to compare).
-fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool) -> Plan {
+/// [`plan`], with the order improved afterwards and the starts moved away from free parts, or not
+/// (to compare).
+fn plan_with(
+    parts: &[Placement],
+    cut: &CutParams,
+    o: &CamOptions,
+    improve: bool,
+    away: bool,
+) -> Plan {
     // Warnings and default names in the program's language: everything a plan says goes with it.
     let l = o.lang;
     let mut warnings = Vec::new();
@@ -505,10 +512,12 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     // Per part: holes and the compensated outline (clockwise), start point still open.
     let mut prepared: Vec<(usize, Vec<Toolpath>, Contour)> = Vec::new();
     let mut others: Vec<Others> = (0..shapes.len()).map(|_| Others::default()).collect();
+    let mut outlines: Vec<Option<Contour>> = vec![None; shapes.len()];
     for (i, c) in cuts.into_iter().enumerate() {
         let Some(PartCut { holes, outline }) = c else {
             continue;
         };
+        outlines[i] = Some(outline.clone());
         let near = neighbours(i);
         let mut tps = Vec::new();
         // Every hole of the part: a probe beside a start hole stays off them.
@@ -738,6 +747,9 @@ fn plan_with(parts: &[Placement], cut: &CutParams, o: &CamOptions, improve: bool
     } else {
         out
     };
+    if away {
+        starts_away(&mut out, &outlines, &others, cut, o);
+    }
     rapids_around(&mut out, cut, o);
     Plan {
         toolpaths: out,
@@ -768,6 +780,108 @@ fn rapids_around(tps: &mut [Toolpath], cut: &CutParams, o: &CamOptions) {
             free.push(route::Obstacle::new(i, &tps[i].path));
         }
     }
+}
+
+/// What a millimetre of the torch over a free part counts against a millimetre of rapid, when an
+/// outline's start is chosen again ([`starts_away`]).
+const OVERLAP: f64 = 10.0;
+/// Rapids searched round parts for the starts of one job at most, as for the order.
+const START_SEARCHES: usize = 100;
+
+/// Outlines start away from parts cut before them, where there is room: the torch comes down on
+/// the probe and pierce point, and its holder, wider than the gap between two parts, would meet a
+/// neighbour that stands up (the float switch then closes too high and Z0 is wrong). Another start
+/// is taken when that brings the holder further off, no rapid then goes over a part that did not
+/// before, and the way to it is not much longer.
+fn starts_away(
+    tps: &mut [Toolpath],
+    outlines: &[Option<Contour>],
+    others: &[Others],
+    cut: &CutParams,
+    o: &CamOptions,
+) {
+    let Some(rules) = rapid_rules(tps, cut, o) else {
+        return;
+    };
+    let holder = o.torch_radius + cut.kerf / 2.0;
+    let free: Vec<Option<route::Obstacle>> = tps
+        .iter()
+        .enumerate()
+        .map(|(i, t)| frees(t, o).then(|| route::Obstacle::new(i, &t.path)))
+        .collect();
+    let overlap = |p: (f64, f64), i: usize| {
+        free[..i]
+            .iter()
+            .flatten()
+            .map(|f| holder - f.near(p, holder))
+            .fold(0.0, f64::max)
+    };
+    let mut searches = 0;
+    for i in 1..tps.len() {
+        let tp = &tps[i];
+        if tp.kind != PathKind::Outer || tp.start != Start::Pierce {
+            continue;
+        }
+        let now = overlap(tp.pierce, i);
+        let Some(outline) = outlines[tp.part].as_ref().filter(|_| now > 1.0) else {
+            continue;
+        };
+        let from = tps[i - 1].end();
+        let next = tps.get(i + 1).map(rapid_to);
+        // Rapids over a part with no way round, and the length there and on from it.
+        let mut legs = |t: &Toolpath| {
+            let mut leg = |a, b, before: usize| {
+                let obs: Vec<_> = free[..before].iter().flatten().collect();
+                route::leg(a, b, &obs, &rules, &mut searches, START_SEARCHES)
+            };
+            let there = leg(from, t.pierce, i);
+            let on = next.map_or((0, 0.0), |b| leg(t.end(), b, i + 1));
+            (there.0 + on.0, there.1 + on.1)
+        };
+        // The starts farthest from the free parts first; the first few that take a lead.
+        let mut starts: Vec<(f64, Contour)> = outer_starts(outline, from)
+            .into_iter()
+            .map(|c| (overlap((c.verts[0].x, c.verts[0].y), i), c))
+            .filter(|(d, _)| *d < now - 1.0)
+            .collect();
+        starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let was = legs(tp);
+        let mut best: Option<(f64, Toolpath)> = None;
+        for (_, path) in starts.iter().take(MAX_STARTS) {
+            let Some((lead_in, lead_out)) = outer_leads(path, cut, o, &others[tp.part]) else {
+                continue;
+            };
+            let t = Toolpath {
+                pierce: (lead_in[0].x, lead_in[0].y),
+                lead_in,
+                path: path.clone(),
+                lead_out,
+                ..tp.clone()
+            };
+            let there = overlap(t.pierce, i);
+            // The straight ways are the least it can cost: worse than the best so far already.
+            let least =
+                OVERLAP * there + hypot(from, t.pierce) + next.map_or(0.0, |b| hypot(t.end(), b));
+            let limit = best
+                .as_ref()
+                .map_or(OVERLAP * now + was.1 - 1.0, |(c, _)| *c);
+            if there > now - 1.0 || least >= limit {
+                continue;
+            }
+            let (over, len) = legs(&t);
+            let cost = OVERLAP * there + len;
+            if over <= was.0 && cost < limit {
+                best = Some((cost, t));
+            }
+        }
+        if let Some((_, t)) = best {
+            tps[i] = t;
+        }
+    }
+}
+
+fn hypot(a: (f64, f64), b: (f64, f64)) -> f64 {
+    (a.0 - b.0).hypot(a.1 - b.1)
 }
 
 /// How rapids keep off parts cut free (Entwurf M13); `None`: they go straight.
@@ -1300,33 +1414,7 @@ fn outer_path(
 ) -> (Toolpath, bool) {
     let starts = outer_starts(cw, towards);
     let clear = PIERCE_CLEAR - cut.kerf / 2.0;
-    let leads = |path: &Contour, r_in: f64, r_out: f64, lead: Lead| {
-        let p = path.verts[0];
-        let t = start_tangent(path, 0);
-        let lead_in = match lead {
-            Lead::Straight => straight_lead_in(p, t, r_in),
-            Lead::Arc(deg) => arc_lead_in(p, t, r_in, deg),
-        };
-        let last = path.verts.len() - 1;
-        let lead_out = if r_out > 0.0 {
-            arc_lead_out(p, end_tangent(path, last), r_out)
-        } else {
-            vec![]
-        };
-        (lead_in, lead_out)
-    };
-    // Full leads anywhere, then half-size ones; a quarter arc first, a half arc (pierce at twice
-    // the radius) where a quarter one leaves the pierce too near the edge; then a half arc just
-    // wide enough, and straight leads down to the shortest that keeps the pierce clearance.
-    let mut tries = Vec::new();
-    for (r_in, r_out) in [(o.lead_in, o.lead_out), (o.lead_in / 2.0, o.lead_out / 2.0)] {
-        tries.push((r_in, r_out, Lead::Arc(90.0)));
-        tries.push((r_in, r_out, Lead::Arc(180.0)));
-    }
-    // A short lead-in: a half arc just wide enough for the clearance.
-    tries.push((clear / 2.0, o.lead_out, Lead::Arc(180.0)));
-    tries.push((o.lead_in.max(clear), 0.0, Lead::Straight));
-    tries.push((clear, 0.0, Lead::Straight));
+    let tries = lead_tries(clear, o);
     // A start on a neighbour's kerf has no clear lead at all.
     let open: Vec<&Contour> = starts
         .iter()
@@ -1379,6 +1467,57 @@ fn outer_path(
         around: None,
     };
     (tp, apart)
+}
+
+/// The leads an outline can have, best first (radius in, radius out, kind). Full leads, then
+/// half-size ones; a quarter arc first, a half arc (pierce at twice the radius) where a quarter
+/// one leaves the pierce too near the edge; then a half arc just wide enough, and straight leads
+/// down to the shortest that keeps the pierce clearance.
+fn lead_tries(clear: f64, o: &CamOptions) -> Vec<(f64, f64, Lead)> {
+    let mut tries = Vec::new();
+    for (r_in, r_out) in [(o.lead_in, o.lead_out), (o.lead_in / 2.0, o.lead_out / 2.0)] {
+        tries.push((r_in, r_out, Lead::Arc(90.0)));
+        tries.push((r_in, r_out, Lead::Arc(180.0)));
+    }
+    // A short lead-in: a half arc just wide enough for the clearance.
+    tries.push((clear / 2.0, o.lead_out, Lead::Arc(180.0)));
+    tries.push((o.lead_in.max(clear), 0.0, Lead::Straight));
+    tries.push((clear, 0.0, Lead::Straight));
+    tries
+}
+
+/// Lead-in and lead-out at the start of `path`.
+fn leads(path: &Contour, r_in: f64, r_out: f64, lead: Lead) -> (Vec<Vertex>, Vec<Vertex>) {
+    let p = path.verts[0];
+    let t = start_tangent(path, 0);
+    let lead_in = match lead {
+        Lead::Straight => straight_lead_in(p, t, r_in),
+        Lead::Arc(deg) => arc_lead_in(p, t, r_in, deg),
+    };
+    let last = path.verts.len() - 1;
+    let lead_out = if r_out > 0.0 {
+        arc_lead_out(p, end_tangent(path, last), r_out)
+    } else {
+        vec![]
+    };
+    (lead_in, lead_out)
+}
+
+/// The best leads that fit at the start of the outline `path`, clear of itself and its neighbours.
+fn outer_leads(
+    path: &Contour,
+    cut: &CutParams,
+    o: &CamOptions,
+    others: &Others,
+) -> Option<(Vec<Vertex>, Vec<Vertex>)> {
+    let clear = PIERCE_CLEAR - cut.kerf / 2.0;
+    if !others.clear(&[(path.verts[0].x, path.verts[0].y)]) {
+        return None;
+    }
+    lead_tries(clear, o)
+        .into_iter()
+        .map(|(r_in, r_out, lead)| leads(path, r_in, r_out, lead))
+        .find(|(i, out)| leads_clear(path, i, out, false, clear, others))
 }
 
 /// Cut path of the outline `cw` for a sheet too thick to pierce: a straight lead-in from the
@@ -2024,13 +2163,8 @@ mod tests {
         })
     }
 
-    /// The cut order weighs the rapids as they will go, round the parts cut before them: its
-    /// rapids are never longer, nor pass over more parts, than in the order chosen on straight
-    /// lines, and in close layouts they are shorter.
-    #[test]
-    fn the_order_counts_the_ways_round() {
-        let cut = steel3();
-        let o = CamOptions::default();
+    /// Fourteen parts in columns, for six gaps between the columns.
+    fn tight_layouts() -> Vec<(f64, Vec<Placement>)> {
         let shapes = [
             Template::HolePlate {
                 w: 120.0,
@@ -2060,28 +2194,86 @@ mod tests {
                 ny: 2,
             },
         ];
-        let mut better = 0;
-        for (n, gap) in [
-            (0usize, 6.0),
-            (1, 10.0),
-            (2, 16.0),
-            (3, 25.0),
-            (4, 40.0),
-            (5, 8.0),
-        ] {
-            let mut parts = Vec::new();
-            let mut x = 10.0;
-            for k in 0..14 {
-                let t = shapes[(k * (n + 1) + k / 3) % shapes.len()].clone();
-                let sh = t.shape().unwrap();
-                let b = sh.outer.bbox();
-                let y = 10.0 + ((k * 7 + n) % 3) as f64 * 150.0;
-                parts.push(part(t, x, y));
-                if k % 3 == 2 {
-                    x += b.width() + gap;
+        [6.0, 10.0, 16.0, 25.0, 40.0, 8.0]
+            .into_iter()
+            .enumerate()
+            .map(|(n, gap)| {
+                let mut parts = Vec::new();
+                let mut x = 10.0;
+                for k in 0..14 {
+                    let t = shapes[(k * (n + 1) + k / 3) % shapes.len()].clone();
+                    let sh = t.shape().unwrap();
+                    let b = sh.outer.bbox();
+                    let y = 10.0 + ((k * 7 + n) % 3) as f64 * 150.0;
+                    parts.push(part(t, x, y));
+                    if k % 3 == 2 {
+                        x += b.width() + gap;
+                    }
+                }
+                (gap, parts)
+            })
+            .collect()
+    }
+
+    /// Outlines start where the torch comes down off the parts cut before, when there is room, and
+    /// no rapid goes over a part for it that did not before.
+    #[test]
+    fn outlines_start_away_from_parts_cut_before() {
+        let cut = steel3();
+        let o = CamOptions::default();
+        let holder = o.torch_radius + cut.kerf / 2.0;
+        // How far the holder is over a free part at the pierces of the outlines, summed; the
+        // rapids over a part and their length.
+        let look = |tps: &[Toolpath]| {
+            let mut free: Vec<route::Obstacle> = Vec::new();
+            let mut sum = 0.0;
+            for (i, t) in tps.iter().enumerate() {
+                if t.kind == PathKind::Outer {
+                    sum += free
+                        .iter()
+                        .map(|f| holder - f.near(t.pierce, holder))
+                        .fold(0.0, f64::max);
+                }
+                if frees(t, &o) {
+                    free.push(route::Obstacle::new(i, &t.path));
                 }
             }
-            let mut tps = plan_with(&parts, &cut, &o, false).toolpaths;
+            let order: Vec<usize> = (0..tps.len()).collect();
+            (sum, routed(tps, &order, &cut, &o))
+        };
+        let mut gained = 0.0;
+        for (gap, parts) in tight_layouts() {
+            let t0 = std::time::Instant::now();
+            let before = look(&plan_with(&parts, &cut, &o, true, false).toolpaths);
+            let t1 = std::time::Instant::now();
+            let after = plan_with(&parts, &cut, &o, true, true);
+            let took = t1.elapsed();
+            let now = look(&after.toolpaths);
+            println!(
+                "gap {gap}: over free parts {:.0} mm then {:.0} mm, rapids {:?} then {:?}, plan {:?} then {took:?}",
+                before.0,
+                now.0,
+                before.1,
+                now.1,
+                t1 - t0
+            );
+            assert!(now.0 <= before.0 + 1e-6, "gap {gap}");
+            assert!(now.1.0 <= before.1.0, "gap {gap}");
+            gained += before.0 - now.0;
+        }
+        assert!(gained > 50.0, "{gained}");
+    }
+
+    /// The cut order weighs the rapids as they will go, round the parts cut before them: its
+    /// rapids are never longer, nor pass over more parts, than in the order chosen on straight
+    /// lines, and in close layouts they are shorter.
+    #[test]
+    fn the_order_counts_the_ways_round() {
+        let cut = steel3();
+        let o = CamOptions::default();
+        let mut better = 0;
+        for (gap, parts) in tight_layouts() {
+            let mut tps = plan_with(&parts, &cut, &o, false, false).toolpaths;
             for t in &mut tps {
                 t.via.clear();
                 t.around = None;
@@ -2221,6 +2413,7 @@ mod tests {
                 rapid_clearance: 0.0,
                 ..o.clone()
             },
+            true,
             true,
         );
         assert!(straight.toolpaths.iter().all(|t| t.via.is_empty()));
@@ -2517,7 +2710,7 @@ mod tests {
                 gap: 10.0,
             };
             let (parts, _) = arrange(&shapes, &sheet, true);
-            let greedy = plan_with(&parts, &cut, &o, false);
+            let greedy = plan_with(&parts, &cut, &o, false, false);
             let better = plan(&parts, &cut, &o);
             assert_eq!(greedy.toolpaths.len(), better.toolpaths.len());
             assert!(rapids(&better) <= rapids(&greedy) + 1e-6, "{count} parts");
