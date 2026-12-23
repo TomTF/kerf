@@ -434,6 +434,11 @@ export const drawDe = {
       defaultName: 'Form',
       drawing: (file: string) => `Zeichnung ${file}`,
       unit: (unit: string) => `Einheit ${unit}`,
+      /** DXF that states no unit: the operator says what its numbers are. */
+      unitOf: 'Einheit',
+      unitMissing: 'steht nicht in der Datei',
+      millimetres: 'Millimeter',
+      inch: 'Zoll',
       parts: 'Teile',
       partsOf: (on: number, all: number) => `Teile · ${on} von ${all}`,
       part: (n: number) => `Teil ${n}`,

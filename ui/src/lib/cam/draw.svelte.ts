@@ -5,7 +5,7 @@
 import type { Sketch } from '../sketch/model';
 import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
-import type { DxfImport, Template, TemplateKind, TextOptions } from './types';
+import type { Import, Template, TemplateKind, TextOptions } from './types';
 import { notice, undoAction } from '../notice.svelte';
 import { plate } from './plate.svelte';
 import { num } from '../i18n/format';

@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, sizeAsMm, takeAsMm } from './file.svelte';
+import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, takeAsMm } from './file.svelte';
 import { loadCamSync } from './wasm';
 import { locale } from '../i18n/i18n.svelte';
 
@@ -69,6 +69,40 @@ describe('an opened drawing', () => {
     rereadDrawing();
     expect(drawing.result!.warnings[0]).toContain('text is not cut');
     expect(size()).toEqual([160, 70]);
+  });
+
+  it('a DXF without a unit is in mm, or in inches if the operator says so', () => {
+    const dxf = (header: string) =>
+      `0\nSECTION\n2\nHEADER\n${header}0\nENDSEC\n0\nSECTION\n2\nENTITIES\n` +
+      [0, 10].map((x) => `0\nLWPOLYLINE\n8\n0\n90\n4\n70\n1\n10\n${x}\n20\n0\n10\n${x + 4}\n20\n0\n10\n${x + 4}\n20\n2\n10\n${x}\n20\n2\n`).join('') +
+      '0\nENDSEC\n0\nEOF\n';
+    openDrawing('a.dxf', dxf(''));
+    expect(drawing).toMatchObject({ inch: false, svg: null, result: { unit: 'mm', warnings: [] } });
+    expect(size()).toEqual([14, 2]);
+    expect(sizeIn(false)!.w).toBeCloseTo(14, 6);
+    expect(sizeIn(true)!.w).toBeCloseTo(355.6, 6);
+    drawing.on = [false, true];
+    setInch(true);
+    expect(sizeIn(false)!.w).toBeCloseTo(14, 6);
+    expect(sizeIn(true)!.w).toBeCloseTo(355.6, 6);
+    expect(drawing).toMatchObject({ inch: true, on: [false, true], result: { unit: 'Zoll' } });
+    expect(size()).toEqual([355.6, 50.8]);
+    locale.lang = 'en';
+    rereadDrawing();
+    expect(drawing.result!.unit).toBe('inch');
+    expect(size()).toEqual([355.6, 50.8]);
+    setInch(false);
+    expect(size()).toEqual([14, 2]);
+
+    // The next file starts in mm again; one that states its unit leaves nothing to choose.
+    setInch(true);
+    openDrawing('b.dxf', dxf(''));
+    expect(drawing.inch).toBe(false);
+    openDrawing('c.dxf', dxf('9\n$INSUNITS\n70\n1\n'));
+    expect(drawing.inch).toBeNull();
+    expect(sizeIn(true)).toBeNull();
+    setInch(false);
+    expect(size()).toEqual([355.6, 50.8]);
   });
 
   it('a file that cannot be read leaves the open one alone', () => {
