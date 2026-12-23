@@ -246,6 +246,18 @@
   .btn.stacked:not(.open):not(.locked) {
     align-items: center;
   }
+  /* The large one is the main button of its column: it keeps its shape and its label its place in
+     all three states. Locked without a surface it was two loose lines where a button belongs. */
+  .btn.l.stacked {
+    align-items: center;
+  }
+  /* Two lines stand in the middle of the height; `.locked` alone would push them to the top. */
+  .btn.stacked.locked:disabled {
+    justify-content: center;
+  }
+  .btn.l.stacked.locked:disabled {
+    background: var(--button-quiet);
+  }
   .stacked .why {
     margin-left: 0;
     max-width: 100%;
