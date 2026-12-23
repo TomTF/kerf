@@ -47,6 +47,14 @@ fn question() -> Question {
         system: "rules".into(),
         text: "Lasche 60 × 120".into(),
         schema: json!({ "type": "object" }),
+        photo: None,
+    }
+}
+
+fn with_photo() -> Question {
+    Question {
+        photo: Some("/9j/AAAA".into()),
+        ..question()
     }
 }
 
@@ -218,4 +226,71 @@ async fn the_list_of_models_newest_first_without_those_that_do_not_write() {
             .kind,
         Kind::Address
     );
+}
+
+#[tokio::test]
+async fn a_photo_goes_along_in_the_words_of_each_interface() {
+    let text = "Lasche 60 × 120";
+    let url = "data:image/jpeg;base64,/9j/AAAA";
+    let message =
+        json!({ "stop_reason": "end_turn", "content": [{ "type": "text", "text": "{}" }] });
+    let response = json!({ "status": "completed", "output": [{ "type": "message", "content": [{ "type": "output_text", "text": "{}" }] }] });
+    let choice =
+        json!({ "choices": [{ "finish_reason": "stop", "message": { "content": "{}" } }] });
+    for (p, path, reply, at, want) in [
+        (
+            Provider::Anthropic,
+            "/messages",
+            message,
+            "/messages/0/content",
+            json!([
+                { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": "/9j/AAAA" } },
+                { "type": "text", "text": text },
+            ]),
+        ),
+        (
+            Provider::XAi,
+            "/responses",
+            response,
+            "/input/0/content",
+            json!([
+                { "type": "input_text", "text": text },
+                { "type": "input_image", "image_url": url, "detail": "high" },
+            ]),
+        ),
+        (
+            Provider::Google,
+            "/chat/completions",
+            choice,
+            "/messages/1/content",
+            json!([
+                { "type": "text", "text": text },
+                { "type": "image_url", "image_url": { "url": url } },
+            ]),
+        ),
+    ] {
+        let (base, seen) = server(path, vec![(200, reply)]).await;
+        ask(&access(p, &base), &with_photo()).await.unwrap();
+        assert_eq!(seen.lock().unwrap()[0].1.pointer(at), Some(&want), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn a_model_that_takes_no_photos_is_named_as_that() {
+    for words in [
+        "This model does not support image input.",
+        "image input is not supported - hint: you may need to provide the mmproj",
+        "messages[1].content must be a string",
+    ] {
+        let refusal = json!({ "error": { "message": words } });
+        let (base, _) = server("/chat/completions", vec![(400, refusal)]).await;
+        let at = access(Provider::Local, &base);
+        assert_eq!(
+            ask(&at, &with_photo()).await.unwrap_err().kind,
+            Kind::Photo,
+            "{words}"
+        );
+        // Without a photo such words mean something else.
+        assert_eq!(ask(&at, &question()).await.unwrap_err().kind, Kind::Server);
+    }
 }

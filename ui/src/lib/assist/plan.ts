@@ -70,6 +70,8 @@ export interface Plan {
   assumptions: Assumption[];
   /** Things asked for that this form cannot say, in the operator's language. */
   missing: string[];
+  /** Sizes read from the photo, each as it is written there; empty without a photo. */
+  read: string[];
 }
 
 /** What an answer turned out to be. */
@@ -176,7 +178,7 @@ const SHAPE = object({
  * The form as JSON schema. Only what every provider takes: all properties required, no
  * alternatives, no number ranges, no references. What is not needed is 0, "" or [].
  */
-export const SCHEMA = object({
+const FORM = {
   question: str,
   answers: list(str),
   name: str,
@@ -184,12 +186,17 @@ export const SCHEMA = object({
   cutouts: list(SHAPE),
   assumptions: list(object({ label: str, reason: str, shape: int, field: { type: 'string', enum: [...FIELDS, 'none'] } })),
   missing: list(str),
-});
+};
+export const SCHEMA = object(FORM);
+/** With a photo: what was read from it comes first, before anything is drawn from it. */
+export const SCHEMA_PHOTO = object({ read: list(str), ...FORM });
 
 /** Largest size a proposal may have (mm), as the size fields of the sketch. */
 const MAX = 5000;
 const MAX_SHAPES = 200;
 const MAX_POINTS = 100;
+/** Most sizes read from a photo. */
+const MAX_READ = 100;
 /** Most places of one repeat. */
 const MAX_PLACES = 1000;
 
@@ -306,6 +313,7 @@ export function readAnswer(answer: string): Answer {
         return label ? [{ label, reason: text(a.reason, 120), shape: Number.isInteger(a.shape) ? (a.shape as number) : -1, field }] : [];
       }),
       missing: arr(o.missing).map((x) => text(x, 120)).filter(Boolean).slice(0, 10),
+      read: [...new Set(arr(o.read).map((x) => text(typeof x === 'number' ? String(x) : x, 40)).filter((x) => /\d/.test(x)))].slice(0, MAX_READ),
     };
     settle(plan);
     return { kind: 'plan', plan };

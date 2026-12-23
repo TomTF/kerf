@@ -141,3 +141,96 @@ test('asks back, and a proposal waits while the operator draws on', async ({ pag
   await button(page, 'Verwerfen').click();
   await expect(page.getByRole('textbox', { name: 'Teil beschreiben' })).toHaveValue('Lasche 60 x 120, zwei Löcher für M10');
 });
+
+/** A picture as a phone writes it: a JPEG with its place and time in the EXIF part. */
+async function phonePhoto(page: Page): Promise<Buffer> {
+  const plain = await page.screenshot({ type: 'jpeg', quality: 60 });
+  const exif = Buffer.from('Exif\0\0MM\0*GPS 48.2 16.3', 'latin1');
+  const head = Buffer.from([0xff, 0xe1, 0, exif.length + 2]);
+  return Buffer.concat([plain.subarray(0, 2), head, exif, plain.subarray(2)]);
+}
+
+test('from a photo to a sketch: every size read is ticked, one read wrong is put right', async ({ page }) => {
+  const seen = outside(page);
+  await open(page, '?ai=ready');
+  await openSketch(page);
+  await button(page, /^Teil beschreiben/).click();
+  await expect(button(page, 'Vorschlag zeichnen')).toBeDisabled();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'IMG_1.jpg', mimeType: 'image/jpeg', buffer: await phonePhoto(page) });
+  await expect(button(page, 'Foto groß zeigen')).toBeVisible();
+  await expect(page.getByText('Foto und Text gehen dafür übers Internet an Anthropic.')).toBeVisible();
+  // What goes along is the picture only, not what the phone wrote into the file.
+  const sent = Buffer.from((await page.getByRole('img', { name: 'Foto zum Teil' }).getAttribute('src'))!.split(',')[1]!, 'base64').toString('latin1');
+  expect(sent).not.toContain('Exif');
+  expect(sent).not.toContain('GPS');
+
+  await button(page, 'Vorschlag zeichnen').click();
+  await page.clock.runFor(1000);
+  await expect(page.getByText('noch nicht in der Skizze')).toBeVisible();
+  const take = button(page, /^Übernehmen/);
+  await expect(take).toContainText('noch 6 prüfen');
+  await expect(page.getByRole('checkbox', { name: '15 Löcher: Mitte ab links, Mitte ab unten' })).toBeVisible();
+  // Large over the drawing, the list stays in reach.
+  await button(page, 'Foto groß zeigen').click();
+  await expect(page.getByRole('img', { name: 'Foto zum Teil' })).toHaveCount(2);
+  await page.getByRole('checkbox', { name: /^200/ }).click();
+  await button(page, 'Foto wieder klein').first().click();
+  await expect(page.getByRole('img', { name: 'Foto zum Teil' })).toHaveCount(1);
+
+  await button(page, '4x ⌀9: falsch gelesen').click();
+  await expect(button(page, 'Neu zeichnen')).toBeDisabled();
+  await page.keyboard.type('8');
+  await button(page, 'Neu zeichnen').click();
+  await page.clock.runFor(1000);
+  await expect(page.getByText('Auf dem Foto steht 8 statt 4x ⌀9')).toBeVisible();
+  // What was ticked before stays so.
+  await expect(page.getByRole('checkbox', { name: /^200/ })).toBeChecked();
+  for (const box of await page.getByRole('checkbox', { checked: false }).all().then((all) => all.reverse())) await box.click();
+  await take.click();
+  await expect(page.getByText('Der Vorschlag ist jetzt deine Skizze.')).toBeVisible();
+  await expect(button(page, 'Aufs Blech')).toBeEnabled();
+  expect(seen).toEqual([]);
+});
+
+test('a photo dropped or pasted, and a file that is none', async ({ page }) => {
+  await open(page, '?ai=ready');
+  await openSketch(page);
+  await button(page, /^Teil beschreiben/).click();
+  const bytes = [...(await phonePhoto(page))];
+  const give = (how: 'drop' | 'paste', type: string, data: number[]) =>
+    page.evaluate(
+      ([how, type, data]) => {
+        const files = new DataTransfer();
+        files.items.add(new File([new Uint8Array(data)], 'x', { type }));
+        if (how === 'paste') return void window.dispatchEvent(new ClipboardEvent('paste', { clipboardData: files, cancelable: true }));
+        for (const name of ['dragover', 'drop']) if (window.dispatchEvent(new DragEvent(name, { dataTransfer: files, cancelable: true }))) throw new Error(`${name} left to the browser`);
+      },
+      [how, type, data] as const,
+    );
+  const photo = page.getByRole('img', { name: 'Foto zum Teil' });
+  await give('drop', 'image/jpeg', bytes);
+  await expect(photo).toBeVisible();
+  await button(page, 'Ohne Foto').click();
+  await expect(photo).toBeHidden();
+  await give('paste', 'image/jpeg', bytes);
+  await expect(photo).toBeVisible();
+  await button(page, 'Ohne Foto').click();
+  // Neither a picture that cannot be read nor another file is taken, and Kerf stays.
+  await give('drop', 'image/heic', [1, 2, 3]);
+  await expect(page.getByText('Dieses Bild kann Kerf nicht öffnen.')).toBeVisible();
+  await view(page, 'Schneiden');
+  await give('drop', 'text/plain', [65]);
+  await expect(page.getByRole('navigation', { name: 'Hauptbereiche' })).toBeVisible();
+});
+
+test('a model that takes no photos', async ({ page }) => {
+  await open(page, '?ai=ready-photo');
+  await openSketch(page);
+  await button(page, /^Teil beschreiben/).click();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'a.jpg', mimeType: 'image/jpeg', buffer: await phonePhoto(page) });
+  await button(page, 'Vorschlag zeichnen').click();
+  await page.clock.runFor(1000);
+  await expect(page.getByText('Dieses Modell kann keine Fotos lesen.')).toBeVisible();
+  await button(page, 'Optionen').last().click();
+  await expect(page.getByRole('heading', { name: 'KI-Unterstützung' })).toBeVisible();
+});

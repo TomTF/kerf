@@ -350,6 +350,16 @@
   const arc = $derived(arcAlarm({ machineLink: machine.link, machineSilentMs: machine.silentMs, thc }));
 </script>
 
+<!-- A file dropped beside its place would open instead of Kerf. -->
+<svelte:window
+  ondragover={(e) => {
+    if (!e.dataTransfer?.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'none';
+  }}
+  ondrop={(e) => e.dataTransfer?.types.includes('Files') && e.preventDefault()}
+/>
+
 <div class="app">
   <!-- The preview opened from Schneiden belongs there (its way back is "Zur Tafel"). -->
   <NavRail

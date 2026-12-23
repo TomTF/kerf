@@ -34,6 +34,7 @@ const failure: Record<Exclude<FailureKind, 'cancelled'>, (who: string) => string
   unfinished: () => 'Der Vorschlag kam nicht vollständig an.',
   model: (who) => `Dieses Modell gibt es bei ${who} nicht.`,
   address: () => 'Diese Adresse passt nicht.',
+  photo: () => 'Dieses Modell kann keine Fotos lesen. Wähle in den Optionen ein anderes.',
   server: (who) => `${who} meldet einen Fehler.`,
   store: () => 'Windows gibt den Schlüsselspeicher nicht frei.',
 };
@@ -99,14 +100,14 @@ export const assistDe = {
     wrong: 'Falsch gezeichnet:',
     /** What goes where, in Einstellungen. */
     sent: {
-      internet: (who: string) => `An ${who} gehen deine Beschreibung, deine Antworten und beim Ändern der Vorschlag. Nicht deine Skizze und nichts von der Maschine. Der Anbieter rechnet direkt mit dir ab.`,
-      network: 'Beschreibung und Vorschlag bleiben in deinem Netz.',
-      here: 'Beschreibung und Vorschlag bleiben auf diesem Rechner.',
+      internet: (who: string) => `An ${who} gehen deine Beschreibung, das Foto dazu, deine Antworten und beim Ändern der Vorschlag. Nicht deine Skizze und nichts von der Maschine. Der Anbieter rechnet direkt mit dir ab.`,
+      network: 'Beschreibung, Foto und Vorschlag bleiben in deinem Netz.',
+      here: 'Beschreibung, Foto und Vorschlag bleiben auf diesem Rechner.',
     },
 
     /** "Teil beschreiben" in the side panel of the sketch. */
     title: 'Teil beschreiben',
-    entry: 'In Worten, Kerf zeichnet einen Vorschlag',
+    entry: 'In Worten oder mit Foto, Kerf zeichnet einen Vorschlag',
     entryWaiting: 'Kerf wartet auf den Vorschlag …',
     entryReady: 'Vorschlag fertig',
     entryAsks: 'Kerf fragt nach',
@@ -118,6 +119,35 @@ export const assistDe = {
       internet: (who: string) => `Dein Text geht dafür übers Internet an ${who}.`,
       network: 'Dein Text bleibt in deinem Netz.',
       here: 'Dein Text bleibt auf diesem Rechner.',
+    },
+    /** A photo of a sketch or a part, with the words or instead of them. */
+    photo: {
+      add: 'Foto dazu',
+      remove: 'Ohne Foto',
+      hint: 'Zum Beispiel deine Handskizze mit Maßen. Hineinziehen oder mit Strg+V einfügen geht auch.',
+      example: 'Was das Foto nicht sagt, z. B. Löcher für M8',
+      unreadable: 'Dieses Bild kann Kerf nicht öffnen. JPG und PNG gehen.',
+      alt: 'Foto zum Teil',
+      large: 'Foto groß zeigen',
+      small: 'Foto wieder klein',
+      goes: {
+        internet: (who: string) => `Foto und Text gehen dafür übers Internet an ${who}.`,
+        network: 'Foto und Text bleiben in deinem Netz.',
+        here: 'Foto und Text bleiben auf diesem Rechner.',
+      },
+      /** The rows of sizes read from it. */
+      read: 'auf dem Foto gelesen',
+      unused: 'auf dem Foto gelesen, kommt in der Zeichnung nicht vor',
+      unsaid: 'steht weder im Text noch auf dem Foto',
+      only: 'steht nicht auf dem Foto',
+      wrong: 'Falsch',
+      wrongLabel: (raw: string) => `${raw}: falsch gelesen`,
+      right: 'Doch richtig',
+      rightLabel: (raw: string) => `${raw}: doch richtig gelesen`,
+      really: (raw: string) => `Was steht dort statt ${raw}?`,
+      /** Goes to the model and stands with the operator's words; `statt` tells Kerf which one no longer holds. */
+      says: (is: string, was: string) => `Auf dem Foto steht ${is} statt ${was}`,
+      fixHint: 'Kerf lässt damit neu zeichnen, weil andere Maße davon abhängen können.',
     },
     waiting: 'Kerf wartet auf den Vorschlag …',
     waitHint: 'Dauert meist unter einer Minute. Du kannst inzwischen weiterarbeiten.',

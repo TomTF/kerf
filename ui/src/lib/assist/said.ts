@@ -1,7 +1,8 @@
 /**
  * Which sizes of a plan the operator said, checked by Kerf and not by the model: what is not in
  * the words, and every number in the words the drawing does not show, becomes a row to tick
- * before the proposal can be taken over. It errs towards one row too many.
+ * before the proposal can be taken over. A number the model read from a photo is a row as well:
+ * only the operator can see whether it says so there. It errs towards one row too many.
  */
 import { boxOf, fieldOf, fieldsOf, isFree, places, shapeAt, type Field, type Plan, type Shape } from './plan';
 
@@ -21,6 +22,8 @@ export interface Ref {
 
 /** One thing to tick. */
 export type Row =
+  /** A size read from the photo, as it is written there: where it went, to compare with the photo. */
+  | { kind: 'read'; raw: string; refs: Ref[]; shapes: number[]; /** The drawing shows it. */ used: boolean }
   /** Listed by the model, in its words. `refs` empty: nothing to change. */
   | { kind: 'assumed'; label: string; reason: string; refs: Ref[] }
   /** Found by Kerf: a size that is not in the text. */
@@ -56,8 +59,14 @@ const TOP = /oben|top/i;
 
 const UNIT: Record<string, number> = { mm: 1, cm: 10, dm: 100, m: 1000, zoll: 25.4, inch: 25.4, inches: 25.4, in: 25.4, '"': 25.4, '″': 25.4, '”': 25.4 };
 
-/** The numbers of a text. `1.200` is both 1,2 and 1200: which one is meant shows in the drawing. */
-export function numbersIn(text: string): Num[] {
+/** "18 statt 15": the number after it is the one that no longer holds. */
+const NO_LONGER = /(?:statt|anstelle von|instead of|rather than)\s+[^\s\d]{0,3}\s*$/i;
+
+/** The numbers of a text that hold. `1.200` is both 1,2 and 1200: which one is meant shows in the drawing. */
+export const numbersIn = (text: string): Num[] => split(text).holds;
+
+/** The numbers of a text, those that another one takes the place of apart. */
+function split(text: string): { holds: Num[]; old: Num[] } {
   const out: Num[] = [];
   const at: { end: number; start: number; unit: number }[] = [];
   const re = /(\d+)\s*\/\s*(\d+)(?=\s*(?:zoll|inch|in\b|["″”]))|\d+(?:[.,]\d+)*/gi;
@@ -90,11 +99,16 @@ export function numbersIn(text: string): Num[] {
     // The plain number stays readable too: "2 m" may be a count and a name.
     if (u !== 1) n.values.push(...n.values.map((v) => v * u));
   });
+  const gone: boolean[] = [];
+  // "4x ⌀9" is one size: with its first number the other one goes too.
+  at.forEach((a, i) => gone.push(NO_LONGER.test(text.slice(0, a.start)) || (!!gone[i - 1] && /^\s*[x×*⌀ø]+\s*[⌀ø]?\s*$/i.test(text.slice(at[i - 1]!.end, a.start)))));
   for (const x of text.toLowerCase().matchAll(/[a-zäöüß]+/g)) {
     const v = WORDS[x[0]];
-    if (v !== undefined) out.push({ raw: x[0], values: [v], thread: false });
+    if (v === undefined) continue;
+    out.push({ raw: x[0], values: [v], thread: false });
+    gone.push(NO_LONGER.test(text.slice(0, x.index)));
   }
-  return out;
+  return { holds: out.filter((_, i) => !gone[i]), old: out.filter((_, i) => gone[i]) };
 }
 
 /** Everything about one shape that a number in the text can mean, by field. */
@@ -181,10 +195,13 @@ const extent = (s: Shape) => {
   return { w: b.maxX - b.minX, h: b.maxY - b.minY };
 };
 
-/** Compares a plan with the words it came from. */
+/** Compares a plan with the words and the photo it came from. */
 export function review(plan: Plan, text: string): Review {
-  const nums = numbersIn(text);
-  const inText = (vs: number[]) => nums.some((n) => !n.thread && n.values.some((v) => vs.some((x) => near(x, v))));
+  const { holds: words, old } = split(text);
+  const photo = plan.read.map((raw) => ({ raw, nums: numbersIn(raw) })).filter((e) => e.nums.length);
+  const nums = [...words, ...photo.flatMap((e) => e.nums)];
+  const says = (n: Num, vs: number[]) => !n.thread && n.values.some((v) => vs.some((x) => near(x, v)));
+  const inText = (vs: number[]) => nums.some((n) => says(n, vs));
   const rows: Row[] = [];
   const said: Ref[] = [];
   const follows: Ref[] = [];
@@ -201,12 +218,15 @@ export function review(plan: Plan, text: string): Review {
   };
 
   const done = new Set<string>();
+  /** Sizes the model listed as its own doing; one read from the photo can be among them. */
+  const told: Ref[] = [];
   for (const a of plan.assumptions) {
     const s = shapeAt(plan, a.shape);
     const ok = s && a.field !== 'none' && fieldsOf(s).includes(a.field) && !(a.shape === 0 && (a.field === 'x' || a.field === 'y'));
     const refs = ok ? alike({ shape: a.shape, field: a.field as Field }) : [];
     if (refs.length && refs.every((r) => done.has(key(r)))) continue;
     refs.forEach((r) => done.add(key(r)));
+    told.push(...refs);
     rows.push({ kind: 'assumed', label: a.label, reason: a.reason, refs });
   }
 
@@ -271,15 +291,39 @@ export function review(plan: Plan, text: string): Review {
   if (round) for (const c of plan.cutouts) if (c.kind === 'circle' && c.repeat.kind === 'none') all.push((plan.outline.diameter - c.diameter) / 2);
   const corners = plan.outline.kind === 'rect' || plan.cutouts.some((c) => c.kind === 'rect') ? [4] : [];
   const circles = plan.cutouts.filter((c) => c.kind === 'circle').map((c) => c.diameter);
+  const forThread = (n: Num, d: number) => n.values.some((v) => d >= v * 0.75 && d <= v * 1.2 + 1);
+  const used = (n: Num) => (n.thread ? circles.some((d) => forThread(n, d)) : n.values.some((v) => [...all, ...corners].some((x) => near(Math.abs(x), v))));
   const seen = new Set<string>();
-  for (const n of nums) {
+  for (const n of words) {
     if (seen.has(n.raw)) continue;
     seen.add(n.raw);
-    const used = n.thread
-      ? n.values.some((v) => circles.some((d) => d >= v * 0.75 && d <= v * 1.2 + 1))
-      : n.values.some((v) => [...all, ...corners].some((x) => near(Math.abs(x), v)));
-    if (!used) rows.push({ kind: 'unused', raw: n.raw });
+    if (!used(n)) rows.push({ kind: 'unused', raw: n.raw });
   }
   for (const text of plan.missing) rows.push({ kind: 'missing', text });
-  return { rows, said, follows };
+  if (!photo.length) return { rows, said, follows };
+
+  // What the photo says: every size of it, unless the operator said the same.
+  const equal = (a: Num, b: Num) => a.thread === b.thread && a.values.some((v) => b.values.some((w) => near(v, w)));
+  /** The values a size was looked up by. */
+  const valuesOf = (r: Ref) => (r.field === 'columns' || r.field === 'rows' ? [fieldOf(shapes[r.shape]!, r.field)] : (means[r.shape]!.get(r.field) ?? []));
+  const known = [...said, ...told];
+  const read: Row[] = [];
+  for (const { raw, nums: ns } of photo) {
+    if (ns.every((n) => words.some((w) => equal(n, w)))) continue;
+    const shown = ns.every(used);
+    // Read wrong before and put right by the operator: no longer in the drawing, nothing to check.
+    if (!shown && ns.every((n) => used(n) || old.some((o) => equal(n, o)))) continue;
+    // Many a number fits by chance (⌀10 is twice a corner of 5): the sign decides, then the size as it is.
+    const kind: Field[] = /[⌀ø]/i.test(raw) ? ['diameter', 'circle'] : /(^|[^a-z])r\s*\d/i.test(raw) ? ['corner'] : [];
+    const best = (rs: Ref[], ok: (r: Ref) => boolean) => (rs.some(ok) ? rs.filter(ok) : rs);
+    const to = ns.flatMap((n) => best(best(known.filter((r) => says(n, valuesOf(r))), (r) => kind.includes(r.field)), (r) => says(n, [fieldOf(shapes[r.shape]!, r.field)])));
+    const refs = known.filter((r) => to.includes(r));
+    const at = shapes.flatMap((s, i) => {
+      const own = isFree(s) ? Object.values(extent(s)) : s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s)] : [];
+      return ns.some((n) => says(n, own) || (n.thread && s.kind === 'circle' && i > 0 && forThread(n, s.diameter))) ? [i] : [];
+    });
+    read.push({ kind: 'read', raw, refs, shapes: [...new Set([...refs.map((r) => r.shape), ...at])], used: shown });
+  }
+  const byWords = (r: Ref) => words.some((n) => says(n, valuesOf(r)));
+  return { rows: [...read, ...rows], said: said.filter(byWords), follows };
 }

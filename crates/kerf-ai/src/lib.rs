@@ -1,4 +1,4 @@
-//! One question to a language model: words in, JSON of a given form out.
+//! One question to a language model: words in, and a photo if there is one, JSON of a given form out.
 //!
 //! Kerf does not depend on one provider. Three interfaces cover them all: *Messages* (Anthropic),
 //! *Responses* (OpenAI, xAI) and *Chat Completions* (Google, Ollama and most other servers). What the
@@ -90,6 +90,8 @@ pub enum Kind {
     Model,
     /// The address cannot be used.
     Address,
+    /// The model does not take photos.
+    Photo,
     /// Anything else the server reported.
     Server,
 }
@@ -357,24 +359,68 @@ pub struct Question {
     pub text: String,
     /// JSON schema; every property required, no other ones, so that every provider takes it.
     pub schema: Value,
+    /// A photo that goes along: a JPEG, base64.
+    #[serde(default)]
+    pub photo: Option<String>,
+}
+
+/// Largest photo taken (base64 characters). The UI makes them far smaller; Anthropic takes 10 MB.
+const MAX_PHOTO: usize = 8 << 20;
+
+/// The photo as an address of its own, as the OpenAI interfaces take it.
+fn data_url(photo: &str) -> String {
+    format!("data:image/jpeg;base64,{photo}")
 }
 
 /// Asks once and returns the text of the answer, which should be JSON of the form asked for.
 pub async fn ask(access: &Access, q: &Question) -> Result<String, Error> {
+    if q.photo.as_ref().is_some_and(|p| p.len() > MAX_PHOTO) {
+        return Err(Error::with(Kind::Server, "the photo is too large"));
+    }
     let client = client(ANSWER)?;
-    match access.provider {
+    let answer = match access.provider {
         Provider::Anthropic => messages(access, &client, q).await,
         Provider::OpenAi | Provider::XAi => responses(access, &client, q).await,
         Provider::Google | Provider::Other | Provider::Local => chat(access, &client, q).await,
+    };
+    match answer {
+        Err(e) if q.photo.is_some() && e.kind == Kind::Server && mentions_photo(&e.detail) => {
+            Err(Error::with(Kind::Photo, e.detail))
+        }
+        r => r,
     }
 }
 
+/// Whether a server that was sent a photo complains about that: "does not support image input",
+/// "missing mmproj", "content must be a string".
+fn mentions_photo(detail: &str) -> bool {
+    let d = detail.to_ascii_lowercase();
+    [
+        "image",
+        "vision",
+        "multimodal",
+        "multi-modal",
+        "mmproj",
+        "content must be a string",
+    ]
+    .iter()
+    .any(|w| d.contains(w))
+}
+
 async fn messages(access: &Access, client: &Client, q: &Question) -> Result<String, Error> {
+    let content = match &q.photo {
+        None => json!(q.text),
+        // The photo first: Anthropic's models read it better that way.
+        Some(p) => json!([
+            { "type": "image", "source": { "type": "base64", "media_type": "image/jpeg", "data": p } },
+            { "type": "text", "text": q.text },
+        ]),
+    };
     let body = json!({
         "model": q.model,
         "max_tokens": MAX_TOKENS,
         "system": q.system,
-        "messages": [{ "role": "user", "content": q.text }],
+        "messages": [{ "role": "user", "content": content }],
         "output_config": { "format": { "type": "json_schema", "schema": q.schema } },
     });
     let v = post(access, client, "messages", &body).await?;
@@ -392,10 +438,15 @@ async fn messages(access: &Access, client: &Client, q: &Question) -> Result<Stri
 }
 
 async fn responses(access: &Access, client: &Client, q: &Question) -> Result<String, Error> {
+    let mut content = vec![json!({ "type": "input_text", "text": q.text })];
+    if let Some(p) = &q.photo {
+        // Fine enough to read figures written by hand.
+        content.push(json!({ "type": "input_image", "image_url": data_url(p), "detail": "high" }));
+    }
     let body = json!({
         "model": q.model,
         "instructions": q.system,
-        "input": [{ "role": "user", "content": [{ "type": "input_text", "text": q.text }] }],
+        "input": [{ "role": "user", "content": content }],
         "max_output_tokens": MAX_TOKENS,
         // Not kept at the provider for later calls.
         "store": false,
@@ -428,11 +479,19 @@ async fn responses(access: &Access, client: &Client, q: &Question) -> Result<Str
 }
 
 async fn chat(access: &Access, client: &Client, q: &Question) -> Result<String, Error> {
+    let content = match &q.photo {
+        // A plain text without a photo: some servers take nothing else.
+        None => json!(q.text),
+        Some(p) => json!([
+            { "type": "text", "text": q.text },
+            { "type": "image_url", "image_url": { "url": data_url(p) } },
+        ]),
+    };
     let mut body = json!({
         "model": q.model,
         "messages": [
             { "role": "system", "content": q.system },
-            { "role": "user", "content": q.text },
+            { "role": "user", "content": content },
         ],
         "response_format": { "type": "json_schema", "json_schema": { "name": "part", "strict": true, "schema": q.schema } },
     });

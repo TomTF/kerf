@@ -487,6 +487,11 @@
         onpattern={(id) => sketch.openPattern(id)}
       />
       {/if}
+      {#if describing.large && describing.picture}
+        <button type="button" class="photo" aria-label={ta.photo.small} onclick={() => (describing.large = false)}>
+          <img src={describing.picture.url} alt={ta.photo.alt} draggable="false" />
+        </button>
+      {/if}
     </div>
   </section>
 
@@ -883,6 +888,23 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+  }
+  /* The photo of a described part, large: the drawing lies under it as it was. */
+  .stage .photo {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    padding: 0;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    cursor: zoom-out;
+  }
+  .stage .photo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
   }
   .status {
     flex: none;

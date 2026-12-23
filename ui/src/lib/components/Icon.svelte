@@ -34,6 +34,7 @@
     path: 'M5 18 8 6l6 4 6-5-1 13zM5 18h.01M8 6h.01M14 10h.01M20 5h.01M19 18h.01',
     /** A dimension: two ticks and the arrow between them ("Bemaßen"). */
     dim: 'M4 7v10M20 7v10M5 12h14M8 9l-3 3 3 3M16 9l3 3-3 3',
+    photo: 'M4 7h3.5L9 4.5h6L16.5 7H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM8.5 13a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0',
     globe: 'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9s1.3-6.4 3.8-9',
   } as const;
   export type IconName = keyof typeof PATHS;

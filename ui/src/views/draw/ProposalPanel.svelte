@@ -6,6 +6,7 @@
   import Button from '../../lib/components/Button.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
+  import PhotoBox from './PhotoBox.svelte';
   import { describe, type Item } from '../../lib/assist/describe.svelte';
   import { fieldOf, places, shapeAt, type Field, type Shape } from '../../lib/assist/plan';
   import type { Ref } from '../../lib/assist/said';
@@ -23,6 +24,35 @@
   let list: HTMLElement | undefined = $state();
   /** The row whose shapes are lit up on the canvas. */
   let lit = $state<number | null>(null);
+
+  /** Sizes the model read wrong, by row, with what the photo really says. */
+  let fixes = $state<Record<number, string>>({});
+  const fixing = $derived(Object.keys(fixes).length > 0);
+  const fixed = $derived(fixing && Object.values(fixes).every((v) => v.trim()));
+  function toggleFix(i: number) {
+    if (i in fixes) delete fixes[i];
+    else {
+      fixes[i] = '';
+      changing = false;
+    }
+  }
+  /** The model draws anew: other sizes may hang on the one read wrong. */
+  function sendFixes() {
+    if (!fixed) return;
+    const said = Object.entries(fixes).flatMap(([i, v]) => {
+      const row = p.items[Number(i)]?.row;
+      return row?.kind === 'read' ? [t.photo.says(v.trim(), row.raw)] : [];
+    });
+    fixes = {};
+    describe.change(said.join('\n'));
+  }
+  /** The field may open below the edge of the list. */
+  const focus = (node: HTMLElement) => {
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: 'center' });
+  };
+  /** Why a size is to be checked that nobody gave. */
+  const unsaid = $derived(!p.photo ? t.unsaid : p.text ? t.photo.unsaid : t.photo.only);
 
   const COUNTS: Field[] = ['count', 'columns', 'rows'];
   const ANGLES: Field[] = ['angle', 'start'];
@@ -49,23 +79,35 @@
   function words({ row, own }: Item): { title: string; why: string; shapes: number[]; ref: Ref | null } {
     if (own && (row.kind === 'assumed' || row.kind === 'unsaid') && row.refs[0]) return { ...words({ row: { kind: 'unsaid', refs: row.refs }, ticked: true }), why: t.byYou };
     switch (row.kind) {
+      case 'read':
+        return { title: row.raw, why: !row.used ? t.photo.unused : whereOf(row.refs, row.shapes) || t.photo.read, shapes: row.shapes, ref: null };
       case 'assumed':
         return { title: row.label, why: row.reason, shapes: row.refs.map((r) => r.shape), ref: row.refs[0] ?? null };
       case 'unsaid': {
         const r = row.refs[0]!;
-        return { title: r.field === 'circle' ? upperFirst(t.field.circle) : t.size(row.refs.length > 1 ? t.shapes[shapeAt(p.plan, r.shape)!.kind] : shapeName(r.shape), fieldName(r)), why: t.unsaid, shapes: row.refs.map((x) => x.shape), ref: r };
+        return { title: r.field === 'circle' ? upperFirst(t.field.circle) : t.size(row.refs.length > 1 ? t.shapes[shapeAt(p.plan, r.shape)!.kind] : shapeName(r.shape), fieldName(r)), why: unsaid, shapes: row.refs.map((x) => x.shape), ref: r };
       }
       case 'sides':
-        return { title: t.sides(shapeName(row.shape), row.values.map((v) => num(v, 1)).join(' · ')), why: t.unsaid, shapes: [row.shape], ref: null };
+        return { title: t.sides(shapeName(row.shape), row.values.map((v) => num(v, 1)).join(' · ')), why: unsaid, shapes: [row.shape], ref: null };
       case 'free':
         return { title: t.free(shapeName(row.shape), num(row.w, 1), num(row.h, 1)), why: t.freeWhy, shapes: [row.shape], ref: null };
       case 'skipped':
-        return { title: t.skipped(shapeAt(p.plan, row.shape)!.repeat.skip.length), why: t.unsaid, shapes: [row.shape], ref: null };
+        return { title: t.skipped(shapeAt(p.plan, row.shape)!.repeat.skip.length), why: unsaid, shapes: [row.shape], ref: null };
       case 'unused':
         return { title: t.unused(row.raw), why: t.unusedWhy, shapes: [], ref: null };
       case 'missing':
         return { title: row.text, why: t.missing, shapes: [], ref: null };
     }
+  }
+
+  /** Where a size went: `Loch: Mitte ab links, Mitte ab unten`. */
+  function whereOf(refs: Ref[], shapes: number[]): string {
+    return shapes
+      .map((i) => {
+        const fields = refs.filter((r) => r.shape === i).map(fieldName);
+        return fields.length ? t.size(shapeName(i), fields.join(', ')) : shapeName(i);
+      })
+      .join(' · ');
   }
 
   /** Sizes, a line for each shape: `Löcher: ⌀ 26, Teilkreis ⌀ 240, 7 von 8`. */
@@ -111,8 +153,10 @@
     <h2 id="proposal-title">{t.proposal}</h2>
     <span class="err">{t.mayErr}</span>
   </header>
+  <!-- Above the list and not in it: the sizes are compared with it. -->
+  {#if p.photo}<PhotoBox photo={p.photo} />{/if}
   <ScrollArea>
-    <p class="quote">{p.text}</p>
+    {#if p.text}<p class="quote">{p.text}</p>{/if}
     {#if p.items.length}
       <h3>{t.check}</h3>
       <ul class="rows" bind:this={list}>
@@ -137,6 +181,14 @@
               {@const [min, max] = range(w.ref.field)}
               <span class="size"><NumberField compact label={w.title} sign={w.ref.field === 'diameter' || w.ref.field === 'circle' ? '⌀' : ''} unit={unit(w.ref.field)} int={COUNTS.includes(w.ref.field)} value={value(w.ref)} {min} {max} onchange={(v) => (describe.set(i, v), light(i))} /></span>
             {/if}
+            {#if item.row.kind === 'read'}
+              <span class="wrong"><Button variant="text" label={i in fixes ? t.photo.rightLabel(item.row.raw) : t.photo.wrongLabel(item.row.raw)} onclick={() => toggleFix(i)}>{i in fixes ? t.photo.right : t.photo.wrong}</Button></span>
+              {#if i in fixes}
+                <form class="fix" onsubmit={(e) => (e.preventDefault(), sendFixes())}>
+                  <input bind:value={fixes[i]} maxlength="40" aria-label={t.photo.really(item.row.raw)} placeholder={t.photo.really(item.row.raw)} autocomplete="off" use:focus />
+                </form>
+              {/if}
+            {/if}
             {#if describe.refused === i}<p class="refused" role="status">{t.refused}</p>{/if}
           </li>
         {/each}
@@ -152,7 +204,13 @@
     {/each}
   </ScrollArea>
   <div class="foot">
-    {#if changing}
+    {#if fixing}
+      <p class="hint">{t.photo.fixHint}</p>
+      <div class="pair">
+        <Button size="l" onclick={() => (fixes = {})}>{m().common.cancel}</Button>
+        <Button variant="primary" size="l" disabled={!fixed} onclick={sendFixes}>{t.changeSend}</Button>
+      </div>
+    {:else if changing}
       <form onsubmit={(e) => (e.preventDefault(), send())}>
         <!-- svelte-ignore a11y_autofocus -->
         <input bind:value={change} maxlength="500" aria-label={t.changeTitle} placeholder={t.changeExample} autocomplete="off" autofocus />
@@ -269,6 +327,16 @@
   }
   .size {
     width: 104px;
+  }
+  /* Quieter than the size it stands beside. */
+  .wrong > :global(.btn) {
+    padding: 0 var(--space-2);
+    color: var(--text-muted);
+    font-size: 14px;
+  }
+  .fix {
+    grid-column: 1 / -1;
+    padding: 0 0 var(--space-2) 36px;
   }
   .refused {
     grid-column: 1 / -1;

@@ -2,8 +2,10 @@
 import { beforeAll, beforeEach, describe as group, expect, it, vi } from 'vitest';
 import type { AssistBackend, Failure } from './backend';
 
-const { asked, will, fake } = vi.hoisted(() => {
+const { asked, sent, will, fake } = vi.hoisted(() => {
   const asked: string[] = [];
+  /** All that went along with the words. */
+  const sent: { system: string; schema: unknown; photo?: string }[] = [];
   /** What the provider answers next, and how often it was called. */
   const will: { answers: (string | Failure | 'wait')[]; calls: number; stop: (() => void) | null } = { answers: [], calls: 0, stop: null };
   const fake: AssistBackend = {
@@ -17,6 +19,7 @@ const { asked, will, fake } = vi.hoisted(() => {
     ask: (_p, _a, q) => {
       will.calls++;
       asked.push(q.text);
+      sent.push(q);
       const a = will.answers.shift() ?? 'wait';
       return new Promise((done, failed) => {
         if (a === 'wait') will.stop = () => failed({ kind: 'cancelled', detail: '' });
@@ -26,7 +29,7 @@ const { asked, will, fake } = vi.hoisted(() => {
     },
     cancel: async () => will.stop?.(),
   };
-  return { asked, will, fake };
+  return { asked, sent, will, fake };
 });
 vi.mock('./backend', async (real) => ({ ...(await real<typeof import('./backend')>()), assistBackend: fake }));
 
@@ -56,6 +59,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   will.answers = [];
   asked.length = 0;
+  sent.length = 0;
   assist.choose('anthropic');
   assist.setOn(true);
   assist.setLimit(100);
@@ -64,6 +68,7 @@ beforeEach(async () => {
   describe.discard();
   describe.watched = true;
   describe.text = '';
+  describe.detach();
   will.calls = 0;
 });
 
@@ -320,5 +325,54 @@ group('the sketch', () => {
     expect(sketch.s.holes).toBeUndefined();
     sketch.undo();
     expect(sketch.s.holes).toBe(true);
+  });
+});
+
+group('a photo', () => {
+  const photo = { url: 'data:image/jpeg;base64,/9j/AA', width: 4, height: 3 };
+  const seen = (read: string[], w = 200) => JSON.stringify({ ...(JSON.parse(say(plate(w, 100))) as object), read });
+
+  it('goes along, alone or with words, again with every change, and is there to compare with', async () => {
+    describe.photo = photo;
+    await propose('', seen(['200', '100']));
+    expect(sent[0]).toMatchObject({ photo: '/9j/AA', schema: { required: expect.arrayContaining(['read']) as string[] } });
+    expect(sent[0]!.system).toContain('"read"');
+    expect(asked[0]).toBe('Description: none, see the photo');
+    expect(describe.proposal!.photo).toBe(photo);
+    expect(describe.proposal!.items.map((i) => i.row.kind)).toEqual(['read', 'read']);
+    describe.tick(1);
+    will.answers = [seen(['280', '100'], 280)];
+    describe.change('Auf dem Foto steht 280 statt 200');
+    await settled();
+    expect(sent[1]!.photo).toBe('/9j/AA');
+    // The one put right was said by the operator; the other stays ticked.
+    expect(describe.proposal!.items).toMatchObject([{ row: { kind: 'read', raw: '100' }, ticked: true }]);
+    describe.take();
+    expect(describe.photo).toBeNull();
+  });
+
+  it('is not spoken of without one, and sizes "read" from none do not count', async () => {
+    await propose('Platte 200 x 100', seen(['55']));
+    expect(sent[0]!.photo).toBeUndefined();
+    expect(sent[0]!.system).not.toContain('"read"');
+    expect(describe.proposal!.items).toEqual([]);
+  });
+
+  it('a model that takes none: not counted, words and photo stay', async () => {
+    const before = assist.used();
+    describe.photo = photo;
+    await propose('Platte', { kind: 'photo', detail: '' });
+    expect(describe.failure?.kind).toBe('photo');
+    expect(assist.used()).toBe(before);
+    expect(describe.photo).toBe(photo);
+  });
+
+  it('comes back with a proposal had back', async () => {
+    describe.photo = photo;
+    await propose('', seen(['200', '100']));
+    describe.drop();
+    describe.detach();
+    notice.current?.action?.run();
+    expect(describe.photo).toBe(photo);
   });
 });

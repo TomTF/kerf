@@ -16,7 +16,7 @@ const MODELS: Record<Provider, Model[]> = {
   local: [{ id: 'qwen-demo', name: 'qwen-demo' }],
 };
 
-const plan = (name: string, outline: Shape, cutouts: Shape[], assumptions: Assumption[]) => JSON.stringify({ question: '', answers: [], name, outline, cutouts, assumptions, missing: [] });
+const plan = (name: string, outline: Shape, cutouts: Shape[], assumptions: Assumption[], read: string[] = []) => JSON.stringify({ read, question: '', answers: [], name, outline, cutouts, assumptions, missing: [] });
 
 function flange(hole: number, bolt: Assumption[]) {
   return plan(
@@ -39,8 +39,21 @@ const HORSE: [number, number, number][] = [
 const horse = () =>
   plan('Pferd', shape({ kind: 'polygon', points: HORSE.map(([x, y, r]) => ({ x, y, r })) }), [shape({ kind: 'circle', x: 100, y: 90, diameter: 8 })], [{ label: 'Aufhängeloch', reason: 'über dem Schwerpunkt', shape: 1, field: 'diameter' }]);
 
-function answer(text: string): string {
+/** What every photo shows: a plate with four holes, the last size read wrong until told so. */
+function fromPhoto(text: string): string {
+  const d = /(\d+) (?:statt|instead of) 4x ⌀9/.exec(text)?.[1] ?? '9';
+  return plan(
+    'Platte',
+    shape({ kind: 'rect', width: 200, height: 100, corner: 5 }),
+    [shape({ kind: 'circle', x: 15, y: 15, diameter: Number(d), repeat: { kind: 'grid', columns: 2, rows: 2, dx: 170, dy: 70 } })],
+    [{ label: 'Alle Ecken gleich', reason: 'R5 steht nur einmal', shape: 0, field: 'corner' }],
+    ['200', '100', '15', 'R5', d === '9' ? '4x ⌀9' : `4x ⌀${d}`],
+  );
+}
+
+function answer(text: string, photo = false): string {
   if (/Pferd|Horse/i.test(text)) return horse();
+  if (photo) return fromPhoto(text);
   if (/Lasche|Lug/i.test(text)) {
     const edge = /Answer: (\d+)/.exec(text);
     return edge ? lug(Number(edge[1])) : JSON.stringify({ question: 'Wie weit sind die Löcher vom Rand weg?', answers: ['20 mm', '25 mm'] });
@@ -82,7 +95,7 @@ export function createMockAssist(how: string): AssistBackend {
     ask: (_p, _address, q) =>
       new Promise((done, failed) => {
         const kind = fail === 'change' ? (/Change to make/.test(q.text) ? 'offline' : undefined) : fail;
-        const timer = kind === 'wait' ? undefined : setTimeout(() => (kind ? failed(refuse(kind)) : done(answer(q.text))), 400);
+        const timer = kind === 'wait' ? undefined : setTimeout(() => (kind ? failed(refuse(kind)) : done(answer(q.text, !!q.photo))), 400);
         stop = () => {
           clearTimeout(timer);
           failed(refuse('cancelled'));

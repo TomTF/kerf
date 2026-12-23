@@ -24,7 +24,7 @@ const ANIMAL: [number, number, number][] = [
   [134.1, 11.9, 0], [134.1, 34.9, 10], [129.9, 59.8, 10], [120.2, 63.8, 8], [75, 67.9, 20], [52.9, 64.2, 10], [42, 37.8, 15], [42, 11.9, 0], [44, 0, 0],
 ];
 const animal = (cutouts: Plan['cutouts'] = []) =>
-  build({ name: 'Tier', cutouts, assumptions: [], missing: [], outline: shape({ kind: 'polygon', points: ANIMAL.map(([x, y, r]) => ({ x, y, r })) }) }).sketch;
+  build({ name: 'Tier', cutouts, assumptions: [], missing: [], read: [], outline: shape({ kind: 'polygon', points: ANIMAL.map(([x, y, r]) => ({ x, y, r })) }) }).sketch;
 
 function contour(s: Sketch, at: [number, number, number?][], b?: number[]): number {
   return addEnt(s, { kind: 'path', v: at.map(([x, y]) => addPoint(s, x, y)), r: at.map((p) => p[2] ?? 0), b: b ?? at.map(() => 0) });
@@ -71,12 +71,12 @@ describe('lines and arcs turned into a contour', () => {
     return parts.map((p) => ({ holes: p.shape.holes.length, verts: p.shape.outer.verts.length }));
   };
   function slot(): Sketch {
-    return build({ name: 'L', cutouts: [], assumptions: [], missing: [], outline: shape({ kind: 'slot', width: 100, height: 30 }) }).sketch;
+    return build({ name: 'L', cutouts: [], assumptions: [], missing: [], read: [], outline: shape({ kind: 'slot', width: 100, height: 30 }) }).sketch;
   }
   it('keeps the course: a slot, a rounded plate with a hole', () => {
     for (const [s, size] of [
       [slot(), 70 * 30 + Math.PI * 225],
-      [build({ name: 'P', cutouts: [shape({ kind: 'circle', x: 20, y: 0, diameter: 10 })], assumptions: [], missing: [], outline: shape({ kind: 'rect', width: 100, height: 60, corner: 8 }) }).sketch, 6000 - (4 - Math.PI) * 64],
+      [build({ name: 'P', cutouts: [shape({ kind: 'circle', x: 20, y: 0, diameter: 10 })], assumptions: [], missing: [], read: [], outline: shape({ kind: 'rect', width: 100, height: 60, corner: 8 }) }).sketch, 6000 - (4 - Math.PI) * 64],
     ] as const) {
       const before = bounds(s)!;
       const holes = cut(s)[0]!.holes;
@@ -337,7 +337,7 @@ describe('the quiet view', () => {
   /** A comb: level and upright sides only, so it stays a measured shape, with many sizes. */
   const comb = (n: number) => {
     const points = Array.from({ length: n }, (_, i) => [[i * 20, 40], [i * 20, 10], [i * 20 + 10, 10], [i * 20 + 10, 40]]).flat().slice(1);
-    return build({ name: 'K', cutouts: [], assumptions: [], missing: [], outline: shape({ kind: 'polygon', points: [[0, 0], ...points.slice(0, -1), [(n - 1) * 20 + 10, 0]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) }) }).sketch;
+    return build({ name: 'K', cutouts: [], assumptions: [], missing: [], read: [], outline: shape({ kind: 'polygon', points: [[0, 0], ...points.slice(0, -1), [(n - 1) * 20 + 10, 0]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) }) }).sketch;
   };
   it('starts with many sizes and then shows those of what is chosen', () => {
     const few = comb(3);

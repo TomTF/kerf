@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { readAnswer, shape, type Assumption, type Plan, type Shape } from './plan';
 import { numbersIn, review } from './said';
 
-function plan(outline: Shape, cutouts: Shape[] = [], assumptions: Assumption[] = [], missing: string[] = []): Plan {
-  const a = readAnswer(JSON.stringify({ question: '', answers: [], name: 'T', outline, cutouts, assumptions, missing }));
+function plan(outline: Shape, cutouts: Shape[] = [], assumptions: Assumption[] = [], missing: string[] = [], read: string[] = []): Plan {
+  const a = readAnswer(JSON.stringify({ question: '', answers: [], name: 'T', outline, cutouts, assumptions, missing, read }));
   if (a.kind !== 'plan') throw new Error(JSON.stringify(a));
   return a.plan;
 }
@@ -11,7 +11,7 @@ const rect = (width: number, height: number, corner = 0) => shape({ kind: 'rect'
 const hole = (x: number, y: number, diameter: number, repeat?: Partial<Shape['repeat']> & { kind: Shape['repeat']['kind'] }) => shape({ kind: 'circle', x, y, diameter, repeat });
 /** Rows in short: `0.width` for a size, the word for a number not used. */
 const rows = (p: Plan, text: string) =>
-  review(p, text).rows.map((r) => (r.kind === 'assumed' || r.kind === 'unsaid' ? r.refs.map((x) => `${x.shape}.${x.field}`).join('+') || r.kind : r.kind === 'unused' ? `?${r.raw}` : r.kind === 'sides' ? `sides ${r.values.join(',')}` : r.kind));
+  review(p, text).rows.map((r) => (r.kind === 'assumed' || r.kind === 'unsaid' ? r.refs.map((x) => `${x.shape}.${x.field}`).join('+') || r.kind : r.kind === 'unused' ? `?${r.raw}` : r.kind === 'read' ? `${r.used ? '=' : '!'}${r.raw}${r.refs.map((x) => ` ${x.shape}.${x.field}`).join('')}` : r.kind === 'sides' ? `sides ${r.values.join(',')}` : r.kind));
 
 describe('numbers in the text', () => {
   const values = (t: string) => numbersIn(t).map((n) => n.values);
@@ -91,5 +91,48 @@ describe('what the operator said', () => {
   it('places left out unasked, and what could not be drawn', () => {
     const p = plan(shape({ kind: 'circle', diameter: 350 }), [holes], [], ['Fase nicht gezeichnet']);
     expect(rows(p, 'Flansch 350, 8 Löcher 26 auf 240, oben eins')).toEqual(['skipped', 'missing']);
+  });
+});
+
+describe('what the photo says', () => {
+  const four = (d: number) => hole(15, 15, d, { kind: 'grid', columns: 2, rows: 2, dx: 170, dy: 70 });
+  const sketched = (read: string[], d = 9) => plan(rect(200, 100, 5), [four(d)], [], [], read);
+  const all = ['200', '100', '15', 'R5', '4x ⌀9'];
+
+  it('is a row for each size, with where it went', () => {
+    expect(rows(sketched(all), '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter']);
+    expect(review(sketched(all), '')).toMatchObject({ said: [], follows: [{ field: 'columns' }, { field: 'rows' }, { field: 'dx' }, { field: 'dy' }] });
+  });
+  it('needs no row where the operator said the same', () => {
+    expect(rows(sketched(all), 'Platte 200 x 100')).toEqual(['=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter']);
+  });
+  it('a size read and not drawn shows, and so does one drawn and not read', () => {
+    expect(rows(sketched([...all, '40']), '')).toContain('!40');
+    expect(rows(sketched(all.slice(0, 4)), '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '1.diameter', '1.columns', '1.rows']);
+  });
+  it('a size the model also lists as its own doing still says where it went', () => {
+    const p = plan(rect(200, 100, 5), [four(9)], [{ label: 'Alle Ecken gleich', reason: 'nur einmal bemaßt', shape: 0, field: 'corner' }], [], all);
+    expect(rows(p, '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter', '0.corner']);
+  });
+  it('a thread leads to its holes', () => {
+    const p = plan(rect(200, 100, 5), [four(11)], [], [], ['200', '100', '15', 'R5', 'M10']);
+    expect(review(p, '').rows.find((r) => r.kind === 'read' && r.raw === 'M10')).toMatchObject({ shapes: [1], refs: [], used: true });
+  });
+  it('sides of a polygon that follow from two sizes read need no row of their own', () => {
+    const l = shape({ kind: 'polygon', points: [[0, 0], [100, 0], [100, 30], [30, 30], [30, 80], [0, 80]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) });
+    expect(rows(plan(l, [], [], [], ['100', '80', '30']), '')).toEqual(['=100', '=80', '=30']);
+  });
+  it('a size put right by the operator holds, the old one is gone', () => {
+    const change = 'Auf dem Foto steht 10 statt 4x ⌀9';
+    expect(rows(sketched([...all.slice(0, 4), '4x ⌀10'], 10), change)).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀10 1.diameter']);
+    // Still listed by the model, though no longer drawn: nothing to check.
+    expect(rows(sketched(all, 10), change)).not.toContain('!4x ⌀9');
+    // Still drawn: it shows.
+    expect(rows(sketched(all, 9), change)).toContain('=4x ⌀9 1.diameter');
+  });
+  it('"14 statt 11" names one number that holds, in every sentence', () => {
+    expect(numbersIn('Löcher 14 statt 11, 20 vom Rand').map((n) => n.raw)).toEqual(['14', '20']);
+    expect(numbersIn('three holes instead of four, 9 rather than M8').map((n) => n.raw)).toEqual(['9', 'three']);
+    expect(numbersIn('statt der Bohrung ein Langloch 9 x 30').map((n) => n.raw)).toEqual(['9', '30']);
   });
 });

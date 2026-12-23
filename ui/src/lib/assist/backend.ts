@@ -17,7 +17,7 @@ export interface Model {
 }
 
 /** As `Kind` in crates/kerf-ai, and what src-tauri/src/ai.rs adds. */
-export type FailureKind = 'key' | 'credit' | 'busy' | 'offline' | 'timeout' | 'refused' | 'unfinished' | 'model' | 'address' | 'server' | 'store' | 'cancelled';
+export type FailureKind = 'key' | 'credit' | 'busy' | 'offline' | 'timeout' | 'refused' | 'unfinished' | 'model' | 'address' | 'photo' | 'server' | 'store' | 'cancelled';
 export interface Failure {
   kind: FailureKind;
   /** The server's own words, may be empty. */
@@ -36,7 +36,7 @@ export interface AssistBackend {
   /** The models; tests the key too, and stores a new one once it is accepted. */
   models(provider: Provider, address: string | null, key: string | null): Promise<Model[]>;
   removeKey(provider: Provider, address: string | null): Promise<void>;
-  ask(provider: Provider, address: string | null, question: { model: string; system: string; text: string; schema: unknown }): Promise<string>;
+  ask(provider: Provider, address: string | null, question: { model: string; system: string; text: string; schema: unknown; /** A JPEG in base64. */ photo?: string }): Promise<string>;
   /** Calls off the question in progress. */
   cancel(): Promise<void>;
 }

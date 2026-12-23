@@ -5,6 +5,9 @@
    */
   import { onMount } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
+  import Icon from '../../lib/components/Icon.svelte';
+  import PhotoBox from './PhotoBox.svelte';
+  import { pictureIn } from '../../lib/assist/photo';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import { describe } from '../../lib/assist/describe.svelte';
   import { assist } from '../../lib/assist/settings.svelte';
@@ -13,6 +16,12 @@
   import { nav } from '../../lib/nav.svelte';
 
   const t = $derived(m().assist);
+  /** What leaves this computer, and for where. */
+  const goes = $derived.by(() => {
+    const to = describe.photo ? t.photo.goes : t.goes;
+    const far = reach();
+    return far === 'internet' ? to.internet(whoText()) : to[far];
+  });
   /** A change to the proposal, which stays on the canvas meanwhile. */
   const changing = $derived(describe.changing);
   const failure = $derived(describe.failure);
@@ -25,6 +34,18 @@
     reply = '';
     typing = false;
   });
+
+  let fileInput: HTMLInputElement | undefined = $state();
+  /** A photo is held over the window. */
+  let over = $state(false);
+  /** A photo can be added now. */
+  const open = $derived(describe.phase === 'write' && !describe.proposal);
+  const hasFiles = (e: DragEvent) => open && !!e.dataTransfer?.types.includes('Files');
+  function take(files: FileList | null | undefined): boolean {
+    const f = open ? pictureIn(files) : null;
+    if (f) void describe.attach(f);
+    return !!f;
+  }
 
   onMount(() => {
     describe.watched = true;
@@ -64,7 +85,23 @@
   {/if}
 {/snippet}
 
-<section class="panel" aria-labelledby="describe-title">
+<!-- Dropped anywhere in the window: the panel is too narrow to aim at. -->
+<svelte:window
+  onpaste={(e) => take(e.clipboardData?.files) && e.preventDefault()}
+  ondragover={(e) => {
+    over = hasFiles(e);
+    if (!over) return;
+    e.preventDefault();
+    e.dataTransfer!.dropEffect = 'copy';
+  }}
+  ondragleave={(e) => !e.relatedTarget && (over = false)}
+  ondrop={(e) => {
+    if (over && !take(e.dataTransfer?.files)) describe.noPhoto = true;
+    over = false;
+  }}
+/>
+
+<section class="panel" class:over aria-labelledby="describe-title">
   <header>
     <h2 id="describe-title">{changing === null ? t.title : t.changeEntry}</h2>
     {#if changing === null}<Button variant="text" onclick={() => (describe.open = false)}>{t.close}</Button>{/if}
@@ -72,15 +109,32 @@
   <ScrollArea>
     {#if describe.phase === 'write' && describe.proposal}
       <!-- It came while the operator went on drawing: it waits, and never takes the canvas by itself. -->
-      <p class="quote">{describe.text}</p>
+      {#if describe.text}<p class="quote">{describe.text}</p>{/if}
       <p class="say" role="status">{t.ready}</p>
       <Button onclick={() => (describe.shown = true)}>{t.look}</Button>
     {:else if describe.phase === 'write'}
-      <textarea bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
-      <Button variant="primary" size="l" disabled={!describe.text.trim()} onclick={() => describe.start()}>{t.draw}</Button>
-      <p class="hint">{reach() === 'internet' ? t.goes.internet(whoText()) : t.goes[reach()]}</p>
+      <textarea class:short={describe.photo} bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={describe.photo ? t.photo.example : t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
+      {#if describe.photo}
+        <PhotoBox photo={describe.photo} onremove={() => describe.detach()} />
+      {:else}
+        <Button onclick={() => fileInput?.click()}><Icon name="photo" size={20} /> {t.photo.add}</Button>
+      {/if}
+      <input
+        bind:this={fileInput}
+        type="file"
+        accept="image/*"
+        hidden
+        aria-label={t.photo.add}
+        onchange={(e) => {
+          const input = e.currentTarget;
+          if (input.files?.length && !take(input.files)) describe.noPhoto = true;
+          input.value = '';
+        }}
+      />
+      {#if describe.noPhoto}<p class="say warn" role="status">{t.photo.unreadable}</p>
+      {:else if !describe.photo}<p class="hint">{t.photo.hint}</p>{/if}
     {:else}
-      <p class="quote">{changing ?? describe.text}</p>
+      {#if changing ?? describe.text}<p class="quote">{changing ?? describe.text}</p>{/if}
       {#if describe.phase === 'wait'}
         <p class="say" role="status">{t.waiting}</p>
         <p class="hint">{describe.slow ? t.slow : t.waitHint}</p>
@@ -113,7 +167,7 @@
         <p class="say" role="status">{failure.kind === 'unclear' ? t.unclear : failureText(failure.kind)}</p>
         <p class="hint">{changing !== null ? t.changeStays : failure.kind === 'unclear' ? t.unclearHint : t.stays}</p>
         <div class="pair">
-          {#if failure.kind === 'key' || failure.kind === 'model' || failure.kind === 'address' || failure.kind === 'store'}
+          {#if failure.kind === 'key' || failure.kind === 'model' || failure.kind === 'address' || failure.kind === 'store' || failure.kind === 'photo'}
             <Button onclick={() => toOptions(failure.kind === 'key')}>{failure.kind === 'key' ? t.checkKey : t.options}</Button>
           {:else if failure.kind !== 'unclear'}
             <Button onclick={() => describe.retry()}>{t.retry}</Button>
@@ -126,6 +180,11 @@
       {/if}
     {/if}
   </ScrollArea>
+  {#if open}
+    <!-- Always in view, with where it goes: a photo pushes the rest down on a low screen. -->
+    <Button variant="primary" size="l" disabled={!describe.text.trim() && !describe.photo} onclick={() => describe.start()}>{t.draw}</Button>
+    <p class="hint">{goes}</p>
+  {/if}
 </section>
 
 <style>
@@ -153,7 +212,7 @@
     color: var(--text-muted);
   }
   textarea,
-  input {
+  input:not([hidden]) {
     width: 100%;
     min-width: 0;
     padding: var(--space-3);
@@ -173,6 +232,10 @@
     field-sizing: content;
     min-height: 98px;
     max-height: 220px;
+  }
+  /* The photo says most of it, and needs the room. */
+  textarea.short {
+    min-height: 70px;
   }
   input {
     min-height: var(--touch);
@@ -204,6 +267,13 @@
   }
   .ask {
     font-weight: 600;
+  }
+  .warn {
+    color: var(--warn);
+  }
+  /* A photo held over the window: this is where it goes. */
+  .over textarea {
+    border: 1px dashed var(--accent);
   }
   .hint {
     margin: 0;

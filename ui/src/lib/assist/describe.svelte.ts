@@ -10,7 +10,8 @@ import { sketch, SketchStore } from '../sketch/sketch.svelte';
 import type { Sketch } from '../sketch/model';
 import { assistBackend, failureOf, type Failure } from './backend';
 import { drawPlan } from './check';
-import { fieldOf, readAnswer, SCHEMA, setField, settle, shapeAt, type Answer, type Plan } from './plan';
+import { bytesOf, readPhoto, type Photo } from './photo';
+import { fieldOf, readAnswer, SCHEMA, SCHEMA_PHOTO, setField, settle, shapeAt, type Answer, type Plan } from './plan';
 import { again, system, words, type Turn } from './prompt';
 import { review, type Ref, type Row } from './said';
 import { assist } from './settings.svelte';
@@ -19,7 +20,7 @@ import { assist } from './settings.svelte';
 const SLOW_MS = 20_000;
 
 /** Failures before the provider took the request: they do not count against the limit. */
-const NOT_SENT = new Set<Failure['kind']>(['key', 'credit', 'busy', 'offline', 'address', 'store', 'model']);
+const NOT_SENT = new Set<Failure['kind']>(['key', 'credit', 'busy', 'offline', 'address', 'store', 'model', 'photo']);
 
 export interface Item {
   row: Row;
@@ -32,6 +33,8 @@ export interface Proposal {
   plan: Plan;
   /** Everything said for it, changes too: what sizes are compared with. */
   text: string;
+  /** The photo it was drawn from, to compare with. */
+  photo: Photo | null;
   items: Item[];
   said: Ref[];
   follows: Ref[];
@@ -42,6 +45,7 @@ export interface Proposal {
 /** What is being asked: a new part, or a change to a proposal. */
 interface Request {
   text: string;
+  photo?: Photo | null;
   turns: Turn[];
   change?: { plan: Plan; text: string };
 }
@@ -62,7 +66,8 @@ export async function askPlan(request: Request, tries: 1 | 2, still: () => boole
     assist.count(1);
     let raw: string;
     try {
-      raw = await assistBackend.ask(p, assist.route(p), { model: model.id, system: system(locale.lang), text, schema: SCHEMA });
+      const photo = request.photo ? { schema: SCHEMA_PHOTO, photo: bytesOf(request.photo) } : { schema: SCHEMA };
+      raw = await assistBackend.ask(p, assist.route(p), { model: model.id, system: system(locale.lang, !!request.photo), text, ...photo });
     } catch (e) {
       const f = failureOf(e);
       if (NOT_SENT.has(f.kind)) assist.count(-1);
@@ -70,6 +75,7 @@ export async function askPlan(request: Request, tries: 1 | 2, still: () => boole
     }
     let answer = readAnswer(raw);
     if (answer.kind === 'plan') {
+      if (!request.photo) answer.plan.read = [];
       const drawn = drawPlan(answer.plan);
       if (!('why' in drawn)) return { answer, drawn };
       answer = { kind: 'bad', why: drawn.why };
@@ -109,6 +115,11 @@ class Describe {
   /** The panel is open in the sketch. */
   open = $state(false);
   text = $state('');
+  photo = $state.raw<Photo | null>(null);
+  /** The last file was no picture that can be opened. */
+  noPhoto = $state(false);
+  /** The photo lies large over the canvas. */
+  large = $state(false);
   phase = $state<'write' | 'wait' | 'question' | 'failed' | 'limit'>('write');
   slow = $state(false);
   question = $state<{ question: string; answers: string[] } | null>(null);
@@ -127,10 +138,13 @@ class Describe {
   showing = $derived(assist.usable && this.proposal !== null && this.shown && (this.phase === 'write' || this.changing !== null));
   /** DescribePanel is on the screen. */
   watched = $state(false);
+  /** The photo to look at, if there is one: that of the proposal, or the one to be sent. */
+  picture = $derived(this.showing ? (this.proposal?.photo ?? null) : this.open && this.phase === 'write' && !this.proposal ? this.photo : null);
   left = $derived(this.proposal?.items.filter((i) => !i.ticked).length ?? 0);
 
   #request: Request | null = null;
   #run = 0;
+  #opened = 0;
   #from: Sketch | null = null;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -138,18 +152,38 @@ class Describe {
     this.preview.tool = 'select';
   }
 
+  /** A photo chosen, pasted or dropped: it takes the place of the one before. */
+  async attach(file: Blob) {
+    const mine = ++this.#opened;
+    this.noPhoto = false;
+    try {
+      const photo = await readPhoto(file);
+      if (mine === this.#opened) this.photo = photo;
+    } catch {
+      if (mine === this.#opened) this.noPhoto = true;
+    }
+  }
+
+  detach() {
+    this.#opened++;
+    this.photo = null;
+    this.noPhoto = false;
+    this.large = false;
+  }
+
   /** "Vorschlag zeichnen". */
   start() {
     const text = this.text.trim();
-    if (!text) return;
-    this.#ask({ text, turns: [] });
+    if (!text && !this.photo) return;
+    this.noPhoto = false;
+    this.#ask({ text, photo: this.photo, turns: [] });
   }
 
   /** "Etwas ändern" at the proposal. */
   change(text: string) {
     const p = this.proposal;
     if (!p || !text.trim()) return;
-    this.#ask({ text: this.text.trim(), turns: [], change: { plan: $state.snapshot(p.plan) as Plan, text: text.trim() } });
+    this.#ask({ text: this.text.trim(), photo: p.photo, turns: [], change: { plan: $state.snapshot(p.plan) as Plan, text: text.trim() } });
   }
 
   /** The answer to the question asked back. */
@@ -224,6 +258,7 @@ class Describe {
     this.proposal = {
       plan,
       text: said,
+      photo: request.photo ?? null,
       items: before ? carry(before, plan, r.rows, change) : r.rows.map((row) => ({ row, ticked: false })),
       said: r.said,
       follows: r.follows,
@@ -231,6 +266,7 @@ class Describe {
     };
     this.refused = null;
     this.changing = null;
+    this.large = false;
     this.preview.load(drawn.sketch);
     const here = this.#here;
     this.phase = 'write';
@@ -272,6 +308,7 @@ class Describe {
       if (this.phase !== 'write' || this.proposal) return;
       this.proposal = p;
       this.text = text;
+      this.photo = p.photo;
       this.look();
     };
     notice.show(m().assist.dropped, undoAction(back));
@@ -279,6 +316,7 @@ class Describe {
 
   discard() {
     this.changing = null;
+    this.large = false;
     this.proposal = null;
     this.shown = false;
     this.refused = null;
@@ -338,6 +376,7 @@ class Describe {
     this.discard();
     this.open = false;
     this.text = '';
+    this.detach();
     notice.show(m().assist.taken, undoAction(() => sketch.undo()));
   }
 }

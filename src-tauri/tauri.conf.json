@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "label": "main", "title": "Kerf", "width": 1280, "height": 800, "minWidth": 1024, "minHeight": 700, "backgroundColor": "#0E1116", "visible": false }
+      { "label": "main", "title": "Kerf", "width": 1280, "height": 800, "minWidth": 1024, "minHeight": 700, "backgroundColor": "#0E1116", "visible": false, "dragDropEnabled": false }
     ],
     "security": { "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost" }
   },
