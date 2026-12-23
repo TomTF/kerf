@@ -93,7 +93,7 @@ export const en: Messages = {
       names: { toolsetter: 'Ohmic', probe: 'Float switch' },
       open: 'open',
       closed: 'contact',
-      wire: 'To check, join shield and sheet with a wire: Ohmic has to change to "contact".',
+      wire: 'To check, switch the plasma cutter off, then join shield and sheet with a wire: Ohmic has to change to "contact".',
       stuck: 'Contact though you are not checking? Clean the shield, dry the sheet, look at the lead.',
       noInput: 'The controller has no input for ohmic (toolsetter_pin in config.yaml). Only the float switch triggers.',
       test: 'Test probing',

@@ -35,7 +35,9 @@ export const machineEn: typeof machineDe = {
       at: (n: number, total: number) => `Stopped at contour ${n} of ${total}`,
       progress: (done: number, left: number) =>
         `${done === 0 ? 'No contour cut yet' : done === 1 ? '1 contour cut' : `${done} contours cut`}, ${left} still to go.`,
-      noContact: 'Not ignited. Check the ring, the lead and the float switch, then "Test probing".',
+      noContact: 'No contact while probing, not ignited.',
+      noContactNow: 'Raise the torch, check the ring, the lead and the float switch, then test.',
+      tested: { ohmic: 'Test passed: ohmic triggered.', float: 'Only the float switch triggered. The job then takes its height.' },
       keeps: 'Kept for resuming',
       keepsShort: 'sheet, corner, job and cut data',
       sheet: 'Sheet and front left corner',

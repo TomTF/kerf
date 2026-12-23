@@ -124,6 +124,15 @@ describe('ohmic sensing in a job', () => {
     expect(f.job.note).toEqual({ kind: 'noContact' });
     expect(f.job.stopPoint?.contour).toBe(1);
     expect(f.machine.status?.state.kind).toBe('idle');
+    // The torch still stands low: the test goes up first and not much below. Found, that is over.
+    const { setup } = await import('../setup-state.svelte');
+    expect(f.job.probeFloor).toBeCloseTo(f.machine.status!.mpos!.z - 5);
+    await wire(f, false);
+    sent = [];
+    setup.testProbe();
+    for (let i = 0; i < 60 && (f.job.busy || !i); i++) await vi.advanceTimersByTimeAsync(500);
+    expect(sent.slice(1, 3)).toEqual(['G0 Z5', 'G38.2 Z-10 F300']);
+    expect([f.job.tested, f.job.probeFloor]).toEqual(['ohmic', null]);
   });
 
   it('a file that probes in its own way is refused while it is on', async () => {

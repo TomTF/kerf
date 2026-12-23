@@ -44,7 +44,7 @@
       <div>
         <p class="title">{finish.title}</p>
         {#if reason}<p class="sub">{reason}</p>{/if}
-        {#if missed}<p class="sub">{missed} {m().jobRun.ohmic.advice}</p>{/if}
+        {#if missed}<p class="sub main">{missed}</p><p class="sub">{m().jobRun.ohmic.advice}</p>{/if}
       </div>
       <span class="klabel">{t.ways}</span>
       <div class="ways">
@@ -150,6 +150,9 @@
     font-size: 14px;
     line-height: 1.35;
     color: var(--text-muted);
+  }
+  .main {
+    color: var(--text);
   }
   .klabel {
     font-size: 13px;

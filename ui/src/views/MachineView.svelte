@@ -215,7 +215,7 @@
   <ul class="inputs">
     {#each inputs as i (i.id)}
       <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? t.active : '–'}</span></li>
-      {#if i.id === 'probe'}
+      {#if i.id === (profiles.active.equipment.ohmic ? 'ohmic' : 'probe')}
         <!-- A check of the float switch, not a set-up step: it sets nothing. -->
         <li class="test">
           <Button variant="quiet" disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{profiles.active.equipment.ohmic ? m().settings.probe.test : t.testProbe}</Button>

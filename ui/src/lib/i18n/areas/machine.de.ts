@@ -49,7 +49,10 @@ export const machineDe = {
       progress: (done: number, left: number) =>
         `${done === 0 ? 'Noch keine Kontur ist' : done === 1 ? '1 Kontur ist' : `${done} Konturen sind`} geschnitten, ${left === 1 ? '1 fehlt' : `${left} fehlen`} noch.`,
       /** Neither contact after a probe (ohmic sensing): nothing was ignited there. */
-      noContact: 'Nicht gezündet. Ring, Leitung und Schwimmer prüfen, dann „Antasten testen“.',
+      noContact: 'Kein Kontakt beim Antasten, nicht gezündet.',
+      noContactNow: 'Brenner hochfahren, Ring, Leitung und Schwimmer prüfen, dann testen.',
+      /** What "Antasten testen" found since. */
+      tested: { ohmic: 'Test in Ordnung: Ohmic hat geschaltet.', float: 'Nur der Schwimmer hat geschaltet. Der Job nimmt dann dessen Höhe.' },
       keeps: 'Bleibt für die Fortsetzung',
       /** The same in one line, after an alarm (the homing needs the room). */
       keepsShort: 'Blech, Ecke, Job und Schnittdaten',

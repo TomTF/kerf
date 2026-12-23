@@ -21,7 +21,7 @@ test('a shield without contact: the job goes on with the float switch and says s
   await connectAndHome(page);
   await probing(page);
   await page.getByRole('switch', { name: /^Ohmic Sensing/ }).click();
-  await expect(page.getByText('Zum Prüfen Kappe und Blech mit einem Draht verbinden')).toBeVisible();
+  await expect(page.getByText('Kappe und Blech mit einem Draht verbinden')).toBeVisible();
   await planAndPreview(page);
   await setUp(page);
   await start(page);
@@ -29,6 +29,7 @@ test('a shield without contact: the job goes on with the float switch and says s
   // Not to be changed under a running job.
   await probing(page);
   await expect(page.getByRole('switch', { name: /^Ohmic Sensing/ })).toBeDisabled();
+  await expect(page.getByText('mit einem Draht verbinden')).toBeHidden();
   await view(page, 'Maschine');
   await expect(page.getByText(/^Ohmic ohne Kontakt/)).toBeHidden();
   await until(page, page.getByRole('region', { name: 'Fertig' }), 60);
@@ -44,5 +45,5 @@ test('a shield without contact: the job goes on with the float switch and says s
   await until(page, page.getByText('Ohmic ohne Kontakt bei Kontur 1, Höhe vom Schwimmer. Der Job läuft weiter.'), 20);
   await expect(bar(page, 'Stopp')).toBeEnabled();
   await until(page, page.getByRole('region', { name: 'Fertig' }), 60);
-  await expect(page.getByText(/^Ohmic ohne Kontakt bei 2 von 2 Einstichen, Höhe vom Schwimmer\. Kappe und Ring prüfen/)).toBeVisible();
+  await expect(page.getByText('Ohmic ohne Kontakt bei 2 von 2 Einstichen, Höhe vom Schwimmer.', { exact: true })).toBeVisible();
 });

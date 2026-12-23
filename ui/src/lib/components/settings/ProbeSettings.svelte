@@ -37,25 +37,28 @@
       </dl>
       {#if machine.ohmicInput === false}
         <p class="warn" role="status">{t.noInput}</p>
-      {:else}
+      {:else if !job.busy}
+        <!-- Not while a job runs: nobody puts a wire to the torch then, and every probe closes a contact. -->
         <p class="hint">{pins.toolsetter ? t.stuck : t.wire}</p>
-      {/if}
-      {#if machine.targetKind === 'simulator'}
-        <SwitchRow label={t.simFails} hint={t.simFailsHint} on={ohmic.simFails} disabled={job.busy} onchange={(v) => (ohmic.simFails = v)} />
       {/if}
     {:else}
       <p class="hint">{t.offline}</p>
     {/if}
   </section>
 {/if}
+{#if connected}
+  <section>
+    <div class="row"><Button disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{t.test}</Button></div>
+    {#if !job.busy}<p class="hint">{setup.current.test ?? t.testHint}</p>{/if}
+  </section>
+{/if}
 <section>
   <NumberField label={t.travel} value={e.probeOffset} min={LIMITS.probeOffset.min} max={LIMITS.probeOffset.max} disabled={job.busy} onchange={(v) => plate.setOptions({ probeOffset: v })} />
   <p class="hint">{e.ohmic ? t.travelHintOhmic : t.travelHint}</p>
 </section>
-{#if connected}
+{#if e.ohmic && connected && machine.targetKind === 'simulator'}
   <section>
-    <div class="row"><Button disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{t.test}</Button></div>
-    <p class="hint">{setup.current.test ?? t.testHint}</p>
+    <SwitchRow label={t.simFails} hint={t.simFailsHint} on={ohmic.simFails} disabled={job.busy} onchange={(v) => (ohmic.simFails = v)} />
   </section>
 {/if}
 

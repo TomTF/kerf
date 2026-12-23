@@ -38,6 +38,8 @@ const FRAME_TOP_MARGIN = 1;
  */
 export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
 
+/** How far (mm) the probe test may search below the place where a probe ended without a contact. */
+const BELOW_STOP = 5;
 const NO_CONTACTS: Contacts = { all: 0, float: 0, contour: 0 };
 
 /** The loaded job, its checks, and the run on the machine. */
@@ -115,6 +117,13 @@ class JobStore {
   contacts = $state<Contacts>(NO_CONTACTS);
   /** What stopped the last probe of the current or last run. */
   #contact: Contact | null = null;
+  /**
+   * After a job stopped because neither contact showed: the machine Z a probe test must not go
+   * below (see probeTest), until a test found a contact.
+   */
+  probeFloor = $state<number | null>(null);
+  /** What the probe test found since then. */
+  tested = $state<Contact | null>(null);
   /** Simulation playhead in seconds; shared by the preview and the simulation view. */
   playhead = $state(0);
 
@@ -669,6 +678,10 @@ class JobStore {
   async testProbe(lines: string[]) {
     const why = await this.sequence(lines, () => m().jobRun.task.probeTest);
     const t = m().jobRun.notice;
+    if (why === null && this.#contact) {
+      this.tested = this.#contact;
+      this.probeFloor = null;
+    }
     if (why === null && this.#contact === 'ohmic') notice.show(t.probeTestedOhmic);
     else if (why === null && this.#contact === 'float') notice.show(t.probeTestedFloat, null, 'warn');
     else if (why === null) notice.show(t.probeTested);
@@ -688,6 +701,7 @@ class JobStore {
       this.endSeen = true;
       this.starts += 1;
       this.contacts = NO_CONTACTS;
+      this.probeFloor = this.tested = null;
       // Saved before the controller has it: a reload mid-run still knows the job and the corner.
       const whole = this.full ?? { name: this.name ?? '', text: this.text };
       this.#runStart = {
@@ -757,6 +771,8 @@ class JobStore {
       this.note = end;
       return;
     }
+    const z = machine.status?.mpos?.z;
+    if (end.kind === 'noContact' && this.kind === 'job' && z !== undefined) this.probeFloor = z - BELOW_STOP;
     this.#ended(end.kind === 'done' ? 'done' : 'failed', end.kind, this.#endNote(end));
   }
 

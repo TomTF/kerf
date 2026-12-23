@@ -83,7 +83,7 @@ export const de = {
       names: { toolsetter: 'Ohmic', probe: 'Schwimmer' },
       open: 'offen',
       closed: 'Kontakt',
-      wire: 'Zum Prüfen Kappe und Blech mit einem Draht verbinden: Ohmic muss auf „Kontakt“ springen.',
+      wire: 'Zum Prüfen Plasmaquelle ausschalten, dann Kappe und Blech mit einem Draht verbinden: Ohmic muss auf „Kontakt“ springen.',
       stuck: 'Kontakt, ohne dass du prüfst? Kappe reinigen, Blech trocknen, Leitung ansehen.',
       noInput: 'Die Steuerung hat keinen Eingang für Ohmic (toolsetter_pin in der config.yaml). So schaltet nur der Schwimmer.',
       test: 'Antasten testen',

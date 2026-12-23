@@ -109,14 +109,18 @@ function probeRoom(mpos: Position | null | undefined, depth: number): number | n
 /**
  * Test probe: down until the float switch triggers (at most 30 mm), then 5 mm back up. With ohmic
  * sensing also the way back to the contact, where Kerf sees which one it was; `closed`: one of the
- * contacts has the sheet now (the torch stands on it), so it lifts first.
+ * contacts has the sheet now (the torch stands on it), so it lifts first. `floor` (machine Z): a
+ * probe there ended without a contact, so the torch may press on the sheet already. Near it the test
+ * lifts first too, and it never searches below it: both contacts may be dead.
  */
-export function probeTest(mpos: Position | null | undefined, ohmic: { closed: boolean } | null = null): string[] | null {
+export function probeTest(mpos: Position | null | undefined, ohmic: { closed: boolean; floor?: number | null } | null = null): string[] | null {
   const room = probeRoom(mpos, PROBE_TEST_DEPTH);
   if (ohmic) {
     const lift = mpos ? Math.min(5, TRAVEL.z[1] - LIMIT_MARGIN - mpos.z) : 5;
-    if (ohmic.closed && lift > 0) return ['G91 G21', `G0 Z${fmt(lift)}`, `G38.2 Z${fmt(-(room ?? 0) - lift)} F${PROBE_FEED}`, BACK_TO_CONTACT, 'G0 Z5', 'G90'];
-    if (room !== null) return ['G91 G21', `G38.2 Z${fmt(-room)} F${PROBE_FEED}`, BACK_TO_CONTACT, 'G0 Z5', 'G90'];
+    const above = mpos && ohmic.floor != null ? mpos.z - ohmic.floor : Infinity;
+    const down = Math.max(0, Math.min(room ?? 0, above));
+    if ((ohmic.closed || above < 10) && lift > 0) return ['G91 G21', `G0 Z${fmt(lift)}`, `G38.2 Z${fmt(-down - lift)} F${PROBE_FEED}`, BACK_TO_CONTACT, 'G0 Z5', 'G90'];
+    if (down > 0) return ['G91 G21', `G38.2 Z${fmt(-down)} F${PROBE_FEED}`, BACK_TO_CONTACT, 'G0 Z5', 'G90'];
   }
   if (room === null) return null;
   return ['G91 G21', `G38.2 Z${fmt(-room)} F${PROBE_FEED}`, 'G0 Z5', 'G90'];

@@ -41,7 +41,7 @@
 
   /** Every contour probes before it ignites: the rest job does it too. */
   const probes = $derived(!!(job.fullProgram ?? job.program)?.contours.every((c) => c.probed));
-  /** Ohmic sensing: no contact after a probe. The height is not known there, so probing is tried first. */
+  /** Ohmic sensing: no contact after a probe. The height is not known there, so the test is the main button until it found a contact. */
   const noContact = $derived(job.stopPoint?.note?.kind === 'noContact' && !i.home);
   const time = $derived(i.at !== null ? clockTime(i.at) : null);
   const locked = $derived(machine.status?.state.kind === 'alarm');
@@ -88,7 +88,12 @@
     <div class="body">
       <div class="where">
         <p class="title">{t.at(i.contour, i.total)}</p>
-        <p class="sub">{i.reason ?? t.progress(i.contour - 1, i.total - i.contour + 1)}{noContact ? `. ${t.noContact}` : ''}</p>
+        {#if noContact}
+          <p class="sub main">{t.noContact}</p>
+          <p class="sub" class:only={job.tested === 'float'} role="status">{#if job.tested === 'ohmic'}<span class="tick" aria-hidden="true">✓</span>{/if}{job.tested ? t.tested[job.tested] : t.noContactNow}</p>
+        {:else}
+          <p class="sub">{i.reason ?? t.progress(i.contour - 1, i.total - i.contour + 1)}</p>
+        {/if}
       </div>
       {#if !confirming}
         {#if i.alarm}
@@ -149,12 +154,15 @@
       <div class="acts">
         <StartBox button={false} bind:confirming bind:this={box} />
         {#if !confirming && !ending}
-          <Button variant="primary" size="l" state={resumeButton.state} why={resumeButton.why} onclick={() => void resume()}
+          {#if noContact && !elsewhere}
+            <!-- Both keep their place; only the colour tells which one is next. -->
+            <Button variant={job.tested ? 'secondary' : 'primary'} size="l" disabled={!!setup.current.test} onclick={() => setup.testProbe()}
+              ><span class="moves-dot"></span>{m().settings.probe.test}</Button
+            >
+          {/if}
+          <Button variant={noContact && !elsewhere && !job.tested ? 'secondary' : 'primary'} size="l" state={resumeButton.state} why={resumeButton.why} onclick={() => void resume()}
             >{i.lock ? m().jobRun.resumeLocked(i.from) : m().jobRun.resumeAt(i.from)}</Button
           >
-          {#if noContact && !elsewhere}
-            <Button disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{m().settings.probe.test}</Button>
-          {/if}
           {#if !i.home && !elsewhere}
             <!-- After the homing: picking another contour and what going on does wait for it. -->
             <Button onclick={pick}>{m().jobRun.pickOther}</Button>
@@ -230,6 +238,17 @@
     font-size: 15px;
     line-height: 1.35;
     color: var(--text-muted);
+  }
+  .sub.main {
+    color: var(--text);
+  }
+  .sub.only {
+    color: var(--warn);
+  }
+  .tick {
+    margin-right: 6px;
+    font-weight: 700;
+    color: var(--ok);
   }
   .alarm .sub {
     color: var(--text-2);

@@ -463,7 +463,7 @@ class SetupState {
 
   #testLines() {
     const st = machine.status;
-    return probeTest(st?.mpos, profiles.active.equipment.ohmic ? { closed: !!st && (st.pins.probe || st.pins.toolsetter) } : null);
+    return probeTest(st?.mpos, profiles.active.equipment.ohmic ? { closed: !!st && (st.pins.probe || st.pins.toolsetter), floor: job.probeFloor } : null);
   }
 
   /** Down until the float switch triggers and back up; sets nothing. */
