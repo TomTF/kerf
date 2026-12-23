@@ -10,10 +10,11 @@ import { sketch, SketchStore } from '../sketch/sketch.svelte';
 import type { Sketch } from '../sketch/model';
 import { assistBackend, failureOf, type Failure } from './backend';
 import { drawPlan } from './check';
+import { seek, type Seek } from './find';
 import { bytesOf, readPhoto, type Photo } from './photo';
 import { fieldOf, readAnswer, SCHEMA, SCHEMA_PHOTO, setField, settle, shapeAt, type Answer, type Plan } from './plan';
 import { again, system, words, type Turn } from './prompt';
-import { review, type Ref, type Row } from './said';
+import { review, type Read, type Ref, type Row } from './said';
 import { assist } from './settings.svelte';
 
 /** Not answered yet after this (ms): "Dauert länger als sonst". */
@@ -36,6 +37,8 @@ export interface Proposal {
   /** The photo it was drawn from, to compare with. */
   photo: Photo | null;
   items: Item[];
+  /** Read from the photo and drawn, to compare with it. */
+  read: Read[];
   said: Ref[];
   follows: Ref[];
   /** Entities of the outline and each cutout, to light one up. */
@@ -131,6 +134,9 @@ class Describe {
   refused = $state<number | null>(null);
   /** The sketch of the proposal, only to look at. */
   readonly preview = new SketchStore();
+
+  /** The size read from the photo that is looked for on the canvas. */
+  seeking = $state.raw<Seek | null>(null);
 
   /** The words of a change to the proposal, while it is asked for and until it worked. */
   changing = $state<string | null>(null);
@@ -260,6 +266,7 @@ class Describe {
       text: said,
       photo: request.photo ?? null,
       items: before ? carry(before, plan, r.rows, change) : r.rows.map((row) => ({ row, ticked: false })),
+      read: r.read,
       said: r.said,
       follows: r.follows,
       ents: drawn.ents,
@@ -267,6 +274,7 @@ class Describe {
     this.refused = null;
     this.changing = null;
     this.large = false;
+    this.seeking = null;
     this.preview.load(drawn.sketch);
     const here = this.#here;
     this.phase = 'write';
@@ -317,6 +325,7 @@ class Describe {
   discard() {
     this.changing = null;
     this.large = false;
+    this.seeking = null;
     this.proposal = null;
     this.shown = false;
     this.refused = null;
@@ -354,8 +363,17 @@ class Describe {
     this.preview.load(drawn.sketch);
   }
 
+  /** Shows where a size read from the photo stands in the drawing; that lies free for it. */
+  find(r: Read | null) {
+    this.light([]);
+    if (!r) return;
+    this.large = false;
+    this.seeking = seek(r.raw, r.shapes.flatMap((i) => this.proposal?.ents[i] ?? []));
+  }
+
   /** Lights up the shapes a row is about. */
   light(shapes: number[]) {
+    this.seeking = null;
     this.preview.sel = shapes.flatMap((i) => this.proposal?.ents[i] ?? []);
   }
 

@@ -2,13 +2,14 @@
   import { dimTap } from '../sketch/dim';
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
   import { contourSegs, legsOf, roundings, segPoints, segReach } from '../sketch/contour';
   import { boxAround, contourAt, placeIn } from '../sketch/free';
   import { quiet, shownSizes } from '../sketch/quiet';
   import { edgeOf, reference } from '../sketch/holes';
   import { expand, patternDims, total, type Finding, type XY } from '../sketch/pattern';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
+  import type { Seek } from '../assist/find';
   import { sketch, type SketchStore, type SizeTap } from '../sketch/sketch.svelte';
   import { fitView, LABEL_ROOM, PATTERN_ROOM } from '../sketch/view';
   import { untrack } from 'svelte';
@@ -28,6 +29,7 @@
     parts = [],
     findings = [],
     ask = null,
+    seek = null,
     onsize,
     onpattern,
     hint = $bindable(''),
@@ -37,6 +39,8 @@
     parts?: ImportedPart[];
     findings?: Finding[];
     ask?: number | null;
+    /** A size looked for: only what carries it is lit, whatever is chosen. */
+    seek?: Seek | null;
     onsize?: (t: SizeTap) => void;
     onpattern?: (id: number) => void;
     /** Out: what the tool expects next and the grid, for the status row above the canvas. */
@@ -555,7 +559,7 @@
     if (skipped) return 'skipped';
     if (store.copy?.pat === pat && store.copy.index === index) return 'picked';
     // In a proposal a row is about all of them.
-    if (readonly && store.s.pats.find((p) => p.id === pat)?.of.some((id) => store.sel.includes(id))) return 'lit';
+    if (readonly && store.s.pats.find((p) => p.id === pat)?.of.some((id) => lit.includes(id))) return 'lit';
     const f = findings.find((x) => x.pat === pat);
     return f && (f.out.includes(index) || f.tight.includes(index)) ? 'bad' : '';
   }
@@ -842,7 +846,7 @@
   }
 
   /** The conditions whose sizes are drawn. */
-  const sizes = $derived(shownSizes(store.s, store.sel));
+  const sizes = $derived(shownSizes(store.s, seek ? seek.ents : store.sel));
 
   /**
    * What gets its overall width and height drawn: the whole sketch when it shows no single sizes,
@@ -987,6 +991,21 @@
     return { items: shown, strokes, rings };
   });
 
+  /** The labels that carry the size looked for, and the lines these stand on. */
+  const said = $derived.by(() => {
+    const all = scene.items.filter((i) => i.kind === 'size');
+    const texts = seek?.labels(all.map((i) => i.text)) ?? new Set<string>();
+    const items = all.filter((i) => texts.has(i.text));
+    return new Set([...items.map((i) => i.key), ...items.flatMap((i) => i.own ?? [])]);
+  });
+  const isOn = (x: { key: string; on?: boolean }) => (seek ? said.has(x.key) : x.on);
+  /** Elements lit up: the chosen ones, or the sides as long as the size looked for; without any trace of it all it may belong to. */
+  const lit = $derived.by(() => {
+    if (!seek) return store.sel;
+    const sides = store.s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && seek.side(lengthOf(store.s, e))).map((e) => e.id);
+    return sides.length || said.size ? sides : seek.ents;
+  });
+
   /** Tappable sizes, each with a hit box of at least 48 × 48 px around its text. */
   const taps = $derived(
     scene.items.flatMap((l) => {
@@ -1118,7 +1137,7 @@
       {/each}
     {/each}
     {#each store.s.ents as e (e.id)}
-      <path class="ent" class:help={isHelp(e)} class:sel={store.sel.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+      <path class="ent" class:help={isHelp(e)} class:sel={lit.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
     {/each}
     {#if refMark}
       <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
@@ -1129,7 +1148,7 @@
     {/if}
     {#each scene.rings as r (r.key)}<circle class="ring" cx={r.cx} cy={r.cy} r={r.r} />{/each}
     {#each scene.strokes as st (st.key)}
-      <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={st.on} d={st.d} />
+      <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={isOn(st)} d={st.d} />
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
     {#if chosenCorner?.r}
@@ -1160,8 +1179,8 @@
         <text class="ask" x={l.x} y={l.y}>{l.text}</text>
       {:else if l.kind === 'size'}
         <!-- A size is a small plate of its own, readable on any line or grid behind it. -->
-        <rect class="pill" class:on={l.on} x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="5" />
-        <text class="size" class:on={l.on} x={l.x} y={l.y}>{l.text}</text>
+        <rect class="pill" class:on={isOn(l)} x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="5" />
+        <text class="size" class:on={isOn(l)} x={l.x} y={l.y}>{l.text}</text>
       {:else if l.kind === 'help'}
         <text class="helptag" x={l.x} y={l.y}>{l.text}</text>
       {:else if l.kind === 'ref'}

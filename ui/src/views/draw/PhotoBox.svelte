@@ -13,6 +13,7 @@
 <button type="button" class="photo" aria-pressed={describe.large} aria-label={describe.large ? t.small : t.large} title={describe.large ? t.small : t.large} onclick={() => (describe.large = !describe.large)}>
   <img src={photo.url} alt={t.alt} draggable="false" />
 </button>
+{#if !describe.large}<span class="sign" aria-hidden="true"><Icon name="enlarge" size={16} /></span>{/if}
 {#if onremove}
   <button type="button" class="remove" aria-label={t.remove} title={t.remove} onclick={onremove}><span><Icon name="close" size={18} /></span></button>
 {/if}
@@ -38,6 +39,14 @@
     color: var(--text);
     cursor: pointer;
   }
+  .sign {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    pointer-events: none;
+    color: var(--text);
+  }
+  .sign,
   .remove span {
     display: grid;
     place-items: center;

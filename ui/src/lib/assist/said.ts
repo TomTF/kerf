@@ -1,8 +1,8 @@
 /**
  * Which sizes of a plan the operator said, checked by Kerf and not by the model: what is not in
  * the words, and every number in the words the drawing does not show, becomes a row to tick
- * before the proposal can be taken over. A number the model read from a photo is a row as well:
- * only the operator can see whether it says so there. It errs towards one row too many.
+ * before the proposal can be taken over. It errs towards one row too many. Numbers the model read
+ * from a photo are listed to compare with it; only one the drawing does not show is a row.
  */
 import { boxOf, fieldOf, fieldsOf, isFree, places, shapeAt, type Field, type Plan, type Shape } from './plan';
 
@@ -22,8 +22,8 @@ export interface Ref {
 
 /** One thing to tick. */
 export type Row =
-  /** A size read from the photo, as it is written there: where it went, to compare with the photo. */
-  | { kind: 'read'; raw: string; refs: Ref[]; shapes: number[]; /** The drawing shows it. */ used: boolean }
+  /** A size read from the photo, as it is written there, that the drawing does not show. */
+  | { kind: 'read'; raw: string }
   /** Listed by the model, in its words. `refs` empty: nothing to change. */
   | { kind: 'assumed'; label: string; reason: string; refs: Ref[] }
   /** Found by Kerf: a size that is not in the text. */
@@ -39,8 +39,17 @@ export type Row =
   /** Asked for, but this form cannot say it. */
   | { kind: 'missing'; text: string };
 
+/** A size read from the photo, as it is written there, and where in the drawing it went. */
+export interface Read {
+  raw: string;
+  refs: Ref[];
+  shapes: number[];
+}
+
 export interface Review {
   rows: Row[];
+  /** Sizes read from the photo that the drawing shows: nothing to tick, but to compare with the photo. */
+  read: Read[];
   /** Sizes found in the text, equal ones once. */
   said: Ref[];
   /** Sizes that follow from the text without standing in it (the step between holes 15 from both edges). */
@@ -111,8 +120,20 @@ function split(text: string): { holds: Num[]; old: Num[] } {
   return { holds: out.filter((_, i) => !gone[i]), old: out.filter((_, i) => gone[i]) };
 }
 
-/** Everything about one shape that a number in the text can mean, by field. */
-function meanings(p: Plan, i: number): Map<Field, number[]> {
+/** With more corners or cutouts than this a size between any two of them would fit every number. */
+const MANY = 12;
+
+/** How far the centres of the ends of a long hole lie from its middle, across or up; 0 for any other shape. */
+function endOf(s: Shape, f: 'x' | 'y'): number {
+  if (s.kind !== 'slot') return 0;
+  const half = Math.abs(s.width - s.height) / 2;
+  const turn = ((s.angle + (s.height > s.width ? 90 : 0)) * Math.PI) / 180;
+  const e = half * Math.abs(f === 'x' ? Math.cos(turn) : Math.sin(turn));
+  return e > 0.051 ? e : 0;
+}
+
+/** Everything about one shape that a number in the text can mean, by field; `drawn`: also what only a drawing gives. */
+function meanings(p: Plan, i: number, drawn: boolean): Map<Field, number[]> {
   const s = shapeAt(p, i)!;
   const o = p.outline;
   const box = boxOf(o);
@@ -130,7 +151,8 @@ function meanings(p: Plan, i: number): Map<Field, number[]> {
       const slot = s.kind === 'slot' && s.width !== s.height;
       const long = s.width > s.height ? 'width' : 'height';
       // A long hole is often given between the centres of its ends.
-      out.set(f, slot && f === long ? [v, Math.abs(s.width - s.height)] : [v]);
+      // Its breadth also by the radius of the ends.
+      out.set(f, !slot ? [v] : f === long ? [v, Math.abs(s.width - s.height)] : [v, v / 2]);
     } else if (f === 'x' || f === 'y') {
       if (i === 0) continue;
       const [lo, hi, a, b, step, n] = f === 'x' ? [x0, x1, own.minX, own.maxX, r.dx, r.kind === 'grid' ? r.columns : r.count] : [y0, y1, own.minY, own.maxY, r.dy, r.kind === 'grid' ? r.rows : r.count];
@@ -138,7 +160,19 @@ function meanings(p: Plan, i: number): Map<Field, number[]> {
       const [first, last] = [Math.min(v, v + along), Math.max(v, v + along)];
       const c = (lo + hi) / 2;
       // From the edges to the centre or the rim, from the middle, and the whole way across.
-      out.set(f, [first - lo, hi - last, first + a - lo, hi - last - b, first - c, last - c, last - first, v]);
+      const vs = [first - lo, hi - last, first + a - lo, hi - last - b, first - c, last - c, last - first, v];
+      if (drawn) {
+        // A long hole is drawn with the centres of its two ends: sizes go to either one.
+        const e = endOf(s, f);
+        if (e) vs.push(first - e - lo, first + e - lo, hi - last - e, hi - last + e, first - e - c, last + e - c);
+        // From an inner edge of the outline (a step), and from one cutout to the next.
+        const marks = [
+          ...(o.kind === 'polygon' && !isFree(o) && o.points.length <= MANY ? o.points.map((q) => q[f] + o[f]) : []),
+          ...(p.cutouts.length <= MANY ? p.cutouts.flatMap((q) => (q === s ? [] : [q[f], q[f] + endOf(q, f), q[f] - endOf(q, f)])) : []),
+        ];
+        for (const k of marks) for (const at of e ? [v, v - e, v + e] : [v]) if (Math.abs(at - k) > 0.051) vs.push(Math.abs(at - k));
+      }
+      out.set(f, vs);
     } else if (f === 'dx' || f === 'dy') {
       const n = r.kind === 'grid' ? (f === 'dx' ? r.columns : r.rows) : r.count;
       const size = f === 'dx' ? own.maxX - own.minX : own.maxY - own.minY;
@@ -206,7 +240,7 @@ export function review(plan: Plan, text: string): Review {
   const said: Ref[] = [];
   const follows: Ref[] = [];
   const shapes = [plan.outline, ...plan.cutouts];
-  const means = shapes.map((_, i) => meanings(plan, i));
+  const means = shapes.map((_, i) => meanings(plan, i, photo.length > 0));
   const key = (r: Ref) => `${r.shape}.${r.field}`;
 
   /** The same size on shapes alike: changed and ticked together. */
@@ -263,7 +297,8 @@ export function review(plan: Plan, text: string): Review {
       refs.forEach((x) => done.add(key(x)));
       // "4 in den Ecken" says neither columns nor rows.
       if (ok) (inText(field === 'columns' || field === 'rows' ? [v] : vs) ? said : follows).push(refs[0]!);
-      else rows.push({ kind: 'unsaid', refs });
+      // How many there are shows in the photo; a drawing seldom writes it down.
+      else if (!photo.length || !(field === 'count' || field === 'columns' || field === 'rows')) rows.push({ kind: 'unsaid', refs });
     }
     if (isFree(s)) rows.push({ kind: 'free', shape: i, ...extent(s) });
     else if (s.kind === 'polygon') {
@@ -283,7 +318,7 @@ export function review(plan: Plan, text: string): Review {
   // What the text says and the drawing does not show.
   const box = boxOf(plan.outline);
   // Of a free shape only its size counts: among all its differences any number would be found.
-  const ofPolygons = shapes.flatMap((s) => (isFree(s) ? Object.values(extent(s)) : s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s), s.points.length] : []));
+  const ofPolygons = shapes.flatMap((s) => (isFree(s) ? Object.values(extent(s)) : s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s)] : []));
   const all: number[] = [box.maxX - box.minX, box.maxY - box.minY, ...means.flatMap((x) => [...x.values()].flat()), ...ofPolygons];
   const count = plan.cutouts.map(places);
   all.push(count.reduce((a, b) => a + b, 0), ...shapes.slice(1).map((s) => shapes.slice(1).reduce((n, o) => n + (o.kind === s.kind && near(o.diameter, s.diameter) && near(o.width, s.width) && near(o.height, s.height) ? places(o) : 0), 0)));
@@ -292,38 +327,56 @@ export function review(plan: Plan, text: string): Review {
   const corners = plan.outline.kind === 'rect' || plan.cutouts.some((c) => c.kind === 'rect') ? [4] : [];
   const circles = plan.cutouts.filter((c) => c.kind === 'circle').map((c) => c.diameter);
   const forThread = (n: Num, d: number) => n.values.some((v) => d >= v * 0.75 && d <= v * 1.2 + 1);
-  const used = (n: Num) => (n.thread ? circles.some((d) => forThread(n, d)) : n.values.some((v) => [...all, ...corners].some((x) => near(Math.abs(x), v))));
+  const used = (n: Num) => (n.thread ? circles.some((d) => forThread(n, d)) : n.values.some((v) => all.some((x) => near(Math.abs(x), v))));
+  // "Sechseck, 6 Ecken": said in words, in a photo it is a size.
+  corners.push(...shapes.flatMap((s) => (s.kind === 'polygon' && !isFree(s) ? [s.points.length] : [])));
+  const usedInWords = (n: Num) => used(n) || (!n.thread && n.values.some((v) => corners.includes(v)));
   const seen = new Set<string>();
   for (const n of words) {
     if (seen.has(n.raw)) continue;
     seen.add(n.raw);
-    if (!used(n)) rows.push({ kind: 'unused', raw: n.raw });
+    if (!usedInWords(n)) rows.push({ kind: 'unused', raw: n.raw });
   }
   for (const text of plan.missing) rows.push({ kind: 'missing', text });
-  if (!photo.length) return { rows, said, follows };
+  if (!photo.length) return { rows, read: [], said, follows };
 
   // What the photo says: every size of it, unless the operator said the same.
   const equal = (a: Num, b: Num) => a.thread === b.thread && a.values.some((v) => b.values.some((w) => near(v, w)));
   /** The values a size was looked up by. */
   const valuesOf = (r: Ref) => (r.field === 'columns' || r.field === 'rows' ? [fieldOf(shapes[r.shape]!, r.field)] : (means[r.shape]!.get(r.field) ?? []));
+  /** Those a drawing gives first: a place from the left and the bottom edge, any other size as it is or by its half. */
+  const plainly = (r: Ref) => {
+    if (r.field !== 'x' && r.field !== 'y') return valuesOf(r);
+    const v = means[r.shape]!.get(r.field)?.[0];
+    const e = endOf(shapes[r.shape]!, r.field);
+    return v === undefined ? [] : [v, v - e, v + e];
+  };
+  /** The size as it stands on the drawing: a long hole between the centres of its ends too. */
+  const asDrawn = (r: Ref) => (shapes[r.shape]!.kind === 'slot' && (r.field === 'width' || r.field === 'height') ? valuesOf(r).filter((v) => !near(v, fieldOf(shapes[r.shape]!, r.field) / 2)) : [fieldOf(shapes[r.shape]!, r.field)]);
   const known = [...said, ...told];
-  const read: Row[] = [];
+  const read: Read[] = [];
+  const lost: Row[] = [];
   for (const { raw, nums: ns } of photo) {
     if (ns.every((n) => words.some((w) => equal(n, w)))) continue;
     const shown = ns.every(used);
     // Read wrong before and put right by the operator: no longer in the drawing, nothing to check.
     if (!shown && ns.every((n) => used(n) || old.some((o) => equal(n, o)))) continue;
+    if (!shown) {
+      lost.push({ kind: 'read', raw });
+      continue;
+    }
     // Many a number fits by chance (⌀10 is twice a corner of 5): the sign decides, then the size as it is.
     const kind: Field[] = /[⌀ø]/i.test(raw) ? ['diameter', 'circle'] : /(^|[^a-z])r\s*\d/i.test(raw) ? ['corner'] : [];
     const best = (rs: Ref[], ok: (r: Ref) => boolean) => (rs.some(ok) ? rs.filter(ok) : rs);
-    const to = ns.flatMap((n) => best(best(known.filter((r) => says(n, valuesOf(r))), (r) => kind.includes(r.field)), (r) => says(n, [fieldOf(shapes[r.shape]!, r.field)])));
-    const refs = known.filter((r) => to.includes(r));
+    const to = ns.flatMap((n) => best(best(best(known.filter((r) => says(n, valuesOf(r))), (r) => kind.includes(r.field)), (r) => says(n, plainly(r))), (r) => says(n, asDrawn(r))));
     const at = shapes.flatMap((s, i) => {
       const own = isFree(s) ? Object.values(extent(s)) : s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s)] : [];
       return ns.some((n) => says(n, own) || (n.thread && s.kind === 'circle' && i > 0 && forThread(n, s.diameter))) ? [i] : [];
     });
-    read.push({ kind: 'read', raw, refs, shapes: [...new Set([...refs.map((r) => r.shape), ...at])], used: shown });
+    // A side of that length says more than a place that only fits by a difference.
+    const refs = known.filter((r) => to.includes(r) && (!at.length || ns.some((n) => says(n, plainly(r)))));
+    read.push({ raw, refs, shapes: [...new Set([...refs.map((r) => r.shape), ...at])] });
   }
   const byWords = (r: Ref) => words.some((n) => says(n, valuesOf(r)));
-  return { rows: [...read, ...rows], said: said.filter(byWords), follows };
+  return { rows: [...lost, ...rows], read, said: said.filter(byWords), follows };
 }

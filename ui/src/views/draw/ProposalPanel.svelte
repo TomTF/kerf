@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   /**
    * The proposal beside the canvas (concept 13): what the operator has to tick, sizes that can be
    * changed there, what came from the text, a change in words, and "Verwerfen" or "Übernehmen".
@@ -9,7 +10,7 @@
   import PhotoBox from './PhotoBox.svelte';
   import { describe, type Item } from '../../lib/assist/describe.svelte';
   import { fieldOf, places, shapeAt, type Field, type Shape } from '../../lib/assist/plan';
-  import type { Ref } from '../../lib/assist/said';
+  import type { Read, Ref } from '../../lib/assist/said';
   import { num } from '../../lib/i18n/format';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { upperFirst } from '../../lib/i18n/fitting';
@@ -25,32 +26,45 @@
   /** The row whose shapes are lit up on the canvas. */
   let lit = $state<number | null>(null);
 
-  /** Sizes the model read wrong, by row, with what the photo really says. */
-  let fixes = $state<Record<number, string>>({});
+  /** The size read from the photo that is being looked at. */
+  let picked = $state<string | null>(null);
+
+  /** Sizes the model read wrong, as it read them, with what the photo really says. */
+  let fixes = $state<Record<string, string>>({});
   const fixing = $derived(Object.keys(fixes).length > 0);
-  const fixed = $derived(fixing && Object.values(fixes).every((v) => v.trim()));
-  function toggleFix(i: number) {
-    if (i in fixes) delete fixes[i];
+  const fixed = $derived(fixing && Object.entries(fixes).every(([raw, v]) => v.trim() && v.trim() !== raw));
+  /** Sizes with a line of their own under the numbers: the one looked at and all being put right. */
+  const opened = $derived(p.read.filter((r) => r.raw === picked || r.raw in fixes));
+  function toggleFix(raw: string) {
+    if (raw in fixes) delete fixes[raw];
     else {
-      fixes[i] = '';
+      // Starts from what was read: "4x ⌀8" says more than "8".
+      fixes[raw] = raw;
       changing = false;
     }
   }
   /** The model draws anew: other sizes may hang on the one read wrong. */
   function sendFixes() {
     if (!fixed) return;
-    const said = Object.entries(fixes).flatMap(([i, v]) => {
-      const row = p.items[Number(i)]?.row;
-      return row?.kind === 'read' ? [t.photo.says(v.trim(), row.raw)] : [];
-    });
+    const said = Object.entries(fixes).map(([raw, v]) => t.photo.says(v.trim(), raw));
     fixes = {};
+    picked = null;
     describe.change(said.join('\n'));
   }
   /** The field may open below the edge of the list. */
-  const focus = (node: HTMLElement) => {
+  const focus = (node: HTMLInputElement) => {
     node.focus({ preventScroll: true });
+    // A bare number is typed anew, in "4x ⌀9" only a part of it changes.
+    node.setSelectionRange(/^\d+([.,]\d+)?$/.test(node.value) ? 0 : node.value.length, node.value.length);
     node.scrollIntoView({ block: 'center' });
   };
+  const reveal = (node: HTMLElement) => node.scrollIntoView({ block: 'nearest' });
+  let numbers: HTMLElement | undefined = $state();
+  async function stopFixing() {
+    fixes = {};
+    await tick();
+    numbers?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+  }
   /** Why a size is to be checked that nobody gave. */
   const unsaid = $derived(!p.photo ? t.unsaid : p.text ? t.photo.unsaid : t.photo.only);
 
@@ -80,7 +94,7 @@
     if (own && (row.kind === 'assumed' || row.kind === 'unsaid') && row.refs[0]) return { ...words({ row: { kind: 'unsaid', refs: row.refs }, ticked: true }), why: t.byYou };
     switch (row.kind) {
       case 'read':
-        return { title: row.raw, why: !row.used ? t.photo.unused : whereOf(row.refs, row.shapes) || t.photo.read, shapes: row.shapes, ref: null };
+        return { title: row.raw, why: t.photo.unused, shapes: [], ref: null };
       case 'assumed':
         return { title: row.label, why: row.reason, shapes: row.refs.map((r) => r.shape), ref: row.refs[0] ?? null };
       case 'unsaid': {
@@ -129,7 +143,15 @@
 
   function light(i: number) {
     lit = i;
+    picked = null;
     describe.light(words(p.items[i]!).shapes);
+  }
+
+  /** A size read from the photo: shows on the canvas where it went, a second tap lets go. */
+  function pick(r: Read) {
+    lit = null;
+    picked = picked === r.raw ? null : r.raw;
+    describe.find(picked ? r : null);
   }
 
   function take() {
@@ -147,6 +169,15 @@
     change = '';
   }
 </script>
+
+{#snippet wrong(raw: string)}
+  <span class="wrong"><Button variant="text" label={raw in fixes ? t.photo.rightLabel(raw) : t.photo.wrongLabel(raw)} onclick={() => toggleFix(raw)}>{raw in fixes ? t.photo.right : t.photo.wrong}</Button></span>
+{/snippet}
+{#snippet fix(raw: string)}
+  <form class="fix" onsubmit={(e) => (e.preventDefault(), sendFixes())}>
+    <input bind:value={fixes[raw]} maxlength="40" aria-label={t.photo.really(raw)} placeholder={t.photo.really(raw)} autocomplete="off" use:focus />
+  </form>
+{/snippet}
 
 <section class="panel" aria-labelledby="proposal-title">
   <header>
@@ -182,19 +213,33 @@
               <span class="size"><NumberField compact label={w.title} sign={w.ref.field === 'diameter' || w.ref.field === 'circle' ? '⌀' : ''} unit={unit(w.ref.field)} int={COUNTS.includes(w.ref.field)} value={value(w.ref)} {min} {max} onchange={(v) => (describe.set(i, v), light(i))} /></span>
             {/if}
             {#if item.row.kind === 'read'}
-              <span class="wrong"><Button variant="text" label={i in fixes ? t.photo.rightLabel(item.row.raw) : t.photo.wrongLabel(item.row.raw)} onclick={() => toggleFix(i)}>{i in fixes ? t.photo.right : t.photo.wrong}</Button></span>
-              {#if i in fixes}
-                <form class="fix" onsubmit={(e) => (e.preventDefault(), sendFixes())}>
-                  <input bind:value={fixes[i]} maxlength="40" aria-label={t.photo.really(item.row.raw)} placeholder={t.photo.really(item.row.raw)} autocomplete="off" use:focus />
-                </form>
-              {/if}
+              {@render wrong(item.row.raw)}
+              {#if item.row.raw in fixes}{@render fix(item.row.raw)}{/if}
             {/if}
             {#if describe.refused === i}<p class="refused" role="status">{t.refused}</p>{/if}
           </li>
         {/each}
       </ul>
     {:else}
-      <p class="hint">{t.nothingToCheck}</p>
+      {#if !p.read.length}<p class="hint">{t.nothingToCheck}</p>{/if}
+    {/if}
+    {#if p.read.length}
+      <div class="ask">
+        <h3 id="read-title">{t.photo.read}</h3>
+        <p class="hint">{t.photo.readHint}</p>
+      </div>
+      <div class="read" role="group" aria-labelledby="read-title" bind:this={numbers}>
+        {#each p.read as r (r.raw)}
+          <button type="button" class:off={r.raw in fixes} aria-pressed={picked === r.raw} onclick={() => pick(r)}><span>{r.raw}</span></button>
+        {/each}
+      </div>
+      {#each opened as one (one.raw)}
+        <div class="row one" use:reveal>
+          <span class="what" role="status"><strong>{one.raw}</strong><small>{whereOf(one.refs, one.shapes) || t.photo.drawn}</small></span>
+          {@render wrong(one.raw)}
+          {#if one.raw in fixes}{@render fix(one.raw)}{/if}
+        </div>
+      {/each}
     {/if}
     {#each lists as [title, lines] (title)}
       {#if lines.length}
@@ -207,7 +252,7 @@
     {#if fixing}
       <p class="hint">{t.photo.fixHint}</p>
       <div class="pair">
-        <Button size="l" onclick={() => (fixes = {})}>{m().common.cancel}</Button>
+        <Button size="l" onclick={stopFixing}>{m().common.cancel}</Button>
         <Button variant="primary" size="l" disabled={!fixed} onclick={sendFixes}>{t.changeSend}</Button>
       </div>
     {:else if changing}
@@ -328,15 +373,66 @@
   .size {
     width: 104px;
   }
-  /* Quieter than the size it stands beside. */
   .wrong > :global(.btn) {
     padding: 0 var(--space-2);
-    color: var(--text-muted);
+    color: var(--text);
     font-size: 14px;
   }
   .fix {
     grid-column: 1 / -1;
     padding: 0 0 var(--space-2) 36px;
+  }
+  /* The sizes read, close together: 48 px to tap, a line of numbers to see. */
+  .read {
+    flex: none;
+    display: flex;
+    flex-wrap: wrap;
+    margin: 0 calc(-1 * var(--space-1));
+  }
+  .read button {
+    display: grid;
+    place-items: center;
+    min-width: var(--touch);
+    max-width: 100%;
+    min-height: var(--touch);
+    padding: 0 var(--space-1);
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+  .read span {
+    padding: var(--space-1) var(--space-2);
+    border-radius: var(--radius-m);
+    overflow-wrap: anywhere;
+  }
+  .read button[aria-pressed='true'] span {
+    background: var(--hover);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  .read .off span {
+    color: var(--text-muted);
+    text-decoration: line-through;
+  }
+  .ask {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+  .one {
+    flex: none;
+    /* Clear of the edge that fades out. */
+    scroll-margin-bottom: 32px;
+    min-height: 58px;
+    border-top: none;
+  }
+  .one .fix {
+    padding-left: 0;
   }
   .refused {
     grid-column: 1 / -1;

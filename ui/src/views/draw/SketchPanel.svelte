@@ -460,7 +460,7 @@
     </div>
     <div class="stage">
       {#if proposal}
-        <SketchCanvas bind:this={canvas} store={describing.preview} readonly parts={proposed} />
+        <SketchCanvas bind:this={canvas} store={describing.preview} readonly parts={proposed} seek={describing.seeking} />
       {:else}
       {#if around.length}
         <!-- "Nur Löcher" cuts every closed shape: an outline around the holes would cut the part out. -->

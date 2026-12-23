@@ -11,7 +11,9 @@ const rect = (width: number, height: number, corner = 0) => shape({ kind: 'rect'
 const hole = (x: number, y: number, diameter: number, repeat?: Partial<Shape['repeat']> & { kind: Shape['repeat']['kind'] }) => shape({ kind: 'circle', x, y, diameter, repeat });
 /** Rows in short: `0.width` for a size, the word for a number not used. */
 const rows = (p: Plan, text: string) =>
-  review(p, text).rows.map((r) => (r.kind === 'assumed' || r.kind === 'unsaid' ? r.refs.map((x) => `${x.shape}.${x.field}`).join('+') || r.kind : r.kind === 'unused' ? `?${r.raw}` : r.kind === 'read' ? `${r.used ? '=' : '!'}${r.raw}${r.refs.map((x) => ` ${x.shape}.${x.field}`).join('')}` : r.kind === 'sides' ? `sides ${r.values.join(',')}` : r.kind));
+  review(p, text).rows.map((r) => (r.kind === 'assumed' || r.kind === 'unsaid' ? r.refs.map((x) => `${x.shape}.${x.field}`).join('+') || r.kind : r.kind === 'unused' ? `?${r.raw}` : r.kind === 'read' ? `!${r.raw}` : r.kind === 'sides' ? `sides ${r.values.join(',')}` : r.kind));
+/** Sizes read from the photo that need no tick, with where they went. */
+const read = (p: Plan, text: string) => review(p, text).read.map((r) => [r.raw, ...r.refs.map((x) => `${x.shape}.${x.field}`)].join(' '));
 
 describe('numbers in the text', () => {
   const values = (t: string) => numbersIn(t).map((n) => n.values);
@@ -99,36 +101,63 @@ describe('what the photo says', () => {
   const sketched = (read: string[], d = 9) => plan(rect(200, 100, 5), [four(d)], [], [], read);
   const all = ['200', '100', '15', 'R5', '4x ⌀9'];
 
-  it('is a row for each size, with where it went', () => {
-    expect(rows(sketched(all), '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter']);
+  it('needs no tick when it is drawn; it is listed with where it went', () => {
+    expect(rows(sketched(all), '')).toEqual([]);
+    expect(read(sketched(all), '')).toEqual(['200 0.width', '100 0.height', '15 1.x 1.y', 'R5 0.corner', '4x ⌀9 1.diameter']);
     expect(review(sketched(all), '')).toMatchObject({ said: [], follows: [{ field: 'columns' }, { field: 'rows' }, { field: 'dx' }, { field: 'dy' }] });
   });
-  it('needs no row where the operator said the same', () => {
-    expect(rows(sketched(all), 'Platte 200 x 100')).toEqual(['=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter']);
+  it('is not listed where the operator said the same', () => {
+    expect(read(sketched(all), 'Platte 200 x 100')).toEqual(['15 1.x 1.y', 'R5 0.corner', '4x ⌀9 1.diameter']);
   });
-  it('a size read and not drawn shows, and so does one drawn and not read', () => {
-    expect(rows(sketched([...all, '40']), '')).toContain('!40');
-    expect(rows(sketched(all.slice(0, 4)), '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '1.diameter', '1.columns', '1.rows']);
+  it('a size read and not drawn is a row, and so is one drawn and not read; how many holes shows in the photo', () => {
+    expect(rows(sketched([...all, '40']), '')).toEqual(['!40']);
+    expect(rows(sketched(all.slice(0, 4)), '')).toEqual(['1.diameter']);
+    expect(read(sketched(all.slice(0, 4)), '')).toEqual(['200 0.width', '100 0.height', '15 1.x 1.y', 'R5 0.corner']);
   });
   it('a size the model also lists as its own doing still says where it went', () => {
     const p = plan(rect(200, 100, 5), [four(9)], [{ label: 'Alle Ecken gleich', reason: 'nur einmal bemaßt', shape: 0, field: 'corner' }], [], all);
-    expect(rows(p, '')).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀9 1.diameter', '0.corner']);
+    expect(rows(p, '')).toEqual(['0.corner']);
+    expect(read(p, '')).toContain('R5 0.corner');
   });
-  it('a thread leads to its holes', () => {
+  /** An angle with two holes and a long hole, as a drawing gives its sizes. */
+  const angle = (cutouts: Shape[], sizes: string[]) =>
+    plan(shape({ kind: 'polygon', points: [[0, 0], [40, 0], [40, 50], [120, 50], [120, 90], [0, 90]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) }), cutouts, [], [], sizes);
+  const slot = shape({ kind: 'slot', x: 87.5, y: 70, width: 35, height: 10 });
+  const sizes = ['120', '90', '40', '15', '20', '⌀9', '25', '75', 'R5'];
+  it('a long hole is found by the centres and the radius of its ends, holes by the step from one to the next', () => {
+    const p = angle([hole(20, 15, 9, { kind: 'row', count: 2, dy: 25 }), slot], sizes);
+    expect(rows(p, '')).toEqual([]);
+    expect(read(p, '')).toEqual(['120', '90', '40', '15 1.y', '20 1.x', '⌀9 1.diameter', '25 1.dy 2.width', '75 2.x', 'R5 2.height']);
+    // The same holes drawn one by one.
+    expect(rows(angle([hole(20, 15, 9), hole(20, 40, 9), slot], sizes), '')).toEqual([]);
+    // The long hole elsewhere: where it lies is not what was read.
+    expect(rows(angle([hole(20, 15, 9), hole(20, 40, 9), { ...slot, x: 81 }], sizes), '')).toEqual(['3.x']);
+  });
+  it('the number of corners is no size of the photo', () => {
+    expect(rows(angle([hole(20, 15, 9)], ['120', '90', '40', '15', '20', '⌀9', '6']), '')).toEqual(['!6']);
+  });
+  it('a size from an inner edge counts as given, but only in a drawing', () => {
+    const p = (sizes: string[]) => angle([hole(95, 70, 9)], sizes);
+    expect(rows(p(['120', '90', '40', '50', '55', '20', '⌀9']), '')).toEqual([]);
+    expect(rows(p([]), 'Winkel 120 x 90, Schenkel 40, innen 50, Loch 9, 55 und 20')).toContain('?55');
+  });
+  it('a thread leads to its holes, the size of the hole is still to be checked', () => {
     const p = plan(rect(200, 100, 5), [four(11)], [], [], ['200', '100', '15', 'R5', 'M10']);
-    expect(review(p, '').rows.find((r) => r.kind === 'read' && r.raw === 'M10')).toMatchObject({ shapes: [1], refs: [], used: true });
+    expect(review(p, '').read.find((r) => r.raw === 'M10')).toEqual({ raw: 'M10', shapes: [1], refs: [] });
+    expect(rows(p, '')).toEqual(['1.diameter']);
   });
   it('sides of a polygon that follow from two sizes read need no row of their own', () => {
     const l = shape({ kind: 'polygon', points: [[0, 0], [100, 0], [100, 30], [30, 30], [30, 80], [0, 80]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) });
-    expect(rows(plan(l, [], [], [], ['100', '80', '30']), '')).toEqual(['=100', '=80', '=30']);
+    expect(rows(plan(l, [], [], [], ['100', '80', '30']), '')).toEqual([]);
+    expect(rows(plan(l, [], [], [], ['100', '80']), '')).toEqual(['sides 30,70,50']);
   });
   it('a size put right by the operator holds, the old one is gone', () => {
     const change = 'Auf dem Foto steht 10 statt 4x ⌀9';
-    expect(rows(sketched([...all.slice(0, 4), '4x ⌀10'], 10), change)).toEqual(['=200 0.width', '=100 0.height', '=15 1.x 1.y', '=R5 0.corner', '=4x ⌀10 1.diameter']);
+    expect(rows(sketched([...all.slice(0, 4), '4x ⌀10'], 10), change)).toEqual([]);
     // Still listed by the model, though no longer drawn: nothing to check.
-    expect(rows(sketched(all, 10), change)).not.toContain('!4x ⌀9');
-    // Still drawn: it shows.
-    expect(rows(sketched(all, 9), change)).toContain('=4x ⌀9 1.diameter');
+    expect(rows(sketched(all, 10), change)).toEqual([]);
+    // Still drawn: what the operator said is missing.
+    expect(rows(sketched([...all.slice(0, 3), '4x ⌀9'], 9), 'Auf dem Foto steht 12 statt 4x ⌀9')).toContain('?12');
   });
   it('"14 statt 11" names one number that holds, in every sentence', () => {
     expect(numbersIn('Löcher 14 statt 11, 20 vom Rand').map((n) => n.raw)).toEqual(['14', '20']);

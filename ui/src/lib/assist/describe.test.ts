@@ -339,14 +339,16 @@ group('a photo', () => {
     expect(sent[0]!.system).toContain('"read"');
     expect(asked[0]).toBe('Description: none, see the photo');
     expect(describe.proposal!.photo).toBe(photo);
-    expect(describe.proposal!.items.map((i) => i.row.kind)).toEqual(['read', 'read']);
-    describe.tick(1);
-    will.answers = [seen(['280', '100'], 280)];
+    expect(describe.proposal!.items).toEqual([]);
+    expect(describe.proposal!.read.map((r) => r.raw)).toEqual(['200', '100']);
+    will.answers = [seen(['280', '100', '35'], 280)];
     describe.change('Auf dem Foto steht 280 statt 200');
     await settled();
     expect(sent[1]!.photo).toBe('/9j/AA');
-    // The one put right was said by the operator; the other stays ticked.
-    expect(describe.proposal!.items).toMatchObject([{ row: { kind: 'read', raw: '100' }, ticked: true }]);
+    // The one put right was said by the operator; one the drawing does not show has to be ticked.
+    expect(describe.proposal!.read.map((r) => r.raw)).toEqual(['100']);
+    expect(describe.proposal!.items).toMatchObject([{ row: { kind: 'read', raw: '35' }, ticked: false }]);
+    describe.tick(0);
     describe.take();
     expect(describe.photo).toBeNull();
   });

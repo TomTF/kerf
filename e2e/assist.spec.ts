@@ -150,7 +150,7 @@ async function phonePhoto(page: Page): Promise<Buffer> {
   return Buffer.concat([plain.subarray(0, 2), head, exif, plain.subarray(2)]);
 }
 
-test('from a photo to a sketch: every size read is ticked, one read wrong is put right', async ({ page }) => {
+test('from a photo to a sketch: what was read is there to compare, one read wrong is put right', async ({ page }) => {
   const seen = outside(page);
   await open(page, '?ai=ready');
   await openSketch(page);
@@ -168,28 +168,61 @@ test('from a photo to a sketch: every size read is ticked, one read wrong is put
   await page.clock.runFor(1000);
   await expect(page.getByText('noch nicht in der Skizze')).toBeVisible();
   const take = button(page, /^Übernehmen/);
-  await expect(take).toContainText('noch 6 prüfen');
-  await expect(page.getByRole('checkbox', { name: '15 Löcher: Mitte ab links, Mitte ab unten' })).toBeVisible();
+  // Only what the model assumed is to tick, not the five sizes it read.
+  await expect(take).toContainText('noch 1 prüfen');
+  await expect(page.getByRole('checkbox')).toHaveCount(1);
+  await button(page, '15').click();
+  await expect(page.getByText('Löcher: Mitte ab links, Mitte ab unten')).toBeVisible();
   // Large over the drawing, the list stays in reach.
   await button(page, 'Foto groß zeigen').click();
   await expect(page.getByRole('img', { name: 'Foto zum Teil' })).toHaveCount(2);
-  await page.getByRole('checkbox', { name: /^200/ }).click();
+  await page.getByRole('checkbox', { name: /^Alle Ecken gleich/ }).click();
   await button(page, 'Foto wieder klein').first().click();
   await expect(page.getByRole('img', { name: 'Foto zum Teil' })).toHaveCount(1);
 
+  await button(page, '4x ⌀9').click();
   await button(page, '4x ⌀9: falsch gelesen').click();
   await expect(button(page, 'Neu zeichnen')).toBeDisabled();
+  // It starts from what was read, and stays open whatever else is tapped.
+  await page.keyboard.press('Backspace');
   await page.keyboard.type('8');
+  await button(page, '200').click();
+  await expect(page.getByRole('textbox', { name: 'Was steht dort statt 4x ⌀9?' })).toHaveValue('4x ⌀8');
   await button(page, 'Neu zeichnen').click();
   await page.clock.runFor(1000);
-  await expect(page.getByText('Auf dem Foto steht 8 statt 4x ⌀9')).toBeVisible();
+  await expect(page.getByText('Auf dem Foto steht 4x ⌀8 statt 4x ⌀9')).toBeVisible();
   // What was ticked before stays so.
-  await expect(page.getByRole('checkbox', { name: /^200/ })).toBeChecked();
-  for (const box of await page.getByRole('checkbox', { checked: false }).all().then((all) => all.reverse())) await box.click();
+  await expect(page.getByRole('checkbox', { name: /^Alle Ecken gleich/ })).toBeChecked();
+  await expect(page.getByRole('checkbox')).toHaveCount(1);
   await take.click();
   await expect(page.getByText('Der Vorschlag ist jetzt deine Skizze.')).toBeVisible();
   await expect(button(page, 'Aufs Blech')).toBeEnabled();
   expect(seen).toEqual([]);
+});
+
+test('a drawing with many sizes: only the one that is not drawn is to be ticked', async ({ page }) => {
+  await open(page, '?ai=ready');
+  await openSketch(page);
+  await button(page, /^Teil beschreiben/).click();
+  await page.locator('input[type=file][accept="image/*"]').setInputFiles({ name: 'a.jpg', mimeType: 'image/jpeg', buffer: await phonePhoto(page) });
+  await page.getByRole('textbox', { name: 'Teil beschreiben' }).fill('Winkel?');
+  await button(page, 'Vorschlag zeichnen').click();
+  await page.clock.runFor(1000);
+  await expect(page.getByRole('checkbox')).toHaveCount(1);
+  await expect(page.getByRole('checkbox', { name: /^6 / })).toBeVisible();
+  // Only the size tapped is lit, at every place it stands; one without a label lights its side.
+  const lit = page.locator('.canvas text.size.on');
+  await button(page, '75').click();
+  await expect(page.getByText('Langloch: Mitte ab links')).toBeVisible();
+  await expect(lit).toHaveText(['75']);
+  await button(page, '25').click();
+  await expect(lit).toHaveText(['25', '25']);
+  await button(page, '120').click();
+  await expect(lit).toHaveCount(0);
+  await expect(page.locator('.canvas .ent.sel')).toHaveCount(1);
+  await page.getByRole('checkbox').click();
+  await button(page, /^Übernehmen/).click();
+  await expect(page.getByText('Der Vorschlag ist jetzt deine Skizze.')).toBeVisible();
 });
 
 test('a photo dropped or pasted, and a file that is none', async ({ page }) => {
@@ -221,6 +254,25 @@ test('a photo dropped or pasted, and a file that is none', async ({ page }) => {
   await view(page, 'Schneiden');
   await give('drop', 'text/plain', [65]);
   await expect(page.getByRole('navigation', { name: 'Hauptbereiche' })).toBeVisible();
+});
+
+test('a line draws while Kerf waits, and stands still for whoever asked for less motion', async ({ page }) => {
+  const line = page.locator('section svg path.all');
+  const wait = async () => {
+    await open(page, '?ai=ready-wait');
+    await openSketch(page);
+    await button(page, /^Teil beschreiben/).click();
+    await page.getByRole('textbox', { name: 'Teil beschreiben' }).fill('Lasche');
+    await button(page, 'Vorschlag zeichnen').click();
+    const before = await line.getAttribute('d');
+    await page.clock.runFor(1000);
+    return before !== (await line.getAttribute('d'));
+  };
+  expect(await wait()).toBe(true);
+  await button(page, 'Abbrechen').click();
+  await expect(line).toHaveCount(0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await wait()).toBe(false);
 });
 
 test('a model that takes no photos', async ({ page }) => {

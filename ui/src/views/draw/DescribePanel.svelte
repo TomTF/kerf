@@ -6,6 +6,7 @@
   import { onMount } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
+  import ThinkingLine from '../../lib/components/ThinkingLine.svelte';
   import PhotoBox from './PhotoBox.svelte';
   import { pictureIn } from '../../lib/assist/photo';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
@@ -136,9 +137,11 @@
     {:else}
       {#if changing ?? describe.text}<p class="quote">{changing ?? describe.text}</p>{/if}
       {#if describe.phase === 'wait'}
-        <p class="say" role="status">{t.waiting}</p>
-        <p class="hint">{describe.slow ? t.slow : t.waitHint}</p>
-        <Button onclick={() => describe.cancel()}>{m().common.cancel}</Button>
+        <ThinkingLine />
+        <div class="wait">
+          <p class="say" role="status">{t.waiting}</p>
+          <p class="hint">{describe.slow ? t.slow : t.waitHint}</p>
+        </div>
       {:else if describe.phase === 'question' && describe.question}
         <p class="say ask" role="status">{describe.question.question}</p>
         {#if describe.question.answers.length}
@@ -180,7 +183,10 @@
       {/if}
     {/if}
   </ScrollArea>
-  {#if open}
+  {#if describe.phase === 'wait'}
+    <!-- Where "Vorschlag zeichnen" was, and in view however long the words are. -->
+    <Button size="l" onclick={() => describe.cancel()}>{m().common.cancel}</Button>
+  {:else if open}
     <!-- Always in view, with where it goes: a photo pushes the rest down on a low screen. -->
     <Button variant="primary" size="l" disabled={!describe.text.trim() && !describe.photo} onclick={() => describe.start()}>{t.draw}</Button>
     <p class="hint">{goes}</p>
@@ -264,6 +270,13 @@
     margin: 0;
     font-size: 15px;
     line-height: 1.4;
+  }
+  .wait {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    text-align: center;
   }
   .ask {
     font-weight: 600;
