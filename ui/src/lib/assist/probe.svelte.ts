@@ -32,7 +32,7 @@ class Probe {
         this.at = i + 1;
         let ok = false;
         try {
-          const { answer } = await askPlan({ text: s.text[lang], turns: [] }, 1, still);
+          const { answer } = await askPlan({ text: (s.text[lang] ?? s.text.en), turns: [] }, 1, still);
           ok = passes(s, answer);
         } catch (e) {
           const f = failureOf(e);
@@ -41,7 +41,7 @@ class Probe {
         }
         if (!still()) return;
         if (ok) right++;
-        else this.wrong.push(s.text[lang]);
+        else this.wrong.push((s.text[lang] ?? s.text.en));
       }
       assist.setScore(p, model, { right, of: SAMPLES.length, at: Date.now() });
     } catch (e) {

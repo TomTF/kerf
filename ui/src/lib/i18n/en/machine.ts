@@ -1,8 +1,8 @@
 import { fittedEn as fitted, upperFirst, type Fitting } from '../fitting';
-import type { machineDe } from './machine.de';
+import type { machine as German } from '../de/machine';
 
-/** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as machine.de.ts. */
-export const machineEn: typeof machineDe = {
+/** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as de/machine.ts. */
+export const machine: typeof German = {
   machine: {
     tabs: { flow: 'Workflow', job: 'Job', thc: 'THC', inputs: 'Inputs', console: 'Console' },
     connectNow: 'Connect now',

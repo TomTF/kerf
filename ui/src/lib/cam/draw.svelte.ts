@@ -10,7 +10,7 @@ import { notice, undoAction } from '../notice.svelte';
 import { plate } from './plate.svelte';
 import { num } from '../i18n/format';
 import { m, type Lang } from '../i18n/i18n.svelte';
-import type { PlacedWhat } from '../i18n/areas/draw.de';
+import type { PlacedWhat } from '../i18n/de/draw';
 
 export type DrawMode = 'template' | 'sketch' | 'text' | 'file';
 
