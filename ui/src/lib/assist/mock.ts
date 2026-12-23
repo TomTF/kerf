@@ -40,9 +40,9 @@ const horse = () =>
   plan('Pferd', shape({ kind: 'polygon', points: HORSE.map(([x, y, r]) => ({ x, y, r })) }), [shape({ kind: 'circle', x: 100, y: 90, diameter: 8 })], [{ label: 'Aufhängeloch', reason: 'über dem Schwerpunkt', shape: 1, field: 'diameter' }]);
 
 /** An angle with two holes and a long hole, as a drawing gives its sizes; `more`: one read that is not in the drawing. */
-const angle = (more: string[]) =>
+const angle = (more: string[], name = 'Winkel') =>
   plan(
-    'Winkel',
+    name,
     shape({ kind: 'polygon', points: [[0, 0], [40, 0], [40, 50], [120, 50], [120, 90], [0, 90]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) }),
     [shape({ kind: 'circle', x: 20, y: 15, diameter: 9, repeat: { kind: 'row', count: 2, dy: 25 } }), shape({ kind: 'slot', x: 87.5, y: 70, width: 35, height: 10 })],
     [],
@@ -52,6 +52,7 @@ const angle = (more: string[]) =>
 /** What every other photo shows: a plate with four holes, the last size read wrong until told so. */
 function fromPhoto(text: string): string {
   if (/Winkel/.test(text)) return angle(/Winkel\?/.test(text) ? ['6'] : []);
+  if (/bracket/i.test(text)) return angle([], 'Bracket');
   const d = /(\d+) (?:statt|instead of) 4x ⌀9/.exec(text)?.[1] ?? '9';
   return plan(
     'Platte',

@@ -1,14 +1,50 @@
-<img src="assets/icon.svg" width="64" alt="">
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/kerf-dark.svg">
+    <img src="docs/images/kerf-light.svg" width="460" alt="Kerf: plasma, draw, cut">
+  </picture>
+</h1>
 
-# Kerf
+<p align="center"><b>Draw a part, lay it out on the sheet, cut it.</b></p>
 
-Draw a part, lay it out on the sheet, cut it: one desktop app for a CNC plasma table with FluidNC. In English and German, made for touch.
+<p align="center">
+  One desktop app for a CNC plasma table with FluidNC. In English and German, made for touch.
+</p>
 
-**[Try it in the browser](https://tomtf.github.io/kerf/)**, no machine needed.
+<p align="center">
+  <b><a href="https://tomtf.github.io/kerf/">Try&nbsp;it&nbsp;in&nbsp;the&nbsp;browser</a></b> &nbsp;·&nbsp;
+  <a href="https://github.com/TomTF/kerf/releases">Download&nbsp;for&nbsp;Windows</a> &nbsp;·&nbsp;
+  <a href="https://github.com/TomTF/kerf/wiki">Wiki</a>
+</p>
 
-![Cut view: eight parts on the sheet, with pierce points and cut order](docs/screenshots/cut-sheet.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="docs/images/cutting-still-dark.webp">
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/cutting-still-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/cutting-dark.webp">
+    <img src="docs/images/cutting-light.webp" alt="Kerf cuts a sheet in the simulator: a horse, gears, snowflakes, a coat rack and the letters KERF, one contour after the other">
+  </picture>
+  <br>
+  <sub>A sheet of 15 parts in the built-in simulator, sped up.</sub>
+</p>
 
+> [!NOTE]
 > **Not proven yet:** Kerf has run against its simulator and a controller without mechanics. Nothing has been cut with it so far.
+
+## From a sketch on paper to the part
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/sketch-to-part-dark.webp">
+    <img src="docs/images/sketch-to-part-light.webp" alt="A bracket sketched by hand, its photo on the phone, and the proposal Kerf draws from it with all sizes">
+  </picture>
+  <br>
+  <sub>The proposal in this picture is a prepared example.</sub>
+</p>
+
+Take a photo of your sketch with the phone, or describe the part in words, typed or dictated. Kerf draws a proposal, you check the sizes and take it as a sketch.
+
+This AI support is off until you switch it on. It works with your own key for Anthropic, OpenAI, Google or xAI, or with a model on your own computer. Drawing by hand always works without it.
 
 ## What it does
 
@@ -17,15 +53,12 @@ Draw a part, lay it out on the sheet, cut it: one desktop app for a CNC plasma t
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.
 - **Simulator** built in, to try all of it without a machine.
 - **Dark or light**, or as the system.
-- **AI support, if you want it:** describe a part in words or with a photo of your sketch, straight from the phone if you like, check the proposal, take it as a sketch. Off until you switch it on, with your own key for Anthropic, OpenAI, Google or xAI, or a model on your own computer.
 
 ## Hardware
 
-| | |
-|---|---|
-| Controller | FluidNC on Wi-Fi |
-| Plasma source | Hypertherm Powermax45, 65, 85 and 105 SYNC with cut charts, others with estimated values to adjust |
-| Optional | [THC](https://github.com/TomTF/thc), laser crosshair, arc OK |
+- **Controller:** FluidNC on Wi-Fi
+- **Plasma source:** Hypertherm Powermax45, 65, 85 and 105 SYNC with cut charts, others with estimated values to adjust
+- **Optional:** [THC](https://github.com/TomTF/thc), laser crosshair, arc OK
 
 Kerf was built for an Elecrow Corgi, 1500 × 1000 mm. For another machine, create a [machine profile](https://github.com/TomTF/kerf/wiki/Machine-profile) on the first start.
 
@@ -37,7 +70,8 @@ To build it yourself, see [Development](https://github.com/TomTF/kerf/wiki/Devel
 
 ## Safety
 
-Plasma cutting is dangerous. The machine needs an **E-stop that works without software**. Pause and Stop in Kerf depend on Wi-Fi and do not replace it. Check every job in the preview. Use at your own risk.
+> [!WARNING]
+> Plasma cutting is dangerous. The machine needs an **E-stop that works without software**. Pause and Stop in Kerf depend on Wi-Fi and do not replace it. Check every job in the preview. Use at your own risk.
 
 ## More
 
