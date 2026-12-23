@@ -35,7 +35,7 @@ describe('the simulator in the browser', () => {
     vi.advanceTimersByTime(300);
     expect(at().state.kind).toBe('alarm');
     await machine.send('$X');
-    await machine.jobStart(['G21 G90', 'G1 X100 F600', 'G1 Y50'], false);
+    await machine.jobStart(['G21 G90', 'G1 X100 F600', 'G1 Y50'], false, false);
     expect(job).toEqual([]);
     vi.advanceTimersByTime(5000);
     expect(at().state.kind).toBe('run');
@@ -53,7 +53,7 @@ describe('the simulator in the browser', () => {
   it('keeps time when the browser lets the clock run only once a second', async () => {
     const { machine, at } = await connected();
     await machine.send('$X');
-    await machine.jobStart(['G90 G1 X100 F600'], false);
+    await machine.jobStart(['G90 G1 X100 F600'], false, false);
     const now = performance.now();
     vi.spyOn(performance, 'now').mockReturnValue(now + 1000);
     vi.advanceTimersByTime(20);
@@ -65,7 +65,7 @@ describe('the simulator in the browser', () => {
   it('pauses, goes on and stops with the torch off', async () => {
     const { machine, events, at, end, thcAt } = await connected();
     await machine.send('$X');
-    await machine.jobStart(['G90', 'M62 P0', 'M3 S1000', 'G1 X100 F600', 'M5'], false);
+    await machine.jobStart(['G90', 'M62 P0', 'M3 S1000', 'G1 X100 F600', 'M5'], false, false);
     vi.advanceTimersByTime(3000);
     const x = at().mpos!.x;
     expect(x).toBeGreaterThan(5);
@@ -88,12 +88,12 @@ describe('the simulator in the browser', () => {
   it('ends a job at a line the controller refuses, and on an alarm', async () => {
     const a = await connected();
     await a.machine.send('$X');
-    await a.machine.jobStart(['G90', 'G1 X10 F600', 'G5 X1'], false);
+    await a.machine.jobStart(['G90', 'G1 X10 F600', 'G5 X1'], false, false);
     vi.advanceTimersByTime(300);
     expect(a.end()).toEqual({ kind: 'rejected', index: 2, code: 20 });
     const b = await connected();
     await b.machine.send('$X');
-    await b.machine.jobStart(['G90 G0 X5000'], false);
+    await b.machine.jobStart(['G90 G0 X5000'], false, false);
     vi.advanceTimersByTime(300);
     expect(b.end()).toEqual({ kind: 'alarm', code: 2 });
   });

@@ -15,6 +15,8 @@ export interface Pins {
   limitY: boolean;
   limitZ: boolean;
   probe: boolean;
+  /** The second probe input (`toolsetter_pin`): the ohmic contact of the torch. */
+  toolsetter: boolean;
   door: boolean;
   hold: boolean;
   reset: boolean;
@@ -95,10 +97,15 @@ export interface SimConfig {
   thcOutput: number;
 }
 
+/** What stopped a probe: the shield of the torch, or the switch of the floating head. */
+export type Contact = 'ohmic' | 'float';
+
 export type JobEnd =
   | { kind: 'done' }
   | { kind: 'rejected'; index: number; code: number }
   | { kind: 'alarm'; code: number }
+  /** With ohmic sensing: after the probe in line `index` neither contact shows; the machine stands. */
+  | { kind: 'noContact'; index: number }
   | { kind: 'cancelled' }
   | { kind: 'lost'; reason: string }
   /** SD job: the connection is gone, the controller keeps cutting. */
@@ -106,6 +113,8 @@ export type JobEnd =
 
 export type JobEvent =
   | { type: 'progress'; value: { acked: number; total: number } }
+  /** With ohmic sensing: the contact that stopped the probe in line `index`. */
+  | { type: 'probed'; value: { index: number; by: Contact } }
   | { type: 'end'; value: JobEnd };
 
 export interface SessionJobEvent {
@@ -125,8 +134,12 @@ export interface MachineBackend {
   send(line: string): Promise<void>;
   realtime(command: Realtime): Promise<void>;
   onEvent(handler: (ev: SessionEvent) => void): Promise<() => void>;
-  /** Runs a job (comments removed): from the SD card when `viaSd`, else streamed line by line. */
-  jobStart(lines: string[], viaSd: boolean): Promise<void>;
+  /**
+   * Runs a job (comments removed): from the SD card when `viaSd`, else streamed line by line.
+   * `ohmic`: the machine has ohmic sensing, so each probe takes the height of the contact that
+   * stopped it (job/contact.ts); only streamed.
+   */
+  jobStart(lines: string[], viaSd: boolean, ohmic: boolean): Promise<void>;
   /** Whether the controller's SD card is usable. */
   sdReady(): Promise<boolean>;
   /** FluidNC controllers found in the local network. */

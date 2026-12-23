@@ -185,7 +185,7 @@ export const cutDe = {
       /** The button under a changed value: back to the guide value. */
       resetValue: (name: string, value: string, unit: string) => `${name} zurück auf Tabellenwert ${value} ${unit}`,
       valueReset: (name: string) => `${name} zurück auf den Tabellenwert.`,
-      machineNote: 'Anschnitt, Antasten und Schaltweg stehen in Schneiden unter „Anschnitte, Löcher, Eilgänge“.',
+      machineNote: 'Anschnitt und „Antasten ab“ stehen in Schneiden unter „Anschnitte, Löcher, Eilgänge“, der Schaltweg in Optionen unter „Antasten“.',
       help: {
         /** The same words as in Fertig, where the same help is offered. */
         title: 'Wie war der Schnitt?',
@@ -246,7 +246,6 @@ export const cutDe = {
       holeFactor: 'Kleines Loch unter × Dicke',
       holeFeed: 'Vorschub kleine Löcher',
       overburn: 'Overburn',
-      probeOffset: 'Schaltweg Antasten',
       probeStart: 'Antasten ab',
       rapidClearance: 'Luft um geschnittene Teile',
       torchDiameter: 'Brennerdurchmesser mit Halter',

@@ -48,6 +48,8 @@ export const machineDe = {
       at: (n: number, total: number) => `Bei Kontur ${n} von ${total}`,
       progress: (done: number, left: number) =>
         `${done === 0 ? 'Noch keine Kontur ist' : done === 1 ? '1 Kontur ist' : `${done} Konturen sind`} geschnitten, ${left === 1 ? '1 fehlt' : `${left} fehlen`} noch.`,
+      /** Neither contact after a probe (ohmic sensing): nothing was ignited there. */
+      noContact: 'Nicht gezündet. Ring, Leitung und Schwimmer prüfen, dann „Antasten testen“.',
       keeps: 'Bleibt für die Fortsetzung',
       /** The same in one line, after an alarm (the homing needs the room). */
       keepsShort: 'Blech, Ecke, Job und Schnittdaten',
@@ -96,13 +98,15 @@ export const machineDe = {
     probe: 'Höhenfühler (Schwimmer)',
     hold: 'Feed-Hold-Taster',
     /** Short names on the folded inputs line: `X, Y aktiv`. */
-    short: { probe: 'Schwimmer', hold: 'Halt' },
+    short: { probe: 'Schwimmer', ohmic: 'Ohmic', hold: 'Halt' },
     active: 'aktiv',
     jogCard: 'Fahren',
     /** Unlock without homing, beside "Referenzfahrt" while the machine is locked. */
     unlock: 'Nur entsperren',
     home: 'Referenzfahrt',
     testProbe: 'Schwimmer prüfen',
+    /** The ohmic contact among the inputs, on a machine that has it. */
+    ohmic: 'Ohmic-Kontakt (Kappe)',
     /** Under "Schwimmer prüfen" in the inputs: a check, not a step. */
     testSub: 'Fährt runter bis der Schwimmer schaltet und wieder hoch, setzt nichts',
     moves: 'Maschine bewegt sich',

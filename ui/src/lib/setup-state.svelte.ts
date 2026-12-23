@@ -17,6 +17,7 @@ import { machine } from './machine.svelte';
 import { moreJob, sheetZero } from './next-sheet';
 import { notice } from './notice.svelte';
 import { phase } from './phase-state.svelte';
+import { profiles } from './profile/profile.svelte';
 import { setupSteps, type FormFacts, type OnUsed } from './setup';
 import { sheetForm } from './sheet-form.svelte';
 import { laserPoint } from './sheet-shape';
@@ -272,7 +273,7 @@ class SetupState {
         rotation: job.rotation,
         probing: zeroing.probing,
         noRoomProbe: !probeZero(machine.status?.mpos, plate.options.probeOffset),
-        noRoomTest: !probeTest(machine.status?.mpos),
+        noRoomTest: !this.#testLines(),
         way: phase.choice?.way === 'more' ? (this.more === 'cut' || this.more === 'beside' ? 'more' : null) : (phase.choice?.way ?? null),
         cutAgain: this.more === 'cut',
         onUsed: this.onUsed,
@@ -460,9 +461,14 @@ class SetupState {
     input.click();
   }
 
+  #testLines() {
+    const st = machine.status;
+    return probeTest(st?.mpos, profiles.active.equipment.ohmic ? { closed: !!st && (st.pins.probe || st.pins.toolsetter) } : null);
+  }
+
   /** Down until the float switch triggers and back up; sets nothing. */
   testProbe() {
-    const lines = probeTest(machine.status?.mpos);
+    const lines = this.#testLines();
     if (lines) void job.testProbe(lines);
   }
 }

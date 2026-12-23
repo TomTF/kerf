@@ -22,6 +22,8 @@ export interface FirmwareRun {
   end: 'done' | 'error' | 'alarm' | 'timeout';
   /** Number after `ALARM:`. */
   alarm: number | null;
+  /** What the controller printed; with `ohmic` also a report after each probe and after its way back. */
+  said: string[];
   /** Where the torch stands at the end. */
   at: { x: number; y: number; h: number };
 }
@@ -38,6 +40,8 @@ export interface Table {
   slope?: [number, number];
   /** Way of the floating head until its switch closes. */
   switchTravel?: number;
+  /** Ohmic sensing: the shield of the torch conducts once pressed on by this much; none without. */
+  ohmic?: number;
   /** Work Z0 is this far over the sheet before the lines run. */
   zeroOff?: number;
 }
@@ -65,7 +69,7 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
   const { execFile } = await load<{
     execFile(cmd: string, args: string[], o: { maxBuffer: number }, done: (e: unknown, out: string, err: string) => void): void;
   }>('node:child_process');
-  const { zero = [0, 0], start = zero, height = 20, sheet = -80, slope = [0, 0], switchTravel = 1.5, zeroOff = 0 } = table;
+  const { zero = [0, 0], start = zero, height = 20, sheet = -80, slope = [0, 0], switchTravel = 1.5, zeroOff = 0, ohmic } = table;
   const surface = ([x, y]: [number, number]) => sheet + x * slope[0] + y * slope[1];
   const before = [
     `G53 G0 Z${surface(start) + height}`,
@@ -75,7 +79,13 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
     'G4 P0.01',
   ];
   const dir = `${node.cwd()}/target/fluidnc-host`;
-  const yaml = readFileSync('docs/fluidnc/config.yaml', 'utf8').replace('soft_limits: false', 'soft_limits: true');
+  let yaml = readFileSync('docs/fluidnc/config.yaml', 'utf8').replace('soft_limits: false', 'soft_limits: true');
+  if (ohmic !== undefined) {
+    // The second probe input for the ohmic contact; the machine's own file does not have it.
+    const nl = yaml.includes('\r\n') ? '\r\n' : '\n';
+    yaml = yaml.replace('  pin: gpio.35:low', `  pin: gpio.35:low${nl}  toolsetter_pin: gpio.2:low:pu`);
+    if (!yaml.includes('toolsetter_pin')) throw new Error('config.yaml without a probe pin');
+  }
   if (!yaml.includes('soft_limits: true')) throw new Error('config.yaml without soft_limits');
   writeFileSync(`${dir}/ui-${name}.yaml`, yaml);
   writeFileSync(`${dir}/ui-${name}.nc`, `${[...before, ...lines].join('\n')}\n`);
@@ -86,6 +96,7 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
     `--sheet=${sheet}`,
     `--slope=${slope.join(',')}`,
     `--switch=${switchTravel}`,
+    ...(ohmic === undefined ? [] : [`--ohmic=${ohmic}`]),
   ];
   const host = linux(`${dir}/fluidnc-host`);
   const [cmd, all] = node.platform === 'win32' ? ['wsl.exe', ['--exec', host, ...args]] : [host, args];
@@ -93,7 +104,7 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
     execFile(cmd, all, { maxBuffer: 1 << 28 }, (_, stdout, stderr) => (/^end /m.test(stdout) ? done(stdout) : fail(new Error(`${name}: FluidNC broke off: ${stderr}`))));
   });
 
-  const run: FirmwareRun = { events: [], refused: null, end: 'timeout', alarm: null, at: { x: 0, y: 0, h: 0 } };
+  const run: FirmwareRun = { events: [], refused: null, end: 'timeout', alarm: null, said: [], at: { x: 0, y: 0, h: 0 } };
   let testing = false;
   for (const l of out.split('\n')) {
     const w = l.split(' ');
@@ -103,8 +114,9 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
       if (k === before.length) testing = true;
     } else if (w[0] === 'at' && testing) {
       run.events.push({ t: Number(w[1]), x: Number(w[2]), y: Number(w[3]), h: Number(w[4]), what: w[5]! });
-    } else if (w[0] === 'say' && w[1]?.startsWith('ALARM:')) {
-      run.alarm = Number(w[1].slice(6));
+    } else if (w[0] === 'say' && testing) {
+      run.said.push(l.slice(4));
+      if (w[1]?.startsWith('ALARM:')) run.alarm = Number(w[1].slice(6));
     } else if (w[0] === 'end') {
       run.end = w[1] as FirmwareRun['end'];
       run.at = { x: Number(w[3]), y: Number(w[4]), h: Number(w[5]) };

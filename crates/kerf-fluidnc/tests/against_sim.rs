@@ -77,8 +77,16 @@ async fn reports_disconnect() {
 
 mod job {
     use super::*;
-    use kerf_fluidnc::job::{JobEnd, run_sd, stream};
+    use kerf_fluidnc::job::{JobEnd, Step, run_sd, stream};
     use tokio::sync::watch;
+
+    /// Lines the controller has accepted, by a step of a job without ohmic sensing.
+    fn lines_of(s: Step) -> usize {
+        match s {
+            Step::Progress(p) => p.acked,
+            Step::Probed { .. } => panic!("no ohmic sensing here"),
+        }
+    }
 
     async fn unlocked() -> (kerf_sim::Simulator, Connection) {
         let sim = kerf_sim::Simulator::start(([127, 0, 0, 1], 0).into())
@@ -107,7 +115,7 @@ mod job {
         );
         let end = timeout(
             Duration::from_secs(10),
-            stream(&conn, &job, cancel, |p| acked.push(p.acked)),
+            stream(&conn, &job, false, cancel, |p| acked.push(lines_of(p))),
         )
         .await
         .expect("job within 10 s");
@@ -130,8 +138,8 @@ mod job {
         let mut acks = Vec::new();
         let end = timeout(
             Duration::from_secs(15),
-            stream(&conn, &job, cancel, |p| {
-                acks.push((p.acked, started.elapsed()))
+            stream(&conn, &job, false, cancel, |p| {
+                acks.push((lines_of(p), started.elapsed()))
             }),
         )
         .await
@@ -159,8 +167,8 @@ mod job {
         let mut acks = Vec::new();
         let end = timeout(
             Duration::from_secs(10),
-            stream(&conn, &job, cancel, |p| {
-                acks.push((p.acked, started.elapsed()))
+            stream(&conn, &job, false, cancel, |p| {
+                acks.push((lines_of(p), started.elapsed()))
             }),
         )
         .await
@@ -195,9 +203,12 @@ mod job {
         let (_tx, cancel) = watch::channel(false);
         // The second line leaves the travel: FluidNC alarms before moving and never answers it.
         let job = lines("G0 X10\nG0 X-5\nG0 X20");
-        let end = timeout(Duration::from_secs(5), stream(&conn, &job, cancel, |_| {}))
-            .await
-            .expect("no hang");
+        let end = timeout(
+            Duration::from_secs(5),
+            stream(&conn, &job, false, cancel, |_| {}),
+        )
+        .await
+        .expect("no hang");
         assert_eq!(end, JobEnd::Alarm { code: 2 });
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(sim.machine().mpos[0] <= 10.0, "line 3 never ran");
@@ -209,8 +220,8 @@ mod job {
         let (_tx, cancel) = watch::channel(false);
         let job = lines("G1 X900 F600\nG1 X0");
         let (seen, mut first) = tokio::sync::mpsc::unbounded_channel();
-        let run = stream(&conn, &job, cancel, move |p| {
-            let _ = seen.send(p.acked);
+        let run = stream(&conn, &job, false, cancel, move |p| {
+            let _ = seen.send(lines_of(p));
         });
         let cut = async move {
             first.recv().await;
@@ -228,7 +239,7 @@ mod job {
         let (sim, conn) = unlocked().await;
         let (_tx, cancel) = watch::channel(false);
         let job = lines("G1 X200 F3000");
-        let run = stream(&conn, &job, cancel, |_| {
+        let run = stream(&conn, &job, false, cancel, |_| {
             conn.realtime(Realtime::FeedHold).unwrap();
         });
         tokio::pin!(run);
@@ -250,7 +261,7 @@ mod job {
         let mut rx = conn.subscribe();
         let (_tx, cancel) = watch::channel(false);
         let job = lines("G0 X10\nG1 X20\nG0 X30");
-        let end = stream(&conn, &job, cancel, |_| {}).await;
+        let end = stream(&conn, &job, false, cancel, |_| {}).await;
         assert_eq!(end, JobEnd::Rejected { index: 1, code: 22 }); // G1 without feed rate
         wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Alarm(3)))).await;
     }
@@ -263,9 +274,9 @@ mod job {
         let mut rx = conn.subscribe();
         let (tx, cancel) = watch::channel(false);
         let job = lines("M3\nG1 X500 F3000\nG0 X10");
-        let end = stream(&conn, &job, cancel, |p| {
-            assert!(sim.machine().torch || p.acked < 1);
-            if p.acked == 2 {
+        let end = stream(&conn, &job, false, cancel, |p| {
+            assert!(sim.machine().torch || lines_of(p) < 1);
+            if lines_of(p) == 2 {
                 let _ = tx.send(true);
             }
         })
@@ -451,4 +462,107 @@ async fn upload_to_sd_and_run_from_there() {
             if st.sd.is_none() && st.state == MachineState::Idle && st.mpos.is_some_and(|p| (p.x - 20.0).abs() < 1e-6))
     })
     .await;
+}
+
+/// Ohmic sensing: Kerf finds out after each probe which contact stopped it.
+mod ohmic {
+    use super::*;
+    use kerf_fluidnc::Contact;
+    use kerf_fluidnc::job::{JobEnd, Step, stream};
+    use kerf_sim::machine::{Ohmic, SHEET_Z};
+    use tokio::sync::watch;
+
+    const TRAVEL: f64 = 1.5;
+
+    /// Probes at two places like Kerf's own programs, then 5 mm above the sheet.
+    const JOB: &str = "G90 G21 G17 G94 G54\nG53 G0 Z-70\nG38.2 Z-95 F1000\nG53 G0 Z#5063\n\
+        G10 L20 P1 Z-1.5\nG0 X20 Y0 Z8\nG38.2 Z-10 F1000\nG53 G0 Z#5063\nG10 L20 P1 Z-1.5\n\
+        G0 X20 Y0 Z5";
+
+    /// Runs the job; the end, the contacts by line, and how high over the sheet the torch ends.
+    async fn run(
+        wired: Option<Ohmic>,
+        ohmic: bool,
+        job: &str,
+    ) -> (JobEnd, Vec<(usize, Contact)>, f64) {
+        let sim = kerf_sim::Simulator::start(([127, 0, 0, 1], 0).into())
+            .await
+            .unwrap();
+        sim.machine().ohmic = wired;
+        let conn = Connection::connect(&sim.ws_url(), Duration::from_millis(50))
+            .await
+            .unwrap();
+        let mut rx = conn.subscribe();
+        conn.send_line("$X").await.unwrap();
+        wait_for(&mut rx, |e| matches!(e, Event::Message(Message::Ok))).await;
+        let job: Vec<String> = job.lines().map(|l| l.trim().to_owned()).collect();
+        let (_tx, cancel) = watch::channel(false);
+        let mut by = Vec::new();
+        let end = timeout(
+            Duration::from_secs(20),
+            stream(&conn, &job, ohmic, cancel, |s| {
+                if let Step::Probed { index, by: b } = s {
+                    by.push((index, b));
+                }
+            }),
+        )
+        .await
+        .expect("no hang");
+        let z = sim.machine().mpos[2];
+        (end, by, z - (SHEET_Z + TRAVEL))
+    }
+
+    fn wired(lag: f64) -> Option<Ohmic> {
+        Some(Ohmic {
+            lag,
+            switch_travel: TRAVEL,
+        })
+    }
+
+    #[tokio::test]
+    async fn the_height_is_right_whichever_contact_it_was() {
+        for (lag, by) in [
+            // On bare metal; the torch runs on 2.3 mm and closes the switch as well.
+            (0.0, Contact::Ohmic),
+            // Never.
+            (1000.0, Contact::Float),
+            // Only after the switch had stopped the probe: both are closed then too.
+            (2.0, Contact::Float),
+        ] {
+            let (end, seen, height) = run(wired(lag), true, JOB).await;
+            assert_eq!(end, JobEnd::Done, "lag {lag}");
+            assert_eq!(seen, [(2, by), (6, by)], "lag {lag}");
+            assert!((height - 5.0).abs() < 0.01, "lag {lag}: {height} mm");
+        }
+    }
+
+    /// Switched off, nothing is asked and every line goes out as it is.
+    #[tokio::test]
+    async fn off_is_as_before() {
+        let (end, seen, height) = run(None, false, JOB).await;
+        assert_eq!(end, JobEnd::Done);
+        assert_eq!(seen, []);
+        assert!((height - 5.0).abs() < 0.01, "{height} mm");
+    }
+
+    /// The setting without the wiring: no contact shows, so no height is guessed.
+    #[tokio::test]
+    async fn without_a_contact_the_job_ends_before_the_height_is_set() {
+        let (end, seen, _) = run(None, true, JOB).await;
+        assert_eq!(end, JobEnd::NoContact { index: 2 });
+        assert_eq!(seen, []);
+    }
+
+    /// The probe of another program: Kerf does not touch what follows it.
+    #[tokio::test]
+    async fn a_probe_that_is_not_kerfs_stays_as_it_is() {
+        let (end, seen, _) = run(
+            wired(0.0),
+            true,
+            "G90\nG38.2 Z-95 F1000\nG10 L20 P1 Z-1.5\nG0 Z5",
+        )
+        .await;
+        assert_eq!(end, JobEnd::Done);
+        assert_eq!(seen, []);
+    }
 }

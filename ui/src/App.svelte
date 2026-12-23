@@ -23,6 +23,7 @@
   import { cutSegments } from './lib/sketch/pattern';
   import { cam } from './lib/cam/wasm';
   import { nav } from './lib/nav.svelte';
+  import { ohmic } from './lib/ohmic.svelte';
   import { assist } from './lib/assist/settings.svelte';
   import { phone } from './lib/phone/phone.svelte';
   import { defaultUrl } from './lib/connection';
@@ -334,6 +335,7 @@
     // A dropped link starts a reconnect; one closed on purpose does not.
     if (machine.link === 'disconnected') job.connectionLost(machine.reconnect !== null);
   });
+  $effect(() => ohmic.follow());
   $effect(() => {
     // Remember how far the controller has read an SD job, for the end after a dropped link.
     const pct = machine.status?.sd?.percent;

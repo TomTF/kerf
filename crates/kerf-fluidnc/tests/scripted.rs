@@ -64,7 +64,7 @@ async fn job_on_a_silent_link_is_lost() {
     let (_tx, cancel) = watch::channel(false);
     let end = timeout(
         Duration::from_secs(4),
-        stream(&conn, &lines("G1 X10 F100"), cancel, |_| {}),
+        stream(&conn, &lines("G1 X10 F100"), false, cancel, |_| {}),
     )
     .await
     .expect("no hang");
@@ -86,7 +86,7 @@ async fn alarm_status_ends_the_job() {
         assert_eq!(ctl.line().await.unwrap(), "G0 X1");
         ctl.send_line("<Alarm|MPos:0.000,0.000,0.000|FS:0,0>");
     };
-    let (end, ()) = tokio::join!(stream(&conn, &job, cancel, |_| {}), script);
+    let (end, ()) = tokio::join!(stream(&conn, &job, false, cancel, |_| {}), script);
     assert_eq!(end, JobEnd::Alarm { code: 0 });
     assert!(ctl.lines_for(Duration::from_millis(300)).await.is_empty());
 }
@@ -101,7 +101,7 @@ async fn error_as_text_rejects_the_line() {
         assert_eq!(ctl.line().await.unwrap(), "G1 X1");
         ctl.send_line("error: Undefined feed rate");
     };
-    let (end, ()) = tokio::join!(stream(&conn, &job, cancel, |_| {}), script);
+    let (end, ()) = tokio::join!(stream(&conn, &job, false, cancel, |_| {}), script);
     assert_eq!(end, JobEnd::Rejected { index: 0, code: 0 });
     assert_eq!(ctl.lines_for(Duration::from_millis(300)).await, [RESET]);
 }
@@ -114,7 +114,7 @@ async fn lost_answer_ends_the_job() {
     let job = lines("G0 X1\nG0 X2");
     let (done, mut ended) = watch::channel(false);
     let run = async {
-        let end = stream(&conn, &job, cancel, |_| {}).await;
+        let end = stream(&conn, &job, false, cancel, |_| {}).await;
         let _ = done.send(true);
         end
     };
@@ -148,7 +148,7 @@ async fn cancel_resets_twice_and_sends_no_more_lines() {
         assert_eq!(ctl.line().await.unwrap(), "G1 X1 F100");
         tx.send(true).unwrap();
     };
-    let (end, ()) = tokio::join!(stream(&conn, &job, cancel, |_| {}), script);
+    let (end, ()) = tokio::join!(stream(&conn, &job, false, cancel, |_| {}), script);
     assert_eq!(end, JobEnd::Cancelled);
     assert_eq!(
         ctl.lines_for(Duration::from_millis(400)).await,

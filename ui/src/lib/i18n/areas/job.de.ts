@@ -15,6 +15,8 @@ export const jobDe = {
       rejectedFrom: (n: number) => `Zeile ${n} oder eine spätere abgelehnt`,
       rejectedAtStart: 'Job gleich am Anfang abgelehnt',
       disconnected: 'Verbindung getrennt',
+      /** Ohmic sensing: neither contact after a probe, so the height of the sheet is not known. */
+      noContact: 'Beim Antasten kein Kontakt, weder Ohmic noch Schwimmer',
       dropped: 'Verbindung unterbrochen. Der Job läuft auf der Steuerung weiter; Kerf verbindet sich neu.',
       detached: (why: string) => `Verbindung unterbrochen (${why}). Der Job läuft auf der Steuerung weiter.`,
       stoppedOnDisconnect: 'Beim Trennen angehalten. Die Maschine braucht eine Referenzfahrt.',
@@ -67,10 +69,19 @@ export const jobDe = {
       frame: 'Umriss läuft',
       probeTest: 'Antasten wird getestet …',
     },
+    /** Ohmic sensing: the shield had no contact at some probes, the float switch gave the height. */
+    ohmic: {
+      missed: (contour: number) => `Ohmic ohne Kontakt bei Kontur ${contour}, Höhe vom Schwimmer.`,
+      missedMany: (n: number, all: number) => `Ohmic ohne Kontakt bei ${n} von ${all} Einstichen, Höhe vom Schwimmer.`,
+      goesOn: 'Der Job läuft weiter.',
+      advice: 'Kappe und Ring prüfen. Lack, Rost oder Zunder am Blech verhindern den Kontakt.',
+    },
     notice: {
       framed: 'Umriss abgefahren.',
       frameStopped: (why: string) => `Umriss abfahren abgebrochen (${why}).`,
       probeTested: 'Antasten getestet: Der Schwimmer hat ausgelöst.',
+      probeTestedOhmic: 'Antasten getestet: Ohmic hat geschaltet.',
+      probeTestedFloat: 'Antasten getestet: Nur der Schwimmer hat geschaltet, Ohmic nicht. Kappe und Ring prüfen, Blech dort blank?',
       /** Tracing with the laser: the torch runs beside the outline and would leave the travel. */
       frameLaserTravel: 'Mit dem Laserkreuz geht das nicht: Der Brenner käme dabei aus dem Verfahrweg. In Optionen auf Brenner stellen oder das Blech weiter nach innen legen.',
       probeTestStopped: (why: string) => `Antasten testen abgebrochen (${why}).`,
@@ -302,6 +313,8 @@ export const jobDe = {
     thcOnAtTorchOff: (n: number) => `Kontur ${n}: THC ist beim Abschalten des Brenners noch an.`,
     noThc: 'Der Job schaltet einen THC ein. Im Maschinenprofil gibt es keinen: Der Brenner folgt dem Blech nicht.',
     torchOnAtEnd: 'Am Ende des Jobs ist der Brenner noch an (M5 fehlt).',
+    /** Ohmic sensing: a file that sets the height after a probe in its own way. */
+    foreignProbe: 'Die Datei tastet anders an als Kerf. Mit Ohmic Sensing ist die Höhe dann nicht sicher: in Optionen unter „Antasten“ ausschalten oder den Job in Kerf neu erzeugen.',
     arcAfterProbe: 'Bogen direkt nach dem Antasten, ohne X/Y davor: die Steuerung kann ihn ablehnen. Die Datei muss nach dem Antasten X/Y neu setzen (im CAM-Programm, Fehler 33).',
     tooBig: (w: string, h: string) => `Der Job ist ${w} × ${h} mm groß und passt nicht auf den Tisch.`,
     outOfTravel: (axis: string, lo: string, hi: string, min: string, max: string) =>

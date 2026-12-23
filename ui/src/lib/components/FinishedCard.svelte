@@ -8,7 +8,7 @@
   import { m } from '../i18n/i18n.svelte';
   import { job } from '../job/job.svelte';
   import { clockTime } from '../job/preflight';
-  import { endWord } from '../job/run';
+  import { endWord, missedText } from '../job/run';
   import { holeSetup } from '../hole-setup.svelte';
 
   /**
@@ -27,6 +27,7 @@
   const at = $derived(job.stamps.doneAt !== null ? clockTime(job.stamps.doneAt) : null);
   /** Why the end reads other than "Fertig" (a stop after the last contour, an SD job Kerf lost sight of). */
   const reason = $derived(outcome && job.note && job.note.kind !== 'done' ? outcome.reason : null);
+  const missed = $derived(missedText(job.contacts));
   const hint = $derived(finish.hint);
   /** A hole pattern (6b): the next part lies elsewhere, its reference is always set anew. */
   const holes = $derived(holeSetup.active);
@@ -43,6 +44,7 @@
       <div>
         <p class="title">{finish.title}</p>
         {#if reason}<p class="sub">{reason}</p>{/if}
+        {#if missed}<p class="sub">{missed} {m().jobRun.ohmic.advice}</p>{/if}
       </div>
       <span class="klabel">{t.ways}</span>
       <div class="ways">

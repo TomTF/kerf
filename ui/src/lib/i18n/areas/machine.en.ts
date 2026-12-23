@@ -35,6 +35,7 @@ export const machineEn: typeof machineDe = {
       at: (n: number, total: number) => `Stopped at contour ${n} of ${total}`,
       progress: (done: number, left: number) =>
         `${done === 0 ? 'No contour cut yet' : done === 1 ? '1 contour cut' : `${done} contours cut`}, ${left} still to go.`,
+      noContact: 'Not ignited. Check the ring, the lead and the float switch, then "Test probing".',
       keeps: 'Kept for resuming',
       keepsShort: 'sheet, corner, job and cut data',
       sheet: 'Sheet and front left corner',
@@ -74,12 +75,13 @@ export const machineEn: typeof machineDe = {
     limit: (axis: string) => `Limit switch ${axis}`,
     probe: 'Height sensor (float switch)',
     hold: 'Feed hold button',
-    short: { probe: 'Float', hold: 'Hold' },
+    short: { probe: 'Float', ohmic: 'Ohmic', hold: 'Hold' },
     active: 'active',
     jogCard: 'Jog',
     unlock: 'Unlock only',
     home: 'Home',
     testProbe: 'Test float switch',
+    ohmic: 'Ohmic contact (shield)',
     testSub: 'Moves down until the float switch triggers and back up; sets nothing',
     moves: 'Machine moves',
     block: {

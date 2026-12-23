@@ -57,6 +57,7 @@ export const de = {
       profile: { title: 'Maschinenprofil', text: 'Für welche Maschine Kerf arbeitet. Jede hat ihre eigenen Werte.' },
       plasma: { title: 'Plasmaquelle', text: 'Bestimmt Schnittwerte und Verschleißteile.' },
       axes: { title: 'Achsen', text: 'Wie weit und wie schnell die Maschine fährt.' },
+      probe: { title: 'Antasten', text: 'Wie der Brenner die Höhe des Blechs findet.' },
       thc: { title: 'THC', text: 'Höhenregelung mit WLAN, die Kerf anzeigt und einstellt.' },
       laser: { title: 'Laserkreuz', text: 'Zeigt am Blech, wo der Brenner steht.' },
       theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
@@ -66,6 +67,30 @@ export const de = {
     /** In the list, for a THC or a laser crosshair the machine has not. */
     none: 'Nicht vorhanden',
     noOffset: 'Versatz fehlt',
+    /** Einstellungen › Antasten: the float switch, and ohmic sensing beside it. */
+    probe: {
+      /** In the list. */
+      float: (mm: string) => `Schwimmer, ${mm} mm`,
+      both: 'Ohmic und Schwimmer',
+      ohmic: 'Ohmic Sensing',
+      ohmicHint: 'Die Kappe meldet selbst, wenn sie das Blech berührt. Braucht den Ohmic-Ring und einen zweiten Eingang. Jobs laufen dann über die Verbindung, nicht von der SD-Karte.',
+      locked: 'Gesperrt, solange ein Job läuft.',
+      travel: 'Schaltweg Schwimmer',
+      travelHint: 'So weit drückt der Brenner auf das Blech, bis der Schwimmer schaltet.',
+      travelHintOhmic: 'Zählt nur, wenn der Schwimmer schaltet. Bei Ohmic berührt die Kappe das Blech selbst.',
+      contacts: 'Kontakte jetzt',
+      offline: 'Erst verbinden, dann siehst du hier beide Kontakte.',
+      names: { toolsetter: 'Ohmic', probe: 'Schwimmer' },
+      open: 'offen',
+      closed: 'Kontakt',
+      wire: 'Zum Prüfen Kappe und Blech mit einem Draht verbinden: Ohmic muss auf „Kontakt“ springen.',
+      stuck: 'Kontakt, ohne dass du prüfst? Kappe reinigen, Blech trocknen, Leitung ansehen.',
+      noInput: 'Die Steuerung hat keinen Eingang für Ohmic (toolsetter_pin in der config.yaml). So schaltet nur der Schwimmer.',
+      test: 'Antasten testen',
+      testHint: 'Fährt runter bis zum Kontakt und wieder hoch, setzt nichts.',
+      simFails: 'Im Simulator: Ohmic schaltet nicht',
+      simFailsHint: 'Wie bei Lack oder Rost. Zeigt, wie Kerf mit der Höhe vom Schwimmer weitermacht.',
+    },
     /** Einstellungen › Darstellung: the themes, and the one that follows the system. */
     theme: {
       label: 'Farben',
@@ -122,7 +147,7 @@ export const de = {
         xy: { step: 'X/Y ein Schritt', hold: 'X/Y Taste gehalten' },
         z: { step: 'Z ein Schritt', hold: 'Z Taste gehalten' },
       },
-      camHint: 'Schaltweg, Antasten, Brennerdurchmesser und Abstand der Auflageleisten stehen in Schneiden unter „Anschnitte, Löcher, Eilgänge“.',
+      camHint: '„Antasten ab“, Brennerdurchmesser und Abstand der Auflageleisten stehen in Schneiden unter „Anschnitte, Löcher, Eilgänge“.',
       thc: 'THC vorhanden',
       thcHint: 'Ohne THC fallen Schneidspannung und THC-Befehle weg.',
       thcOutput: 'Ausgang für THC ein (M62 P…)',
@@ -215,6 +240,8 @@ export const de = {
       4: 'Antasten: Schwimmer war schon ausgelöst',
       5: 'Antasten: kein Blech gefunden',
     },
+    /** Alarm 4 on a machine with ohmic sensing. */
+    alarmOhmicStuck: 'Antasten: Kontakt schon vor dem Blech. Spritzer an der Kappe, nasses Blech oder Leitung an Masse',
     alarmOther: (code: number) => `Alarm ${code}`,
     error: {
       1: 'Befehl muss mit einem Buchstaben beginnen',

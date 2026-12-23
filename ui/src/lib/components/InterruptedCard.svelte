@@ -41,6 +41,8 @@
 
   /** Every contour probes before it ignites: the rest job does it too. */
   const probes = $derived(!!(job.fullProgram ?? job.program)?.contours.every((c) => c.probed));
+  /** Ohmic sensing: no contact after a probe. The height is not known there, so probing is tried first. */
+  const noContact = $derived(job.stopPoint?.note?.kind === 'noContact' && !i.home);
   const time = $derived(i.at !== null ? clockTime(i.at) : null);
   const locked = $derived(machine.status?.state.kind === 'alarm');
   /**
@@ -86,7 +88,7 @@
     <div class="body">
       <div class="where">
         <p class="title">{t.at(i.contour, i.total)}</p>
-        <p class="sub">{i.reason ?? t.progress(i.contour - 1, i.total - i.contour + 1)}</p>
+        <p class="sub">{i.reason ?? t.progress(i.contour - 1, i.total - i.contour + 1)}{noContact ? `. ${t.noContact}` : ''}</p>
       </div>
       {#if !confirming}
         {#if i.alarm}
@@ -150,6 +152,9 @@
           <Button variant="primary" size="l" state={resumeButton.state} why={resumeButton.why} onclick={() => void resume()}
             >{i.lock ? m().jobRun.resumeLocked(i.from) : m().jobRun.resumeAt(i.from)}</Button
           >
+          {#if noContact && !elsewhere}
+            <Button disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{m().settings.probe.test}</Button>
+          {/if}
           {#if !i.home && !elsewhere}
             <!-- After the homing: picking another contour and what going on does wait for it. -->
             <Button onclick={pick}>{m().jobRun.pickOther}</Button>

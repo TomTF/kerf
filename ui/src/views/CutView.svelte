@@ -665,7 +665,6 @@
         <NumberField label={t.options.holeFactor} value={plate.options.holeFactor} unit="" min={0} max={10} onchange={(v) => plate.setOptions({ holeFactor: v })} />
         <NumberField label={t.options.holeFeed} value={plate.options.holeFeedPct} unit="%" min={20} max={100} onchange={(v) => plate.setOptions({ holeFeedPct: v })} />
         <NumberField label={t.options.overburn} value={plate.options.overburn} min={0} max={10} onchange={(v) => plate.setOptions({ overburn: v })} />
-        <NumberField label={t.options.probeOffset} value={plate.options.probeOffset} min={0} max={10} onchange={(v) => plate.setOptions({ probeOffset: v })} />
         <NumberField label={t.options.probeStart} value={plate.options.probeStart} min={3} max={plate.options.safeZ} onchange={(v) => plate.setOptions({ probeStart: v })} />
         <!-- Measured as a diameter in the workshop; the CAM keeps the radius. -->
         <NumberField label={t.options.torchDiameter} value={plate.options.torchRadius * 2} min={10} max={200} onchange={(v) => plate.setOptions({ torchRadius: v / 2 })} />

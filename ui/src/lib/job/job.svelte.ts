@@ -1,18 +1,20 @@
 import { untrack } from 'svelte';
 import { backend } from '../backend';
 import { plate } from '../cam/plate.svelte';
-import type { JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
+import type { Contact, JobEnd, MachineStatus, SessionJobEvent, Target } from '../backend/types';
 import { detachedEnd, storage } from '../connection';
 import { m } from '../i18n/i18n.svelte';
 import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { notice } from '../notice.svelte';
+import { profiles } from '../profile/profile.svelte';
 import { RestWatch } from '../rest-watch';
 import { approachLines } from './approach';
 import { checkProgram, type Finding } from './checks';
+import { foreignProbe } from './contact';
 import { frameLines } from './frame';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
-import { endReason, endText, lineEnds, openContour, runOutcome, runProgress, sdLinesDone, timeAtLine, type EndKind, type RunNote } from './run';
+import { endReason, endText, lineEnds, openContour, runOutcome, runProgress, sdLinesDone, timeAtLine, type Contacts, type EndKind, type RunNote } from './run';
 import type { RestMade } from './preflight';
 import { nextStamps, type JobOrigin, type JobStamps } from './sheet-job';
 import { readStopPoint, restoredStop, saveStopPoint, stopCause, type StopPoint } from './stop-point';
@@ -35,6 +37,8 @@ const FRAME_TOP_MARGIN = 1;
  * command may have left others (G91, G20, G55 …) active on the controller.
  */
 export const JOB_PREAMBLE = 'G90 G21 G17 G94 G54';
+
+const NO_CONTACTS: Contacts = { all: 0, float: 0, contour: 0 };
 
 /** The loaded job, its checks, and the run on the machine. */
 class JobStore {
@@ -107,6 +111,10 @@ class JobStore {
   get task(): string | null {
     return this.#task?.() ?? null;
   }
+  /** With ohmic sensing: what stopped the probes of the current or last job run. */
+  contacts = $state<Contacts>(NO_CONTACTS);
+  /** What stopped the last probe of the current or last run. */
+  #contact: Contact | null = null;
   /** Simulation playhead in seconds; shared by the preview and the simulation view. */
   playhead = $state(0);
 
@@ -163,9 +171,16 @@ class JobStore {
       : null,
   );
   #rotationFindings = $derived(this.#rotated.problems.map((p): Finding => ({ level: 'error', text: p.text, line: p.line, fix: 'zero', turn: true })));
+  /** With ohmic sensing Kerf sets the height itself after a probe: it has to know the lines for it. */
+  #probeFindings = $derived.by((): Finding[] => {
+    if (this.name === null || !profiles.active.equipment.ohmic) return [];
+    const { lines, from } = toSend(this.effectiveText);
+    const i = foreignProbe(lines);
+    return i < 0 ? [] : [{ level: 'error', text: m().checks.foreignProbe, line: from[i], fix: 'sheet' }];
+  });
   /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
   findings = $derived(
-    [...this.#rotationFindings, ...(this.checks?.findings ?? [])].map((f) => (f.line ? { ...f, line: this.fileLine(f.line) || undefined } : f)),
+    [...this.#rotationFindings, ...this.#probeFindings, ...(this.checks?.findings ?? [])].map((f) => (f.line ? { ...f, line: this.fileLine(f.line) || undefined } : f)),
   );
   errors = $derived(this.findings.filter((f) => f.level === 'error'));
   hints = $derived(this.findings.filter((f) => f.level === 'hint'));
@@ -272,6 +287,7 @@ class JobStore {
     this.acked = 0;
     this.total = 0;
     this.note = null;
+    this.contacts = NO_CONTACTS;
     this.playhead = 0;
   }
 
@@ -567,14 +583,12 @@ class JobStore {
     // The panel checks this too, but a start can come late (after the THC set point was awaited).
     if (machine.link !== 'connected' || machine.stale || machine.status?.state.kind !== 'idle') return;
     const lines: string[] = [JOB_PREAMBLE, ...this.#approach()];
-    const sourceLine = lines.map(() => 0);
-    this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
-      const line = sendableLine(raw);
-      if (line === null) return;
-      lines.push(line);
-      sourceLine.push(i + 1);
-    });
-    await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
+    const own = toSend(this.effectiveText);
+    const sourceLine = [...lines.map(() => 0), ...own.from];
+    lines.push(...own.lines);
+    // Ohmic sensing: Kerf sees after each probe which contact it was, so it sends the job itself.
+    const sd = machine.sd === 'ready' && !profiles.active.equipment.ohmic;
+    await this.#send(lines, sourceLine, sd ? 'sd' : 'stream', 'job');
   }
 
   /** Before a rest job: the way from where the torch stands to its first place, round the free parts. */
@@ -655,7 +669,9 @@ class JobStore {
   async testProbe(lines: string[]) {
     const why = await this.sequence(lines, () => m().jobRun.task.probeTest);
     const t = m().jobRun.notice;
-    if (why === null) notice.show(t.probeTested);
+    if (why === null && this.#contact === 'ohmic') notice.show(t.probeTestedOhmic);
+    else if (why === null && this.#contact === 'float') notice.show(t.probeTestedFloat, null, 'warn');
+    else if (why === null) notice.show(t.probeTested);
     else notice.show(t.probeTestStopped(why), null, 'warn');
   }
 
@@ -671,6 +687,7 @@ class JobStore {
       this.#lastJob = null;
       this.endSeen = true;
       this.starts += 1;
+      this.contacts = NO_CONTACTS;
       // Saved before the controller has it: a reload mid-run still knows the job and the corner.
       const whole = this.full ?? { name: this.name ?? '', text: this.text };
       this.#runStart = {
@@ -691,6 +708,7 @@ class JobStore {
       for (const fn of this.#startListeners) fn();
     }
     this.via = via;
+    this.#contact = null;
     this.#sdPercent = 0;
     this.#sourceLine = sourceLine;
     this.#lineEnds = lineEnds(lines);
@@ -702,7 +720,7 @@ class JobStore {
     if (kind === 'job') this.note = null;
     try {
       await this.#listen();
-      await backend.jobStart(lines, via === 'sd');
+      await backend.jobStart(lines, via === 'sd', profiles.active.equipment.ohmic);
       // Only a job the controller took counts as started (the next load is for a new plate).
       if (kind === 'job') this.stamps = { ...this.stamps, started: true };
     } catch (e) {
@@ -730,6 +748,7 @@ class JobStore {
       this.acked = event.value.acked;
       return;
     }
+    if (event.type === 'probed') return this.#probed(event.value.index, event.value.by);
     const end = event.value;
     if (end.kind === 'done' && this.kind === 'frame') this.stamps = { ...this.stamps, framedAt: Date.now() };
     if (end.kind === 'detached') {
@@ -741,8 +760,18 @@ class JobStore {
     this.#ended(end.kind === 'done' ? 'done' : 'failed', end.kind, this.#endNote(end));
   }
 
+  /** A probe ended: counted for the job, so a shield that finds no contact is told. */
+  #probed(index: number, by: Contact) {
+    this.#contact = by;
+    if (this.kind !== 'job' || !this.program) return;
+    const { all, float, contour } = this.contacts;
+    const here = openContour(this.program, this.#sourceLine[index] ?? 0) + (this.resumedAt || 1);
+    this.contacts = by === 'float' ? { all: all + 1, float: float + 1, contour: here } : { all: all + 1, float, contour };
+  }
+
   /** The controller's end as a note; a rejected line is named in the opened file. */
   #endNote(end: Exclude<JobEnd, { kind: 'detached' }>): RunNote {
+    if (end.kind === 'noContact') return { kind: 'noContact' };
     if (end.kind !== 'rejected') return end;
     // An SD job reports the lines surely done before the error, not the line itself.
     return {
@@ -753,6 +782,19 @@ class JobStore {
       step: this.kind === 'job' ? undefined : end.index + 1,
     };
   }
+}
+
+/** The lines of a program as they go out, and the line (1-based) each comes from. */
+function toSend(text: string): { lines: string[]; from: number[] } {
+  const lines: string[] = [];
+  const from: number[] = [];
+  text.split(/\r?\n/).forEach((raw, i) => {
+    const line = sendableLine(raw);
+    if (line === null) return;
+    lines.push(line);
+    from.push(i + 1);
+  });
+  return { lines, from };
 }
 
 /** Limit switches that report "triggered" now, e.g. `X, Y`. */

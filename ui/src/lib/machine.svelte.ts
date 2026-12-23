@@ -126,6 +126,8 @@ class MachineStore {
    */
   alarmLimits = $state('');
   error = $state<string | null>(null);
+  /** Whether the controller has the input for the ohmic contact; null until it was asked (ohmic.svelte.ts). */
+  ohmicInput = $state<boolean | null>(null);
   log = $state<LogLine[]>([]);
 
   #session = 0;
@@ -542,6 +544,8 @@ class MachineStore {
           this.alarmLimits = '';
         }
         if (msg.type === 'ok' || msg.type === 'error' || msg.type === 'alarm') this.#setHoming(homingReply(this.#homing, msg.type));
+        const pin = msg.type === 'other' && /^\$\/probe\/toolsetter_pin=(\S*)/i.exec(msg.value);
+        if (pin) this.ohmicInput = !!pin[1] && pin[1].toUpperCase() !== 'NO_PIN';
         // A restarted controller (power dip, plasma noise) has lost its position.
         if (msg.type === 'other' && isStartupBanner(msg.value)) this.#setHoming(NOT_HOMED);
         this.#push({ dir: 'in', text: messageText(msg) });
@@ -585,6 +589,7 @@ class MachineStore {
     this.status = null;
     this.feedOverride = 100;
     this.sd = 'unknown';
+    this.ohmicInput = null;
     this.#offsetSettled();
     this.stale = false;
     this.silentMs = 0;

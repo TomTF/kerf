@@ -13,11 +13,13 @@
 
 use crate::client::{Connection, Event};
 use crate::message::Message;
+use crate::probe::{self, Contact};
 use crate::realtime::Realtime;
-use crate::status::MachineState;
+use crate::status::{MachineState, MachineStatus};
 use kerf_i18n::pick;
 use serde::Serialize;
 use std::time::Duration;
+use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -44,6 +46,21 @@ pub struct Progress {
     pub total: usize,
 }
 
+/// With ohmic sensing: the longest a machine at rest is waited for to move off the contact.
+const AT_CONTACT: Duration = Duration::from_millis(500);
+
+/// What a running job tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum Step {
+    Progress(Progress),
+    /// With ohmic sensing: the contact that stopped the probe in line `index`.
+    Probed {
+        index: usize,
+        by: Contact,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum JobEnd {
@@ -56,6 +73,10 @@ pub enum JobEnd {
     Rejected { index: usize, code: u16 },
     /// `code` 0: the status reported the alarm state without an alarm number.
     Alarm { code: u16 },
+    /// With ohmic sensing: after the probe in line `index` the inputs did not tell which contact
+    /// stopped it, so the height of the sheet is not known. The machine stands, torch off.
+    #[serde(rename_all = "camelCase")]
+    NoContact { index: usize },
     /// Stopped by the caller; the job sent a reset.
     Cancelled,
     /// Connection lost, or status messages were missed so the job cannot be followed safely.
@@ -260,13 +281,17 @@ fn sd_lines_done(ends: &[usize], size: usize, percent: f64) -> usize {
 }
 
 /// Sends `lines` one by one. `cancel` set to `true` stops sending and resets the machine.
+///
+/// `ohmic`: the machine has ohmic sensing. After each probe of Kerf the contact that stopped it
+/// decides on the height (see [`crate::probe`]). Without, every line goes out as it is.
 pub async fn stream(
     conn: &Connection,
     lines: &[String],
+    ohmic: bool,
     cancel: watch::Receiver<bool>,
-    on_progress: impl FnMut(Progress),
+    on_step: impl FnMut(Step),
 ) -> JobEnd {
-    let end = run(conn, lines, cancel, on_progress).await;
+    let end = run(conn, lines, ohmic, cancel, on_step).await;
     if end == JobEnd::Cancelled {
         let _ = conn.realtime(Realtime::Reset);
         tokio::time::sleep(SECOND_RESET).await;
@@ -278,17 +303,25 @@ pub async fn stream(
 async fn run(
     conn: &Connection,
     lines: &[String],
+    ohmic: bool,
     mut cancel: watch::Receiver<bool>,
-    mut on_progress: impl FnMut(Progress),
+    mut on_step: impl FnMut(Step),
 ) -> JobEnd {
     let mut rx = conn.subscribe();
     let mut closed = conn.closed();
     let total = lines.len();
+    // A probe under way: how the machine stood pressed on the sheet.
+    let mut pressed: Option<MachineStatus> = None;
+    // The contact, until the height is set.
+    let mut by: Option<Contact> = None;
 
     for (index, line) in lines.iter().enumerate() {
         if *cancel.borrow() {
             return JobEnd::Cancelled;
         }
+        let line = by
+            .take()
+            .map_or(line.as_str(), |by| probe::height_line(line, by));
         if let Err(e) = conn.send_line(line).await {
             return JobEnd::Lost {
                 reason: e.to_string(),
@@ -334,10 +367,31 @@ async fn run(
                 _ = cancel.wait_for(|c| *c) => return JobEnd::Cancelled,
             }
         }
-        on_progress(Progress {
+        on_step(Step::Progress(Progress {
             acked: index + 1,
             total,
-        });
+        }));
+        if !ohmic {
+            continue;
+        }
+        if let Some(on_sheet) = pressed.take() {
+            let from = on_sheet.mpos.map(|p| p.z);
+            let back = match at_rest(conn, &mut rx, &mut closed, &mut cancel, from).await {
+                Ok(s) => s,
+                Err(end) => return end,
+            };
+            let index = index - 1;
+            by = probe::contact(on_sheet.pins, back.pins);
+            match by {
+                Some(by) => on_step(Step::Probed { index, by }),
+                None => return JobEnd::NoContact { index },
+            }
+        } else if probe::is_probe(lines, index) {
+            pressed = match at_rest(conn, &mut rx, &mut closed, &mut cancel, None).await {
+                Ok(s) => Some(s),
+                Err(end) => return end,
+            };
+        }
     }
 
     // Everything is in the planner; the job is done when the machine is idle again.
@@ -365,6 +419,45 @@ async fn run(
                 return JobEnd::Lost { reason };
             }
             _ = cancel.wait_for(|c| *c) => return JobEnd::Cancelled,
+        }
+    }
+}
+
+/// The report of the machine at rest, asked for now. A move was accepted, not made, when its `ok`
+/// comes: with `from`, the Z it started at, a report from there counts only after [`AT_CONTACT`].
+async fn at_rest(
+    conn: &Connection,
+    rx: &mut Receiver<Event>,
+    closed: &mut watch::Receiver<Option<String>>,
+    cancel: &mut watch::Receiver<bool>,
+    from: Option<f64>,
+) -> Result<MachineStatus, JobEnd> {
+    let _ = conn.realtime(Realtime::StatusReport);
+    let mut idle_since: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            ev = rx.recv() => match ev {
+                Ok(Event::Message(Message::Status(s))) => match s.state {
+                    MachineState::Alarm => return Err(JobEnd::Alarm { code: 0 }),
+                    MachineState::Idle => {
+                        let since = idle_since.get_or_insert_with(Instant::now).elapsed();
+                        let still = matches!((from, s.mpos), (Some(z), Some(at)) if (at.z - z).abs() < 0.005);
+                        if !still || since > AT_CONTACT {
+                            return Ok(s);
+                        }
+                    }
+                    _ => idle_since = None,
+                },
+                Ok(Event::Message(Message::Alarm(code))) => return Err(JobEnd::Alarm { code }),
+                Ok(_) => {}
+                Err(RecvError::Lagged(n)) => return Err(lost(conn, n)),
+                Err(RecvError::Closed) => return Err(JobEnd::Lost { reason: connection_lost() }),
+            },
+            reason = closed.wait_for(Option::is_some) => {
+                let reason = reason.ok().and_then(|r| r.clone()).unwrap_or_default();
+                return Err(JobEnd::Lost { reason });
+            }
+            _ = cancel.wait_for(|c| *c) => return Err(JobEnd::Cancelled),
         }
     }
 }

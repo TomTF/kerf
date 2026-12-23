@@ -15,6 +15,8 @@ const fake = vi.hoisted(() => ({
   failStart: false,
   /** How each job was to go out. */
   viaSd: [] as boolean[],
+  /** Whether each job went out with ohmic sensing. */
+  ohmic: [] as boolean[],
   /** The controller has a usable SD card. */
   sd: false,
   /** What the next disconnect answers: a reset went out. */
@@ -43,10 +45,11 @@ vi.mock('../backend', () => {
       fake.handler = handler;
       return () => {};
     },
-    async jobStart(lines, viaSd) {
+    async jobStart(lines, viaSd, ohmic) {
       if (fake.failStart) throw new Error('SD-Karte nicht beschreibbar');
       fake.started.push(lines);
       fake.viaSd.push(viaSd);
+      fake.ohmic.push(ohmic);
     },
     async sdReady() {
       return fake.sd;
@@ -78,7 +81,7 @@ function report(session: number, kind: 'idle' | 'run' | 'alarm' = 'idle', wco: M
     wco,
     feed: 0,
     spindle: 0,
-    pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    pins: { limitX: false, limitY: false, limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: null,
     sd,
   };
@@ -96,6 +99,7 @@ beforeEach(() => {
   fake.started = [];
   fake.failStart = false;
   fake.viaSd = [];
+  fake.ohmic = [];
   fake.sd = false;
   fake.reset = true;
   fake.stops = [];

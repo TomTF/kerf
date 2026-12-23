@@ -156,7 +156,7 @@ export const cutEn: typeof cutDe = {
       allMaterials: 'holds for all materials',
       resetValue: (name: string, value: string, unit: string) => `${name} back to the table value ${value} ${unit}`,
       valueReset: (name: string) => `${name} back to the table value.`,
-      machineNote: 'Lead-in, probing and switch travel are in Cut under "Lead-ins, holes, rapids".',
+      machineNote: 'Lead-in and probe height are in Cut under "Lead-ins, holes, rapids", the switch travel in Settings under "Probing".',
       help: {
         title: 'How was the cut?',
         pick: 'Tap what the edge looks like.',
@@ -206,7 +206,6 @@ export const cutEn: typeof cutDe = {
       holeFactor: 'Small hole: Ø below × thickness',
       holeFeed: 'Feed for small holes',
       overburn: 'Overburn',
-      probeOffset: 'Float switch travel',
       probeStart: 'Probe start height',
       rapidClearance: 'Air around cut parts',
       torchDiameter: 'Torch diameter with holder',
