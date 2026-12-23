@@ -197,9 +197,12 @@ export const cutDe = {
           bevel: 'heißt meist: der Brenner steht zu hoch.',
           notThrough: 'heißt meist: zu schnell für die Dicke.',
         },
+        /** Dross below with the feed above the guide value, after the name of it in bold. */
+        causeFast: 'kommt auch von zu schnellem Schneiden.',
         /** When the change does not help. */
         tip: {
-          drossBelow: 'Bleibt der Bart: Schnitthöhe prüfen, Düse und Elektrode ansehen.',
+          /** With a THC the cut voltage decides how high the torch runs. */
+          drossBelow: (thc: boolean) => `Bleibt der Bart: ${thc ? 'Schneidspannung' : 'Schnitthöhe'} prüfen, Düse und Elektrode ansehen.`,
           drossAbove: 'Bleibt er: Schneidspannung etwas senken, dann fährt der Brenner tiefer.',
           bevel: 'Bleibt sie: Düse und Elektrode ansehen, abgenutzte Teile schneiden schräg.',
           notThrough: (amps: string, source: string) => `Bleibt es: am ${source} ${amps} A prüfen und ob die Masseklemme fest sitzt.`,
@@ -209,6 +212,11 @@ export const cutDe = {
         /** Why the cut voltage goes down. */
         lower: 'Brenner tiefer',
         atEdge: (name: string) => `${name} steht schon am Rand des Bereichs: Düse und Elektrode ansehen.`,
+        /** Instead of a percentage: the suggestion ends at the guide value. */
+        tableValue: (estimated: boolean): string => (estimated ? 'Schätzwert' : 'Tabellenwert'),
+        /** Dross below, and the feed is at the guide value: no faster one is suggested. */
+        atTable: (feed: string, estimated: boolean, thc: boolean) =>
+          `Der Vorschub liegt aber schon auf dem ${estimated ? 'Schätzwert' : 'Tabellenwert'} ${feed} mm/min. Prüfe zuerst ${thc ? 'Schneidspannung' : 'Schnitthöhe'}, Düse und Elektrode.${estimated ? ' Passt alles, erhöhe den Vorschub von Hand in kleinen Schritten.' : ''}`,
         apply: 'Übernehmen',
         applyLabel: (name: string, value: string, unit: string, cut: string) => `${name} ${value} ${unit} für ${cut} übernehmen`,
         applied: (name: string, value: string, unit: string, cut: string) => `${name} jetzt ${value} ${unit}, gespeichert für ${cut}.`,

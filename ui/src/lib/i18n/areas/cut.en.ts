@@ -166,8 +166,9 @@ export const cutEn: typeof cutDe = {
           bevel: 'mostly means: the torch is too high.',
           notThrough: 'mostly means: too fast for the thickness.',
         },
+        causeFast: 'can also come from cutting too fast.',
         tip: {
-          drossBelow: 'If it stays: check the cut height, look at nozzle and electrode.',
+          drossBelow: (thc: boolean) => `If it stays: check the cut ${thc ? 'voltage' : 'height'}, look at nozzle and electrode.`,
           drossAbove: 'If it stays: lower the cut voltage a little, the torch then runs lower.',
           bevel: 'If it stays: look at nozzle and electrode, worn ones cut at an angle.',
           notThrough: (amps: string, source: string) => `If it stays: check ${amps} A on the ${source} and that the ground clamp sits tight.`,
@@ -176,6 +177,9 @@ export const cutEn: typeof cutDe = {
         propose: 'Suggestion:',
         lower: 'torch lower',
         atEdge: (name: string) => `${name} is at the edge of its range already: look at nozzle and electrode.`,
+        tableValue: (estimated: boolean): string => (estimated ? 'estimated value' : 'table value'),
+        atTable: (feed: string, estimated: boolean, thc: boolean) =>
+          `But the feed is already at the ${estimated ? 'estimated' : 'table'} value ${feed} mm/min. Check cut ${thc ? 'voltage' : 'height'}, nozzle and electrode first.${estimated ? ' If all is well, raise the feed by hand in small steps.' : ''}`,
         apply: 'Apply',
         applyLabel: (name: string, value: string, unit: string, cut: string) => `Apply ${name} ${value} ${unit} for ${cut}`,
         applied: (name: string, value: string, unit: string, cut: string) => `${name} now ${value} ${unit}, saved for ${cut}.`,

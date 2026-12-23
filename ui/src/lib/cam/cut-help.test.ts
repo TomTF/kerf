@@ -38,29 +38,46 @@ describe('the values on the page', () => {
 
 describe('the suggestion per cut edge', () => {
   it('dross below: too slow, the feed up by 10 % in steps of 50', () => {
-    expect(suggest('drossBelow', table)).toEqual({ field: 'feed', from: 3800, to: 4200, pct: 10 });
+    expect(suggest('drossBelow', { ...table, feed: 3000 }, table)).toEqual({ field: 'feed', from: 3000, to: 3300, pct: 10 });
+  });
+
+  it('dross below: never faster than the table', () => {
+    expect(suggest('drossBelow', { ...table, feed: 3600 }, table)).toEqual({ field: 'feed', from: 3600, to: 3800, pct: null, toTable: true });
+    expect(suggest('drossBelow', table, table)).toBeNull();
+    // A guide value between two steps is met exactly.
+    expect(suggest('drossBelow', { ...table, feed: 3700 }, { ...table, feed: 3730 })).toMatchObject({ to: 3730, toTable: true });
+  });
+
+  it('dross below above the table: too fast as well, back to the table', () => {
+    expect(suggest('drossBelow', { ...table, feed: 4200 }, table)).toEqual({ field: 'feed', from: 4200, to: 3800, pct: null, toTable: true });
+  });
+
+  it('dross below, taken over again and again, ends at the table', () => {
+    let cut = { ...table, feed: 1000 };
+    for (let i = 0; i < 50; i++) cut = { ...cut, feed: suggest('drossBelow', cut, table)?.to ?? cut.feed };
+    expect(cut.feed).toBe(table.feed);
   });
 
   it('dross on top and not through: too fast, the feed down by 10 %', () => {
-    expect(suggest('drossAbove', table)).toEqual({ field: 'feed', from: 3800, to: 3400, pct: -10 });
-    expect(suggest('notThrough', table)).toEqual({ field: 'feed', from: 3800, to: 3400, pct: -10 });
+    expect(suggest('drossAbove', table, table)).toEqual({ field: 'feed', from: 3800, to: 3400, pct: -10 });
+    expect(suggest('notThrough', table, table)).toEqual({ field: 'feed', from: 3800, to: 3400, pct: -10 });
   });
 
   it('a bevelled edge: the torch too high, the cut voltage 3 V lower', () => {
-    expect(suggest('bevel', table)).toEqual({ field: 'volts', from: 127, to: 124, pct: null });
+    expect(suggest('bevel', table, table)).toEqual({ field: 'volts', from: 127, to: 124, pct: null });
   });
 
   it('a slow feed in steps of 10, at least one step', () => {
-    expect(suggest('drossBelow', { ...table, feed: 500 })).toMatchObject({ to: 550 });
-    expect(suggest('drossBelow', { ...table, feed: 60 })).toMatchObject({ to: 70 });
+    expect(suggest('drossBelow', { ...table, feed: 500 }, table)).toMatchObject({ to: 550 });
+    expect(suggest('drossBelow', { ...table, feed: 60 }, table)).toMatchObject({ to: 70 });
   });
 
   it('nothing at the edge of the range', () => {
-    expect(suggest('drossAbove', { ...table, feed: 50 })).toBeNull();
-    expect(suggest('bevel', { ...table, volts: 60 })).toBeNull();
+    expect(suggest('drossAbove', { ...table, feed: 50 }, table)).toBeNull();
+    expect(suggest('bevel', { ...table, volts: 60 }, table)).toBeNull();
   });
 
-  it('every symptom has one', () => {
-    for (const s of SYMPTOMS) expect(suggest(s, table)).not.toBeNull();
+  it('every symptom has one below the table', () => {
+    for (const s of SYMPTOMS) expect(suggest(s, { ...table, feed: 3000 }, table)).not.toBeNull();
   });
 });

@@ -57,8 +57,10 @@ export interface Change {
   field: CutField;
   from: number;
   to: number;
-  /** The change in percent (feed); null where it is a step (volts). */
+  /** The change in percent (feed); null where it is a step (volts) or goes to the guide value. */
   pct: number | null;
+  /** The new value is the guide value of the table. */
+  toTable?: true;
 }
 
 /** Feed steps the operator reads easily: 50 mm/min from 1000 on, 10 below. */
@@ -74,6 +76,16 @@ function feedBy(cut: CutParams, pct: number): Change | null {
   if (to === cut.feed) to = cut.feed + Math.sign(pct) * (cut.feed >= 1000 ? 50 : 10);
   to = Math.min(r.max, Math.max(r.min, to));
   return differs(to, cut.feed) ? { field: 'feed', from: cut.feed, to, pct } : null;
+}
+
+/**
+ * The feed towards the guide value of the table: up by 10 % and never above it, or back to it from
+ * above, as cutting too fast leaves dross below as well; null once it is there.
+ */
+function feedToTable(cut: CutParams, table: CutParams): Change | null {
+  if (!differs(cut.feed, table.feed)) return null;
+  const c = cut.feed < table.feed ? feedBy(cut, 10) : null;
+  return c && c.to < table.feed ? c : { field: 'feed', from: cut.feed, to: table.feed, pct: null, toTable: true };
 }
 
 /** The cut voltage by `dv` volts (lower: the THC takes the torch closer), within its range. */
@@ -94,12 +106,13 @@ function heightBy(cut: CutParams, dh: number): Change | null {
  * The suggestion per symptom, as plasma cut guides give it: dross below means too slow (faster),
  * dross on top and not through too fast (slower), a bevelled edge a torch too high (lower cut
  * voltage, or without a THC a lower cut height). Null when the value is at the edge of its range
- * already.
+ * already; for dross below that is the guide value of `table`: there the cause is the height, the
+ * nozzle or the electrode, and each "faster" would only lead further away from it.
  */
-export function suggest(symptom: Symptom, cut: CutParams, thc = true): Change | null {
+export function suggest(symptom: Symptom, cut: CutParams, table: CutParams, thc = true): Change | null {
   switch (symptom) {
     case 'drossBelow':
-      return feedBy(cut, 10);
+      return feedToTable(cut, table);
     case 'drossAbove':
     case 'notThrough':
       return feedBy(cut, -10);

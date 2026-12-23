@@ -4,7 +4,7 @@
   import Card from './Card.svelte';
   import CutEdge from './CutEdge.svelte';
   import NumberField from './NumberField.svelte';
-  import { cutRow, GROUPS, suggest, SYMPTOMS, type CutRow, type RowId, type Symptom } from '../cam/cut-help';
+  import { cutRow, GROUPS, suggest, SYMPTOMS, type Change, type CutRow, type RowId, type Symptom } from '../cam/cut-help';
   import { checkedText, fieldRange, standardKey } from '../cam/cut-overrides';
   import { DEFAULT_OPTIONS, plate, type CutBefore } from '../cam/plate.svelte';
   import { num } from '../i18n/format';
@@ -49,9 +49,12 @@
     const seen = nav.cutHelp?.rating;
     if (seen) untrack(() => pick(seen));
   });
-  const change = $derived(symptom && cut ? suggest(symptom, cut, hasThc()) : null);
+  const change = $derived(symptom && cut && table ? suggest(symptom, cut, table, hasThc()) : null);
   /** The suggestion taken over, until another edge is picked; its undo in the box. */
-  let applied = $state<{ symptom: Symptom; name: string; to: number; unit: string; before: CutBefore } | null>(null);
+  let applied = $state<{ symptom: Symptom; fast: boolean; name: string; to: number; unit: string; before: CutBefore } | null>(null);
+
+  /** Dross below with the feed above the guide value: it can come from cutting too fast, too. */
+  const fast = $derived(symptom === 'drossBelow' && (applied ? applied.fast : !!cut && !!table && cut.feed > table.feed));
 
   const n = (v: number) => num(v, 3);
   const name = (id: RowId) => t.rows[id].name;
@@ -62,12 +65,14 @@
   }
 
   function set(id: RowId, v: number) {
+    applied = null;
     if (id === 'overburn') plate.setOptions({ overburn: v });
     else if (id !== 'current') plate.setCutValue(id, v);
   }
 
   /** "↺ 3800": the guide value again, with undo. */
   function back(r: CutRow) {
+    applied = null;
     if (r.id === 'overburn') {
       const before = plate.options.overburn;
       plate.setOptions({ overburn: r.base });
@@ -80,9 +85,12 @@
   }
 
   function take() {
-    if (!change || !symptom) return;
-    const before = plate.setCutValue(change.field, change.to);
-    if (before) applied = { symptom, name: name(change.field), to: change.to, unit: cutRow(change.field, cut!, table!, overburn).unit, before };
+    // Kept: once the value is set, `change` is already the next suggestion, or none.
+    const c = change;
+    const wasFast = fast;
+    if (!c || !symptom) return;
+    const before = plate.setCutValue(c.field, c.to);
+    if (before) applied = { symptom, fast: wasFast, name: name(c.field), to: c.to, unit: cutRow(c.field, cut!, table!, overburn).unit, before };
   }
 
   function undoTake() {
@@ -103,9 +111,10 @@
     notice.show(m().cut.notice.reset(cutName), undoAction(() => plate.restoreCut(before)));
   }
 
-  /** `+10 %`, `−10 %`, or why the cut voltage changes. */
-  const why = (pct: number | null) => (pct === null ? t.help.lower : `${pct > 0 ? '+' : '−'}${Math.abs(pct)} %`);
+  /** `+10 %`, `−10 %`, that it is the guide value, or why the cut voltage changes. */
+  const why = ({ pct, toTable }: Change) => (toTable ? t.help.tableValue(plate.estimated) : pct === null ? t.help.lower : `${pct > 0 ? '+' : '−'}${Math.abs(pct)} %`);
   const tip = (s: Symptom) => {
+    if (s === 'drossBelow') return t.help.tip.drossBelow(hasThc());
     if (s === 'drossAbove' && !hasThc()) return t.help.drossAboveNoThc;
     const x = t.help.tip[s];
     return typeof x === 'function' ? x(n(cut?.current ?? 0), sourceName()) : x;
@@ -124,7 +133,7 @@
   {@const range = r.id === 'overburn' ? { min: 0, max: 10 } : r.id === 'current' ? { min: 0, max: 0 } : fieldRange(r.id, cut!)}
   <div class="row" class:hit={change?.field === r.id}>
     <div class="text">
-      <span class="name">{text.name}{#if text.term}&nbsp;<small>({text.term})</small>{/if}</span>
+      <span class="name">{text.name}{#if text.term}{' '}<small>({text.term})</small>{/if}</span>
       <span class="effect">{effectOf(r.id)}</span>
       {#if r.id === 'overburn'}<span class="scope">{t.allMaterials}</span>{/if}
     </div>
@@ -182,7 +191,7 @@
       {#if symptom && cut}
         <!-- What was seen, its likely cause, and the change in the same box (rule 3). -->
         <div class="box" role="status">
-          <p><strong>{m().machine.finished.ratings[symptom]}</strong> {t.help.cause[symptom]}</p>
+          <p><strong>{m().machine.finished.ratings[symptom]}</strong> {fast ? t.help.causeFast : t.help.cause[symptom]}</p>
           {#if applied}
             <p class="done">✓ {t.help.applied(applied.name, n(applied.to), applied.unit, cutName)} {t.help.after}</p>
             <Button variant="quiet" onclick={undoTake}>{m().common.undo}</Button>
@@ -191,13 +200,16 @@
             <p>
               {t.help.propose}
               {name(change.field)} <span class="mono">{n(change.from)}</span> → <strong class="mono">{n(change.to)}</strong>
-              {unit} ({why(change.pct)})
+              {unit} ({why(change)})
             </p>
             <Button variant="primary" label={t.help.applyLabel(name(change.field), n(change.to), unit, cutName)} onclick={take}>{t.help.apply}</Button>
+          {:else if symptom === 'drossBelow'}
+            <!-- The feed is at the guide value: faster is no suggestion any more. -->
+            <p>{t.help.atTable(n(table!.feed), plate.estimated, hasThc())}</p>
           {:else}
             <p>{t.help.atEdge(name(symptom !== 'bevel' ? 'feed' : hasThc() ? 'volts' : 'cutHeight'))}</p>
           {/if}
-          <p class="muted">{tip(symptom)}</p>
+          {#if symptom !== 'drossBelow' || applied || change}<p class="muted">{tip(symptom)}</p>{/if}
         </div>
       {:else}
         <p class="muted">{t.help.pick}</p>
