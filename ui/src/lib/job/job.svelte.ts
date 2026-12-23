@@ -183,9 +183,12 @@ class JobStore {
   /** With ohmic sensing Kerf sets the height itself after a probe: it has to know the lines for it. */
   #probeFindings = $derived.by((): Finding[] => {
     if (this.name === null || !profiles.active.equipment.ohmic) return [];
-    const { lines, from } = toSend(this.effectiveText);
-    const i = foreignProbe(lines);
-    return i < 0 ? [] : [{ level: 'error', text: m().checks.foreignProbe, line: from[i], fix: 'sheet' }];
+    const own = this.effectiveText.split(/\r?\n/).flatMap((raw, i) => {
+      const line = sendableLine(raw);
+      return line === null ? [] : [{ line, at: i + 1 }];
+    });
+    const i = foreignProbe(own.map((l) => l.line));
+    return i < 0 ? [] : [{ level: 'error', text: m().checks.foreignProbe, line: own[i]!.at, fix: 'sheet' }];
   });
   /** Everything found: lines that cannot be rotated, then the checks; lines as in the opened file. */
   findings = $derived(
@@ -592,9 +595,13 @@ class JobStore {
     // The panel checks this too, but a start can come late (after the THC set point was awaited).
     if (machine.link !== 'connected' || machine.stale || machine.status?.state.kind !== 'idle') return;
     const lines: string[] = [JOB_PREAMBLE, ...this.#approach()];
-    const own = toSend(this.effectiveText);
-    const sourceLine = [...lines.map(() => 0), ...own.from];
-    lines.push(...own.lines);
+    const sourceLine = lines.map(() => 0);
+    this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
+      const line = sendableLine(raw);
+      if (line === null) return;
+      lines.push(line);
+      sourceLine.push(i + 1);
+    });
     // Ohmic sensing: Kerf sees after each probe which contact it was, so it sends the job itself.
     const sd = machine.sd === 'ready' && !profiles.active.equipment.ohmic;
     await this.#send(lines, sourceLine, sd ? 'sd' : 'stream', 'job');
@@ -798,19 +805,6 @@ class JobStore {
       step: this.kind === 'job' ? undefined : end.index + 1,
     };
   }
-}
-
-/** The lines of a program as they go out, and the line (1-based) each comes from. */
-function toSend(text: string): { lines: string[]; from: number[] } {
-  const lines: string[] = [];
-  const from: number[] = [];
-  text.split(/\r?\n/).forEach((raw, i) => {
-    const line = sendableLine(raw);
-    if (line === null) return;
-    lines.push(line);
-    from.push(i + 1);
-  });
-  return { lines, from };
 }
 
 /** Limit switches that report "triggered" now, e.g. `X, Y`. */
