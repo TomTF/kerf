@@ -11,6 +11,7 @@
   import { assist } from '../../assist/settings.svelte';
   import { failureText, reach, whoText } from '../../assist/words';
   import { locale, m } from '../../i18n/i18n.svelte';
+  import { phone } from '../../phone/phone.svelte';
   import Button from '../Button.svelte';
   import LinkState from '../LinkState.svelte';
   import NumberField from '../NumberField.svelte';
@@ -36,6 +37,9 @@
   let limiting: NumberField | undefined = $state();
   let removing = $state<Provider | null>(null);
   let asking = $state(false);
+  let unpairing = $state(false);
+  /** It did not work. */
+  let stuck = $state(false);
 
   onMount(() => void assist.look());
   $effect(() => {
@@ -230,6 +234,23 @@
             <ul>{#each probe.wrong as w (w)}<li>{w}</li>{/each}</ul>
           </div>
         {/if}
+        {#if phone.paired}
+          <div class="line">
+            <span class="k">{t.phone.name}</span>
+            <span class="v"><strong>{t.phone.paired}</strong><small>{t.phone.pairedHint}</small></span>
+            <Button variant="text" onclick={() => ((unpairing = !unpairing), (stuck = false))}>{t.phone.forget}</Button>
+          </div>
+          {#if unpairing}
+            <div class="ask" role="alertdialog" aria-label={t.phone.name}>
+              <p>{t.phone.forgetAsk}</p>
+              <div class="pair">
+                <Button onclick={() => (unpairing = false)}>{m().common.cancel}</Button>
+                <Button onclick={async () => (unpairing = stuck = !(await phone.forget()))}>{t.phone.forgetNow}</Button>
+              </div>
+              {#if stuck}<p class="warn" role="status">{t.phone.stuck}</p>{/if}
+            </div>
+          {/if}
+        {/if}
         {#if assist.limited}
           <div class="line">
             <span class="k">{t.limit}</span>
@@ -362,6 +383,9 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-3);
+  }
+  .ask .warn {
+    color: var(--warn);
   }
   .ask p {
     margin: 0;

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex">
+<title>Kerf</title>
+<link rel="icon" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="stylesheet" href="page.css">
+</head>
+<body data-at="write">
+<header>
+  <img src="icon.png" alt="" width="36" height="36">
+  <h1 data-t="title"></h1>
+  <p id="state" role="status"></p>
+</header>
+<p id="unpaired" role="alert" hidden></p>
+
+<main id="write">
+  <figure id="shown" hidden>
+    <img id="picture" alt="">
+    <button type="button" id="remove"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </figure>
+  <div id="pick">
+    <button type="button" id="camera" class="primary">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3.5L9 4.5h6L16.5 7H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1zM8.5 13a3.5 3.5 0 1 0 7 0 3.5 3.5 0 1 0-7 0"/></svg>
+      <span data-t="camera"></span>
+    </button>
+    <button type="button" id="gallery" data-t="gallery"></button>
+    <input id="from-camera" type="file" accept="image/*" capture="environment" hidden>
+    <input id="from-gallery" type="file" accept="image/*" hidden>
+  </div>
+  <label for="words" id="label"></label>
+  <textarea id="words" rows="3" maxlength="2000"></textarea>
+</main>
+
+<main id="done" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+  <h2 data-t="arrived" tabindex="-1"></h2>
+  <p data-t="goOn"></p>
+  <button type="button" id="again" data-t="again"></button>
+  <p class="tip" data-t="tip"></p>
+</main>
+
+<footer id="foot">
+  <p id="trouble" role="alert" hidden></p>
+  <button type="button" id="send" class="primary" disabled data-t="send"></button>
+</footer>
+<script src="page.js"></script>
+</body>
+</html>

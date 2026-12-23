@@ -26,6 +26,7 @@
     state = 'ready',
     why = null,
     stacked = false,
+    expanded,
     onclick,
     children,
   }: {
@@ -42,6 +43,8 @@
     state?: NextState;
     why?: string | null;
     stacked?: boolean;
+    /** What the button opens is open, for a screen reader. */
+    expanded?: boolean;
     onclick?: () => void;
     children: Snippet;
   } = $props();
@@ -57,6 +60,7 @@
   class:stacked={stacked && !!why}
   disabled={disabled || state === 'locked'}
   aria-label={label}
+  aria-expanded={expanded}
   title={label}
   {onclick}
 >

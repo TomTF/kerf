@@ -16,11 +16,13 @@
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
   import CopyPanel from './CopyPanel.svelte';
   import DescribePanel from './DescribePanel.svelte';
+  import PhoneLink from './PhoneLink.svelte';
   import ProposalPanel from './ProposalPanel.svelte';
   import DrawFoot from './DrawFoot.svelte';
   import PatternPanel from './PatternPanel.svelte';
   import { assist } from '../../lib/assist/settings.svelte';
   import { describe as describing } from '../../lib/assist/describe.svelte';
+  import { phone } from '../../lib/phone/phone.svelte';
   import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
   import { notice, undoAction } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -79,9 +81,11 @@
       return [];
     }
   });
+  /** The sketch does not show: a proposal or the code for the phone is in its place. */
+  const masked = $derived(proposal || phone.open);
   /** The line that leads to "Teil beschreiben": what it is for, or what came of it meanwhile. */
   const entry = $derived(
-    describing.phase === 'wait' ? ta.entryWaiting : describing.phase === 'question' ? ta.entryAsks : describing.phase === 'failed' || describing.phase === 'limit' ? ta.entryFailed : describing.proposal ? ta.entryReady : ta.entry,
+    describing.phase === 'wait' ? ta.entryWaiting : describing.phase === 'question' ? ta.entryAsks : describing.phase === 'failed' || describing.phase === 'limit' ? ta.entryFailed : describing.proposal ? ta.entryReady : phone.waiting ? (phone.waiting.photo ? ta.phone.photoCame : ta.phone.textCame) : ta.entry,
   );
   function openDescribe() {
     describing.open = true;
@@ -377,8 +381,8 @@
   function key(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('[role="dialog"]'))) return;
-    // Behind a proposal the sketch stays as it is.
-    if (proposal) return;
+    // What does not show stays as it is.
+    if (masked) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && sketch.sel.length) {
       e.preventDefault();
       sketch.removeSelected();
@@ -412,12 +416,12 @@
          gets the height a bar above it would take, and nothing lies over it. -->
     <div class="rail" role="group" aria-label={t.toolLabel}>
       {#each TOOLS as tool (tool)}
-        <button type="button" class="tool" disabled={proposal} class:sel={sketch.tool === tool && !proposal} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
+        <button type="button" class="tool" disabled={masked} class:sel={sketch.tool === tool && !masked} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
           <Icon name={tool} size={22} /><span>{t.tool[tool]}</span>
         </button>
       {/each}
       <span class="railgap"></span>
-      <button type="button" class="tool" disabled={proposal} class:sel={sketch.multi && !proposal} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
+      <button type="button" class="tool" disabled={masked} class:sel={sketch.multi && !masked} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
         <Icon name="multi" size={22} /><span aria-hidden="true">{t.multiShort}</span>
       </button>
     </div>
@@ -427,6 +431,8 @@
     <div class="said">
     {#if proposal}
       <p class="hintline"><strong>{ta.proposal}</strong> · {ta.notYet}</p>
+    {:else if phone.open}
+      <p class="hintline">{ta.phone.title}</p>
     {:else if note?.kind === 'crossing'}
       <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
@@ -453,9 +459,9 @@
     </div>
       <!-- Symbols with their name as label and tooltip, at the right of the hint row. -->
       <span class="icons">
-        <Button label={m().common.undo} disabled={!sketch.canUndo || proposal} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
-        <Button label={t.redo} disabled={!sketch.canRedo || proposal} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
-        <Button label={t.fit} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
+        <Button label={m().common.undo} disabled={!sketch.canUndo || masked} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={t.redo} disabled={!sketch.canRedo || masked} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
+        <Button label={t.fit} disabled={phone.open} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
       </span>
     </div>
     <div class="stage">
@@ -487,6 +493,7 @@
         onpattern={(id) => sketch.openPattern(id)}
       />
       {/if}
+      {#if phone.open}<PhoneLink />{/if}
       {#if describing.large && describing.picture}
         <button type="button" class="photo" aria-label={ta.photo.small} onclick={() => (describing.large = false)}>
           <img src={describing.picture.url} alt={ta.photo.alt} draggable="false" />

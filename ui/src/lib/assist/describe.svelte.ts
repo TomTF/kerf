@@ -17,6 +17,15 @@ import { again, system, words, type Turn } from './prompt';
 import { review, type Read, type Ref, type Row } from './said';
 import { assist } from './settings.svelte';
 
+/** As much as the field takes. */
+export const LONGEST_TEXT = 2000;
+
+/** Words added to those there, once and no more than the field takes. */
+export function joinWords(there: string, more: string): string {
+  const mine = there.trim();
+  return !more || mine.split('\n').includes(more) ? there : [mine, more].filter(Boolean).join('\n').slice(0, LONGEST_TEXT);
+}
+
 /** Not answered yet after this (ms): "Dauert länger als sonst". */
 const SLOW_MS = 20_000;
 
@@ -168,6 +177,15 @@ class Describe {
     } catch {
       if (mine === this.#opened) this.noPhoto = true;
     }
+  }
+
+  /** A photo or words from the phone. The photo takes the place of the one before, words join those here. */
+  accept(photo: Photo | null, text: string) {
+    if (photo) {
+      this.detach();
+      this.photo = photo;
+    }
+    this.text = joinWords(this.text, text);
   }
 
   detach() {

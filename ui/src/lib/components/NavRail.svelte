@@ -6,7 +6,16 @@
   import Icon, { type IconName } from './Icon.svelte';
   import { m } from '../i18n/i18n.svelte';
 
-  let { current, onselect }: { current: View; onselect: (v: View) => void } = $props();
+  let {
+    current,
+    news = null,
+    onselect,
+  }: {
+    current: View;
+    /** Something waits in a view: a quiet dot, and the words for a screen reader. */
+    news?: { view: View; text: string } | null;
+    onselect: (v: View) => void;
+  } = $props();
 
   const items: { id: View; icon: IconName }[] = [
     { id: 'draw', icon: 'draw' },
@@ -30,6 +39,7 @@
     >
       <Icon name={item.icon} color={item.id === current ? 'var(--accent)' : 'currentColor'} />
       {m().nav[item.id]}
+      {#if news?.view === item.id}<span class="news"><span class="sr">{news.text}</span></span>{/if}
     </button>
   {/each}
 </nav>
@@ -62,6 +72,7 @@
      „Schneiden“ in bold, is 62 px at 12 px (measured); „Einstellungen“ (78 px) would not, so the
      rail says „Optionen“. */
   button {
+    position: relative;
     width: 76px;
     padding: 10px 7px;
     font-size: 12px;
@@ -80,6 +91,15 @@
     transition:
       background-color 150ms var(--ease-out),
       color 150ms var(--ease-out);
+  }
+  .news {
+    position: absolute;
+    top: 9px;
+    right: 18px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--text);
   }
   button.active {
     background: var(--accent-bg);

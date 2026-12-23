@@ -54,7 +54,7 @@ const core: AssistBackend = {
  * nobody should type a real one into a web page.
  */
 const here = typeof location !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const staged = here ? new URLSearchParams(location.search).get('ai') : null;
+export const staged = here ? new URLSearchParams(location.search).get('ai') : null;
 
 /** Null: this Kerf has no AI support, and says nothing of it. */
 export const assistBackend: AssistBackend | null = isTauri ? core : staged === null ? null : createMockAssist(staged);

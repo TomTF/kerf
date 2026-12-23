@@ -23,6 +23,8 @@
   import { cutSegments } from './lib/sketch/pattern';
   import { cam } from './lib/cam/wasm';
   import { nav } from './lib/nav.svelte';
+  import { assist } from './lib/assist/settings.svelte';
+  import { phone } from './lib/phone/phone.svelte';
   import { defaultUrl } from './lib/connection';
   import ProfileChoice from './lib/components/ProfileChoice.svelte';
   import { profiles } from './lib/profile/profile.svelte';
@@ -48,6 +50,8 @@
   }
   tellLanguage(locale.lang);
   $effect(() => tellLanguage(locale.lang));
+  // The page for the phone: only while something here can use what it sends.
+  $effect(() => void phone.follow(assist.usable));
 
   // Browser preview only: `?view=draw` opens a view, `?connect` connects the mock (used for screenshots).
   const params = new URLSearchParams(location.search);
@@ -363,6 +367,7 @@
 <div class="app">
   <!-- The preview opened from Schneiden belongs there (its way back is "Zur Tafel"). -->
   <NavRail
+    news={phone.waiting ? { view: 'draw', text: phone.waiting.photo ? m().assist.phone.photoCame : m().assist.phone.textCame } : null}
     current={view === 'machine' && simulating && simFrom === 'cut' ? 'cut' : view}
     onselect={(v) => {
       // A notice belongs to the view it came from ("Zum Blech" from Zeichnen).
@@ -443,7 +448,7 @@
   main > :global(*) {
     animation: k-enter 220ms var(--ease-out);
   }
-  .sr {
+  :global(.sr) {
     position: absolute;
     width: 1px;
     height: 1px;

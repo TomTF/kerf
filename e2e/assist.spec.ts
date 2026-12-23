@@ -1,5 +1,6 @@
 /** "KI-Unterstützung": nothing of it while it is off, and from words to a sketch with it on (`?ai=…`, a stand-in for the provider). */
 import type { Page } from '@playwright/test';
+import { phonePhoto } from './photo';
 import { button, expect, firstStart, test, view } from './steps';
 
 /** Every address the page asks for, but its own files. */
@@ -141,14 +142,6 @@ test('asks back, and a proposal waits while the operator draws on', async ({ pag
   await button(page, 'Verwerfen').click();
   await expect(page.getByRole('textbox', { name: 'Teil beschreiben' })).toHaveValue('Lasche 60 x 120, zwei Löcher für M10');
 });
-
-/** A picture as a phone writes it: a JPEG with its place and time in the EXIF part. */
-async function phonePhoto(page: Page): Promise<Buffer> {
-  const plain = await page.screenshot({ type: 'jpeg', quality: 60 });
-  const exif = Buffer.from('Exif\0\0MM\0*GPS 48.2 16.3', 'latin1');
-  const head = Buffer.from([0xff, 0xe1, 0, exif.length + 2]);
-  return Buffer.concat([plain.subarray(0, 2), head, exif, plain.subarray(2)]);
-}
 
 test('from a photo to a sketch: what was read is there to compare, one read wrong is put right', async ({ page }) => {
   const seen = outside(page);

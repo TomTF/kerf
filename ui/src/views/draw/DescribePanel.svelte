@@ -3,10 +3,11 @@
    * "Teil beschreiben" in the side panel of the sketch (concept 13): the words, then what Kerf is
    * waiting for, a question back, or why there is no proposal. The words always stay.
    */
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import ThinkingLine from '../../lib/components/ThinkingLine.svelte';
+
   import PhotoBox from './PhotoBox.svelte';
   import { pictureIn } from '../../lib/assist/photo';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
@@ -15,6 +16,7 @@
   import { failureText, reach, whoText } from '../../lib/assist/words';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { nav } from '../../lib/nav.svelte';
+  import { phone } from '../../lib/phone/phone.svelte';
 
   const t = $derived(m().assist);
   /** What leaves this computer, and for where. */
@@ -41,16 +43,31 @@
   let over = $state(false);
   /** A photo can be added now. */
   const open = $derived(describe.phase === 'write' && !describe.proposal);
+  $effect(() => {
+    if (!open) phone.open = false;
+  });
+  /** For a screen reader: it is in the field without a word on the screen. */
+  let landed = $state('');
+  // What came from the phone goes in by itself where nothing is in its way.
+  $effect(() => {
+    const came = phone.waiting;
+    if (!came || !open || (came.photo && describe.photo)) return;
+    landed = came.photo ? t.phone.photoCame : t.phone.textCame;
+    untrack(() => phone.take());
+  });
   const hasFiles = (e: DragEvent) => open && !!e.dataTransfer?.types.includes('Files');
   function take(files: FileList | null | undefined): boolean {
     const f = open ? pictureIn(files) : null;
-    if (f) void describe.attach(f);
+    if (f) {
+      phone.open = false;
+      void describe.attach(f);
+    }
     return !!f;
   }
 
   onMount(() => {
     describe.watched = true;
-    return () => (describe.watched = false);
+    return () => (describe.watched = phone.open = false);
   });
 
   /** Enter sends, Shift+Enter makes a new line. */
@@ -107,16 +124,31 @@
     <h2 id="describe-title">{changing === null ? t.title : t.changeEntry}</h2>
     {#if changing === null}<Button variant="text" onclick={() => (describe.open = false)}>{t.close}</Button>{/if}
   </header>
+  <p class="sr" role="status">{landed}</p>
   <ScrollArea>
     {#if describe.phase === 'write' && describe.proposal}
       <!-- It came while the operator went on drawing: it waits, and never takes the canvas by itself. -->
       {#if describe.text}<p class="quote">{describe.text}</p>{/if}
       <p class="say" role="status">{t.ready}</p>
       <Button onclick={() => (describe.shown = true)}>{t.look}</Button>
+
     {:else if describe.phase === 'write'}
-      <textarea class:short={describe.photo} bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={describe.photo ? t.photo.example : t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
+      {#if describe.photo && phone.waiting}
+        <div class="came">
+          <span role="status">{t.phone.another}</span>
+          <Button onclick={() => phone.take()}>{t.phone.use}</Button>
+          <Button label={t.phone.drop} onclick={() => phone.drop()}><Icon name="close" size={18} /></Button>
+        </div>
+      {/if}
+      <textarea class:short={describe.photo} class:line={describe.photo && phone.waiting} bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={describe.photo ? t.photo.example : t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
       {#if describe.photo}
         <PhotoBox photo={describe.photo} onremove={() => describe.detach()} />
+
+      {:else if phone.available}
+        <div class="pair">
+          <Button onclick={() => fileInput?.click()}><Icon name="photo" size={20} /> {t.photo.add}</Button>
+          <Button expanded={phone.open} onclick={() => (phone.open = !phone.open)}><Icon name="phone" size={20} /> {t.phone.add}</Button>
+        </div>
       {:else}
         <Button onclick={() => fileInput?.click()}><Icon name="photo" size={20} /> {t.photo.add}</Button>
       {/if}
@@ -133,7 +165,7 @@
         }}
       />
       {#if describe.noPhoto}<p class="say warn" role="status">{t.photo.unreadable}</p>
-      {:else if !describe.photo}<p class="hint">{t.photo.hint}</p>{/if}
+      {:else if !describe.photo}<p class="hint how">{t.photo.hint}</p>{/if}
     {:else}
       {#if changing ?? describe.text}<p class="quote">{changing ?? describe.text}</p>{/if}
       {#if describe.phase === 'wait'}
@@ -186,6 +218,7 @@
   {#if describe.phase === 'wait'}
     <!-- Where "Vorschlag zeichnen" was, and in view however long the words are. -->
     <Button size="l" onclick={() => describe.cancel()}>{m().common.cancel}</Button>
+
   {:else if open}
     <!-- Always in view, with where it goes: a photo pushes the rest down on a low screen. -->
     <Button variant="primary" size="l" disabled={!describe.text.trim() && !describe.photo} onclick={() => describe.start()}>{t.draw}</Button>
@@ -242,6 +275,19 @@
   /* The photo says most of it, and needs the room. */
   textarea.short {
     min-height: 70px;
+  }
+  /* Another photo asks for a place: that and the photo there stay in view. */
+  textarea.line {
+    min-height: var(--touch);
+  }
+  /* Low screen: the ways to a photo before how else it can be done. */
+  @media (max-height: 760px) {
+    textarea {
+      min-height: 70px;
+    }
+    .how {
+      display: none;
+    }
   }
   input {
     min-height: var(--touch);
@@ -301,6 +347,21 @@
   }
   .pair > :global(.btn) {
     padding: 0 var(--space-2);
+  }
+  .came {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: 14px;
+    line-height: 1.3;
+  }
+  .came span {
+    flex: 1;
+  }
+  .came > :global(.btn) {
+    flex: none;
+    min-width: var(--touch);
+    padding: 0 var(--space-3);
   }
   .reply {
     display: flex;

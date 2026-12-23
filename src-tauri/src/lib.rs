@@ -3,12 +3,14 @@
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
+//! A page for the phone is served in the own network by `phone.rs`, for photos and words only.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
 //! Texts for the operator follow the language set with `set_language` (German until then).
 
 mod ai;
 mod fonts;
 mod machine;
+mod phone;
 mod thc;
 
 /// Language of the messages from here on: `{ lang: "de" | "en" }`.
@@ -28,6 +30,7 @@ pub fn run() {
         .manage(machine::MachineState::default())
         .manage(thc::ThcState::default())
         .manage(ai::AiState::default())
+        .manage(phone::PhoneState::default())
         .invoke_handler(tauri::generate_handler![
             machine::machine_connect,
             machine::machine_disconnect,
@@ -47,6 +50,11 @@ pub fn run() {
             ai::ai_remove_key,
             ai::ai_ask,
             ai::ai_cancel,
+            phone::phone_link,
+            phone::phone_resume,
+            phone::phone_hide,
+            phone::phone_stop,
+            phone::phone_forget,
             set_language,
         ])
         .setup(|app| {

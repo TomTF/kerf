@@ -52,6 +52,8 @@
   --accent-bg: #1e2a38;
   --accent-bg-strong: #1e3a52;
   --on-accent: #04121c;
+  --qr-ink: #0e1116; /* a QR code: dark on light in every theme, or a camera does not read it */
+  --qr-paper: #ffffff;
   --focus: #4cc2ff; /* rim of what the keyboard is on */
   --arc: #ff9f43; /* torch on, lead-ins, the contour under the torch */
   --arc-text: #ff9f43; /* words in the torch's colour */
@@ -119,6 +121,8 @@
   --accent-bg: #cce2f9;
   --accent-bg-strong: #a8d0f5;
   --on-accent: #ffffff;
+  --qr-ink: #0e1116; /* a QR code: dark on light in every theme, or a camera does not read it */
+  --qr-paper: #ffffff;
   --focus: #17202b;
   --arc: #c04f00;
   --arc-text: #a84400;
