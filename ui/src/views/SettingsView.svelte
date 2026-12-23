@@ -5,6 +5,7 @@
   import LaserSettings from '../lib/components/LaserSettings.svelte';
   import SwitchRow from '../lib/components/SwitchRow.svelte';
   import ThemePicker from '../lib/components/ThemePicker.svelte';
+  import AssistAway from '../lib/components/settings/AssistAway.svelte';
   import AssistSettings from '../lib/components/settings/AssistSettings.svelte';
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
@@ -59,6 +60,7 @@
   const assistNow = $derived.by(() => {
     const a = m().assist;
     const p = assist.provider;
+    if (!assist.available) return a.away.now;
     if (!assist.on) return a.off;
     if (!p) return a.noProvider;
     if (assist.usable) return p === 'local' || p === 'other' ? a.names[p] : `${a.names[p]} · ${a.what[p]}`;
@@ -77,8 +79,7 @@
     [
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
       { id: 'language', now: LANG_NAMES[locale.lang] },
-      // The web demo has no support, and says nothing of it.
-      ...(assist.available ? [{ id: 'assist' as const, now: assistNow }] : []),
+      { id: 'assist', now: assistNow },
     ],
   ]);
   /** The topics whose values belong to the machine profile: nothing changes while connected. */
@@ -123,7 +124,7 @@
         {:else if topic === 'theme'}
           <ThemePicker />
         {:else if topic === 'assist'}
-          <AssistSettings />
+          {#if assist.available}<AssistSettings />{:else}<AssistAway />{/if}
         {:else}
           <div class="lang"><LanguageSwitch /></div>
         {/if}

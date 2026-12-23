@@ -24,6 +24,7 @@
   import { describe as describing } from '../../lib/assist/describe.svelte';
   import { phone } from '../../lib/phone/phone.svelte';
   import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
+  import { nav } from '../../lib/nav.svelte';
   import { notice, undoAction } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
@@ -404,6 +405,11 @@
   {#if assist.usable}
     <button type="button" class="describe" onclick={openDescribe}>
       <span><strong>{ta.title}</strong><small role="status">{entry}</small></span><span class="on" aria-hidden="true">›</span>
+    </button>
+  {:else if !assist.available}
+    <!-- The web demo: it says where the support is, and Einstellungen why. -->
+    <button type="button" class="describe" onclick={() => (nav.settings = 'assist')}>
+      <span><strong>{ta.title}</strong><small>{ta.away.entry}</small></span><span class="on" aria-hidden="true">›</span>
     </button>
   {/if}
 {/snippet}

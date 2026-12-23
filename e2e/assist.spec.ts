@@ -42,12 +42,16 @@ async function traces(page: Page): Promise<string[]> {
   return found;
 }
 
-test('the web demo knows nothing of it', async ({ page }) => {
+test('the web demo says that it is only in the app, and why', async ({ page }) => {
   const seen = outside(page);
   await open(page, '');
-  expect(await traces(page)).toEqual([]);
-  await view(page, 'Optionen');
-  await expect(page.getByRole('navigation', { name: 'Einstellungen' })).not.toContainText('KI');
+  await view(page, 'Zeichnen');
+  await button(page, 'Skizze').click();
+  await button(page, /^Teil beschreiben.*Mit KI\. In dieser Demo absichtlich aus/).click();
+  await expect(button(page, /^KI-Unterstützung/)).toContainText('In der Demo absichtlich aus');
+  await expect(page.getByRole('heading', { name: 'In dieser Demo absichtlich ausgeschaltet' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^App herunterladen/ })).toHaveAttribute('href', /releases$/);
+  await expect(page.getByRole('switch')).toHaveCount(0);
   expect(seen).toEqual([]);
 });
 
@@ -56,10 +60,10 @@ test('a published page has no field for a key, whatever its address says', async
   await page.route('https://demo.test/**', async (r) => r.fulfill({ response: await r.fetch({ url: r.request().url().replace('https://demo.test', 'http://localhost:4173') }) }));
   for (const how of ['off', 'ready', 'kept']) {
     await page.goto(`https://demo.test/?ai=${how}`);
-    expect(await traces(page)).toEqual([]);
     await view(page, 'Optionen');
-    await expect(page.getByRole('navigation', { name: 'Einstellungen' })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Einstellungen' })).not.toContainText('KI');
+    await button(page, /^KI-Unterstützung/).click();
+    await expect(page.getByText('In dieser Demo absichtlich ausgeschaltet')).toBeVisible();
+    await expect(page.getByRole('switch')).toHaveCount(0);
     await expect(page.locator('input[type=password]')).toHaveCount(0);
   }
 });

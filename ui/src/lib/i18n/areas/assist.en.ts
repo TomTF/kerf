@@ -77,6 +77,16 @@ export const assistEn: typeof assistDe = {
       here: 'Description, photo and proposal stay on this computer.',
     },
 
+    away: {
+      now: 'Off in the demo on purpose',
+      entry: 'With AI. Off in this demo on purpose',
+      title: 'Switched off in this demo on purpose',
+      why: 'AI support usually needs your own key for a provider. Nobody should type such a key into a web page, so it is only in the Windows app.',
+      what: 'There you describe a part in words or with a photo of your sketch. Kerf draws a proposal, you check it and apply it.',
+      examples: 'See examples',
+      app: 'Download the app',
+    },
+
     title: 'Describe the part',
     entry: 'In words or with a photo, Kerf draws a proposal',
     entryWaiting: 'Kerf is waiting for the proposal …',

@@ -105,6 +105,17 @@ export const assistDe = {
       here: 'Beschreibung, Foto und Vorschlag bleiben auf diesem Rechner.',
     },
 
+    /** The web demo: where the support would be, and why it is not. */
+    away: {
+      now: 'In der Demo absichtlich aus',
+      entry: 'Mit KI. In dieser Demo absichtlich aus',
+      title: 'In dieser Demo absichtlich ausgeschaltet',
+      why: 'Die KI-Unterstützung braucht meist deinen eigenen Schlüssel für einen Anbieter. So einen Schlüssel soll niemand in eine Webseite eintippen, deshalb gibt es sie nur in der Windows-App.',
+      what: 'Dort beschreibst du ein Teil in Worten oder mit einem Foto deiner Skizze. Kerf zeichnet einen Vorschlag, du prüfst ihn und übernimmst ihn.',
+      examples: 'Beispiele ansehen',
+      app: 'App herunterladen',
+    },
+
     /** "Teil beschreiben" in the side panel of the sketch. */
     title: 'Teil beschreiben',
     entry: 'In Worten oder mit Foto, Kerf zeichnet einen Vorschlag',

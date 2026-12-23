@@ -44,7 +44,7 @@
 
 Take a photo of your sketch with the phone, or describe the part in words, typed or dictated. Kerf draws a proposal, you check the sizes and take it as a sketch.
 
-This AI support is off until you switch it on. It works with your own key for Anthropic, OpenAI, Google or xAI, or with a model on your own computer. Drawing by hand always works without it.
+This AI support is in the Windows app only, not in the browser demo: nobody should type a key into a web page. It is off until you switch it on. It works with your own key for Anthropic, OpenAI, Google or xAI, or with a model on your own computer. Drawing by hand always works without it.
 
 ## What it does
 
