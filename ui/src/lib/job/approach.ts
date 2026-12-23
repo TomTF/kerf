@@ -4,11 +4,12 @@
  * torch goes there at the top of the Z travel and round them (Design-Konzept 12.8). The rapids after
  * that are the job's own; they were planned round the same parts.
  *
- * Made when the job starts, for the place the torch stands at then; not part of the program shown.
+ * Made when the job starts, for the place the torch stands at then. The preview shows the way from
+ * where the torch stands now.
  */
 import { cam } from '../cam/wasm';
 import { TRAVEL } from '../machine-limits';
-import { arcPoints, type Contour, type Program, type Vec3 } from './program';
+import { arcPoints, type Contour, type Program, type ReadOptions, type Vec3 } from './program';
 
 /** Below the top of the Z travel (mm), as for the outline run. */
 const TOP_MARGIN = 1;
@@ -90,6 +91,17 @@ export function approachLines(f: ApproachFacts): string[] {
     }
   }
   return [...lines, ...[...via, to].map(([x, y]) => `G0 X${fmt(x)} Y${fmt(y)}`)];
+}
+
+/**
+ * The way to the rest job for its preview (`ReadOptions.way`). When it is not known where the torch
+ * stands the preview begins at the first place; null: the program does not begin with a way.
+ */
+export function shownWay(program: Program, facts: Omit<ApproachFacts, 'from' | 'program'> | null, at: Vec3 | null): ReadOptions['way'] | null {
+  const to = firstPlace(program);
+  if (!to) return null;
+  if (!facts || !at) return { at: [...to, program.moves[0]!.from[2]], lines: [] };
+  return { at, lines: approachLines({ ...facts, program, from: [at[0], at[1]] }) };
 }
 
 function fmt(v: number): string {

@@ -23,7 +23,7 @@
   let playing = $state(false);
   let highlight = $state<number | null>(null);
 
-  const p = $derived(job.program);
+  const p = $derived(job.shown);
   const tx = $derived(m().sim);
   // Never past the end (a shorter program after a turn): the time and the Z marker stay on the chart.
   const t = $derived(p ? Math.min(job.playhead, p.duration) : job.playhead);
@@ -144,7 +144,9 @@
     if (!p || c === undefined) return;
     highlight = c;
     playing = false;
-    job.playhead = at ?? p.contours[c]?.t0 ?? job.playhead;
+    // `at` counts in the program checked, which begins without the way to a rest job.
+    const t0 = p.contours[c]?.t0;
+    job.playhead = t0 === undefined ? job.playhead : t0 + (at === undefined ? 0 : at - (job.program?.contours[c]?.t0 ?? at));
   }
 </script>
 
@@ -168,7 +170,7 @@
             job.resumedAt ? tx.resumedFrom(job.resumedAt) : '',
             job.resumedAt ? tx.contoursLeft(p.contours.length) : tx.contours(p.contours.length),
             job.rotation ? tx.rotated(num(job.rotation, 2)) : '',
-            job.resumedAt ? tx.exactRest : tx.exact,
+            job.resumedAt ? (job.showsWay ? tx.exactRest : tx.exactRestLater) : tx.exact,
           ]
             .filter(Boolean)
             .join(' · ')}

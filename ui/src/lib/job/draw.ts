@@ -244,6 +244,18 @@ export function drawProgram(canvas: HTMLCanvasElement, p: Program, o: DrawOption
 
   // Frame the job; with a known work offset, show the table around it.
   const view: Box = { ...p.bounds };
+  // With the playhead's marker also the way to the job: the marker starts there.
+  if (o.head) {
+    for (const mv of p.moves) {
+      if (mv.line) break;
+      for (const [x, y] of [mv.from, mv.to]) {
+        view.minX = Math.min(view.minX, x);
+        view.minY = Math.min(view.minY, y);
+        view.maxX = Math.max(view.maxX, x);
+        view.maxY = Math.max(view.maxY, y);
+      }
+    }
+  }
   if (o.ghost?.bounds) {
     view.minX = Math.min(view.minX, o.ghost.bounds.minX);
     view.minY = Math.min(view.minY, o.ghost.bounds.minY);

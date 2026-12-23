@@ -66,7 +66,7 @@
 
   /** The preview at the contour to go on with; another one can be picked there. */
   function pick() {
-    const c = job.program?.contours[i.index ?? 0];
+    const c = job.shown?.contours[i.index ?? 0];
     if (c) job.playhead = c.t0;
     onsimulate();
   }

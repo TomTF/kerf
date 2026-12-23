@@ -72,7 +72,7 @@
 {#if p && r}
   <section class="runview" aria-label={t.label}>
     <div class="stage">
-      <JobPreview program={p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} {locked} sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })} mark={current != null ? m().jobPreview.contour(current + 1) : null} corner {zoom} {whole} label={t.picture} />
+      <JobPreview program={job.shown ?? p} t={job.sentT} wco={job.wco} ghost={job.fullProgram} {current} {torch} {locked} sheet={sheetForJob(plate.sheet, { fromSheet: job.origin?.kind === 'sheet', rotation: job.rotation })} mark={current != null ? m().jobPreview.contour(current + 1) : null} corner {zoom} {whole} label={t.picture} />
       <div class="zoomstrip" role="group" aria-label={tb.view}>
         <button type="button" aria-label={tb.zoomIn} onclick={() => zoomBy(1.5)}>+</button>
         <button type="button" aria-label={tb.zoomOut} onclick={() => zoomBy(1 / 1.5)}>−</button>

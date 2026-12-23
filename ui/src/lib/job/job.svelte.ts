@@ -8,7 +8,7 @@ import { machine } from '../machine.svelte';
 import { TRAVEL } from '../machine-limits';
 import { notice } from '../notice.svelte';
 import { RestWatch } from '../rest-watch';
-import { approachLines } from './approach';
+import { approachLines, shownWay, type ApproachFacts } from './approach';
 import { checkProgram, type Finding } from './checks';
 import { frameLines } from './frame';
 import { readProgram, sendableLine, type Program, type Vec3 } from './program';
@@ -157,6 +157,35 @@ class JobStore {
   fullProgram = $derived<Program | null>(
     this.full ? readProgram(rotateProgram(this.full.text, this.rotation).text, { wco: this.wco ?? undefined }) : null,
   );
+  #torchPlace(): Vec3 | null {
+    const at = machine.status?.mpos;
+    return at && this.wco ? [at.x - this.wco[0], at.y - this.wco[1], at.z - this.wco[2]] : null;
+  }
+  /** Where the torch stood when the last job run started (work X/Y/Z). */
+  #ranFrom = $state<Vec3 | null>(null);
+  #stoodAt = '';
+  /** Where the torch stands (work X/Y/Z, whole mm); while it moves, where it stood before. */
+  #standsAt = $derived.by(() => {
+    const at = this.#torchPlace();
+    if (!at) return (this.#stoodAt = '');
+    if (machine.status?.state.kind === 'idle' || !this.#stoodAt) this.#stoodAt = at.map(Math.round).join();
+    return this.#stoodAt;
+  });
+  /**
+   * `program` as the pictures show it: a rest job begins with the way Kerf puts before it, from
+   * where the torch stands (once it was started, from where it stood then). Its lines are the same.
+   */
+  shown = $derived.by<Program | null>(() => {
+    if (!this.program || this.resumedAt < 2) return this.program;
+    // The way round the parts needs the CAM core.
+    void plate.ready;
+    const ran = this.#jobBusy || this.#lastJob;
+    const at = ran ? this.#ranFrom : this.#standsAt ? (this.#standsAt.split(',').map(Number) as Vec3) : null;
+    const way = shownWay(this.program, this.#restFacts, at);
+    return way ? readProgram(this.effectiveText, { wco: this.wco ?? undefined, way }) : this.program;
+  });
+  /** `shown` begins where the torch stands; false while nobody knows where that is. */
+  showsWay = $derived(this.shown?.moves[0]?.line === 0);
   checks = $derived(
     this.program
       ? checkProgram(this.program, this.wco, this.fullProgram && this.resumedAt > 1 ? { program: this.fullProgram, count: this.resumedAt - 1 } : undefined)
@@ -188,13 +217,11 @@ class JobStore {
   /** A job run of the loaded job is on (not a frame or probe test, nor a job taken over). */
   #jobBusy = $derived(this.kind === 'job' && this.busy && !this.adopted);
 
-  /** Program time up to the last accepted line of the job run, for drawing progress (also where it ended). */
+  /** Time in `shown` up to the last accepted line of the job run, for drawing progress (also where it ended). */
   sentT = $derived.by(() => {
-    if (!this.program) return 0;
-    if (this.#jobBusy) return timeAtLine(this.program, this.currentLine);
-    const last = this.#lastJob;
-    if (!last) return 0;
-    return last.end === 'done' ? Infinity : timeAtLine(this.program, last.line);
+    const line = this.#jobBusy ? this.currentLine : (this.#lastJob?.line ?? 0);
+    if (!this.#jobBusy && this.#lastJob?.end === 'done') return Infinity;
+    return this.shown && line ? timeAtLine(this.shown, line) : 0;
   });
 
   /** The running job in numbers (contour, share, time left); null unless a job runs. */
@@ -566,7 +593,10 @@ class JobStore {
     if (!this.program || this.errors.length || this.run === 'running' || this.run === 'detached' || machine.offsetPending || !this.wco) return;
     // The panel checks this too, but a start can come late (after the THC set point was awaited).
     if (machine.link !== 'connected' || machine.stale || machine.status?.state.kind !== 'idle') return;
-    const lines: string[] = [JOB_PREAMBLE, ...this.#approach()];
+    const from = this.#torchPlace();
+    const facts = this.#restFacts;
+    const lines: string[] = [JOB_PREAMBLE, ...(facts && from ? approachLines({ ...facts, from: [from[0], from[1]] }) : [])];
+    this.#ranFrom = from;
     const sourceLine = lines.map(() => 0);
     this.effectiveText.split(/\r?\n/).forEach((raw, i) => {
       const line = sendableLine(raw);
@@ -577,21 +607,11 @@ class JobStore {
     await this.#send(lines, sourceLine, machine.sd === 'ready' ? 'sd' : 'stream', 'job');
   }
 
-  /** Before a rest job: the way from where the torch stands to its first place, round the free parts. */
-  #approach(): string[] {
-    const at = machine.status?.mpos;
-    if (!this.program || !this.fullProgram || !this.wco || !at || this.resumedAt < 2) return [];
+  /** What the way to a rest job goes by (from where the torch stands, round the free parts); null for a whole job. */
+  get #restFacts(): Omit<ApproachFacts, 'from'> | null {
+    if (!this.program || !this.fullProgram || !this.wco || this.resumedAt < 2) return null;
     const { rapidClearance, torchRadius, slatSpacing } = plate.options;
-    return approachLines({
-      program: this.program,
-      full: this.fullProgram,
-      resumedAt: this.resumedAt,
-      from: [at.x - this.wco[0], at.y - this.wco[1]],
-      wco: this.wco,
-      air: rapidClearance,
-      torchRadius,
-      slatSpacing,
-    });
+    return { program: this.program, full: this.fullProgram, resumedAt: this.resumedAt, wco: this.wco, air: rapidClearance, torchRadius, slatSpacing };
   }
 
   /**
