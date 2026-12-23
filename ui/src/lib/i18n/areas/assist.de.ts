@@ -192,6 +192,10 @@ export const assistDe = {
     otherAnswer: 'Andere Antwort',
     answer: 'Antwort',
     send: 'Senden',
+    dictate: 'Diktieren',
+    /** In Einstellungen, where a microphone is there. */
+    dictateGoes: 'Beim Diktieren hört Windows zu, nicht Kerf. Windows nutzt dafür meist das Internet.',
+    dictateFailed: 'Die Spracheingabe ging nicht auf. Tippe ins Textfeld und versuch es noch einmal.',
     askHint: 'Kerf fragt nach, statt zu raten, wenn ein Maß fehlt.',
     /** A change to the proposal that did not work. */
     changeStays: 'Der Vorschlag ist noch wie vorher.',

@@ -4,10 +4,12 @@
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
 //! A page for the phone is served in the own network by `phone.rs`, for photos and words only.
+//! `dictate.rs` opens the voice typing of Windows for a text field.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
 //! Texts for the operator follow the language set with `set_language` (German until then).
 
 mod ai;
+mod dictate;
 mod fonts;
 mod machine;
 mod phone;
@@ -55,6 +57,7 @@ pub fn run() {
             phone::phone_hide,
             phone::phone_stop,
             phone::phone_forget,
+            dictate::dictate,
             set_language,
         ])
         .setup(|app| {

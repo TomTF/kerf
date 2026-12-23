@@ -5,6 +5,7 @@
    */
   import { onMount, untrack } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
+  import Dictate from '../../lib/components/Dictate.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import ThinkingLine from '../../lib/components/ThinkingLine.svelte';
 
@@ -140,7 +141,9 @@
           <Button label={t.phone.drop} onclick={() => phone.drop()}><Icon name="close" size={18} /></Button>
         </div>
       {/if}
-      <textarea class:short={describe.photo} class:line={describe.photo && phone.waiting} bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={describe.photo ? t.photo.example : t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
+      <Dictate>
+        <textarea class:short={describe.photo} class:line={describe.photo && phone.waiting} bind:value={describe.text} rows="4" maxlength="2000" aria-label={t.title} placeholder={describe.photo ? t.photo.example : t.example} onkeydown={(e) => enter(e, () => describe.start())} use:focus></textarea>
+      </Dictate>
       {#if describe.photo}
         <PhotoBox photo={describe.photo} onremove={() => describe.detach()} />
 
@@ -184,7 +187,9 @@
         {/if}
         {#if typing || !describe.question.answers.length}
           <form class="reply" onsubmit={(e) => (e.preventDefault(), describe.answer(reply))}>
-            <input bind:value={reply} maxlength="300" aria-label={t.answer} placeholder={t.answer} autocomplete="off" use:focus />
+            <Dictate>
+              <input bind:value={reply} maxlength="300" aria-label={t.answer} placeholder={t.answer} autocomplete="off" use:focus />
+            </Dictate>
             <Button type="submit" disabled={!reply.trim()}>{t.send}</Button>
           </form>
         {/if}
@@ -366,6 +371,9 @@
   .reply {
     display: flex;
     gap: var(--space-2);
+  }
+  .reply > :global(.dictate) {
+    flex: 1;
   }
   .row {
     margin-left: calc(-1 * var(--space-4));

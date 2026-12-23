@@ -8,6 +8,7 @@
   import { PROVIDERS, type Provider } from '../../assist/backend';
   import { probe } from '../../assist/probe.svelte';
   import { SAMPLES } from '../../assist/samples';
+  import { dictation } from '../../dictation/dictation.svelte';
   import { assist } from '../../assist/settings.svelte';
   import { failureText, reach, whoText } from '../../assist/words';
   import { locale, m } from '../../i18n/i18n.svelte';
@@ -138,6 +139,7 @@
     </div>
     <!-- Before the key: what it is for, and what goes there. -->
     {#if p && (!own || assist.address(p))}<p class="hint">{reach() === 'internet' ? t.sent.internet(who) : t.sent[reach()]}</p>{/if}
+    {#if p && dictation.available}<p class="hint">{t.dictateGoes}</p>{/if}
   </section>
 
   {#if p}

@@ -14,6 +14,7 @@ const T = {
     example: 'z. B. Löcher für M8',
     wordsOnly: 'Teil beschreiben',
     exampleOnly: 'Geht auch ohne Foto, z. B. Ring 200 außen, 120 innen',
+    speak: 'Diktieren: Mikrofon der Tastatur antippen',
     send: 'Senden',
     sending: 'Wird gesendet …',
     looking: 'Verbinde …',
@@ -39,6 +40,7 @@ const T = {
     example: 'e.g. holes for M8',
     wordsOnly: 'Describe the part',
     exampleOnly: 'Works without a photo too, e.g. ring 200 outside, 120 inside',
+    speak: 'To dictate, tap the microphone on the keyboard',
     send: 'Send',
     sending: 'Sending …',
     looking: 'Connecting …',
@@ -191,6 +193,8 @@ $('remove').onclick = () => {
   show();
 };
 $('words').oninput = show;
+// Tapped, it opens the keyboard it speaks of.
+$('speak').onclick = () => $('words').focus();
 $('send').onclick = send;
 $('again').onclick = () => at('write');
 // The phone was in a pocket meanwhile, or the code was scanned again.

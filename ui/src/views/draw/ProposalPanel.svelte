@@ -5,6 +5,7 @@
    * changed there, what came from the text, a change in words, and "Verwerfen" or "Übernehmen".
    */
   import Button from '../../lib/components/Button.svelte';
+  import Dictate from '../../lib/components/Dictate.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import PhotoBox from './PhotoBox.svelte';
@@ -257,8 +258,10 @@
       </div>
     {:else if changing}
       <form onsubmit={(e) => (e.preventDefault(), send())}>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input bind:value={change} maxlength="500" aria-label={t.changeTitle} placeholder={t.changeExample} autocomplete="off" autofocus />
+        <Dictate>
+          <!-- svelte-ignore a11y_autofocus -->
+          <input bind:value={change} maxlength="500" aria-label={t.changeTitle} placeholder={t.changeExample} autocomplete="off" autofocus />
+        </Dictate>
         <div class="pair">
           <Button onclick={() => ((changing = false), (describe.changing = null))}>{m().common.cancel}</Button>
           <Button type="submit" variant="primary" disabled={!change.trim()}>{t.changeSend}</Button>

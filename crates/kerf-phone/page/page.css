@@ -156,7 +156,7 @@ figure {
 #picture {
   display: block;
   width: 100%;
-  max-height: 46dvh;
+  max-height: 34dvh;
   object-fit: contain;
   background: var(--field);
   border: 1px solid var(--border);
@@ -181,6 +181,26 @@ label {
   margin: 24px 0 8px;
   color: var(--text-muted);
   font-size: 15px;
+}
+/* Dictation is the keyboard's: over plain HTTP no browser lets a page listen. Only where there is such a keyboard. */
+#speak {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+#speak svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+@media (pointer: coarse) {
+  #speak {
+    display: flex;
+  }
 }
 textarea {
   width: 100%;
