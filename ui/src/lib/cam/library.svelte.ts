@@ -2,7 +2,7 @@
  * Saved parts: a template with its numbers, or an imported shape, under a name. Kept in
  * localStorage for now (later a file in the app's data folder).
  */
-import type { Sketch } from '../sketch/model';
+import { validContour, type Sketch } from '../sketch/model';
 import type { Template, TextOptions } from './types';
 
 /** Text part as typed: the options and the font, by file key and by the name stored in it. */
@@ -62,7 +62,7 @@ function validSketch(k: unknown): boolean {
     (e) =>
       obj(e) &&
       num(e.id) &&
-      ((e.kind === 'line' && num(e.a) && num(e.b)) || (e.kind === 'arc' && num(e.c) && num(e.a) && num(e.b)) || (e.kind === 'circle' && num(e.c) && num(e.r))),
+      ((e.kind === 'line' && num(e.a) && num(e.b)) || (e.kind === 'arc' && num(e.c) && num(e.a) && num(e.b)) || (e.kind === 'circle' && num(e.c) && num(e.r)) || (e.kind === 'path' && validContour(e))),
   );
   const cons = k.cons.every((c) => obj(c) && num(c.id) && typeof c.kind === 'string' && num(c.e) && (c.f === undefined || num(c.f)) && (c.value === undefined || num(c.value)));
   return pts && ents && cons;

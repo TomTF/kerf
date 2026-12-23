@@ -3,7 +3,7 @@
  * the words, and every number in the words the drawing does not show, becomes a row to tick
  * before the proposal can be taken over. It errs towards one row too many.
  */
-import { boxOf, fieldOf, fieldsOf, places, shapeAt, type Field, type Plan, type Shape } from './plan';
+import { boxOf, fieldOf, fieldsOf, isFree, places, shapeAt, type Field, type Plan, type Shape } from './plan';
 
 /** A number in the text: `values` in mm (or plain), one for each way to read it. */
 export interface Num {
@@ -27,6 +27,8 @@ export type Row =
   | { kind: 'unsaid'; refs: Ref[] }
   /** Sides or corner radii of a polygon outline or cutout that are not in the text. */
   | { kind: 'sides'; shape: number; values: number[] }
+  /** A free shape: how it runs is the model's own, to be looked at as a whole. Its overall size. */
+  | { kind: 'free'; shape: number; w: number; h: number }
   /** Places left out, though the text does not speak of it. */
   | { kind: 'skipped'; shape: number }
   /** A number of the text that the drawing does not show. */
@@ -173,6 +175,12 @@ function regular(s: Shape): number[] {
   return [R, 2 * R, flat, 2 * flat, l[0]!];
 }
 
+/** Width and height of a shape as it lies. */
+const extent = (s: Shape) => {
+  const b = boxOf(s);
+  return { w: b.maxX - b.minX, h: b.maxY - b.minY };
+};
+
 /** Compares a plan with the words it came from. */
 export function review(plan: Plan, text: string): Review {
   const nums = numbersIn(text);
@@ -237,7 +245,8 @@ export function review(plan: Plan, text: string): Review {
       if (ok) (inText(field === 'columns' || field === 'rows' ? [v] : vs) ? said : follows).push(refs[0]!);
       else rows.push({ kind: 'unsaid', refs });
     }
-    if (s.kind === 'polygon') {
+    if (isFree(s)) rows.push({ kind: 'free', shape: i, ...extent(s) });
+    else if (s.kind === 'polygon') {
       const reg = regular(s);
       if (!(reg.length && inText(reg))) {
         const known = nums.filter((n) => !n.thread).flatMap((n) => n.values);
@@ -253,7 +262,9 @@ export function review(plan: Plan, text: string): Review {
 
   // What the text says and the drawing does not show.
   const box = boxOf(plan.outline);
-  const all: number[] = [box.maxX - box.minX, box.maxY - box.minY, ...means.flatMap((x) => [...x.values()].flat()), ...shapes.flatMap((s) => (s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s), s.points.length] : []))];
+  // Of a free shape only its size counts: among all its differences any number would be found.
+  const ofPolygons = shapes.flatMap((s) => (isFree(s) ? Object.values(extent(s)) : s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s), s.points.length] : []));
+  const all: number[] = [box.maxX - box.minX, box.maxY - box.minY, ...means.flatMap((x) => [...x.values()].flat()), ...ofPolygons];
   const count = plan.cutouts.map(places);
   all.push(count.reduce((a, b) => a + b, 0), ...shapes.slice(1).map((s) => shapes.slice(1).reduce((n, o) => n + (o.kind === s.kind && near(o.diameter, s.diameter) && near(o.width, s.width) && near(o.height, s.height) ? places(o) : 0), 0)));
   // Two circles inside one another are often given by the width of the ring.

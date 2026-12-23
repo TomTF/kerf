@@ -4,7 +4,8 @@ import { bounds, isHelp, repair } from '../sketch/model';
 import { check, cutSegments } from '../sketch/pattern';
 import { freedom, solve } from '../sketch/solve';
 import { build } from './build';
-import { places, readAnswer, shape, type Plan, type Shape } from './plan';
+import { drawPlan } from './check';
+import { places, readAnswer, shape, sizeOf, type Plan, type Shape } from './plan';
 
 beforeAll(async () => {
   const fs = 'node:fs';
@@ -69,6 +70,21 @@ describe('a plan drawn as a sketch', () => {
     drawn(shape({ kind: 'polygon', points: Array.from({ length: 6 }, (_, i) => ({ x: 50 * Math.cos((i * Math.PI) / 3), y: 50 * Math.sin((i * Math.PI) / 3), r: 0 })) }), [hole(0, 0, 20)]);
   });
 
+  it('soft corners make a free contour, as large as planned, whatever the number of its corners', () => {
+    const outline = { ...shape({ kind: 'polygon' }), points: [{ x: 0, y: 0, r: 0 }, { x: 80, y: 0, r: -3 }, { x: 90, y: 50, r: -1 }, { x: 30, y: 70, r: 4 }] };
+    const a = readAnswer(JSON.stringify({ question: '', answers: [], name: 'Blatt', outline, cutouts: [], assumptions: [], missing: [] }));
+    if (a.kind !== 'plan') throw new Error('no plan');
+    expect(a.plan.outline.points.map((p) => p.r)).toEqual([0, -1, -1, 4]);
+    const drawn = drawPlan(a.plan);
+    if ('why' in drawn) throw new Error(drawn.why);
+    const s = drawn.sketch;
+    expect(s.ents).toMatchObject([{ kind: 'path', r: [0, 'soft', 'soft', 4] }]);
+    const b = bounds(s)!;
+    expect(b.maxX - b.minX).toBeCloseTo(90, 2);
+    expect(b.maxY - b.minY).toBeCloseTo(70, 2);
+    // Soft corners take something off, as the sketch draws it.
+    expect(sizeOf(a.plan.outline).area).toBeLessThan(4300);
+  });
   it('a flange with its bolt circle as a pattern, the hole at the upper right left out', () => {
     const { s } = drawn(shape({ kind: 'circle', diameter: 350 }), [hole(0, 0, 100), hole(0, 0, 26, { kind: 'circle', count: 8, diameter: 240, start: 0, skip: [1] })]);
     expect(s.pats).toMatchObject([{ kind: 'circle', n: 8, skip: [1] }]);

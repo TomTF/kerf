@@ -4,6 +4,7 @@
  * corner stays closed when the solver moves things.
  */
 import type { SketchSeg } from '../cam/types';
+import { contourSegs, segDistance, segLength, segReach, type Contour } from './contour';
 
 export interface Pt {
   id: number;
@@ -16,7 +17,13 @@ export type Ent =
   | { id: number; kind: 'line'; a: number; b: number; help?: true }
   /** Counter-clockwise from `a` to `b` around the centre `c`. */
   | { id: number; kind: 'arc'; c: number; a: number; b: number }
-  | { id: number; kind: 'circle'; c: number; r: number };
+  | { id: number; kind: 'circle'; c: number; r: number }
+  /** A free contour (contour.ts): closed, held by its corners alone; it takes no sizes or conditions. */
+  | ({ id: number; kind: 'path' } & Contour);
+
+/** What sizes and conditions can be put on. */
+export type Sized = Exclude<Ent, { kind: 'path' }>;
+export type Path = Extract<Ent, { kind: 'path' }>;
 
 export type Con =
   | { id: number; kind: 'horizontal' | 'vertical'; e: number }
@@ -105,6 +112,9 @@ export interface Sketch {
   discs?: true;
 }
 
+/** Corners of free contours: they stay where they are put, no condition moves them. */
+export const contourPoints = (s: Sketch): Set<number> => new Set(s.ents.flatMap((e) => (e.kind === 'path' ? e.v : [])));
+
 /** A helper line: drawn dashed, carries sizes, never cut. */
 export const isHelp = (e: Ent): boolean => e.kind === 'line' && e.help === true;
 
@@ -141,13 +151,14 @@ export function addCon(s: Sketch, c: New<Con>): number {
 /** Drops what refers to missing points or entities (a sketch read from storage). */
 export function repair(s: Sketch): Sketch {
   const pts = new Set(s.pts.map((p) => p.id));
-  s.ents = s.ents.filter((e) => pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
+  s.ents = s.ents.filter((e) => (e.kind !== 'path' || validContour(e)) && pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
   for (const e of s.ents) if (e.kind === 'line' && e.help !== undefined && e.help !== true) delete e.help;
   if (s.holes !== undefined && s.holes !== true) delete s.holes;
   if (s.discs !== undefined && s.discs !== true) delete s.discs;
   if (s.ref !== undefined && !(typeof s.ref === 'number' && pts.has(s.ref))) delete s.ref;
   const ents = new Set(s.ents.map((e) => e.id));
-  s.cons = s.cons.filter((c) => ents.has(c.e) && (!('f' in c) || ents.has(c.f)));
+  const sized = new Set(s.ents.filter((e) => e.kind !== 'path').map((e) => e.id));
+  s.cons = s.cons.filter((c) => sized.has(c.e) && (!('f' in c) || sized.has(c.f)));
   const pats = Array.isArray(s.pats) ? (s.pats as unknown[]) : [];
   s.pats = [];
   for (const p of pats) {
@@ -162,6 +173,13 @@ export function repair(s: Sketch): Sketch {
     s.pats.push(ok);
   }
   return s;
+}
+
+/** A stored contour as it can be drawn: three corners or more, a radius and a side for each. */
+export function validContour(e: { v?: unknown; r?: unknown; b?: unknown }): boolean {
+  const list = (x: unknown): x is number[] => Array.isArray(x) && x.every((k) => typeof k === 'number' && Number.isFinite(k));
+  const rounds = Array.isArray(e.r) && e.r.every((r) => r === 'soft' || (typeof r === 'number' && Number.isFinite(r) && r >= 0)) ? e.r.length : -1;
+  return list(e.v) && list(e.b) && e.v.length >= 3 && new Set(e.v).size === e.v.length && rounds === e.v.length && e.b.length === e.v.length;
 }
 
 /** Most places one pattern may have. */
@@ -229,12 +247,25 @@ export function mergePoints(s: Sketch, from: number, to: number) {
       e.c = swap(e.c);
       e.a = swap(e.a);
       e.b = swap(e.b);
-    } else e.c = swap(e.c);
+    } else if (e.kind === 'circle') e.c = swap(e.c);
+    else {
+      const at = e.v.indexOf(from);
+      // Onto a corner of its own: that one stays, the merged one goes.
+      if (at >= 0 && e.v.includes(to)) dropCorner(e, at);
+      else e.v = e.v.map(swap);
+    }
   }
   for (const p of s.pats) if (p.kind === 'circle' && typeof p.about === 'number') p.about = swap(p.about);
   if (s.ref !== undefined) s.ref = swap(s.ref);
-  for (const e of s.ents.filter((x) => x.kind !== 'circle' && x.a === x.b)) removeEnt(s, e.id);
+  for (const e of s.ents.filter((x) => (x.kind === 'path' ? x.v.length < 3 : x.kind !== 'circle' && x.a === x.b))) removeEnt(s, e.id);
   s.pts = s.pts.filter((p) => p.id !== from);
+}
+
+/** Takes a corner out of a contour: its two sides become one straight one. */
+export function dropCorner(e: Path, i: number) {
+  const o = (i + e.v.length - 1) % e.v.length;
+  e.b[o] = 0;
+  for (const list of [e.v, e.r, e.b]) list.splice(i, 1);
 }
 
 /**
@@ -259,7 +290,15 @@ export function removeEnt(s: Sketch, id: number) {
 }
 
 export function pointsOf(e: Ent): number[] {
+  if (e.kind === 'path') return e.v;
   return e.kind === 'line' ? [e.a, e.b] : e.kind === 'arc' ? [e.c, e.a, e.b] : [e.c];
+}
+
+/** The lines and arcs of a contour as drawn. */
+export function pathSegs(s: Sketch, e: Path): SketchSeg[] {
+  const own = new Set(e.v);
+  const at = new Map(s.pts.filter((p) => own.has(p.id)).map((p) => [p.id, p]));
+  return contourSegs((id) => at.get(id)!, e);
 }
 
 export function radius(s: Sketch, e: Ent): number {
@@ -308,7 +347,7 @@ export type GapKind = 'centres' | 'centre-line' | 'lines';
  * between them). For a line it is positive on the left of its direction. Shared by the solver
  * and the panel, so both measure the same.
  */
-export function gapValue(P: (id: number) => { x: number; y: number }, e: Ent, f: Ent): { kind: GapKind; d: number } {
+export function gapValue(P: (id: number) => { x: number; y: number }, e: Sized, f: Sized): { kind: GapKind; d: number } {
   if (e.kind !== 'line' && f.kind !== 'line') {
     const m = P(e.c);
     const q = P(f.c);
@@ -333,7 +372,7 @@ export function gapValue(P: (id: number) => { x: number; y: number }, e: Ent, f:
  * parallel and do not meet.
  */
 export function gap(s: Sketch, e: Ent, f: Ent): { kind: GapKind; value: number; side: 1 | -1 } | null {
-  if (e.id === f.id) return null;
+  if (e.id === f.id || e.kind === 'path' || f.kind === 'path') return null;
   if (e.kind === 'line' && f.kind === 'line') {
     if ([e.a, e.b].some((p) => p === f.a || p === f.b)) return null;
     const [p, q, r, t] = [e.a, e.b, f.a, f.b].map((id) => point(s, id)) as [Pt, Pt, Pt, Pt];
@@ -345,7 +384,7 @@ export function gap(s: Sketch, e: Ent, f: Ent): { kind: GapKind; value: number; 
 }
 
 /** Where a distance is drawn: from the middle of `f` (or a centre) square onto the line, or centre to centre. */
-export function gapEnds(s: Sketch, e: Ent, f: Ent): { from: { x: number; y: number }; to: { x: number; y: number }; foot?: { a: Pt; b: Pt } } {
+export function gapEnds(s: Sketch, e: Sized, f: Sized): { from: { x: number; y: number }; to: { x: number; y: number }; foot?: { a: Pt; b: Pt } } {
   if (e.kind !== 'line' && f.kind !== 'line') return { from: point(s, e.c), to: point(s, f.c) };
   const line = e.kind === 'line' ? e : (f as Line);
   const other = line === e ? f : e;
@@ -380,6 +419,7 @@ export function length(s: Sketch, e: Ent): number {
     return Math.hypot(b.x - a.x, b.y - a.y);
   }
   if (e.kind === 'arc') return radius(s, e) * sweep(s, e);
+  if (e.kind === 'path') return pathSegs(s, e).reduce((a, x) => a + segLength(x), 0);
   return 2 * Math.PI * e.r;
 }
 
@@ -389,6 +429,10 @@ export function middle(s: Sketch, e: Ent): { x: number; y: number } {
     const a = point(s, e.a);
     const b = point(s, e.b);
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+  if (e.kind === 'path') {
+    const b = bounds({ ...s, ents: [e] })!;
+    return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   }
   const c = point(s, e.c);
   if (e.kind === 'circle') return { x: c.x + e.r * Math.SQRT1_2, y: c.y + e.r * Math.SQRT1_2 };
@@ -409,6 +453,7 @@ export function distance(s: Sketch, e: Ent, x: number, y: number): number {
     const t = l2 ? Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)) : 0;
     return Math.hypot(x - a.x - dx * t, y - a.y - dy * t);
   }
+  if (e.kind === 'path') return Math.min(...pathSegs(s, e).map((g) => segDistance(g, x, y)));
   const c = point(s, e.c);
   const r = radius(s, e);
   const d = Math.abs(Math.hypot(x - c.x, y - c.y) - r);
@@ -440,7 +485,8 @@ export function toSegments(s: Sketch): SketchSeg[] {
       const a = point(s, e.a);
       const b = point(s, e.b);
       out.push({ a: [a.x, a.y], z: [b.x, b.y], b: Math.tan(sweepOf(point(s, e.c), a, b) / 4) });
-    } else {
+    } else if (e.kind === 'path') out.push(...contourSegs((id) => point(s, id), e));
+    else {
       const c = point(s, e.c);
       out.push({ a: [c.x - e.r, c.y], z: [c.x + e.r, c.y], b: 1 });
       out.push({ a: [c.x + e.r, c.y], z: [c.x - e.r, c.y], b: 1 });
@@ -449,7 +495,7 @@ export function toSegments(s: Sketch): SketchSeg[] {
   return out;
 }
 
-/** Box around everything drawn, or null for an empty sketch. */
+/** Box around everything drawn, or null for an empty sketch. Of an arc only what is drawn counts, not its whole circle. */
 export function bounds(s: Sketch): { minX: number; minY: number; maxX: number; maxY: number } | null {
   if (s.ents.length === 0) return null;
   let b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
@@ -459,9 +505,11 @@ export function bounds(s: Sketch): { minX: number; minY: number; maxX: number; m
   for (const e of s.ents) {
     if (e.kind === 'line') {
       for (const id of [e.a, e.b]) add(point(s, id).x, point(s, id).y);
+    } else if (e.kind !== 'circle') {
+      for (const g of toSegments({ ...s, ents: [e] })) for (const q of segReach(g)) add(q.x, q.y);
     } else {
       const c = point(s, e.c);
-      const r = radius(s, e);
+      const r = e.r;
       add(c.x - r, c.y - r);
       add(c.x + r, c.y + r);
     }
@@ -474,7 +522,7 @@ export function possible(s: Sketch, sel: number[]): ConKind[] {
   const es = sel.map((id) => entity(s, id)).filter((e): e is Ent => !!e);
   const [e, f] = es;
   if (es.length === 1 && e?.kind === 'line') return ['horizontal', 'vertical'];
-  if (es.length !== 2 || !e || !f) return [];
+  if (es.length !== 2 || !e || !f || e.kind === 'path' || f.kind === 'path') return [];
   const lines = (e.kind === 'line' ? 1 : 0) + (f.kind === 'line' ? 1 : 0);
   if (lines === 2) return ['equal', 'parallel', 'perpendicular'];
   if (lines === 1) return ['tangent'];

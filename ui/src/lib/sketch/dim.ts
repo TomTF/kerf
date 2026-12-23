@@ -6,8 +6,9 @@
 import { gap, type Ent, type Sketch } from './model';
 import type { SizeField, SizeTap } from './sketch.svelte';
 
-/** The size an element has of its own. */
-export function ownField(e: Ent): SizeField {
+/** The size an element has of its own; a free contour has none. */
+export function ownField(e: Ent): SizeField | null {
+  if (e.kind === 'path') return null;
   return e.kind === 'line' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
 }
 
@@ -36,7 +37,10 @@ export function dimTap(s: Sketch, first: number | null, id: number | null): DimS
   if (!e) return { first: null, select: [], open: null, none: false };
   const a = ent(first);
   if (!a) return { first: e.id, select: [e.id], open: null, none: false };
-  if (a.id === e.id) return { first: null, select: [e.id], open: { ids: [e.id], field: ownField(e) }, none: false };
+  if (a.id === e.id) {
+    const own = ownField(e);
+    return { first: null, select: [e.id], open: own && { ids: [e.id], field: own }, none: false };
+  }
   const field = pairField(s, a, e);
   if (!field) return { first: e.id, select: [e.id], open: null, none: true };
   return { first: null, select: [a.id, e.id], open: { ids: [a.id, e.id], field }, none: false };

@@ -2,19 +2,23 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, overCap, roomFor, addEnt, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type RowDir, type Sketch } from './model';
+import { addCon, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type Path, type RowDir, type Sketch } from './model';
 import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
+import type { Round } from './contour';
+import { addCorner, contourAt, makeFree, placeAt, removeCorner, resize, soften } from './free';
 
-/** `dim`: "Bemaßen", a size of one element or between two (dim.ts). */
-export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'dim';
+/** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). */
+export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim';
 
 /** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
-export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance';
+export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance' | 'left' | 'bottom' | 'width' | 'height';
 export interface SizeTap {
   ids: number[];
   field: SizeField;
+  /** A corner of a free contour: the size is its own. */
+  corner?: number;
 }
 
 const KEY = 'kerf.sketch';
@@ -54,6 +58,9 @@ export class SketchStore {
   lineFor = $state<number | null>(null);
   /** The reference point waits for a tap on an element ("Bezug ändern"). */
   refFor = $state(false);
+  /** In a free contour: the corner chosen, or the spot on a side where one can be added. */
+  #corner = $state<number | null>(null);
+  #spot = $state<{ x: number; y: number } | null>(null);
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
@@ -274,10 +281,105 @@ export class SketchStore {
 
   /** Selects exactly these entities (a size tapped, "Zeigen"). */
   pick(ids: number[]) {
+    this.#corner = null;
+    this.#spot = null;
     this.sel = ids.filter((id) => entity(this.s, id)).slice(this.multi ? -MANY : -2);
     this.copy = null;
     this.panel = null;
     this.message = null;
+  }
+
+  /** The free contour chosen, when it alone is. */
+  get contour(): Path | null {
+    const e = this.sel.length === 1 ? entity(this.s, this.sel[0]!) : undefined;
+    return e?.kind === 'path' ? e : null;
+  }
+
+  /** The chosen corner of the chosen contour. */
+  get corner(): number | null {
+    return this.#corner !== null && this.contour?.v.includes(this.#corner) ? this.#corner : null;
+  }
+
+  /** Where the chosen contour was tapped, for "Ecke hier einfügen". */
+  get spot(): { x: number; y: number } | null {
+    return this.contour && this.corner === null ? this.#spot : null;
+  }
+
+  /** A tap on a corner of a free contour, or on its line at `at`. A tap that gives something else (a reference, one more element) goes to `select`. */
+  pickContour(id: number, to: { corner: number } | { x: number; y: number }) {
+    const corner = 'corner' in to ? to.corner : null;
+    if (this.refFor && corner !== null) {
+      this.refFor = false;
+      this.change((s) => void (s.ref = corner));
+      return;
+    }
+    if (this.refFor || this.lineFor !== null || this.multi) return this.select(id);
+    this.sel = [id];
+    this.copy = null;
+    this.panel = null;
+    this.message = null;
+    this.#corner = corner;
+    this.#spot = 'corner' in to ? null : { x: to.x, y: to.y };
+  }
+
+  /** "In freie Kontur umwandeln": the closed outline these elements belong to, held by its corners from now on. */
+  makeContour(of: number[] = this.sel): boolean {
+    let id: number | null = null;
+    const ok = this.change((s) => void (id = makeFree(s, of)), true);
+    this.tool = 'select';
+    if (id !== null) this.pick([id]);
+    return ok;
+  }
+
+  /** A free contour drawn corner by corner. */
+  addContour(at: { x: number; y: number }[]) {
+    let id = 0;
+    this.change((s) => {
+      const v = at.map((p) => addPoint(s, p.x, p.y));
+      id = addEnt(s, { kind: 'path', v, r: v.map(() => 0), b: v.map(() => 0) });
+    }, true);
+    this.tool = 'select';
+    this.pick([id]);
+  }
+
+  /** "Ecke hier einfügen", and chosen, so it can be moved. */
+  splitSide() {
+    const [e, at] = [this.contour, this.spot];
+    if (!e || !at) return;
+    let p: number | null = null;
+    this.change((s) => void (p = addCorner(s, e.id, at.x, at.y)), true);
+    this.#corner = p;
+    this.#spot = null;
+  }
+
+  /** Rounding or place of the chosen corner (mm, in the drawing). */
+  setCorner(to: { r?: Round; x?: number; y?: number }) {
+    const pt = this.corner;
+    if (pt === null) return;
+    this.change((s) => {
+      const e = contourAt(s, pt)!;
+      if (to.r !== undefined) e.r[e.v.indexOf(pt)] = to.r;
+      const p = point(s, pt);
+      if (to.x !== undefined) p.x = to.x;
+      if (to.y !== undefined) p.y = to.y;
+    }, true);
+  }
+
+  /** "Ecken weich runden" on the chosen contour. */
+  soften() {
+    const e = this.contour;
+    if (e) this.change((s) => soften(s, e.id), true);
+  }
+
+  /** Overall width or height of the chosen contour. */
+  setExtent(to: { w?: number; h?: number }) {
+    const e = this.contour;
+    if (e) this.change((s) => resize(s, e.id, to), true);
+  }
+
+  /** The place of a shape in a free contour, its middle from the left and the bottom. */
+  setPlace(id: number, to: { x?: number; y?: number }): boolean {
+    return this.change((s) => placeAt(s, id, to));
   }
 
   /**
@@ -303,6 +405,8 @@ export class SketchStore {
     }
     this.copy = null;
     this.panel = null;
+    this.#corner = null;
+    this.#spot = null;
     if (id === null) this.sel = [];
     else if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
     else this.sel = this.multi ? [...this.sel, id].slice(-MANY) : [id];
@@ -517,7 +621,13 @@ export class SketchStore {
     this.change((s) => void (s.discs = true), true);
   }
 
+  /** Removes what is chosen: a corner of a free contour (while more than three are left), else the elements. */
   removeSelected() {
+    const pt = this.corner;
+    if (pt !== null) {
+      if (this.contour!.v.length > 3) this.change((s) => void removeCorner(s, pt), true);
+      return;
+    }
     const ids = [...this.sel];
     this.change((s) => ids.forEach((id) => removeEnt(s, id)), true);
     this.sel = [];
@@ -625,7 +735,7 @@ export class SketchStore {
 function insideTangent(s: Sketch, e: number, f: number): boolean {
   const a = entity(s, e);
   const b = entity(s, f);
-  if (!a || !b || a.kind === 'line' || b.kind === 'line') return false;
+  if (!a || !b || a.kind === 'line' || b.kind === 'line' || a.kind === 'path' || b.kind === 'path') return false;
   const pa = point(s, a.c);
   const pb = point(s, b.c);
   return Math.hypot(pa.x - pb.x, pa.y - pb.y) < Math.max(radius(s, a), radius(s, b));

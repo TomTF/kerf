@@ -57,6 +57,8 @@
       }
       case 'sides':
         return { title: t.sides(shapeName(row.shape), row.values.map((v) => num(v, 1)).join(' · ')), why: t.unsaid, shapes: [row.shape], ref: null };
+      case 'free':
+        return { title: t.free(shapeName(row.shape), num(row.w, 1), num(row.h, 1)), why: t.freeWhy, shapes: [row.shape], ref: null };
       case 'skipped':
         return { title: t.skipped(shapeAt(p.plan, row.shape)!.repeat.skip.length), why: t.unsaid, shapes: [row.shape], ref: null };
       case 'unused':

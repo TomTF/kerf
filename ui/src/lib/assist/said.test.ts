@@ -75,6 +75,11 @@ describe('what the operator said', () => {
     expect(rows(p, '100x50 mit Löchern für M6, 20 vom Rand links und 30 vom Rand rechts, mittig')).toEqual(['1.diameter+2.diameter']);
   });
 
+  it('a free shape is one row for all of it, and a number in the text is not found among its corners', () => {
+    const zigzag = shape({ kind: 'polygon', points: Array.from({ length: 12 }, (_, i) => ({ x: (i % 2 ? 40 : 80) * Math.cos((i * Math.PI) / 6), y: (i % 2 ? 40 : 80) * Math.sin((i * Math.PI) / 6), r: 0 })) });
+    expect(rows(plan(zigzag), 'Stern 160 breit')).toEqual(['free']);
+    expect(rows(plan(zigzag), 'Stern 160 breit, Zacken 41')).toEqual(['free', '?41']);
+  });
   it('polygons: sides that follow from two numbers need no row, others do', () => {
     const l = (t: number) => shape({ kind: 'polygon', points: [[0, 0], [100, 0], [100, t], [t, t], [t, 80], [0, 80]].map(([x, y]) => ({ x: x!, y: y!, r: 0 })) });
     expect(rows(plan(l(30)), 'Winkel 100 x 80, 30 breit')).toEqual([]);

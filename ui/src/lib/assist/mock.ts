@@ -31,7 +31,16 @@ const lug = (edge: number) =>
     { label: 'Löcher', reason: 'M10 plus 1 mm Luft', shape: 1, field: 'diameter' },
   ]);
 
+/** A free shape, as a model describes one: soft corners but for the tips, hardly a level side. */
+const HORSE: [number, number, number][] = [
+  [34, 0, 0], [34, 40, -1], [28, 66, -1], [29, 92, -1], [16, 76, -1], [9, 46, -1], [0, 40, 0], [4, 70, -1], [18, 104, -1], [38, 114, -1], [95, 110, -1], [127, 118, -1], [150, 145, -1], [178, 168, 0],
+  [182, 152, -1], [200, 118, -1], [190, 106, -1], [177, 125, -1], [164, 112, -1], [150, 68, -1], [142, 38, -1], [142, 0, 0], [133, 0, 0], [134, 35, -1], [120, 64, -1], [53, 64, -1], [42, 38, -1], [44, 0, 0],
+];
+const horse = () =>
+  plan('Pferd', shape({ kind: 'polygon', points: HORSE.map(([x, y, r]) => ({ x, y, r })) }), [shape({ kind: 'circle', x: 100, y: 90, diameter: 8 })], [{ label: 'Aufhängeloch', reason: 'über dem Schwerpunkt', shape: 1, field: 'diameter' }]);
+
 function answer(text: string): string {
+  if (/Pferd|Horse/i.test(text)) return horse();
   if (/Lasche|Lug/i.test(text)) {
     const edge = /Answer: (\d+)/.exec(text);
     return edge ? lug(Number(edge[1])) : JSON.stringify({ question: 'Wie weit sind die Löcher vom Rand weg?', answers: ['20 mm', '25 mm'] });

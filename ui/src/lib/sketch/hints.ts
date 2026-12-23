@@ -4,7 +4,7 @@
  */
 import { isHelp, length, middle, point, type Con, type Ent, type Sketch } from './model';
 
-export type ElementKind = 'line' | 'horizontal' | 'vertical' | 'circle' | 'arc';
+export type ElementKind = 'line' | 'horizontal' | 'vertical' | 'circle' | 'arc' | 'path';
 
 /** A line held waagrecht or senkrecht is called so ("Senkrechte Linie"). */
 export function elementKind(s: Sketch, e: Ent): ElementKind {
@@ -45,9 +45,9 @@ export function looseEnds(s: Sketch): { pts: number[]; ents: number[] } {
   // Helper lines are open on purpose: their ends are no gap.
   const cut = s.ents.filter((e) => !isHelp(e));
   const count = new Map<number, number>();
-  for (const e of cut) if (e.kind !== 'circle') for (const p of [e.a, e.b]) count.set(p, (count.get(p) ?? 0) + 1);
+  for (const e of cut) if (e.kind !== 'circle' && e.kind !== 'path') for (const p of [e.a, e.b]) count.set(p, (count.get(p) ?? 0) + 1);
   const pts = [...count].filter(([, k]) => k % 2 === 1).map(([p]) => p);
-  const ents = cut.filter((e) => e.kind !== 'circle' && [e.a, e.b].some((p) => pts.includes(p))).map((e) => e.id);
+  const ents = cut.filter((e) => e.kind !== 'circle' && e.kind !== 'path' && [e.a, e.b].some((p) => pts.includes(p))).map((e) => e.id);
   return { pts, ents };
 }
 

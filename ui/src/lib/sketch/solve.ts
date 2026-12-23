@@ -3,7 +3,8 @@
  * little as possible, and tells which values are still open. The Jacobian is numeric (central
  * differences) but sparse: a change of one value only re-evaluates the conditions on it.
  */
-import { DEG, gapValue, isHelp, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sketch } from './model';
+import { contourTrace } from './contour';
+import { DEG, contourPoints, gapValue, isHelp, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sized, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -146,7 +147,7 @@ function residuals(s: Sketch) {
         if (!f) return 0;
         const line = e.kind === 'line' ? e : f.kind === 'line' ? f : null;
         const round = line === e ? f : e;
-        if (round.kind === 'line') return 0;
+        if (round.kind === 'line' || round.kind === 'path') return 0;
         const m = P(round.c);
         if (line && line.kind === 'line') {
           const a = P(line.a);
@@ -158,13 +159,13 @@ function residuals(s: Sketch) {
           return Math.abs(ux * (m.y - a.y) - uy * (m.x - a.x)) - rad(round);
         }
         const other = round === e ? f : e;
-        if (other.kind === 'line') return 0;
+        if (other.kind === 'line' || other.kind === 'path') return 0;
         const n = P(other.c);
         const d = Math.hypot(m.x - n.x, m.y - n.y);
         return c.inside ? d - Math.abs(rad(round) - rad(other)) : d - (rad(round) + rad(other));
       }
       case 'distance': {
-        if (!f) return 0;
+        if (!f || e.kind === 'path' || f.kind === 'path') return 0;
         const g = gapValue(P, e, f);
         return g.kind === 'centres' ? g.d - c.value : c.side * g.d - c.value;
       }
@@ -197,7 +198,7 @@ function shortest(s: Sketch): number {
   let l = Infinity;
   for (const e of s.ents) {
     if (e.kind === 'circle') l = Math.min(l, e.r);
-    else {
+    else if (e.kind !== 'path') {
       const a = pts.get(e.a);
       const b = pts.get(e.kind === 'line' ? e.b : e.c);
       if (a && b) l = Math.min(l, Math.hypot(a.x - b.x, a.y - b.y));
@@ -347,7 +348,8 @@ export interface SolveOptions {
  * the shape is carried along instead of being bent out of the way.
  */
 export function solve(s: Sketch, { fixed = new Set(), count = true, dragging = false }: SolveOptions = {}): Solved {
-  const sys = system(s, fixed);
+  const own = contourPoints(s);
+  const sys = system(s, own.size ? new Set([...fixed, ...own]) : fixed);
   const n = sys.n;
   if (n === 0) {
     const worst = largest(sys.rows.map((row) => row.f()));
@@ -467,7 +469,8 @@ export interface Freedom {
 /**
  * Separate pieces of the sketch: entities joined by a shared point or a condition. A piece that
  * lies inside another one's closed outline is a hole in it and belongs to it; while that outline
- * is still open, inside its box is enough.
+ * is still open, inside its box is enough. In a free contour a hole stays on its own: there is no
+ * side to measure it from, where it was put is where it goes.
  */
 export function pieces(s: Sketch): Ent[][] {
   const up = new Map(s.ents.map((e) => [e.id, e.id]));
@@ -503,6 +506,15 @@ export function pieces(s: Sketch): Ent[][] {
   const box = (es: Ent[]) => {
     const b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
     for (const e of es) {
+      if (e.kind === 'path') {
+        for (const p of trace(s, e)) {
+          b.minX = Math.min(b.minX, p.x);
+          b.minY = Math.min(b.minY, p.y);
+          b.maxX = Math.max(b.maxX, p.x);
+          b.maxY = Math.max(b.maxY, p.y);
+        }
+        continue;
+      }
       const c = e.kind === 'line' ? null : pts.get(e.c)!;
       const r = e.kind === 'circle' ? e.r : e.kind === 'arc' ? Math.hypot(pts.get(e.a)!.x - c!.x, pts.get(e.a)!.y - c!.y) : 0;
       for (const id of pointsOf(e)) {
@@ -526,7 +538,7 @@ export function pieces(s: Sketch): Ent[][] {
   for (const g of all) {
     // The smallest larger piece around it.
     const around = all.filter((o) => o !== g && within(g, o)).sort((a, b) => a.b.area - b.b.area)[0];
-    if (around) join(g.es[0]!.id, around.es[0]!.id);
+    if (around && ![...g.es, ...around.es].some((e) => e.kind === 'path')) join(g.es[0]!.id, around.es[0]!.id);
   }
   return groups();
 }
@@ -537,6 +549,7 @@ type XY = { x: number; y: number };
 function trace(s: Sketch, e: Ent): XY[] {
   const P = (id: number) => s.pts.find((p) => p.id === id)!;
   if (e.kind === 'line') return [P(e.a), P(e.b)];
+  if (e.kind === 'path') return contourTrace(P, e, 0.1);
   const c = P(e.c);
   const r = e.kind === 'circle' ? e.r : Math.hypot(P(e.a).x - c.x, P(e.a).y - c.y);
   const a0 = e.kind === 'circle' ? 0 : Math.atan2(P(e.a).y - c.y, P(e.a).x - c.x);
@@ -545,10 +558,10 @@ function trace(s: Sketch, e: Ent): XY[] {
   return Array.from({ length: n + 1 }, (_, k) => ({ x: c.x + r * Math.cos(a0 + (sw * k) / n), y: c.y + r * Math.sin(a0 + (sw * k) / n) }));
 }
 
-/** Whether lines and arcs close up: every end meets an even number of others. Circles are closed. */
+/** Whether lines and arcs close up: every end meets an even number of others. Circles and free contours are closed. */
 export function closed(es: Ent[]): boolean {
   const ends = new Map<number, number>();
-  for (const e of es) if (e.kind !== 'circle') for (const p of [e.a, e.b]) ends.set(p, (ends.get(p) ?? 0) + 1);
+  for (const e of es) if (e.kind !== 'circle' && e.kind !== 'path') for (const p of [e.a, e.b]) ends.set(p, (ends.get(p) ?? 0) + 1);
   return [...ends.values()].every((k) => k % 2 === 0);
 }
 
@@ -576,8 +589,9 @@ export function inside(p: XY, traces: XY[][]): boolean {
  */
 export function freedom(s: Sketch): Freedom {
   if (!s.ents.length) return { open: 0, free: [] };
-  const sys = system(s, new Set());
+  const sys = system(s, contourPoints(s));
   const n = sys.n;
+  if (n === 0) return { open: 0, free: [] };
   const v = sys.get();
   const { h, noise } = differences(s);
   const tol = threshold(noise);
@@ -590,6 +604,8 @@ export function freedom(s: Sketch): Freedom {
     return row;
   };
   for (const piece of pieces(s)) {
+    // Joined to a free contour, whose corners hold it.
+    if (piece.some((e) => e.kind === 'path')) continue;
     const anchor = pointsOf(piece[0]!)[0]!;
     const i0 = sys.at.get(anchor)!;
     pins.push(unit(i0), unit(i0 + 1));

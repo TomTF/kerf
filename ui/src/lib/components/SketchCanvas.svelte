@@ -3,6 +3,9 @@
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
   import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { contourSegs, legsOf, roundings, segPoints, segReach } from '../sketch/contour';
+  import { boxAround, contourAt, placeIn } from '../sketch/free';
+  import { quiet, shownSizes } from '../sketch/quiet';
   import { edgeOf, reference } from '../sketch/holes';
   import { expand, patternDims, total, type Finding, type XY } from '../sketch/pattern';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
@@ -67,7 +70,7 @@
     // Rows and grids put their sizes in a lane outside the part; a bolt circle keeps them inside.
     const lanes = store.s.pats.some((p) => p.kind !== 'circle');
     // "Nur Löcher" names its helper lines and the reference outside the drawing: room as for lanes.
-    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || store.s.holes ? PATTERN_ROOM : LABEL_ROOM);
+    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || store.s.holes || overall.length ? PATTERN_ROOM : LABEL_ROOM);
     untouched = true;
   }
   /** No pan or zoom by hand since the last fit: a new canvas size fits again. */
@@ -103,13 +106,35 @@
     return { xs, ys };
   });
 
+  /** Many sizes: only the overall one is drawn, and those of what is chosen. */
+  const calm = $derived(quiet(store.s));
+  const corners = $derived(new Set(store.s.ents.flatMap((e) => (e.kind === 'path' ? e.v : []))));
+  /** The points drawn, and so the ones a finger can take: with many sizes not the centres of arcs, unless theirs is chosen. */
+  const dots = $derived.by(() => {
+    if (!calm) return store.s.pts;
+    const hidden = new Set(store.s.ents.flatMap((e) => (e.kind === 'arc' && !store.sel.includes(e.id) ? [e.c] : [])));
+    for (const e of store.s.ents) if (e.kind === 'line' || e.kind === 'circle') for (const p of e.kind === 'line' ? [e.a, e.b] : [e.c]) hidden.delete(p);
+    return store.s.pts.filter((p) => !hidden.has(p.id));
+  });
+
   type Snap = { x: number; y: number; pt?: number };
-  /** Nearest point within 24 px (other than `skip`), else the grid. */
+  /**
+   * Nearest point within 24 px (other than `skip`), else the grid. Corners of free contours are
+   * no points to join: they lie close together, and one dragged there would swallow the next.
+   */
   function snap(p: { x: number; y: number }, skip?: number): Snap {
+    // A corner of a contour goes in tenths of the grid: such a shape is moved by small steps.
+    if (skip !== undefined && corners.has(skip)) {
+      const fine = grid / 10;
+      return { x: Math.round(p.x / fine) * fine, y: Math.round(p.y / fine) * fine };
+    }
+    // A contour being drawn closes on its first corner.
+    const [first] = pending;
+    if (store.tool === 'path' && first && Math.hypot(first.x - p.x, first.y - p.y) * view.k < 24) return { ...first, pt: -1 };
     let best: Snap | null = null;
     let d = 24 / view.k;
-    for (const q of store.s.pts) {
-      if (q.id === skip) continue;
+    for (const q of dots) {
+      if (q.id === skip || corners.has(q.id)) continue;
       const dq = Math.hypot(q.x - p.x, q.y - p.y);
       if (dq < d) {
         d = dq;
@@ -159,6 +184,15 @@
   function tap(p: Snap) {
     const t = store.tool;
     if (t === 'select') return;
+    if (t === 'path') {
+      if (p.pt === -1) {
+        if (pending.length >= 3) closeContour();
+        return;
+      }
+      const last = pending[pending.length - 1];
+      if (!last || Math.hypot(p.x - last.x, p.y - last.y) > 1e-6) pending = [...pending, { x: p.x, y: p.y }];
+      return;
+    }
     const all = [...pending, p];
     if (t === 'line' && all.length === 2) {
       const [a, b] = all as [Snap, Snap];
@@ -222,6 +256,13 @@
     pending = all;
   }
 
+  /** The corners tapped so far become a contour (back at the first one, or by the button). */
+  function closeContour() {
+    const at = pending.map((p) => ({ x: p.x, y: p.y }));
+    pending = [];
+    if (at.length >= 3) store.addContour(at);
+  }
+
   /** Centre of the circle through three points, or null if they lie on a line. */
   function centre(a: Snap, b: Snap, c: Snap): { x: number; y: number } | null {
     const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
@@ -265,7 +306,7 @@
   function hitPoint(p: { x: number; y: number }): number | null {
     let best: number | null = null;
     let d = 24 / view.k;
-    for (const q of store.s.pts) {
+    for (const q of dots) {
       const dq = Math.hypot(q.x - p.x, q.y - p.y);
       if (dq < d) {
         d = dq;
@@ -291,7 +332,17 @@
     const id = hitEnt(at);
     const c = id === null ? undefined : ex.byEnt.get(id);
     if (c && store.lineFor === null) store.pickCopy(c.pat, c.index);
+    else if (id !== null && !c && store.s.ents.find((e) => e.id === id)?.kind === 'path') store.pickContour(id, at);
     else store.select(c ? null : id);
+  }
+
+  /** A tap on a point: a contour's corner is chosen itself, unless another element is closer to the finger. */
+  function tapPoint(pt: number, at: { x: number; y: number }) {
+    const e = contourAt(store.s, pt);
+    const near = nearEnt(at);
+    const p = point(store.s, pt);
+    if (e && (!near || near.id === e.id || near.px > Math.hypot(p.x - at.x, p.y - at.y) * view.k)) store.pickContour(e.id, { corner: pt });
+    else tapEnt(at);
   }
 
   function down(e: PointerEvent) {
@@ -367,6 +418,9 @@
     const dx = e.clientX - gesture.x0;
     const dy = e.clientY - gesture.y0;
     if (!gesture.moved && Math.hypot(dx, dy) < 8) return;
+    // A corner taken along is the one chosen: its place shows while it moves.
+    const taken = !gesture.moved && gesture.kind === 'point' && gesture.id !== undefined ? contourAt(store.s, gesture.id) : undefined;
+    if (taken && !store.multi && !store.refFor && store.lineFor === null) store.pickContour(taken.id, { corner: gesture.id! });
     gesture.moved = true;
     if (gesture.kind === 'point' && gesture.id !== undefined) {
       const s = snap(at, gesture.id);
@@ -396,7 +450,7 @@
     }
     if (g.kind === 'point') {
       if (g.moved) stopDrag(g.onto, g.id);
-      else tapEnt(world(e));
+      else if (g.id !== undefined) tapPoint(g.id, world(e));
       return;
     }
     if (g.moved || g.kind === 'pinch' || readonly) return;
@@ -444,6 +498,17 @@
       const b = P(e.b);
       return `M${sx(a.x)} ${sy(a.y)}L${sx(b.x)} ${sy(b.y)}`;
     }
+    if (e.kind === 'path') {
+      const segs = contourSegs(P, e);
+      const to = segs.map((g) => {
+        const end = `${sx(g.z[0])} ${sy(g.z[1])}`;
+        if (!g.b) return `L${end}`;
+        const r = ((Math.hypot(g.z[0] - g.a[0], g.z[1] - g.a[1]) * (1 + g.b * g.b)) / (4 * Math.abs(g.b))) * view.k;
+        // Mirrored screen: see the arc below.
+        return `A${r} ${r} 0 ${Math.abs(g.b) > 1 ? 1 : 0} ${g.b > 0 ? 0 : 1} ${end}`;
+      });
+      return segs[0] ? `M${sx(segs[0].a[0])} ${sy(segs[0].a[1])}${to.join('')}Z` : '';
+    }
     const c = P(e.c);
     if (e.kind === 'circle') {
       const r = e.r * view.k;
@@ -472,6 +537,7 @@
       if (!e) continue;
       if (e.kind === 'line') [e.a, e.b].forEach((p) => add(exPts.get(p)!));
       else if (e.kind === 'circle') add(exPts.get(e.c)!, e.r);
+      else if (e.kind === 'path') contourSegs((p) => exPts.get(p)!, e).flatMap(segReach).forEach((q) => add(q));
       else {
         const c = exPts.get(e.c)!;
         const a = exPts.get(e.a)!;
@@ -655,7 +721,7 @@
     }
     // Signs only for the one chosen element: on a whole template they would crowd it.
     const one = store.sel.length === 1 ? store.sel[0] : undefined;
-    for (const c of s.cons) {
+    for (const c of sizes) {
       const e = s.ents.find((x) => x.id === c.e);
       if (!e) continue;
       if (c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance') continue;
@@ -708,7 +774,7 @@
       if (ref) strokes.push({ key: `r:${key}`, kind: 'ref', on, d: ref });
       items.push({ key: `g:${key}`, x: lx, y: ly, text: `${n(value)}°`, kind: 'size', on, tap });
     };
-    for (const c of s.cons) {
+    for (const c of sizes) {
       const e = s.ents.find((x) => x.id === c.e);
       on = store.sel.includes(c.e) || ('f' in c && store.sel.includes(c.f));
       tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
@@ -751,11 +817,11 @@
    */
   function distanceScene(items: Item[], strokes: Stroke[]) {
     const s = store.s;
-    for (const c of s.cons) {
+    for (const c of sizes) {
       if (c.kind !== 'distance') continue;
       const e = s.ents.find((x) => x.id === c.e);
       const f = s.ents.find((x) => x.id === c.f);
-      if (!e || !f) continue;
+      if (!e || !f || e.kind === 'path' || f.kind === 'path') continue;
       // Half the bolt circle, whose diameter stands there already.
       if (readonly && s.pats.some((p) => p.kind === 'circle' && p.of.includes(c.f)) && e.kind !== 'line') continue;
       const { from, to, foot } = gapEnds(s, e, f);
@@ -775,6 +841,77 @@
     }
   }
 
+  /** The conditions whose sizes are drawn. */
+  const sizes = $derived(shownSizes(store.s, store.sel));
+
+  /**
+   * What gets its overall width and height drawn: the whole sketch when it shows no single sizes,
+   * a free contour around everything (it has no others), and a chosen one.
+   */
+  const overall = $derived.by(() => {
+    const s = store.s;
+    const all = calm || s.ents.some((e) => e.kind === 'path') ? bounds({ ...s, ents: s.ents.filter((e) => !isHelp(e)) }) : null;
+    if (!all) return [];
+    const same = (b: typeof all) => (['minX', 'minY', 'maxX', 'maxY'] as const).every((k) => Math.abs(b[k] - all[k]) < 1e-6);
+    const boxes = s.ents.flatMap((e) => (e.kind === 'path' ? [{ id: e.id as number | null, box: boxAround(s, e) }] : []));
+    const out = boxes.filter((b) => same(b.box) || b.id === store.contour?.id);
+    if (calm && !out.some((b) => same(b.box))) out.push({ id: null, box: all });
+    return out;
+  });
+
+  /** A measured line between two screen points with ticks at its ends and its value on it. */
+  function dimension(items: Item[], strokes: Stroke[], key: string, a: XY, z: XY, value: number, on: boolean, tap?: SizeTap) {
+    const u = unit(a, z);
+    const [nx, ny] = [-u.y * 6, u.x * 6];
+    strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
+    items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: n(value), kind: 'size', on, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap });
+  }
+
+  /** Overall width under and height left of the drawing; outside the lanes of patterns. */
+  function overallScene(items: Item[], strokes: Stroke[]) {
+    const lane = store.s.pats.some((p) => p.kind !== 'circle') ? LANE * 2 : LANE;
+    for (const { id, box: b } of overall) {
+      const [x0, x1, y0, y1] = [sx(b.minX), sx(b.maxX), sy(b.minY) + lane, sx(b.minX) - lane];
+      const on = id !== null && store.contour?.id === id && store.corner === null;
+      const tap = (field: 'width' | 'height'): SizeTap | undefined => (id === null ? undefined : { ids: [id], field });
+      dimension(items, strokes, `o:w${id}`, { x: x0, y: y0 }, { x: x1, y: y0 }, b.maxX - b.minX, on, tap('width'));
+      dimension(items, strokes, `o:h${id}`, { x: y1, y: sy(b.maxY) }, { x: y1, y: sy(b.minY) }, b.maxY - b.minY, on, tap('height'));
+    }
+  }
+
+  /** The chosen corner of a free contour: the sides it rounds, its radius, and where it is. The same place for a shape inside one. */
+  const chosenCorner = $derived.by(() => {
+    const [e, pt] = [store.contour, store.corner];
+    if (!e || pt === null) return null;
+    const at = (id: number) => point(store.s, id);
+    const i = e.v.indexOf(pt);
+    const w = roundings(at, e)[i]!;
+    const p = at(pt);
+    return { p: { x: sx(p.x), y: sy(p.y) }, legs: legsOf(at, e, i, w).map((q) => ({ x: sx(q.x), y: sy(q.y) })), r: w.r };
+  });
+  function placeScene(items: Item[], strokes: Stroke[]) {
+    const [e, pt] = [store.contour, store.corner];
+    /** From the left and the bottom edge of the contour to the point. */
+    const to = (p: XY, box: { minX: number; minY: number }, tap: (field: 'left' | 'bottom') => SizeTap) => {
+      const q = { x: sx(p.x), y: sy(p.y) };
+      const [l, b] = [p.x - box.minX, p.y - box.minY];
+      if (Math.abs(l) * view.k > 12) dimension(items, strokes, 'p:x', { x: sx(box.minX), y: q.y }, q, l, true, tap('left'));
+      if (Math.abs(b) * view.k > 12) dimension(items, strokes, 'p:y', { x: q.x, y: sy(box.minY) }, q, b, true, tap('bottom'));
+    };
+    if (e && pt !== null && chosenCorner) {
+      const tap = (field: SizeTap['field']): SizeTap => ({ ids: [], field, corner: pt });
+      to(point(store.s, pt), boxAround(store.s, e), tap);
+      const r = e.r[e.v.indexOf(pt)]!;
+      // The radius of a soft corner follows from its sides: nothing to type.
+      if (r) items.push({ key: 'p:r', x: chosenCorner.p.x, y: chosenCorner.p.y - 22, text: `R${n(chosenCorner.r)}`, kind: 'size', on: true, tap: r === 'soft' ? undefined : tap('radius') });
+      return;
+    }
+    if (readonly || store.sel.length !== 1) return;
+    const id = store.sel[0]!;
+    const p = placeIn(store.s, id);
+    if (p) to({ x: p.box.minX + p.x, y: p.box.minY + p.y }, p.box, (field) => ({ ids: [id], field }));
+  }
+
   /** Room between the part and the lane of pattern sizes (px). */
   const LANE = 30;
 
@@ -790,7 +927,9 @@
     const pat: Item[] = [];
     patternScene(pat, strokes, rings, bands);
     items.push(...pat.filter((i) => i.kind === 'size'));
+    placeScene(items, strokes);
     distanceScene(items, strokes);
+    overallScene(items, strokes);
     sizeScene(items);
     askScene(items);
     angleScene(items, strokes);
@@ -803,6 +942,12 @@
       const S = (q: XY): XY => ({ x: sx(q.x), y: sy(q.y) });
       if (e.kind === 'line') obstacles.push({ kind: 'seg', a: S(P(e.a)), b: S(P(e.b)) });
       else if (e.kind === 'circle') obstacles.push({ kind: 'ring', c: S(P(e.c)), r: e.r * view.k });
+      else if (e.kind === 'path') {
+        for (const g of contourSegs(P, e)) {
+          const q = segPoints(g, 1 / view.k).map(S);
+          for (let k = 1; k < q.length; k++) obstacles.push({ kind: 'seg', a: q[k - 1]!, b: q[k]! });
+        }
+      }
       else {
         const c = P(e.c);
         const a = P(e.a);
@@ -895,6 +1040,7 @@
     if (!p || t === 'select' || t === 'dim') return '';
     const [a, b] = pending;
     if (!a) return '';
+    if (t === 'path') return `M${[...pending, p].map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}`;
     if (t === 'line') return `M${sx(a.x)} ${sy(a.y)}L${sx(p.x)} ${sy(p.y)}`;
     if (t === 'rect') return `M${sx(a.x)} ${sy(a.y)}H${sx(p.x)}V${sy(p.y)}H${sx(a.x)}Z`;
     if (t === 'circle') {
@@ -913,8 +1059,13 @@
     if (store.refFor) return say.holes.pickRef;
     const shown = store.s.pats.find((p: Pattern) => active.has(p.id));
     if (store.tool === 'select' && shown) return shown.kind === 'row' && shown.spread === 'edges' ? say.pattern.followEdges : say.pattern.followHint;
+    if (store.tool === 'select' && !store.multi) {
+      if (store.contour) return h.contour;
+      if (calm && !store.sel.length) return h.quiet;
+    }
     return {
       select: store.multi ? h.selectMulti : h.select,
+      path: pending.length >= 3 ? h.pathClose : next ? h.pathNext : h.pathStart,
       line: next ? h.lineNext : h.lineStart,
       rect: next ? h.rectEnd : h.rectStart,
       circle: next ? h.circleEdge : h.circleCentre,
@@ -981,9 +1132,17 @@
       <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={st.on} d={st.d} />
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
-    {#each store.s.pts as p (p.id)}
-      <circle class="pt" cx={sx(p.x)} cy={sy(p.y)} r="4" />
+    {#if chosenCorner?.r}
+      <path class="legs" d="M{chosenCorner.legs[0]!.x} {chosenCorner.legs[0]!.y}L{chosenCorner.p.x} {chosenCorner.p.y}L{chosenCorner.legs[1]!.x} {chosenCorner.legs[1]!.y}" />
+    {/if}
+    {#each dots as p (p.id)}
+      <circle class="pt" class:on={store.corner === p.id} cx={sx(p.x)} cy={sy(p.y)} r={store.corner === p.id ? 7 : calm || corners.has(p.id) ? 3 : 4} />
     {/each}
+    {#if store.spot && !readonly}
+      <!-- Where "Ecke hier einfügen" puts one. -->
+      {@const at = { x: sx(store.spot.x), y: sy(store.spot.y) }}
+      <path class="spot" d="M{at.x - 8} {at.y}h16M{at.x} {at.y - 8}v16" />
+    {/if}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
     {#if hover && store.tool !== 'select' && store.tool !== 'dim'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
@@ -1017,6 +1176,8 @@
   </svg>
   {#if store.tool === 'line' && pending.length}
     <div class="done"><Button variant="primary" onclick={finish}>{say.endLine}</Button></div>
+  {:else if store.tool === 'path' && pending.length >= 3}
+    <div class="done"><Button variant="primary" onclick={closeContour}>{say.contour.close}</Button></div>
   {/if}
 </div>
 
@@ -1212,6 +1373,25 @@
     fill: var(--canvas);
     stroke: var(--text-2);
     stroke-width: 1.5;
+  }
+  .pt.on {
+    fill: var(--accent);
+    stroke: var(--canvas);
+  }
+  /* The corner a rounding cuts off, while it is chosen. */
+  .legs {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 5 4;
+    pointer-events: none;
+  }
+  .spot {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    pointer-events: none;
   }
   .pending {
     fill: var(--accent);

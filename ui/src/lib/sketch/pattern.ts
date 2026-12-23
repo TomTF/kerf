@@ -4,7 +4,8 @@
  * checked against the outline around them, and handed to the CAM core as plain segments.
  */
 import type { SketchSeg } from '../cam/types';
-import { DEG, addCon, addEnt, addPoint, gapValue, isHelp, pointsOf, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sketch, total } from './model';
+import { contourTrace } from './contour';
+import { DEG, addCon, addEnt, addPoint, gapValue, isHelp, pointsOf, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sized, type Sketch, total } from './model';
 export { total } from './model';
 import { closed, inside, solve } from './solve';
 
@@ -44,6 +45,7 @@ export function patternOf(s: Sketch, ent: number): Pattern | undefined {
 /** Points along an entity: the ends of a line, an arc or circle in chords at most 0.02 mm off the curve. */
 function trace(P: Points, e: Ent): XY[] {
   if (e.kind === 'line') return [P.get(e.a)!, P.get(e.b)!];
+  if (e.kind === 'path') return contourTrace((id) => P.get(id)!, e, SAG);
   const c = P.get(e.c)!;
   let r = 0;
   let a0 = 0;
@@ -104,7 +106,7 @@ export function loops(s: Sketch, P: Points = pointMap(s)): Loop[] {
   // Joined at their ends only: arcs around one centre are not one shape.
   const byPoint = new Map<number, number>();
   for (const e of all) {
-    if (e.kind === 'circle') continue;
+    if (e.kind === 'circle' || e.kind === 'path') continue;
     for (const p of [e.a, e.b]) {
       const other = byPoint.get(p);
       if (other === undefined) byPoint.set(p, e.id);
@@ -295,7 +297,7 @@ function addCopies(to: Sketch, from: Sketch, p: Pattern, keepSkipped: boolean, P
       return n;
     };
     const ents = es.map((e) =>
-      addEnt(to, e.kind === 'line' ? { kind: 'line', a: pt(e.a), b: pt(e.b) } : e.kind === 'arc' ? { kind: 'arc', c: pt(e.c), a: pt(e.a), b: pt(e.b) } : { kind: 'circle', c: pt(e.c), r: e.r }),
+      addEnt(to, e.kind === 'path' ? { kind: 'path', v: e.v.map(pt), r: [...e.r], b: [...e.b] } : e.kind === 'line' ? { kind: 'line', a: pt(e.a), b: pt(e.b) } : e.kind === 'arc' ? { kind: 'arc', c: pt(e.c), a: pt(e.a), b: pt(e.b) } : { kind: 'circle', c: pt(e.c), r: e.r }),
     );
     out.push({ pat: p.id, index, skipped, ents });
   });
@@ -334,7 +336,8 @@ export function dissolve(s: Sketch, id: number) {
   const copies = addCopies(s, s, p, false, pointMap(s));
   s.pats = s.pats.filter((x) => x.id !== id);
   const P = pointMap(s);
-  const ent = (e: number) => s.ents.find((x) => x.id === e)!;
+  // Only what takes sizes comes here: a free contour is never the template of a pattern with any.
+  const ent = (e: number) => s.ents.find((x) => x.id === e) as Sized;
   const measured = (e: number, f: number): New<Con> => {
     const g = gapValue((q) => P.get(q)!, ent(e), ent(f));
     return { kind: 'distance', e, f, value: Math.abs(g.d), side: g.d < 0 ? -1 : 1 };
@@ -349,7 +352,7 @@ export function dissolve(s: Sketch, id: number) {
       else addCon(s, { ...k, e: map(k.e), ...('f' in k ? { f: map(k.f) } : {}) } as New<Con>);
     }
     const [a, b] = [ent(before[0]!), ent(c.ents[0]!)];
-    if (p.kind === 'circle' && a.kind !== 'line' && b.kind !== 'line') addCon(s, measured(a.id, b.id));
+    if (p.kind === 'circle' && es[0]!.kind !== 'path' && a.kind !== 'line' && b.kind !== 'line') addCon(s, measured(a.id, b.id));
     before = c.ents;
   }
 }
@@ -376,7 +379,7 @@ export function shiftTemplate(s: Sketch, of: number[], d: XY) {
     if (c.kind !== 'distance' || own.has(c.e) === own.has(c.f)) continue;
     const e = s.ents.find((x) => x.id === c.e);
     const f = s.ents.find((x) => x.id === c.f);
-    if (!e || !f) continue;
+    if (!e || !f || e.kind === 'path' || f.kind === 'path') continue;
     const g = gapValue((id) => P.get(id)!, e, f);
     c.value = Math.abs(g.d);
     c.side = g.d < 0 ? -1 : 1;
@@ -464,7 +467,7 @@ export function makePattern(s: Sketch, of: number[], kind: PatternKind, id: numb
   }
   // Around the nearest other circle (a bore, the outer circle), else the nearest arc (a rounded
   // corner is a poor centre), else the middle of the outline.
-  const rounds = s.ents.filter((e): e is Extract<Ent, { kind: 'circle' | 'arc' }> => e.kind !== 'line' && !of.includes(e.id));
+  const rounds = s.ents.filter((e): e is Extract<Ent, { kind: 'circle' | 'arc' }> => (e.kind === 'circle' || e.kind === 'arc') && !of.includes(e.id));
   const byDist = (a: Extract<Ent, { kind: 'circle' | 'arc' }>, b: Extract<Ent, { kind: 'circle' | 'arc' }>) => dist(P.get(a.c)!, t) - dist(P.get(b.c)!, t);
   const closest = rounds.filter((e) => e.kind === 'circle').sort(byDist)[0] ?? rounds.sort(byDist)[0];
   const about = closest ? closest.c : o ? mid(o.box) : { x: t.x, y: t.y - size * 3 };
@@ -583,7 +586,7 @@ export function check(s: Sketch, web = WEB, only?: number): Finding[] {
     const own = new Set(p.of);
     // A template joined to the rest of the drawing at a point (a corner snapped onto the outline).
     // A helper line only carries a size, and rounds around one centre do not touch.
-    const ends = (e: Ent) => (e.kind === 'circle' || isHelp(e) ? [] : [e.a, e.b]);
+    const ends = (e: Ent) => (e.kind === 'circle' || isHelp(e) ? [] : e.kind === 'path' ? e.v : [e.a, e.b]);
     const others = new Set(s.ents.filter((e) => !own.has(e.id)).flatMap(ends));
     const joined = s.ents.some((e) => own.has(e.id) && ends(e).some((q) => others.has(q)));
     const template = { index: 0, loops: [...new Set(p.of.flatMap((id) => loopOf.get(id) ?? []))] };
@@ -627,7 +630,7 @@ export function crossed(s: Sketch): boolean {
   return ls.some((l, i) => {
     if (ls.some((o, k) => k > i && near(l.box, o.box, SAG) && closer(l.traces, o.traces, 2 * SAG, l.box))) return true;
     const segs = l.traces.flatMap((t) => t.slice(1).map((q, k) => [t[k]!, q] as const));
-    return l.ents.length > 2 && segs.some(([a, b], j) => segs.slice(j + 1).some(([c, d]) => strict(a, b, c, d)));
+    return (l.ents.length > 2 || l.ents[0]!.kind === 'path') && segs.some(([a, b], j) => segs.slice(j + 1).some(([c, d]) => strict(a, b, c, d)));
   });
 }
 

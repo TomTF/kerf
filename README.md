@@ -12,7 +12,7 @@ Draw a part, lay it out on the sheet, cut it: one desktop app for a CNC plasma t
 
 ## What it does
 
-- **Draw** parts from templates, sketches, text, DXF or SVG files.
+- **Draw** parts from templates, sketches, text, DXF or SVG files. Free shapes such as animals are one contour, changed at its corners.
 - **Cut:** arrange parts on the sheet, with lead-ins, kerf compensation and a cut table.
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.
 - **Simulator** built in, to try all of it without a machine.

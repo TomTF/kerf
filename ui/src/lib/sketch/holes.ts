@@ -74,7 +74,7 @@ export function helperCorner(s: Sketch): number | null {
 export function reference(s: Sketch): Ref | null {
   const chosen = s.ref !== undefined ? s.pts.find((p) => p.id === s.ref) : undefined;
   if (chosen) {
-    const centre = s.ents.some((e) => e.kind !== 'line' && e.c === chosen.id);
+    const centre = s.ents.some((e) => (e.kind === 'circle' || e.kind === 'arc') && e.c === chosen.id);
     return { pt: chosen.id, x: chosen.x, y: chosen.y, how: centre ? 'centre' : 'point' };
   }
   const c = helperCorner(s);
@@ -83,8 +83,9 @@ export function reference(s: Sketch): Ref | null {
   return { pt: c, x: p.x, y: p.y, how: 'corner' };
 }
 
-/** The point a tap on `e` makes the reference: a round's centre, a line's end furthest to the front left. */
+/** The point a tap on `e` makes the reference: a round's centre, a line's end or a contour's corner furthest to the front left. */
 export function refOf(s: Sketch, e: Ent): number {
+  if (e.kind === 'path') return e.v.map((id) => point(s, id)).reduce((a, b) => (b.x + b.y < a.x + a.y ? b : a)).id;
   if (e.kind !== 'line') return e.c;
   const a = point(s, e.a);
   const b = point(s, e.b);

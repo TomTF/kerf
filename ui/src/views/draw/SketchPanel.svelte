@@ -11,6 +11,7 @@
   import Card from '../../lib/components/Card.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
+  import SwitchRow from '../../lib/components/SwitchRow.svelte';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
   import CopyPanel from './CopyPanel.svelte';
@@ -27,12 +28,15 @@
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
   import { between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type PatternKind, type Sketch } from '../../lib/sketch/model';
-  import { check, cutSegments, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
+  import { check, cutSegments, loops, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
   import { patternLine } from '../../lib/sketch/pattern-text';
   import { distanceSide, elementKind, hasSize, looseEnds, openOrder } from '../../lib/sketch/hints';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
   import { enclosing, holePattern, looksLikeDiscs, reference } from '../../lib/sketch/holes';
-  import { isHelp } from '../../lib/sketch/model';
+  import { isHelp, point } from '../../lib/sketch/model';
+  import { roundings } from '../../lib/sketch/contour';
+  import { quiet } from '../../lib/sketch/quiet';
+  import { boxAround, hardCorners, canFree, placeIn, tangled } from '../../lib/sketch/free';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { hasLaser } from '../../lib/machine-limits';
@@ -48,7 +52,8 @@
   const fields = $state<Partial<Record<SizeField, NumberField>>>({});
 
   async function tapSize(tap: SizeTap) {
-    sketch.pick(tap.ids);
+    // A corner is chosen already, its fields are open.
+    if (tap.corner === undefined) sketch.pick(tap.ids);
     await tick();
     fields[tap.field]?.open();
   }
@@ -59,7 +64,7 @@
     origin.sketch = null;
   }
 
-  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'dim'];
+  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'path', 'dim'];
   const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
   const t = $derived(m().draw.sketch);
 
@@ -117,6 +122,13 @@
   let lastFindings: Finding[] = [];
   /** Copies that do not fit (checked when a drag ends, not on every move); the open pattern shows its own in the panel. */
   const findings = $derived(sketch.dragging ? lastFindings : (lastFindings = check(sketch.s, web)));
+  let lastTangled = false;
+  /** A free contour that crosses itself or a hole, checked when a drag ends. */
+  const crossing = $derived(sketch.dragging ? lastTangled : (lastTangled = !findings.length && tangled(sketch.s)));
+  function showContour() {
+    sketch.tool = 'select';
+    sketch.pick(sketch.s.ents.filter((e) => e.kind === 'path').map((e) => e.id).slice(0, 1));
+  }
   /** Open elements, the one to point at first in front. */
   const order = $derived(openOrder(sketch.s, sketch.free));
   /** The open element the note and the "? mm" point at: the chosen one if it is open, else the first. */
@@ -150,6 +162,7 @@
   const next = $derived.by((): NextButton => {
     if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
     if (!sketch.s.ents.length) return { state: 'locked', why: t.lockEmpty };
+    if (crossing) return { state: 'open', why: t.contour.crossedShort };
     if (!result) return { state: 'locked', why: t.lockOpen };
     if (findings.length) return { state: 'open', why: t.pattern.check };
     // A missing reference is one more open thing: named with the sizes.
@@ -163,7 +176,8 @@
     if (next.state === 'ready') {
       if (holes) toCut();
       else add();
-    } else if (findings[0]) sketch.openPattern(findings[0].pat);
+    } else if (crossing) showContour();
+    else if (findings[0]) sketch.openPattern(findings[0].pat);
     else if (sketch.open > 0) showFree();
     else if (holes && around.length) showAround();
     else if (holes && !ref && !sketch.refFor) sketch.pickRef();
@@ -216,6 +230,34 @@
   }
   /** Two lines meeting at a corner can only be parallel by folding onto each other: not offered. */
   const can = $derived(possible(sketch.s, sketch.sel).filter((k) => !(k === 'parallel' && pair?.corner)));
+  /** A free contour: its box, and the chosen corner with its place measured from it. */
+  const contour = $derived.by(() => {
+    const e = sketch.contour;
+    if (!e) return null;
+    const box = boxAround(sketch.s, e);
+    const pt = sketch.corner;
+    if (pt === null) return { e, box, corner: null };
+    const i = e.v.indexOf(pt);
+    const p = point(sketch.s, pt);
+    const before = (i + e.v.length - 1) % e.v.length;
+    const fits = roundings((id) => point(sketch.s, id), e)[i]!.r;
+    return { e, box, corner: { r: e.r[i]!, fits, x: p.x - box.minX, y: p.y - box.minY, bowed: !!e.b[i] || !!e.b[before] } };
+  });
+  /** Whether "Ecken weich runden" would change the chosen contour. */
+  const softens = $derived.by(() => {
+    const e = sketch.contour;
+    return !!e && sketch.corner === null && hardCorners(sketch.s, e).length > 0;
+  });
+  /** One shape inside a free contour: placed by its middle, there are no lines to measure from. */
+  const placed = $derived(one && !isHelp(one) ? placeIn(sketch.s, one.id) : null);
+  const freeable = $derived(sel.length > 0 && sel.length <= 50 && canFree(sketch.s, sketch.sel));
+  /** Many sizes and nothing chosen: an element of the outline that carries them, if it could be a free contour. */
+  const whole = $derived.by(() => {
+    if (sel.length || sketch.dragging || !quiet(sketch.s)) return null;
+    const longest = loops(sketch.s).filter((l) => l.closed).sort((a, b) => b.ents.length - a.ents.length)[0];
+    const id = longest?.ents[0]!.id;
+    return longest && longest.ents.length > 8 && canFree(sketch.s, [id!]) ? id! : null;
+  });
   const rounds = $derived(sel.length > 0 && sel.every((e) => e.kind !== 'line'));
 
   const conName = (k: ConKind): string => (k === 'equal' ? (rounds ? t.con.equalSize : t.con.equalLength) : t.con[k]);
@@ -254,10 +296,11 @@
   const template = $derived(repeatable(sketch.s, sketch.sel));
   const ofPattern = $derived(sel.length ? patternOf(sketch.s, sel[0]!.id) : undefined);
   const title = $derived(
-    one ? t.element[elementKind(sketch.s, one)] : sel.length === 0 ? t.titleNone : sel.length === 2 ? t.titleTwo : t.titleMany(sel.length),
+    contour?.corner ? t.contour.corner : one ? t.element[elementKind(sketch.s, one)] : sel.length === 0 ? t.titleNone : sel.length === 2 ? t.titleTwo : t.titleMany(sel.length),
   );
   /** The note over the canvas: an open outline first, then a pattern that does not fit, then open sizes. */
   const note = $derived.by(() => {
+    if (crossing) return { kind: 'crossing' as const };
     if (why) return { kind: 'closed' as const };
     const f = findings.find((x) => x.pat !== sketch.panel);
     if (f) return { kind: 'pattern' as const, f };
@@ -384,6 +427,8 @@
     <div class="said">
     {#if proposal}
       <p class="hintline"><strong>{ta.proposal}</strong> · {ta.notYet}</p>
+    {:else if note?.kind === 'crossing'}
+      <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
       <div class="note warn" role="status">
         <p>{ends?.pts.length ? t.notClosed(ends.pts.length) : why}</p>
@@ -482,7 +527,13 @@
           {#if sketch.s.ents.length}<Button variant="quiet" onclick={clear}>{t.clearAll}</Button>{/if}
         {:else if sel.length === 0}
           <ScrollArea>
-            <p class="hint">{t.help}</p>
+            {#if whole}
+              <p class="hint">{t.contour.many}</p>
+              <Button onclick={() => sketch.makeContour([whole])}>{t.contour.make}</Button>
+              <p class="hint">{t.contour.makeHint}</p>
+            {:else}
+              <p class="hint">{t.help}</p>
+            {/if}
             {@render toDescribe()}
             {#if result?.warnings.length}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
@@ -528,6 +579,35 @@
                 onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
               />
             {/if}
+            {#if contour?.corner}
+              {@const c = contour.corner}
+              {#if c.bowed}
+                <p class="hint">{t.contour.bowed}</p>
+              {:else}
+                <!-- Off: the radius it had goes on as a set one, so nothing jumps. -->
+                <SwitchRow label={t.contour.soft} hint={c.r === 'soft' ? t.contour.softNow(fmt(c.fits)) : t.contour.softHint} on={c.r === 'soft'} onchange={(on) => sketch.setCorner({ r: on ? 'soft' : Math.floor(c.fits * 10) / 10 })} />
+                {#if c.r !== 'soft'}
+                  <NumberField bind:this={fields.radius} label={t.radius} value={c.r} min={0} max={2500} onchange={(r) => sketch.setCorner({ r })} />
+                  {#if c.fits < c.r - 0.05}<p class="hint">{t.contour.tight(fmt(c.fits))}</p>{/if}
+                {/if}
+              {/if}
+              <NumberField bind:this={fields.left} label={t.contour.left} value={c.x} min={-5000} max={5000} onchange={(v) => sketch.setCorner({ x: contour.box.minX + v })} />
+              <NumberField bind:this={fields.bottom} label={t.contour.bottom} value={c.y} min={-5000} max={5000} onchange={(v) => sketch.setCorner({ y: contour.box.minY + v })} />
+              <p class="hint">{t.contour.cornerHint}</p>
+            {:else if contour}
+              <NumberField bind:this={fields.width} label={t.contour.width} value={contour.box.maxX - contour.box.minX} min={1} max={5000} onchange={(w) => sketch.setExtent({ w })} />
+              <NumberField bind:this={fields.height} label={t.contour.height} value={contour.box.maxY - contour.box.minY} min={1} max={5000} onchange={(h) => sketch.setExtent({ h })} />
+              <p class="hint">{t.contour.sizeHint}</p>
+              {#if softens}
+                <Button onclick={() => sketch.soften()}>{t.contour.soften}</Button>
+                <p class="hint">{t.contour.softenHint}</p>
+              {/if}
+              {#if sketch.spot}<Button onclick={() => sketch.splitSide()}>{t.contour.add}</Button>{/if}
+              <p class="hint">{t.contour.hint}</p>
+            {:else if placed}
+              <NumberField bind:this={fields.left} label={t.contour.midLeft} value={placed.x} min={-5000} max={5000} onchange={(x) => sketch.setPlace(one!.id, { x })} />
+              <NumberField bind:this={fields.bottom} label={t.contour.midBottom} value={placed.y} min={-5000} max={5000} onchange={(y) => sketch.setPlace(one!.id, { y })} />
+            {/if}
             {#if can.length}
               <h3>{t.conditions}</h3>
               <div class="conds">
@@ -562,9 +642,14 @@
               </div>
               <p class="hint">{one?.kind === 'circle' ? t.pattern.repeatHint.circle : sel.length > 1 && template.length > 1 ? t.pattern.repeatHint.many : t.pattern.repeatHint.shape}</p>
             {/if}
+            {#if freeable}
+              <h3>{t.element.path}</h3>
+              <Button onclick={() => sketch.makeContour()}>{t.contour.make}</Button>
+              <p class="hint">{t.contour.makeHint}</p>
+            {/if}
           </ScrollArea>
           <!-- Pinned below the part that scrolls: always in reach. -->
-          <Button variant="quiet" onclick={() => sketch.removeSelected()}>{sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
+          <Button variant="quiet" disabled={!!contour?.corner && contour.e.v.length <= 3} onclick={() => sketch.removeSelected()}>{contour?.corner ? t.contour.remove : sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
         {/if}
       </Card>
     {/if}
@@ -576,7 +661,7 @@
       oncount={(v) => (sketchOut.count = v)}
       nocount={holes}
       label={holes ? th.toCut : undefined}
-      canKeep={holes ? !!pattern : !!result}
+      canKeep={!crossing && (holes ? !!pattern : !!result)}
       onkeep={keep}
       {asking}
       many={!holes && (result?.parts.length ?? 0) > 1}

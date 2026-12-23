@@ -5,7 +5,8 @@
  */
 import { addCon, addEnt, addPoint, emptySketch, entity, gap, length, mergePoints, point, slope, type Ent, type New, type Con, type Pattern, type Sketch } from '../sketch/model';
 import { freedom } from '../sketch/solve';
-import { shape, type Plan, type Shape } from './plan';
+import { fill } from '../sketch/free';
+import { isFree, shape, SOFT, type Plan, type Shape } from './plan';
 
 /** A plan that cannot be drawn; the text goes back to the model (English, never shown). */
 export class BuildError extends Error {}
@@ -13,6 +14,7 @@ export class BuildError extends Error {}
 const EPS = 1e-6;
 const DEG = Math.PI / 180;
 type XY = { x: number; y: number };
+type Path = Extract<Ent, { kind: 'path' }>;
 type LineEnt = Extract<Ent, { kind: 'line' }>;
 type ArcEnt = Extract<Ent, { kind: 'arc' }>;
 
@@ -82,6 +84,14 @@ function pieces(s: Shape, name: string): Piece[] {
   return out;
 }
 
+/** A free contour, its finished width and height as planned. */
+function freeContour(k: Sketch, v: (XY & { r: number })[]) {
+  const pts = v.map((p) => addPoint(k, p.x, p.y));
+  const e = entity(k, addEnt(k, { kind: 'path', v: pts, r: v.map((p) => (p.r === SOFT ? 'soft' : p.r)), b: v.map(() => 0) })) as Path;
+  const [xs, ys] = [v.map((p) => p.x), v.map((p) => p.y)];
+  fill(k, e, { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) });
+}
+
 /** A shape in a sketch of its own, every size set and none twice. */
 function drawn(s: Shape, name: string): Sketch {
   const k = emptySketch();
@@ -92,6 +102,11 @@ function drawn(s: Shape, name: string): Sketch {
   }
   const ps = pieces(s, name);
   if (ps.every((p) => p.c) && ps.length === 1) return drawn({ ...s, kind: 'circle', diameter: Math.min(s.width, s.height) }, name);
+  if (isFree(s)) {
+    // Its radii fit: `pieces` has checked them against the sides.
+    freeContour(k, corners(s, name));
+    return k;
+  }
   const at = ps.map((p) => addPoint(k, p.from.x, p.from.y));
   const lines: LineEnt[] = [];
   const arcs: ArcEnt[] = [];
@@ -165,6 +180,7 @@ function take(s: Sketch, k: Sketch): Ent[] {
   const ents = k.ents.map((e): Ent => {
     if (e.kind === 'line') return { ...e, id: e.id + by, a: e.a + by, b: e.b + by };
     if (e.kind === 'arc') return { ...e, id: e.id + by, c: e.c + by, a: e.a + by, b: e.b + by };
+    if (e.kind === 'path') return { ...e, id: e.id + by, v: e.v.map((p) => p + by) };
     return { ...e, id: e.id + by, c: e.c + by };
   });
   s.ents.push(...ents);
@@ -235,8 +251,8 @@ export function build(plan: Plan): { sketch: Sketch; ents: number[][] } {
   const left = lowest((e) => P(e.a).x, isUpright);
   const bottom = lowest((e) => P(e.a).y, isLevel);
   const o = outline[0]!;
-  /** Where sizes start when the outline has no level and upright side: its centre or first corner. */
-  const origin = o.kind === 'circle' ? o.c : o.kind === 'line' ? o.a : o.c;
+  /** Where sizes start when the outline has no level and upright side: its centre or first corner. In a free contour a shape is held by its own place. */
+  const origin = o.kind === 'path' ? o.v[0]! : o.kind === 'line' ? o.a : o.c;
 
   const all = plan.cutouts.flatMap((c, i) => items(c, `cutouts[${i}]`, i + 1));
   const by: number[][] = [outline.map((e) => e.id), ...plan.cutouts.map(() => [])];
@@ -246,14 +262,16 @@ export function build(plan: Plan): { sketch: Sketch; ents: number[][] } {
     const ents = take(s, drawn(it.s, it.name));
     by[it.of]!.push(...ents.map((x) => x.id));
     const e = ents[0]!;
-    const arc = ents.filter((x) => x.kind === 'arc').sort((f, g) => P(f.c).x + P(f.c).y - P(g.c).x - P(g.c).y)[0];
+    const arc = ents.filter((x): x is ArcEnt => x.kind === 'arc').sort((f, g) => P(f.c).x + P(f.c).y - P(g.c).x - P(g.c).y)[0];
     const round = e.kind === 'circle' ? e : arc;
     const own = ents.filter((x): x is LineEnt => x.kind === 'line');
     const forX = round ?? own.filter(isUpright).sort((f, g) => P(f.a).x - P(g.a).x)[0];
     const forY = round ?? own.filter(isLevel).sort((f, g) => P(f.a).y - P(g.a).y)[0];
     const c = e.kind === 'circle' ? e.c : 0;
-    const same = c ? outline.find((x) => x.kind !== 'line' && Math.hypot(P(c).x - P(x.c).x, P(c).y - P(x.c).y) < EPS) : undefined;
-    if (same && same.kind !== 'line') {
+    const same = c ? outline.find((x): x is Exclude<typeof x, LineEnt | Path> => x.kind !== 'line' && x.kind !== 'path' && Math.hypot(P(c).x - P(x.c).x, P(c).y - P(x.c).y) < EPS) : undefined;
+    if (o.kind === 'path' || e.kind === 'path') {
+      // Nothing to measure from, or nothing to measure to.
+    } else if (same) {
       // Round in round, one centre: the same point, no size needed.
       mergePoints(s, c, same.c);
     } else if (left && bottom && forX && forY) {

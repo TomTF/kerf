@@ -146,6 +146,8 @@ export const assistEn: typeof assistDe = {
     unsaid: 'not in the text',
     byYou: 'changed by you',
     sides: (what, values) => `${what}: ${values} mm`,
+    free: (what, w, h) => `${what}: free shape, ${w} × ${h} mm`,
+    freeWhy: 'drawn by eye, please look at the picture',
     skipped: (n) => (n === 1 ? '1 place left out' : `${n} places left out`),
     unused: (raw) => `"${raw}" from your text`,
     unusedWhy: 'does not appear in the drawing',

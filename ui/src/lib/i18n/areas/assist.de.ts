@@ -164,6 +164,9 @@ export const assistDe = {
     unsaid: 'steht nicht im Text',
     byYou: 'von dir geändert',
     sides: (what: string, values: string) => `${what}: ${values} mm`,
+    /** A free shape (an animal): one row for all of it. */
+    free: (what: string, w: string, h: string) => `${what}: freie Form, ${w} × ${h} mm`,
+    freeWhy: 'nach Augenmaß gezeichnet, bitte im Bild ansehen',
     skipped: (n: number) => (n === 1 ? '1 Platz ausgelassen' : `${n} Plätze ausgelassen`),
     unused: (raw: string) => `„${raw}“ aus deinem Text`,
     unusedWhy: 'kommt in der Zeichnung nicht vor',

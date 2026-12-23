@@ -5,6 +5,8 @@
  * a model cannot slip anything past the operator, whichever provider it comes from.
  */
 
+import { roundings } from '../sketch/contour';
+
 export type ShapeKind = 'rect' | 'circle' | 'slot' | 'polygon';
 export type RepeatKind = 'none' | 'row' | 'grid' | 'circle';
 
@@ -41,10 +43,13 @@ export interface Shape {
   corner: number;
   /** Degrees, counter-clockwise. */
   angle: number;
-  /** Corners of a polygon in order, `r` rounds one. */
+  /** Corners of a polygon in order, `r` rounds one: a radius, 0 for sharp, or SOFT. */
   points: { x: number; y: number; r: number }[];
   repeat: Repeat;
 }
+
+/** The `r` of a corner as round as its sides leave room for. A number, so the form stays as simple as it is. */
+export const SOFT = -1;
 
 /** A size that can be changed in the proposal, by name. */
 export type Field = 'width' | 'height' | 'diameter' | 'corner' | 'angle' | 'x' | 'y' | 'count' | 'columns' | 'rows' | 'dx' | 'dy' | 'circle' | 'start';
@@ -256,7 +261,10 @@ function readShape(x: unknown, what: string): Shape {
   } else {
     s.angle = n('angle') % 360;
     if (kind === 'polygon') {
-      s.points = arr(o.points).map((p, i) => ({ x: number(raw(p).x, `${what}.points[${i}].x`), y: number(raw(p).y, `${what}.points[${i}].y`), r: Math.max(0, number(raw(p).r, `${what}.points[${i}].r`)) }));
+      s.points = arr(o.points).map((p, i) => {
+        const r = number(raw(p).r, `${what}.points[${i}].r`);
+        return { x: number(raw(p).x, `${what}.points[${i}].x`), y: number(raw(p).y, `${what}.points[${i}].y`), r: r < 0 ? SOFT : r };
+      });
       if (s.points.length < 3 || s.points.length > MAX_POINTS) bad(`${what} needs 3 to ${MAX_POINTS} points`);
     } else {
       s.width = n('width');
@@ -321,6 +329,22 @@ export function boxOf(s: Shape): { minX: number; minY: number; maxX: number; max
 }
 
 /**
+ * A drawn shape rather than a measured one (an animal, a letter): a polygon with soft corners, or
+ * with many corners and most of its sides lean. Its lengths and angles say nothing to anybody: it
+ * is drawn as a free contour, and looked at as a whole.
+ */
+export function isFree(s: Shape): boolean {
+  if (s.kind !== 'polygon') return false;
+  if (s.points.some((p) => p.r === SOFT)) return true;
+  if (s.points.length <= 8) return false;
+  const lean = s.points.filter((p, i) => {
+    const q = s.points[(i + 1) % s.points.length]!;
+    return Math.abs(p.x - q.x) > 1e-6 && Math.abs(p.y - q.y) > 1e-6;
+  });
+  return lean.length > s.points.length / 3;
+}
+
+/**
  * Puts the outline where the form says it lies, whatever the model wrote for it: a round one
  * around the origin, any other with its box in the corner. The cutouts are given from there.
  */
@@ -355,14 +379,13 @@ export function sizeOf(s: Shape): { w: number; h: number; area: number } {
   let cut = 0;
   const ps = s.points;
   const sign = Math.sign(ps.reduce((a, p, i) => a + p.x * ps[(i + 1) % ps.length]!.y - ps[(i + 1) % ps.length]!.x * p.y, 0));
+  const rounds = roundings((i) => ps[i]!, { v: ps.map((_, i) => i), r: ps.map((p) => (p.r === SOFT ? 'soft' : p.r)), b: ps.map(() => 0) });
   ps.forEach((p, i) => {
     const q = ps[(i + 1) % ps.length]!;
     area += (p.x * q.y - q.x * p.y) / 2;
-    if (!p.r) return;
-    const o = ps[(i + ps.length - 1) % ps.length]!;
-    const turn = Math.atan2((p.x - o.x) * (q.y - p.y) - (p.y - o.y) * (q.x - p.x), (p.x - o.x) * (q.x - p.x) + (p.y - o.y) * (q.y - p.y));
+    const { r, turn } = rounds[i]!;
     // Between the corner and its arc; added at an inner corner.
-    cut += Math.sign(turn) * sign * p.r * p.r * (Math.tan(Math.abs(turn) / 2) - Math.abs(turn) / 2);
+    if (r) cut += Math.sign(turn) * sign * r * r * (Math.tan(Math.abs(turn) / 2) - Math.abs(turn) / 2);
   });
   return { w, h, area: Math.abs(area) - cut };
 }
