@@ -19,7 +19,8 @@
 //!
 //! `G4` and the torch switching on (`M3`/`M4`, the PlasmaSpindle waits for arc OK) hold their
 //! `ok` like FluidNC: the moves before them run out (`Run`), then the machine stands and reports
-//! `Idle` until the dwell or the arc delay is over, and only then answers and reads on. `G38.2`
+//! `Idle` until the dwell or the arc delay is over, and only then answers and reads on. The torch
+//! switching off (`M5`, `M2`, `M30`) holds its `ok` until the moves before it are done. `G38.2`
 //! holds its `ok` until the probe touched (`Run` meanwhile); a probe that fails gets none, only
 //! its alarm.
 //!
@@ -164,7 +165,7 @@ enum Output {
     ThcEnable(bool),
 }
 
-/// Who waits for the `ok` of a held line (`G4`, `M3`, `G38.2`).
+/// Who waits for the `ok` of a held line (`G4`, `M3`, `M5`, `G38.2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Holder {
     /// The client that sent it; the answer goes out through [`Machine::take_answers`].
@@ -180,6 +181,13 @@ struct Motion {
     kind: Kind,
     /// Remaining seconds of a dwell or a full circle.
     wait: f64,
+}
+
+impl Motion {
+    /// Its end lets the `ok` of its line go out.
+    fn answers(&self) -> bool {
+        matches!(self.kind, Kind::Dwell | Kind::Probe(_))
+    }
 }
 
 /// Centre and radius of an arc in the XY plane, machine coordinates.
@@ -563,6 +571,9 @@ impl Machine {
                     kind: Kind::Output(out),
                     wait: 0.0,
                 });
+                if out == Output::Torch(false) {
+                    self.held = Some(Holder::Sender);
+                }
             } else {
                 self.apply(out);
             }
@@ -920,6 +931,10 @@ impl Machine {
         if let Kind::Output(o) = m.kind {
             self.apply(o);
             self.current = None;
+            // A dwell or probe of the same line answers for it.
+            if o == Output::Torch(false) && !self.queue.iter().any(Motion::answers) {
+                self.release();
+            }
             return out;
         }
         if m.kind == Kind::Dwell {
@@ -1408,6 +1423,25 @@ mod tests {
         m.realtime(0x18);
         run(&mut m, 0.1);
         assert!(!m.holds_answer() && m.take_answers().is_empty());
+    }
+
+    /// So a contour counts as cut only once its cut is over (`openContour` in the UI).
+    #[test]
+    fn torch_off_holds_the_answer_until_the_cut_is_over() {
+        let mut m = unlocked();
+        m.execute("M3 S1000");
+        run(&mut m, crate::thc::ARC_DELAY + 0.02);
+        m.take_answers();
+        assert_eq!(m.execute("G1 X10 F600"), vec!["ok"]);
+        assert!(m.execute("M5").is_empty(), "no ok yet");
+        run(&mut m, 0.5);
+        assert!(m.torch && m.holds_answer() && m.take_answers().is_empty());
+        run(&mut m, 0.6);
+        assert!(!m.torch && !m.holds_answer());
+        assert_eq!(m.take_answers(), vec!["ok"]);
+
+        // Standing still there is nothing to wait for.
+        assert_eq!(m.execute("M5"), vec!["ok"]);
     }
 
     #[test]
