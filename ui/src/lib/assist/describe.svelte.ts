@@ -50,6 +50,8 @@ interface Request {
 export async function askPlan(request: Request, tries: 1 | 2, still: () => boolean = () => true): Promise<{ answer: Answer; drawn?: { sketch: Sketch; ents: number[][] } }> {
   const p = assist.provider;
   const model = p && assist.model(p);
+  // Off: nothing is asked, whoever calls.
+  if (!assist.usable) throw { kind: 'cancelled', detail: '' } satisfies Failure;
   if (!assistBackend || !p || !model) throw { kind: 'model', detail: '' } satisfies Failure;
   const said = words(request.text, request.turns, request.change);
   let text = said;
@@ -175,7 +177,11 @@ class Describe {
     this.#from = sketch.s;
     try {
       const { answer, drawn } = await askPlan(request, 2, still);
-      if (!still()) return;
+      if (!still()) {
+        // Switched off just as the answer came: not left waiting for when it is on again.
+        if (run === this.#run) this.phase = 'write';
+        return;
+      }
       if (answer.kind === 'question') {
         this.question = { question: answer.question, answers: answer.answers };
         this.#settled('question');

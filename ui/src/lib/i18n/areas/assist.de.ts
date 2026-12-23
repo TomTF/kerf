@@ -20,6 +20,7 @@ const field: Record<Field, string> = {
   start: 'Erstes ab oben',
 };
 const shape: Record<ShapeKind, string> = { rect: 'Ausschnitt', circle: 'Loch', slot: 'Langloch', polygon: 'Ausschnitt' };
+const shapes: Record<ShapeKind, string> = { rect: 'Ausschnitte', circle: 'Löcher', slot: 'Langlöcher', polygon: 'Ausschnitte' };
 const names: Record<Provider, string> = { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', other: 'Anderer Dienst', local: 'Eigener Rechner' };
 const what: Record<Provider, string> = { anthropic: 'Claude', openai: 'GPT', google: 'Gemini', xai: 'Grok', other: 'mit eigener Adresse', local: 'z. B. Ollama' };
 /** `who`: the provider, or the name of the server. */
@@ -149,6 +150,7 @@ export const assistDe = {
     fromText: 'Aus deinem Text',
     outline: 'Umriss',
     shape,
+    shapes,
     field,
     /** From the centre of a round part. */
     fieldRound: { x: 'nach rechts', y: 'nach oben' },

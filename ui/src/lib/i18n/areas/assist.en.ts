@@ -119,6 +119,7 @@ export const assistEn: typeof assistDe = {
     fromText: 'From your text',
     outline: 'Outline',
     shape: { rect: 'Cutout', circle: 'Hole', slot: 'Slot', polygon: 'Cutout' },
+    shapes: { rect: 'Cutouts', circle: 'Holes', slot: 'Slots', polygon: 'Cutouts' },
     field: {
       width: 'width',
       height: 'height',

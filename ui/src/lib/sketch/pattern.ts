@@ -613,6 +613,24 @@ export function check(s: Sketch, web = WEB, only?: number): Finding[] {
   });
 }
 
+/**
+ * Whether any two closed shapes cross or touch, copies too, or one crosses itself. The CAM core
+ * sorts shapes by what lies in what and would not notice.
+ */
+export function crossed(s: Sketch): boolean {
+  const ex = expand(s, false).s;
+  const ls = loops(ex, pointMap(ex));
+  const strict = (a: XY, b: XY, c: XY, d: XY) => {
+    const side = (p: XY, q: XY, r: XY) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    return side(a, b, c) * side(a, b, d) < -1e-9 && side(c, d, a) * side(c, d, b) < -1e-9;
+  };
+  return ls.some((l, i) => {
+    if (ls.some((o, k) => k > i && near(l.box, o.box, SAG) && closer(l.traces, o.traces, 2 * SAG, l.box))) return true;
+    const segs = l.traces.flatMap((t) => t.slice(1).map((q, k) => [t[k]!, q] as const));
+    return l.ents.length > 2 && segs.some(([a, b], j) => segs.slice(j + 1).some(([c, d]) => strict(a, b, c, d)));
+  });
+}
+
 /** A ready-made way out of a finding (Z3c); each one also sets the pattern in the middle. */
 export type Fix =
   | { kind: 'fewer'; n: number }

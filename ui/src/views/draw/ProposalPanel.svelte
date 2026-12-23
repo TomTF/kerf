@@ -7,7 +7,7 @@
   import NumberField from '../../lib/components/NumberField.svelte';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import { describe, type Item } from '../../lib/assist/describe.svelte';
-  import { fieldOf, places, shapeAt, type Field } from '../../lib/assist/plan';
+  import { fieldOf, places, shapeAt, type Field, type Shape } from '../../lib/assist/plan';
   import type { Ref } from '../../lib/assist/said';
   import { num } from '../../lib/i18n/format';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -27,10 +27,11 @@
   const ANGLES: Field[] = ['angle', 'start'];
 
   function shapeName(i: number): string {
-    const s = shapeAt(p.plan, i)!;
     if (i === 0) return t.outline;
-    const alike = p.plan.cutouts.flatMap((c, k) => (t.shape[c.kind] === t.shape[s.kind] ? [k + 1] : []));
-    return alike.length > 1 ? `${t.shape[s.kind]} ${alike.indexOf(i) + 1}` : t.shape[s.kind];
+    const name = (c: Shape) => (places(c) > 1 ? t.shapes : t.shape)[c.kind];
+    const own = name(shapeAt(p.plan, i)!);
+    const alike = p.plan.cutouts.flatMap((c, k) => (name(c) === own ? [k + 1] : []));
+    return alike.length > 1 ? `${own} ${alike.indexOf(i) + 1}` : own;
   }
   function fieldName(r: Ref): string {
     return p.plan.outline.kind === 'circle' && (r.field === 'x' || r.field === 'y') ? t.fieldRound[r.field] : t.field[r.field];
@@ -50,7 +51,7 @@
         return { title: row.label, why: row.reason, shapes: row.refs.map((r) => r.shape), ref: row.refs[0] ?? null };
       case 'unsaid': {
         const r = row.refs[0]!;
-        return { title: r.field === 'circle' ? upperFirst(t.field.circle) : t.size(row.refs.length > 1 ? t.shape[shapeAt(p.plan, r.shape)!.kind as 'circle'] : shapeName(r.shape), fieldName(r)), why: t.unsaid, shapes: row.refs.map((x) => x.shape), ref: r };
+        return { title: r.field === 'circle' ? upperFirst(t.field.circle) : t.size(row.refs.length > 1 ? t.shapes[shapeAt(p.plan, r.shape)!.kind] : shapeName(r.shape), fieldName(r)), why: t.unsaid, shapes: row.refs.map((x) => x.shape), ref: r };
       }
       case 'sides':
         return { title: t.sides(shapeName(row.shape), row.values.map((v) => num(v, 1)).join(' · ')), why: t.unsaid, shapes: [row.shape], ref: null };

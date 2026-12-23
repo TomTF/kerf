@@ -321,7 +321,7 @@
     color: var(--text-2);
   }
   /* Rows with a line between them, as in a list: name, value, what can be done. */
-  section.rows {
+  section.rows.rows {
     gap: 0;
     border-bottom: 1px solid var(--border);
   }

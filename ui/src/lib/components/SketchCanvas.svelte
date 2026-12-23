@@ -540,11 +540,12 @@
     for (const p of store.s.pats) {
       const own = ex.copies.filter((c) => c.pat === p.id);
       const tb = screenBox(p.of);
-      const on = active.has(p.id);
+      // To look at, a pattern shows its sizes at once: the operator cannot open it.
+      const on = readonly || active.has(p.id);
       const top = { x: (tb.x0 + tb.x1) / 2, y: tb.y0 };
-      if (on) items.push({ key: `t:v${p.id}`, x: top.x, y: tb.y0 - 20, text: t.template, kind: 'tag', tone: 'accent', anchor: top });
+      if (on && !readonly) items.push({ key: `t:v${p.id}`, x: top.x, y: tb.y0 - 20, text: t.template, kind: 'tag', tone: 'accent', anchor: top });
       else {
-        const text = t.times(total(p));
+        const text = t.times(total(p) - p.skip.length);
         const w = boxOf({ kind: 'tag', text }).w;
         items.push({ key: `t:n${p.id}`, x: tb.x1 + 4 + w / 2, y: tb.y0 - 10, text, kind: 'tag', tone: 'accent', pat: p.id, anchor: { x: tb.x1, y: tb.y0 } });
       }
@@ -753,6 +754,8 @@
       const e = s.ents.find((x) => x.id === c.e);
       const f = s.ents.find((x) => x.id === c.f);
       if (!e || !f) continue;
+      // Half the bolt circle, whose diameter stands there already.
+      if (readonly && s.pats.some((p) => p.kind === 'circle' && p.of.includes(c.f)) && e.kind !== 'line') continue;
       const { from, to, foot } = gapEnds(s, e, f);
       const on = store.sel.includes(c.e) && store.sel.includes(c.f);
       if (foot) {

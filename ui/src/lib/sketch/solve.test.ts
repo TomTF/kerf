@@ -48,6 +48,25 @@ describe('sketch solver', () => {
     expect(r1).toBeCloseTo(r2, 6);
   });
 
+  it('sees a line that runs smoothly into an arc at their shared point as settled', () => {
+    // The rounded end of a lug: the point between line and arc must not count as free to slide.
+    const s = emptySketch();
+    const [a, b] = [addPoint(s, 0, 0), addPoint(s, 50, 0)];
+    const c = addPoint(s, 50, 10);
+    const end = addPoint(s, 60, 10);
+    const l = addEnt(s, { kind: 'line', a, b });
+    const arc = addEnt(s, { kind: 'arc', c, a: b, b: end });
+    addCon(s, { kind: 'horizontal', e: l });
+    addCon(s, { kind: 'length', e: l, value: 50 });
+    addCon(s, { kind: 'radius', e: arc, value: 10 });
+    const open = solve(s).free;
+    addCon(s, { kind: 'tangent', e: l, f: arc });
+    const r = solve(s);
+    expect(r.ok).toBe(true);
+    expect(r.free).toBe(open - 1);
+    expect(point(s, c).x).toBeCloseTo(50, 6);
+  });
+
   it('reports conditions that contradict each other', () => {
     const s = emptySketch();
     const l = addEnt(s, { kind: 'line', a: addPoint(s, 0, 0), b: addPoint(s, 30, 5) });

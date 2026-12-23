@@ -1,10 +1,10 @@
 /** Whether a plan makes the part it promises: drawn, solved and read by the CAM core like any sketch. */
 import { cam } from '../cam/wasm';
 import type { Sketch } from '../sketch/model';
-import { check, cutSegments } from '../sketch/pattern';
+import { check, crossed, cutSegments } from '../sketch/pattern';
 import { solve } from '../sketch/solve';
 import { build, BuildError } from './build';
-import { places, type Plan } from './plan';
+import { places, sizeOf, type Plan } from './plan';
 
 /** `why` in English, for the model. */
 export type Drawn = { sketch: Sketch; ents: number[][] } | { why: string };
@@ -19,6 +19,10 @@ export function drawPlan(plan: Plan): Drawn {
   }
   const s = made.sketch;
   if (!solve(s).ok) return { why: 'The sizes contradict each other.' };
+  // Around the outline: it would be read the other way round, the plate as a hole in it.
+  const whole = sizeOf(plan.outline).area;
+  if (plan.cutouts.some((c) => sizeOf(c).area >= whole)) return { why: 'A cutout is larger than the outline.' };
+  if (crossed(s)) return { why: 'Some shapes cross or touch each other or the outline, or one crosses itself.' };
   const want = plan.cutouts.reduce((n, c) => n + places(c), 0);
   try {
     const { parts } = cam.sketch(cutSegments(s));
