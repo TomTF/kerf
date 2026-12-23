@@ -151,6 +151,10 @@ function residuals(s: Sketch) {
         if (line && line.kind === 'line') {
           const a = P(line.a);
           const [ux, uy] = dir(line);
+          // They meet at a point: there the radius stands square on the line. The distance alone
+          // would say so only to second order, and the point would count as free to slide.
+          const joint = round.kind === 'arc' ? [round.a, round.b].find((p) => p === line.a || p === line.b) : undefined;
+          if (joint !== undefined) return ux * (P(joint).x - m.x) + uy * (P(joint).y - m.y);
           return Math.abs(ux * (m.y - a.y) - uy * (m.x - a.x)) - rad(round);
         }
         const other = round === e ? f : e;

@@ -246,7 +246,13 @@ class SketchStore {
   /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
   load(next: Sketch, jump?: { back: () => void; again: () => void }) {
     const copy = repair(clone(next));
-    this.change((s) => Object.assign(s, copy), true);
+    this.change((s) => {
+      // What only the old sketch had ("Nur Löcher", a reference point) goes with it.
+      delete s.holes;
+      delete s.ref;
+      delete s.discs;
+      Object.assign(s, copy);
+    }, true);
     this.refits++;
     this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
     this.#loaded = JSON.stringify(this.#snapshot());

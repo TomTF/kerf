@@ -582,8 +582,10 @@ export function check(s: Sketch, web = WEB, only?: number): Finding[] {
     const around = o ? loopOf.get(o.ents[0]!.id) : undefined;
     const own = new Set(p.of);
     // A template joined to the rest of the drawing at a point (a corner snapped onto the outline).
-    const others = new Set(s.ents.filter((e) => !own.has(e.id)).flatMap(pointsOf));
-    const joined = s.ents.some((e) => own.has(e.id) && pointsOf(e).some((q) => others.has(q)));
+    // A helper line only carries a size, and rounds around one centre do not touch.
+    const ends = (e: Ent) => (e.kind === 'circle' || isHelp(e) ? [] : [e.a, e.b]);
+    const others = new Set(s.ents.filter((e) => !own.has(e.id)).flatMap(ends));
+    const joined = s.ents.some((e) => own.has(e.id) && ends(e).some((q) => others.has(q)));
     const template = { index: 0, loops: [...new Set(p.of.flatMap((id) => loopOf.get(id) ?? []))] };
     const places = [template, ...ex.copies.filter((c) => c.pat === p.id).map((c) => ({ index: c.index, loops: [...new Set(c.ents.map((id) => loopOf.get(id)!))] }))];
     const out: number[] = [];

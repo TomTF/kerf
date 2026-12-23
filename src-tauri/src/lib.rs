@@ -2,9 +2,11 @@
 //!
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
+//! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
 //! Texts for the operator follow the language set with `set_language` (German until then).
 
+mod ai;
 mod fonts;
 mod machine;
 mod thc;
@@ -25,6 +27,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(machine::MachineState::default())
         .manage(thc::ThcState::default())
+        .manage(ai::AiState::default())
         .invoke_handler(tauri::generate_handler![
             machine::machine_connect,
             machine::machine_disconnect,
@@ -39,6 +42,11 @@ pub fn run() {
             thc::thc_set,
             fonts::font_list,
             fonts::font_read,
+            ai::ai_keys,
+            ai::ai_models,
+            ai::ai_remove_key,
+            ai::ai_ask,
+            ai::ai_cancel,
             set_language,
         ])
         .setup(|app| {
