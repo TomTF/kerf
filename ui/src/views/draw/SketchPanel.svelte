@@ -14,8 +14,12 @@
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
   import CopyPanel from './CopyPanel.svelte';
+  import DescribePanel from './DescribePanel.svelte';
+  import ProposalPanel from './ProposalPanel.svelte';
   import DrawFoot from './DrawFoot.svelte';
   import PatternPanel from './PatternPanel.svelte';
+  import { assist } from '../../lib/assist/settings.svelte';
+  import { describe as describing } from '../../lib/assist/describe.svelte';
   import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
   import { notice, undoAction } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -58,6 +62,26 @@
   const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'dim'];
   const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
   const t = $derived(m().draw.sketch);
+
+  const ta = $derived(m().assist);
+  /** The proposal from "Teil beschreiben" is on the canvas, the operator's sketch behind it as it was. */
+  const proposal = $derived(describing.showing);
+  const proposed = $derived.by(() => {
+    if (!proposal || !plate.ready) return [];
+    try {
+      return cam.sketch(cutSegments(describing.preview.s)).parts;
+    } catch {
+      return [];
+    }
+  });
+  /** The line that leads to "Teil beschreiben": what it is for, or what came of it meanwhile. */
+  const entry = $derived(
+    describing.phase === 'wait' ? ta.entryWaiting : describing.phase === 'question' ? ta.entryAsks : describing.phase === 'failed' || describing.phase === 'limit' ? ta.entryFailed : describing.proposal ? ta.entryReady : ta.entry,
+  );
+  function openDescribe() {
+    describing.open = true;
+    if (describing.proposal && describing.phase === 'write') describing.shown = true;
+  }
 
   type Made = { result: ReturnType<typeof cam.sketch> } | { error: string } | null;
   let lastMade: Made = null;
@@ -310,6 +334,8 @@
   function key(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
     if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.closest('[role="dialog"]'))) return;
+    // Behind a proposal the sketch stays as it is.
+    if (proposal) return;
     if ((e.key === 'Delete' || e.key === 'Backspace') && sketch.sel.length) {
       e.preventDefault();
       sketch.removeSelected();
@@ -335,12 +361,12 @@
          gets the height a bar above it would take, and nothing lies over it. -->
     <div class="rail" role="group" aria-label={t.toolLabel}>
       {#each TOOLS as tool (tool)}
-        <button type="button" class="tool" class:sel={sketch.tool === tool} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
+        <button type="button" class="tool" disabled={proposal} class:sel={sketch.tool === tool && !proposal} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
           <Icon name={tool} size={22} /><span>{t.tool[tool]}</span>
         </button>
       {/each}
       <span class="railgap"></span>
-      <button type="button" class="tool" class:sel={sketch.multi} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
+      <button type="button" class="tool" disabled={proposal} class:sel={sketch.multi && !proposal} role="switch" aria-checked={sketch.multi} aria-label={t.multi} title={t.multi} onclick={() => sketch.setMulti(!sketch.multi)}>
         <Icon name="multi" size={22} /><span aria-hidden="true">{t.multiShort}</span>
       </button>
     </div>
@@ -348,7 +374,9 @@
          same box; with nothing to say, what the tool expects next. The row keeps its height. -->
     <div class="status">
     <div class="said">
-    {#if note?.kind === 'closed'}
+    {#if proposal}
+      <p class="hintline"><strong>{ta.proposal}</strong> · {ta.notYet}</p>
+    {:else if note?.kind === 'closed'}
       <div class="note warn" role="status">
         <p>{ends?.pts.length ? t.notClosed(ends.pts.length) : why}</p>
         {#if ends?.pts.length === 2}
@@ -372,12 +400,15 @@
     </div>
       <!-- Symbols with their name as label and tooltip, at the right of the hint row. -->
       <span class="icons">
-        <Button label={m().common.undo} disabled={!sketch.canUndo} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
-        <Button label={t.redo} disabled={!sketch.canRedo} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
+        <Button label={m().common.undo} disabled={!sketch.canUndo || proposal} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={t.redo} disabled={!sketch.canRedo || proposal} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
         <Button label={t.fit} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
       </span>
     </div>
     <div class="stage">
+      {#if proposal}
+        <SketchCanvas bind:this={canvas} store={describing.preview} readonly parts={proposed} />
+      {:else}
       {#if around.length}
         <!-- "Nur Löcher" cuts every closed shape: an outline around the holes would cut the part out. -->
         <div class="discs" role="status">
@@ -402,14 +433,20 @@
         onsize={tapSize}
         onpattern={(id) => sketch.openPattern(id)}
       />
+      {/if}
     </div>
   </section>
 
   <div class="side">
+    {#if proposal}
+      <ProposalPanel />
+    {:else}
     {#if copyPat && sketch.copy}
       <CopyPanel p={copyPat} index={sketch.copy.index} />
     {:else if openPat}
       <PatternPanel p={openPat} finding={findings.find((f) => f.pat === openPat.id)} {web} />
+    {:else if assist.usable && describing.open && sel.length === 0}
+      <DescribePanel />
     {:else}
       <Card title={holes && sel.length === 0 ? th.title : title}>
         {#if sel.length === 0 && holes}
@@ -434,6 +471,11 @@
         {:else if sel.length === 0}
           <ScrollArea>
             <p class="hint">{t.help}</p>
+            {#if assist.usable}
+              <button type="button" class="describe" onclick={openDescribe}>
+                <span><strong>{ta.title}</strong><small role="status">{entry}</small></span><span class="on" aria-hidden="true">›</span>
+              </button>
+            {/if}
             {#if result?.warnings.length}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
@@ -534,6 +576,7 @@
       {next}
       {onnext}
     />
+    {/if}
   </div>
 
 
@@ -590,6 +633,43 @@
     border-color: transparent;
     color: var(--text);
     font-weight: 600;
+  }
+  .tool:disabled {
+    opacity: var(--dim);
+    cursor: default;
+  }
+  /* One quiet line below the help, no button of its own weight: drawing by hand comes first. */
+  .describe {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    width: 100%;
+    min-height: 64px;
+    margin-top: var(--space-2);
+    padding: var(--space-2) 0;
+    background: none;
+    border: none;
+    border-top: 1px solid var(--border);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .describe strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .describe small {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .describe .on {
+    font-weight: 700;
+  }
+  .hintline strong {
+    color: var(--text);
   }
   .railgap {
     flex: 1;

@@ -1,0 +1,270 @@
+/**
+ * Which sizes of a plan the operator said, checked by Kerf and not by the model: what is not in
+ * the words, and every number in the words the drawing does not show, becomes a row to tick
+ * before the proposal can be taken over. It errs towards one row too many.
+ */
+import { boxOf, fieldOf, fieldsOf, places, shapeAt, type Field, type Plan, type Shape } from './plan';
+
+/** A number in the text: `values` in mm (or plain), one for each way to read it. */
+export interface Num {
+  raw: string;
+  values: number[];
+  /** A thread (M10): stands for a hole a little larger or smaller. */
+  thread: boolean;
+}
+
+/** A size by its place in the plan: shape 0 is the outline. */
+export interface Ref {
+  shape: number;
+  field: Field;
+}
+
+/** One thing to tick. */
+export type Row =
+  /** Listed by the model, in its words. `refs` empty: nothing to change. */
+  | { kind: 'assumed'; label: string; reason: string; refs: Ref[] }
+  /** Found by Kerf: a size that is not in the text. */
+  | { kind: 'unsaid'; refs: Ref[] }
+  /** Sides or corner radii of a polygon outline or cutout that are not in the text. */
+  | { kind: 'sides'; shape: number; values: number[] }
+  /** Places left out, though the text does not speak of it. */
+  | { kind: 'skipped'; shape: number }
+  /** A number of the text that the drawing does not show. */
+  | { kind: 'unused'; raw: string }
+  /** Asked for, but this form cannot say it. */
+  | { kind: 'missing'; text: string };
+
+export interface Review {
+  rows: Row[];
+  /** Sizes found in the text, equal ones once. */
+  said: Ref[];
+}
+
+const near = (a: number, b: number) => Math.abs(a - b) < 0.051;
+
+const WORDS: Record<string, number> = {
+  zwei: 2, drei: 3, vier: 4, fünf: 5, fuenf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, zwoelf: 12, beide: 2, beiden: 2,
+  two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, both: 2,
+};
+const LEFT_OUT = /weglass|weggelass|auslass|ausgelass|ohne|fehl|entfäll|nicht|kein|außer|ausser|skip|omit|leave|left out|without|except|missing|not\b|\bno\b/i;
+const CENTRED = /mitt|zentr|cent(er|re)|middle|gleichmäßig|gleichmaessig|evenly|symmetri/i;
+const TOP = /oben|top/i;
+
+const UNIT: Record<string, number> = { mm: 1, cm: 10, dm: 100, m: 1000, zoll: 25.4, inch: 25.4, inches: 25.4, in: 25.4, '"': 25.4, '″': 25.4, '”': 25.4 };
+
+/** The numbers of a text. `1.200` is both 1,2 and 1200: which one is meant shows in the drawing. */
+export function numbersIn(text: string): Num[] {
+  const out: Num[] = [];
+  const at: { end: number; start: number; unit: number }[] = [];
+  const re = /(\d+)\s*\/\s*(\d+)(?=\s*(?:zoll|inch|in\b|["″”]))|\d+(?:[.,]\d+)*/gi;
+  for (const x of text.matchAll(re)) {
+    const raw = x[0];
+    const start = x.index;
+    const end = start + raw.length;
+    const values: number[] = [];
+    if (x[1] && x[2]) values.push(Number(x[1]) / Number(x[2]));
+    else {
+      const groups = raw.split(/[.,]/);
+      if (groups.length === 1) values.push(Number(raw));
+      else {
+        // The last sign is the decimal one; groups of three may also be thousands.
+        values.push(Number(`${groups.slice(0, -1).join('')}.${groups.at(-1)}`));
+        if (groups.slice(1).every((g) => g.length === 3)) values.push(Number(groups.join('')));
+      }
+    }
+    const unit = /^\s*(mm|cm|dm|m|zoll|inches|inch|in|["″”])(?![a-zäöüß0-9])/i.exec(text.slice(end));
+    const thread = /(^|[^a-zäöüß])m$/i.test(text.slice(0, start));
+    out.push({ raw: thread ? `M${raw}` : raw, values: values.filter(Number.isFinite), thread });
+    at.push({ start, end, unit: thread ? 1 : (UNIT[(unit?.[1] ?? '').toLowerCase()] ?? 1) });
+  }
+  // "60 x 12 cm": the unit holds for the numbers joined to it as well.
+  for (let i = out.length - 2; i >= 0; i--) {
+    if (at[i]!.unit === 1 && at[i + 1]!.unit !== 1 && /^\s*[x×*]\s*$/i.test(text.slice(at[i]!.end, at[i + 1]!.start))) at[i]!.unit = at[i + 1]!.unit;
+  }
+  out.forEach((n, i) => {
+    const u = at[i]!.unit;
+    // The plain number stays readable too: "2 m" may be a count and a name.
+    if (u !== 1) n.values.push(...n.values.map((v) => v * u));
+  });
+  for (const x of text.toLowerCase().matchAll(/[a-zäöüß]+/g)) {
+    const v = WORDS[x[0]];
+    if (v !== undefined) out.push({ raw: x[0], values: [v], thread: false });
+  }
+  return out;
+}
+
+/** Everything about one shape that a number in the text can mean, by field. */
+function meanings(p: Plan, i: number): Map<Field, number[]> {
+  const s = shapeAt(p, i)!;
+  const o = p.outline;
+  const box = boxOf(o);
+  // Edges of the outline in the plan's own numbers: a round one lies around the origin.
+  const [x0, y0, x1, y1] = o.kind === 'circle' ? [box.minX, box.minY, box.maxX, box.maxY] : [0, 0, box.maxX - box.minX, box.maxY - box.minY];
+  const own = boxOf(s);
+  const r = s.repeat;
+  const out = new Map<Field, number[]>();
+  for (const f of fieldsOf(s)) {
+    const v = fieldOf(s, f);
+    if (f === 'diameter' || f === 'circle') out.set(f, [v, v / 2]);
+    else if (f === 'corner') out.set(f, [v, v * 2]);
+    else if (f === 'angle') out.set(f, [v, v + 360, -v, 90 - v, 90 + v, 180 - v]);
+    else if (f === 'width' || f === 'height') {
+      const slot = s.kind === 'slot' && s.width !== s.height;
+      const long = s.width > s.height ? 'width' : 'height';
+      // A long hole is often given between the centres of its ends.
+      out.set(f, slot && f === long ? [v, Math.abs(s.width - s.height)] : [v]);
+    } else if (f === 'x' || f === 'y') {
+      if (i === 0) continue;
+      const [lo, hi, a, b, step, n] = f === 'x' ? [x0, x1, own.minX, own.maxX, r.dx, r.kind === 'grid' ? r.columns : r.count] : [y0, y1, own.minY, own.maxY, r.dy, r.kind === 'grid' ? r.rows : r.count];
+      const along = r.kind === 'row' || r.kind === 'grid' ? step * (n - 1) : 0;
+      const [first, last] = [Math.min(v, v + along), Math.max(v, v + along)];
+      const c = (lo + hi) / 2;
+      // From the edges to the centre or the rim, from the middle, and the whole way across.
+      out.set(f, [first - lo, hi - last, first + a - lo, hi - last - b, first - c, last - c, last - first, v]);
+    } else if (f === 'dx' || f === 'dy') {
+      const n = r.kind === 'grid' ? (f === 'dx' ? r.columns : r.rows) : r.count;
+      const size = f === 'dx' ? own.maxX - own.minX : own.maxY - own.minY;
+      out.set(f, [Math.abs(v), Math.abs(v) * (n - 1), Math.abs(v) - size]);
+    } else if (f === 'count' || f === 'columns' || f === 'rows') out.set(f, [v, places(s), r.kind === 'grid' ? r.columns * r.rows : v]);
+    else out.set(f, [v, v + 360, v - 360, 360 - v]);
+  }
+  return out;
+}
+
+/** Lengths, radii and directions of a polygon that a number in the text can mean, the ones to check first. */
+function polygonSizes(s: Shape): { check: { v: number; also: number[] }[]; all: number[] } {
+  const ps = s.points;
+  const check: { v: number; also: number[] }[] = [];
+  const all: number[] = [];
+  ps.forEach((p, i) => {
+    const q = ps[(i + 1) % ps.length]!;
+    const dx = Math.abs(q.x - p.x);
+    const dy = Math.abs(q.y - p.y);
+    const l = Math.hypot(dx, dy);
+    if (l < 1e-6) return;
+    const slope = (Math.atan2(dy, dx) * 180) / Math.PI;
+    if (dx < 1e-6 || dy < 1e-6) check.push({ v: l, also: [] });
+    // Slanted: given by its length, its run, its rise or its angle.
+    else check.push({ v: l, also: [dx, dy, slope, 90 - slope] });
+    all.push(l, dx, dy, slope, 90 - slope, 180 - slope);
+    if (p.r > 0) {
+      check.push({ v: p.r, also: [p.r * 2] });
+      all.push(p.r, p.r * 2);
+    }
+  });
+  const xs = ps.map((p) => p.x);
+  const ys = ps.map((p) => p.y);
+  for (const list of [xs, ys]) for (const a of list) for (const b of list) if (a > b + 1e-6) all.push(a - b);
+  return { check, all };
+}
+
+/** Across the flats and the corners of an equal-sided polygon: one of them gives all of it. */
+function regular(s: Shape): number[] {
+  const n = s.points.length;
+  const l = s.points.map((p, i) => Math.hypot(p.x - s.points[(i + 1) % n]!.x, p.y - s.points[(i + 1) % n]!.y));
+  if (n < 3 || l.some((v) => Math.abs(v - l[0]!) > 0.05)) return [];
+  const c = { x: s.points.reduce((a, p) => a + p.x, 0) / n, y: s.points.reduce((a, p) => a + p.y, 0) / n };
+  const radii = s.points.map((p) => Math.hypot(p.x - c.x, p.y - c.y));
+  if (radii.some((v) => Math.abs(v - radii[0]!) > 0.05)) return [];
+  const R = radii[0]!;
+  const flat = R * Math.cos(Math.PI / n);
+  return [R, 2 * R, flat, 2 * flat, l[0]!];
+}
+
+/** Compares a plan with the words it came from. */
+export function review(plan: Plan, text: string): Review {
+  const nums = numbersIn(text);
+  const inText = (vs: number[]) => nums.some((n) => !n.thread && n.values.some((v) => vs.some((x) => near(x, v))));
+  const rows: Row[] = [];
+  const said: Ref[] = [];
+  const shapes = [plan.outline, ...plan.cutouts];
+  const means = shapes.map((_, i) => meanings(plan, i));
+  const key = (r: Ref) => `${r.shape}.${r.field}`;
+
+  /** The same size on shapes alike: changed and ticked together. */
+  const alike = (r: Ref): Ref[] => {
+    const s = shapes[r.shape]!;
+    const v = fieldOf(s, r.field);
+    if (r.shape === 0 || r.field === 'x' || r.field === 'y') return [r];
+    return shapes.flatMap((o, i) => (i > 0 && o.kind === s.kind && o.repeat.kind === s.repeat.kind && fieldsOf(o).includes(r.field) && near(fieldOf(o, r.field), v) ? [{ shape: i, field: r.field }] : []));
+  };
+
+  const done = new Set<string>();
+  for (const a of plan.assumptions) {
+    const s = shapeAt(plan, a.shape);
+    const ok = s && a.field !== 'none' && fieldsOf(s).includes(a.field) && !(a.shape === 0 && (a.field === 'x' || a.field === 'y'));
+    const refs = ok ? alike({ shape: a.shape, field: a.field as Field }) : [];
+    if (refs.length && refs.every((r) => done.has(key(r)))) continue;
+    refs.forEach((r) => done.add(key(r)));
+    rows.push({ kind: 'assumed', label: a.label, reason: a.reason, refs });
+  }
+
+  const round = plan.outline.kind === 'circle';
+  shapes.forEach((s, i) => {
+    for (const [field, vs] of means[i]!) {
+      const ref = { shape: i, field };
+      if (done.has(key(ref))) continue;
+      const v = fieldOf(s, field);
+      const r = s.repeat;
+      let ok = inText(vs);
+      if (field === 'x' || field === 'y') {
+        const middle = vs[4]! + vs[5]!;
+        const centred = Math.abs(middle) < 0.051;
+        // In a round part the centre goes without saying; elsewhere it has to be said.
+        if (centred && (round || CENTRED.test(text))) ok = true;
+        if (round && r.kind === 'circle' && near(v, 0)) ok = true;
+        // At its edge by the same distance as the other way, which was said.
+        if (ok && !(round && centred)) said.push(ref);
+        if (!ok) rows.push({ kind: 'unsaid', refs: [ref] });
+        done.add(key(ref));
+        continue;
+      }
+      if (field === 'dx' || field === 'dy') {
+        // The step follows when both ends are given ("15 vom Rand"), or it is spread evenly.
+        const pos = means[i]!.get(field === 'dx' ? 'x' : 'y')!;
+        const ends = (inText([pos[0]!]) && inText([pos[1]!])) || (inText([pos[2]!]) && inText([pos[3]!]));
+        if (ends) ok = true;
+      }
+      // A square is given by one number, and one place in a line needs none.
+      if ((field === 'columns' || field === 'rows') && v === 1) continue;
+      if (field === 'start' && near(v, 0) && TOP.test(text)) ok = true;
+      const refs = alike(ref);
+      refs.forEach((x) => done.add(key(x)));
+      if (ok) said.push(refs[0]!);
+      else rows.push({ kind: 'unsaid', refs });
+    }
+    if (s.kind === 'polygon') {
+      const reg = regular(s);
+      if (!(reg.length && inText(reg))) {
+        const known = nums.filter((n) => !n.thread).flatMap((n) => n.values);
+        // A side may be what is left of a whole: a difference or sum of two numbers in the text.
+        const follows = (v: number) => known.some((a) => near(a, v) || known.some((b) => near(Math.abs(a - b), v) || near(a + b, v) || near(Math.abs(a - 2 * b), v) || near(Math.abs(a - b) / 2, v)));
+        const open = polygonSizes(s).check.filter((c) => ![c.v, ...c.also].some(follows)).map((c) => c.v);
+        const values = open.filter((v, k) => open.findIndex((w) => near(v, w)) === k);
+        if (values.length) rows.push({ kind: 'sides', shape: i, values });
+      }
+    }
+    if (s.repeat.skip.length && !LEFT_OUT.test(text)) rows.push({ kind: 'skipped', shape: i });
+  });
+
+  // What the text says and the drawing does not show.
+  const box = boxOf(plan.outline);
+  const all: number[] = [box.maxX - box.minX, box.maxY - box.minY, ...means.flatMap((x) => [...x.values()].flat()), ...shapes.flatMap((s) => (s.kind === 'polygon' ? [...polygonSizes(s).all, ...regular(s), s.points.length] : []))];
+  const count = plan.cutouts.map(places);
+  all.push(count.reduce((a, b) => a + b, 0), ...shapes.slice(1).map((s) => shapes.slice(1).reduce((n, o) => n + (o.kind === s.kind && near(o.diameter, s.diameter) && near(o.width, s.width) && near(o.height, s.height) ? places(o) : 0), 0)));
+  // Two circles inside one another are often given by the width of the ring.
+  if (round) for (const c of plan.cutouts) if (c.kind === 'circle' && c.repeat.kind === 'none') all.push((plan.outline.diameter - c.diameter) / 2);
+  const corners = plan.outline.kind === 'rect' || plan.cutouts.some((c) => c.kind === 'rect') ? [4] : [];
+  const circles = plan.cutouts.filter((c) => c.kind === 'circle').map((c) => c.diameter);
+  const seen = new Set<string>();
+  for (const n of nums) {
+    if (seen.has(n.raw)) continue;
+    seen.add(n.raw);
+    const used = n.thread
+      ? n.values.some((v) => circles.some((d) => d >= v * 0.75 && d <= v * 1.2 + 1))
+      : n.values.some((v) => [...all, ...corners].some((x) => near(Math.abs(x), v)));
+    if (!used) rows.push({ kind: 'unused', raw: n.raw });
+  }
+  for (const text of plan.missing) rows.push({ kind: 'missing', text });
+  return { rows, said };
+}

@@ -2,6 +2,7 @@ import { jobDe } from './areas/job.de';
 import { machineDe } from './areas/machine.de';
 import { cutDe } from './areas/cut.de';
 import { drawDe } from './areas/draw.de';
+import { assistDe } from './areas/assist.de';
 
 /**
  * German texts: the source. en.ts has the same shape (type `Messages`), so TypeScript reports a
@@ -13,6 +14,7 @@ export const de = {
   ...machineDe,
   ...cutDe,
   ...drawDe,
+  ...assistDe,
   common: {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',
@@ -59,6 +61,7 @@ export const de = {
       laser: { title: 'Laserkreuz', text: 'Zeigt am Blech, wo der Brenner steht.' },
       theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
       language: { title: 'Sprache', text: 'Gilt sofort, auch für die Kommentare im G-Code.' },
+      assist: { title: 'KI-Unterstützung', text: 'Zeichnet Vorschläge aus deiner Beschreibung. Fährt nie die Maschine.' },
     },
     /** In the list, for a THC or a laser crosshair the machine has not. */
     none: 'Nicht vorhanden',

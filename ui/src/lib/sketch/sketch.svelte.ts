@@ -39,8 +39,8 @@ function load(): Sketch {
 
 const clone = <T>(s: T): T => JSON.parse(JSON.stringify(s)) as T;
 
-class SketchStore {
-  s = $state<Sketch>(load());
+export class SketchStore {
+  s = $state<Sketch>(emptySketch());
   tool = $state<Tool>('line');
   /** Selected entities: one, or more with "Mehrere wählen" (`multi`). */
   sel = $state<number[]>([]);
@@ -79,7 +79,12 @@ class SketchStore {
   /** State before a drag started (one undo step per drag). */
   #dragStart: Sketch | null = null;
 
-  constructor() {
+  readonly #keeps: boolean;
+
+  /** `keeps`: the sketch of the app, stored on this device; else one only to look at (a proposal). */
+  constructor(keeps = false) {
+    this.#keeps = keeps;
+    if (keeps) this.s = load();
     const s = clone(this.s);
     solve(s, { count: false });
     this.#count(s);
@@ -93,6 +98,7 @@ class SketchStore {
   }
 
   #store() {
+    if (!this.#keeps) return;
     try {
       localStorage.setItem(KEY, JSON.stringify(this.s));
     } catch {
@@ -625,4 +631,4 @@ function insideTangent(s: Sketch, e: number, f: number): boolean {
   return Math.hypot(pa.x - pb.x, pa.y - pb.y) < Math.max(radius(s, a), radius(s, b));
 }
 
-export const sketch = new SketchStore();
+export const sketch = new SketchStore(true);

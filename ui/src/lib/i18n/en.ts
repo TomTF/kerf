@@ -28,12 +28,14 @@ import { jobEn } from './areas/job.en';
 import { machineEn } from './areas/machine.en';
 import { cutEn } from './areas/cut.en';
 import { drawEn } from './areas/draw.en';
+import { assistEn } from './areas/assist.en';
 
 export const en: Messages = {
   ...jobEn,
   ...machineEn,
   ...cutEn,
   ...drawEn,
+  ...assistEn,
   common: {
     cancel: 'Cancel',
     apply: 'Apply',
@@ -72,6 +74,7 @@ export const en: Messages = {
       laser: { title: 'Laser crosshair', text: 'Shows on the sheet where the torch is.' },
       theme: { title: 'Appearance', text: 'The colours of the app on this device. Holds at once, also while a job runs.' },
       language: { title: 'Language', text: 'Holds at once, also for the comments in the G-code.' },
+      assist: { title: 'AI support', text: 'Draws proposals from your description. Never moves the machine.' },
     },
     none: 'Not fitted',
     noOffset: 'Offset missing',

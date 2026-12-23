@@ -315,6 +315,12 @@
     simulating = false;
   });
   $effect(() => {
+    if (!nav.sketch) return;
+    nav.sketch = false;
+    view = 'draw';
+    simulating = false;
+  });
+  $effect(() => {
     // The job line in the status bar asks for Maschine › Job; MachineView opens the tab and clears the request.
     if (!nav.jobTab) return;
     view = 'machine';

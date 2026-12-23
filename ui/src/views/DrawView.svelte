@@ -8,6 +8,7 @@
   import TextPanel from './draw/TextPanel.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
   import { sketch } from '../lib/sketch/sketch.svelte';
+  import { describe } from '../lib/assist/describe.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
@@ -28,8 +29,8 @@
       <div class="cuts">
         <span>{th.cuts}</span>
         <div class="seg" role="group" aria-label={th.cuts}>
-          <button type="button" class:sel={!sketch.s.holes} aria-pressed={!sketch.s.holes} onclick={() => sketch.setHoles(false)}>{th.part}</button>
-          <button type="button" class:sel={!!sketch.s.holes} aria-pressed={!!sketch.s.holes} onclick={() => sketch.setHoles(true)}>{th.holes}</button>
+          <button type="button" class:sel={!sketch.s.holes || describe.showing} aria-pressed={!sketch.s.holes || describe.showing} disabled={describe.showing} onclick={() => sketch.setHoles(false)}>{th.part}</button>
+          <button type="button" class:sel={!!sketch.s.holes && !describe.showing} aria-pressed={!!sketch.s.holes && !describe.showing} disabled={describe.showing} onclick={() => sketch.setHoles(true)}>{th.holes}</button>
         </div>
       </div>
     {/if}

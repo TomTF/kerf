@@ -5,7 +5,7 @@
  */
 import { addCon, addEnt, addPoint, emptySketch, entity, gap, length, mergePoints, point, slope, type Ent, type New, type Con, type Pattern, type Sketch } from '../sketch/model';
 import { freedom } from '../sketch/solve';
-import { boxOf, shape, type Plan, type Shape } from './plan';
+import { shape, type Plan, type Shape } from './plan';
 
 /** A plan that cannot be drawn; the text goes back to the model (English, never shown). */
 export class BuildError extends Error {}
@@ -183,11 +183,11 @@ function singles(c: Shape): Shape[] {
 }
 
 /** The template of a cutout where its first place is, and the pattern that makes the others. */
-type Item = { s: Shape; name: string; pattern: ((of: number[], about: number | XY, id: number) => Pattern) | null; about: XY | null };
+type Item = { s: Shape; name: string; of: number; pattern: ((of: number[], about: number | XY, id: number) => Pattern) | null; about: XY | null };
 
-function items(c: Shape, name: string): Item[] {
+function items(c: Shape, name: string, of: number): Item[] {
   const r = c.repeat;
-  const lone = (s: Shape): Item => ({ s, name, pattern: null, about: null });
+  const lone = (s: Shape): Item => ({ s, name, of, pattern: null, about: null });
   if (r.kind === 'none') return [lone(c)];
   if (r.kind === 'circle') {
     // The template cannot be left out: the first place that is there takes its part.
@@ -199,7 +199,7 @@ function items(c: Shape, name: string): Item[] {
     if (c.kind !== 'circle') s.angle = c.angle - (r.start + (first * 360) / r.count);
     if (r.count === 1) return [lone(s)];
     const skip = r.skip.map((i) => (i - first + r.count) % r.count).sort((a, b) => a - b);
-    return [{ s, name, about: { x: c.x, y: c.y }, pattern: (of, about, id) => ({ id, of, skip, kind: 'circle', about, n: r.count, whole: true, span: 360 }) }];
+    return [{ s, name, of, about: { x: c.x, y: c.y }, pattern: (ents, about, id) => ({ id, of: ents, skip, kind: 'circle', about, n: r.count, whole: true, span: 360 }) }];
   }
   if (r.kind === 'row') {
     if (r.dx && r.dy) return singles(c).map(lone);
@@ -208,7 +208,7 @@ function items(c: Shape, name: string): Item[] {
     const step = r.dx || r.dy;
     const skip = r.skip.filter((i) => i > first).map((i) => i - first);
     if (r.count - first < 2) return [lone(s)];
-    return [{ s, name, about: null, pattern: (of, _, id) => ({ id, of, skip, kind: 'row', dir: r.dx ? 'x' : 'y', sign: step > 0 ? 1 : -1, n: r.count - first, spread: 'step', step: Math.abs(step), edge: 0 }) }];
+    return [{ s, name, of, about: null, pattern: (ents, _, id) => ({ id, of: ents, skip, kind: 'row', dir: r.dx ? 'x' : 'y', sign: step > 0 ? 1 : -1, n: r.count - first, spread: 'step', step: Math.abs(step), edge: 0 }) }];
   }
   if (r.skip.includes(0)) return singles(c).map(lone);
   const s = shape({ ...c, repeat: { kind: 'none' } });
@@ -216,14 +216,15 @@ function items(c: Shape, name: string): Item[] {
     {
       s,
       name,
+      of,
       about: null,
-      pattern: (of, _, id) => ({ id, of, skip: r.skip, kind: 'grid', nx: r.columns, ny: r.rows, dx: Math.abs(r.dx), dy: Math.abs(r.dy), sx: r.dx < 0 ? -1 : 1, sy: r.dy < 0 ? -1 : 1, stagger: false }),
+      pattern: (ents, _, id) => ({ id, of: ents, skip: r.skip, kind: 'grid', nx: r.columns, ny: r.rows, dx: Math.abs(r.dx), dy: Math.abs(r.dy), sx: r.dx < 0 ? -1 : 1, sy: r.dy < 0 ? -1 : 1, stagger: false }),
     },
   ];
 }
 
-/** The sketch of a plan. Throws a BuildError when a shape cannot be drawn. */
-export function build(plan: Plan): Sketch {
+/** The sketch of a plan, and the entities of the outline (0) and each cutout. Throws a BuildError when a shape cannot be drawn. */
+export function build(plan: Plan): { sketch: Sketch; ents: number[][] } {
   const s = emptySketch();
   const outline = take(s, drawn(plan.outline, 'outline'));
   const P = (id: number) => point(s, id);
@@ -237,11 +238,13 @@ export function build(plan: Plan): Sketch {
   /** Where sizes start when the outline has no level and upright side: its centre or first corner. */
   const origin = o.kind === 'circle' ? o.c : o.kind === 'line' ? o.a : o.c;
 
-  const all = plan.cutouts.flatMap((c, i) => items(c, `cutouts[${i}]`));
+  const all = plan.cutouts.flatMap((c, i) => items(c, `cutouts[${i}]`, i + 1));
+  const by: number[][] = [outline.map((e) => e.id), ...plan.cutouts.map(() => [])];
   const away = all.filter((i) => Math.hypot(i.s.x - P(origin).x, i.s.y - P(origin).y) > EPS);
 
   for (const it of all) {
     const ents = take(s, drawn(it.s, it.name));
+    by[it.of]!.push(...ents.map((x) => x.id));
     const e = ents[0]!;
     const arc = ents.filter((x) => x.kind === 'arc').sort((f, g) => P(f.c).x + P(f.c).y - P(g.c).x - P(g.c).y)[0];
     const round = e.kind === 'circle' ? e : arc;
@@ -276,11 +279,5 @@ export function build(plan: Plan): Sketch {
       s.pats.push(it.pattern(ents.map((x) => x.id), centre && centre.kind === 'circle' ? centre.c : (at ?? { x: 0, y: 0 }), s.next++));
     }
   }
-  return s;
-}
-
-/** Size over all, for the summary. */
-export function overall(p: Plan): { w: number; h: number } {
-  const b = boxOf(p.outline);
-  return { w: b.maxX - b.minX, h: b.maxY - b.minY };
+  return { sketch: s, ents: by };
 }

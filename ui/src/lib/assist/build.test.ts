@@ -22,7 +22,7 @@ function plan(outline: Shape, cutouts: Shape[] = []): Plan {
 /** Draws it: solved as it stands, every size set, one part with the holes asked for. */
 function drawn(outline: Shape, cutouts: Shape[] = []) {
   const p = plan(outline, cutouts);
-  const s = build(p);
+  const s = build(p).sketch;
   const before = s.pts.map((q) => [q.x, q.y]);
   const r = solve(s);
   expect(r.ok, 'conditions hold').toBe(true);

@@ -1,0 +1,332 @@
+<script lang="ts">
+  /**
+   * The proposal beside the canvas (concept 13): what the operator has to tick, sizes that can be
+   * changed there, what came from the text, a change in words, and "Verwerfen" or "Übernehmen".
+   */
+  import Button from '../../lib/components/Button.svelte';
+  import NumberField from '../../lib/components/NumberField.svelte';
+  import ScrollArea from '../../lib/components/ScrollArea.svelte';
+  import { describe, type Item } from '../../lib/assist/describe.svelte';
+  import { fieldOf, places, shapeAt, type Field } from '../../lib/assist/plan';
+  import type { Ref } from '../../lib/assist/said';
+  import { num } from '../../lib/i18n/format';
+  import { m } from '../../lib/i18n/i18n.svelte';
+  import { upperFirst } from '../../lib/i18n/fitting';
+  import { sketch } from '../../lib/sketch/sketch.svelte';
+
+  const t = $derived(m().assist);
+  const p = $derived(describe.proposal!);
+
+  let changing = $state(false);
+  let change = $state('');
+  let list: HTMLElement | undefined = $state();
+  /** The row whose shapes are lit up on the canvas. */
+  let lit = $state<number | null>(null);
+
+  const COUNTS: Field[] = ['count', 'columns', 'rows'];
+  const ANGLES: Field[] = ['angle', 'start'];
+
+  function shapeName(i: number): string {
+    const s = shapeAt(p.plan, i)!;
+    if (i === 0) return t.outline;
+    const alike = p.plan.cutouts.flatMap((c, k) => (t.shape[c.kind] === t.shape[s.kind] ? [k + 1] : []));
+    return alike.length > 1 ? `${t.shape[s.kind]} ${alike.indexOf(i) + 1}` : t.shape[s.kind];
+  }
+  function fieldName(r: Ref): string {
+    return p.plan.outline.kind === 'circle' && (r.field === 'x' || r.field === 'y') ? t.fieldRound[r.field] : t.field[r.field];
+  }
+  const value = (r: Ref) => fieldOf(shapeAt(p.plan, r.shape)!, r.field);
+  const unit = (f: Field) => (COUNTS.includes(f) ? '' : ANGLES.includes(f) ? '°' : 'mm');
+  function range(f: Field): [number, number] {
+    if (COUNTS.includes(f)) return [1, 1000];
+    if (ANGLES.includes(f)) return [-360, 360];
+    if (f === 'x' || f === 'y' || f === 'dx' || f === 'dy') return [-5000, 5000];
+    return [f === 'corner' ? 0 : 0.1, 5000];
+  }
+
+  function words({ row }: Item): { title: string; why: string; shapes: number[]; ref: Ref | null } {
+    switch (row.kind) {
+      case 'assumed':
+        return { title: row.label, why: row.reason, shapes: row.refs.map((r) => r.shape), ref: row.refs[0] ?? null };
+      case 'unsaid': {
+        const r = row.refs[0]!;
+        return { title: r.field === 'circle' ? upperFirst(t.field.circle) : t.size(row.refs.length > 1 ? t.shape[shapeAt(p.plan, r.shape)!.kind as 'circle'] : shapeName(r.shape), fieldName(r)), why: t.unsaid, shapes: row.refs.map((x) => x.shape), ref: r };
+      }
+      case 'sides':
+        return { title: t.sides(shapeName(row.shape), row.values.map((v) => num(v, 1)).join(' · ')), why: t.unsaid, shapes: [row.shape], ref: null };
+      case 'skipped':
+        return { title: t.skipped(shapeAt(p.plan, row.shape)!.repeat.skip.length), why: t.unsaid, shapes: [row.shape], ref: null };
+      case 'unused':
+        return { title: t.unused(row.raw), why: t.unusedWhy, shapes: [], ref: null };
+      case 'missing':
+        return { title: row.text, why: t.missing, shapes: [], ref: null };
+    }
+  }
+
+  /** What was found in the text, in one line: `Loch ⌀ 100 · Teilkreis ⌀ 240 · 7 von 8`. */
+  const fromText = $derived(
+    p.said
+      .map((r) => {
+        const s = shapeAt(p.plan, r.shape)!;
+        const v = num(value(r), 2);
+        if (r.field === 'diameter') return `${shapeName(r.shape)} ⌀ ${v}`;
+        if (r.field === 'circle') return `${upperFirst(t.field.circle)} ⌀ ${v}`;
+        if (r.field === 'count') return `${shapeName(r.shape)}: ${s.repeat.skip.length ? t.countOf(places(s), s.repeat.count) : `${v}×`}`;
+        return `${shapeName(r.shape)}: ${fieldName(r)} ${v}${unit(r.field) === '°' ? '°' : ''}`;
+      })
+      .join(' · '),
+  );
+
+  function light(i: number) {
+    lit = lit === i ? null : i;
+    describe.light(lit === null ? [] : words(p.items[i]!).shapes);
+  }
+
+  function take() {
+    if (describe.left === 0) return describe.take();
+    // Leads to the first one open.
+    const i = p.items.findIndex((x) => !x.ticked);
+    list?.querySelectorAll('.row')[i]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    lit = null;
+    light(i);
+  }
+
+  function send() {
+    if (!change.trim()) return;
+    describe.change(change);
+    changing = false;
+    change = '';
+  }
+</script>
+
+<section class="panel" aria-labelledby="proposal-title">
+  <header>
+    <h2 id="proposal-title">{t.proposal}</h2>
+    <span class="err">{t.mayErr}</span>
+  </header>
+  <ScrollArea>
+    <p class="quote">{p.text}</p>
+    {#if p.items.length}
+      <h3>{t.check}</h3>
+      <ul class="rows" bind:this={list}>
+        {#each p.items as item, i (i)}
+          {@const w = words(item)}
+          <li class="row" class:lit={lit === i}>
+            <button
+              type="button"
+              class="tick"
+              role="checkbox"
+              aria-checked={item.ticked}
+              onclick={() => {
+                describe.tick(i);
+                lit = null;
+                light(i);
+              }}
+            >
+              <span class="box" class:on={item.ticked} aria-hidden="true">{item.ticked ? '✓' : ''}</span>
+              <span class="what"><strong>{w.title}</strong>{#if w.why}<small>{w.why}</small>{/if}</span>
+            </button>
+            {#if w.ref}
+              {@const [min, max] = range(w.ref.field)}
+              <span class="size"><NumberField compact label={w.title} unit={unit(w.ref.field)} int={COUNTS.includes(w.ref.field)} value={value(w.ref)} {min} {max} onchange={(v) => describe.set(i, v)} /></span>
+            {/if}
+            {#if describe.refused === i}<p class="refused" role="status">{t.refused}</p>{/if}
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <p class="hint">{t.nothingToCheck}</p>
+    {/if}
+    {#if fromText}
+      <h3>{t.fromText}</h3>
+      <p class="from">{fromText}</p>
+    {/if}
+  </ScrollArea>
+  <div class="foot">
+    {#if changing}
+      <form onsubmit={(e) => (e.preventDefault(), send())}>
+        <!-- svelte-ignore a11y_autofocus -->
+        <input bind:value={change} maxlength="500" aria-label={t.changeTitle} placeholder={t.changeExample} autocomplete="off" autofocus />
+        <div class="pair">
+          <Button onclick={() => (changing = false)}>{m().common.cancel}</Button>
+          <Button type="submit" variant="primary" disabled={!change.trim()}>{t.changeSend}</Button>
+        </div>
+      </form>
+    {:else}
+      <button type="button" class="more" onclick={() => (changing = true)}><strong>{t.changeEntry}</strong><span aria-hidden="true">›</span></button>
+      {#if sketch.s.ents.length}<p class="hint">{t.replaces}</p>{/if}
+      <div class="pair">
+        <Button size="l" onclick={() => describe.discard()}>{t.discard}</Button>
+        <Button variant="primary" size="l" stacked state={describe.left ? 'open' : 'ready'} why={describe.left ? t.toCheck(describe.left) : null} onclick={take}>{m().common.apply}</Button>
+      </div>
+    {/if}
+  </div>
+</section>
+
+<style>
+  .panel {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+  header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+  h2,
+  h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .err {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .quote {
+    margin: 0;
+    padding-left: var(--space-3);
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-2);
+    font-size: 14px;
+    line-height: 1.4;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+  }
+  .rows {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 var(--space-2);
+    border-top: 1px solid var(--border);
+  }
+  .row.lit {
+    background: var(--hover);
+  }
+  .tick {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-height: 58px;
+    padding: var(--space-1) 0;
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .box {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    border: 1.5px solid var(--text-muted);
+    border-radius: 6px;
+    font-size: 15px;
+  }
+  .box.on {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--on-accent);
+  }
+  .what {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    line-height: 1.3;
+  }
+  .what strong {
+    font-size: 15px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .what small {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .size {
+    width: 104px;
+  }
+  .refused {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 0 0 var(--space-2) 36px;
+    color: var(--warn);
+    font-size: 14px;
+  }
+  .from,
+  .hint {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+  .hint {
+    color: var(--text-muted);
+  }
+  .foot,
+  form {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+  input {
+    width: 100%;
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    background: var(--field);
+    border: 1px solid var(--field-border);
+    border-radius: var(--radius-m);
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    outline: none;
+    user-select: text;
+  }
+  input:focus {
+    border-color: var(--accent);
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: var(--touch);
+    padding: 0;
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    font-size: 15px;
+    cursor: pointer;
+  }
+  .more strong {
+    font-weight: 600;
+  }
+  .pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2);
+  }
+  .pair > :global(.btn) {
+    min-width: 0;
+    padding: 0 var(--space-2);
+  }
+  .pair > :global(.btn.open) {
+    align-items: center;
+  }
+</style>

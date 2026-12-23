@@ -5,11 +5,13 @@
   import LaserSettings from '../lib/components/LaserSettings.svelte';
   import SwitchRow from '../lib/components/SwitchRow.svelte';
   import ThemePicker from '../lib/components/ThemePicker.svelte';
+  import AssistSettings from '../lib/components/settings/AssistSettings.svelte';
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
   import PlasmaSettings from '../lib/components/settings/PlasmaSettings.svelte';
   import ProfileSettings from '../lib/components/settings/ProfileSettings.svelte';
   import ThcSettings from '../lib/components/settings/ThcSettings.svelte';
+  import { assist } from '../lib/assist/settings.svelte';
   import { chipLabel } from '../lib/connection';
   import { num } from '../lib/i18n/format';
   import { LANG_NAMES, locale, m } from '../lib/i18n/i18n.svelte';
@@ -54,6 +56,14 @@
   const block = $derived(profileBlock());
   const travel = (a: 'x' | 'y') => num(p.machine.travel[a][1] - p.machine.travel[a][0]);
   const source = $derived(sourceOf(p.plasma.source));
+  const assistNow = $derived.by(() => {
+    const a = m().assist;
+    const p = assist.provider;
+    if (!assist.on) return a.off;
+    if (!p) return a.noProvider;
+    if (assist.usable) return p === 'local' || p === 'other' ? a.names[p] : `${a.names[p]} · ${a.what[p]}`;
+    return p === 'local' || p === 'other' ? a.noAddress(a.names[p]) : a.noKey(a.names[p]);
+  });
   /** The list in its groups: the connection, the machine, the app. */
   const groups = $derived<{ id: Topic; now: string }[][]>([
     [{ id: 'connection', now: chipLabel(machine).text }],
@@ -67,10 +77,12 @@
     [
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
       { id: 'language', now: LANG_NAMES[locale.lang] },
+      // The web demo has no support, and says nothing of it.
+      ...(assist.available ? [{ id: 'assist' as const, now: assistNow }] : []),
     ],
   ]);
   /** The topics whose values belong to the machine profile: nothing changes while connected. */
-  const ofProfile = $derived(topic !== 'connection' && topic !== 'theme' && topic !== 'language');
+  const ofProfile = $derived(topic !== 'connection' && topic !== 'theme' && topic !== 'language' && topic !== 'assist');
 </script>
 
 <div class="settings">
@@ -110,6 +122,8 @@
           {#if p.equipment.laser}<section><LaserSettings /></section>{/if}
         {:else if topic === 'theme'}
           <ThemePicker />
+        {:else if topic === 'assist'}
+          <AssistSettings />
         {:else}
           <div class="lang"><LanguageSwitch /></div>
         {/if}

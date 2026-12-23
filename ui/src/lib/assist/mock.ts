@@ -1,0 +1,86 @@
+/**
+ * A stand-in for the providers in a browser (`?ai=…`, tests and screenshots): no connection, a few
+ * answers by heart. `ready`: switched on with a key accepted; `off`: as after installing; `kept`:
+ * off with a key stored. `ready-offline`, `ready-key`, …: every question ends in that failure.
+ * `ready-wait`: no answer ever comes.
+ */
+import type { AssistBackend, Failure, FailureKind, Model, Provider } from './backend';
+import { shape, type Assumption, type Shape } from './plan';
+
+const MODELS: Record<Provider, Model[]> = {
+  anthropic: [{ id: 'claude-opus-5-6', name: 'Claude Opus 5.6' }, { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' }],
+  openai: [{ id: 'gpt-demo', name: 'gpt-demo' }],
+  google: [{ id: 'gemini-demo-pro', name: 'Gemini Demo Pro' }],
+  xai: [{ id: 'grok-demo', name: 'grok-demo' }],
+  other: [{ id: 'demo', name: 'demo' }],
+  local: [{ id: 'qwen-demo', name: 'qwen-demo' }],
+};
+
+const plan = (name: string, outline: Shape, cutouts: Shape[], assumptions: Assumption[]) => JSON.stringify({ question: '', answers: [], name, outline, cutouts, assumptions, missing: [] });
+
+function flange(hole: number, bolt: Assumption[]) {
+  return plan(
+    'Flansch 350',
+    shape({ kind: 'circle', diameter: 350 }),
+    [shape({ kind: 'circle', diameter: 100 }), shape({ kind: 'circle', diameter: hole, repeat: { kind: 'circle', count: 8, diameter: 240, start: 0, skip: [1] } })],
+    bolt,
+  );
+}
+const lug = (edge: number) =>
+  plan('Lasche', shape({ kind: 'rect', width: 60, height: 120 }), [shape({ kind: 'circle', x: 30, y: edge, diameter: 11, repeat: { kind: 'row', count: 2, dy: 120 - 2 * edge } })], [
+    { label: 'Löcher', reason: 'M10 plus 1 mm Luft', shape: 1, field: 'diameter' },
+  ]);
+
+function answer(text: string): string {
+  if (/Lasche|Lug/i.test(text)) {
+    const edge = /Answer: (\d+)/.exec(text);
+    return edge ? lug(Number(edge[1])) : JSON.stringify({ question: 'Wie weit sind die Löcher vom Rand weg?', answers: ['20 mm', '25 mm'] });
+  }
+  if (/Change to make/.test(text)) return flange(28, []);
+  if (/Flansch 350/i.test(text))
+    return flange(26, [
+      { label: 'Löcher', reason: 'M24 plus 2 mm Luft', shape: 2, field: 'diameter' },
+      { label: '350 ist das Außenmaß', reason: 'nicht die Nennweite', shape: 0, field: 'diameter' },
+      { label: 'Erstes Loch', reason: 'ganz oben', shape: 2, field: 'start' },
+    ]);
+  const box = /(\d+)\s*[x×]\s*(\d+)/.exec(text);
+  if (box) return plan('Platte', shape({ kind: 'rect', width: Number(box[1]), height: Number(box[2]) }), [], []);
+  return 'Das kann ich nicht.';
+}
+
+export function createMockAssist(how: string): AssistBackend {
+  const [start, fail] = how.split('-') as [string, FailureKind | 'wait' | undefined];
+  const keys: Partial<Record<Provider, string>> = start === 'ready' || start === 'kept' ? { anthropic: '7Q4A' } : {};
+  if (typeof localStorage !== 'undefined' && !localStorage.getItem('kerf.ai')) {
+    const on = start === 'ready';
+    const set = on || start === 'kept';
+    localStorage.setItem('kerf.ai', JSON.stringify({ on, provider: set ? 'anthropic' : null, models: set ? { anthropic: MODELS.anthropic[0] } : {}, accepted: set ? { anthropic: Date.now() } : {}, used: { month: '', n: 0 } }));
+  }
+  let stop: (() => void) | null = null;
+  const refuse = (kind: FailureKind): Failure => ({ kind, detail: '' });
+  return {
+    keys: async () => ({ ...keys }),
+    async models(p, address, key) {
+      if (p === 'local' || p === 'other') {
+        if (!address) throw refuse('address');
+      } else if (!(key ?? keys[p]) || key === 'falsch') throw refuse('key');
+      if (key) keys[p] = key.slice(-4);
+      return MODELS[p];
+    },
+    async removeKey(p) {
+      delete keys[p];
+    },
+    ask: (_p, _address, q) =>
+      new Promise((done, failed) => {
+        const timer = fail === 'wait' ? undefined : setTimeout(() => (fail ? failed(refuse(fail)) : done(answer(q.text))), 400);
+        stop = () => {
+          clearTimeout(timer);
+          failed(refuse('cancelled'));
+        };
+      }),
+    async cancel() {
+      stop?.();
+      stop = null;
+    },
+  };
+}

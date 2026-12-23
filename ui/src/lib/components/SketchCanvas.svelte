@@ -6,7 +6,7 @@
   import { edgeOf, reference } from '../sketch/holes';
   import { expand, patternDims, total, type Finding, type XY } from '../sketch/pattern';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
-  import { sketch, type SizeTap } from '../sketch/sketch.svelte';
+  import { sketch, type SketchStore, type SizeTap } from '../sketch/sketch.svelte';
   import { fitView, LABEL_ROOM, PATTERN_ROOM } from '../sketch/view';
   import { untrack } from 'svelte';
   import Button from './Button.svelte';
@@ -17,8 +17,11 @@
    * `onsize`: a size label was tapped (select the entities, open their field). `findings`: copies
    * of patterns that do not fit (drawn amber). `ask`: the element whose open size shows as
    * "? mm". `onpattern`: the "7×" mark of a pattern was tapped.
+   * `store`: the sketch shown, by default the one being drawn. `readonly`: only to look at (a proposal): it moves and zooms, nothing in it can be tapped.
    */
   let {
+    store = sketch,
+    readonly = false,
     parts = [],
     findings = [],
     ask = null,
@@ -26,6 +29,8 @@
     onpattern,
     hint = $bindable(''),
   }: {
+    store?: SketchStore;
+    readonly?: boolean;
     parts?: ImportedPart[];
     findings?: Finding[];
     ask?: number | null;
@@ -36,7 +41,7 @@
   } = $props();
 
   /** The sketch with the copies of its patterns as plain entities (they are drawn and tapped, never dragged). */
-  const ex = $derived(expand(sketch.s));
+  const ex = $derived(expand(store.s));
   const exPts = $derived(new Map(ex.s.pts.map((p) => [p.id, p])));
 
   let el: SVGSVGElement | undefined = $state();
@@ -60,9 +65,9 @@
   /** Fits the drawing into the view (or a 200 mm area when empty), with room for the pattern lanes. */
   export function fit() {
     // Rows and grids put their sizes in a lane outside the part; a bolt circle keeps them inside.
-    const lanes = sketch.s.pats.some((p) => p.kind !== 'circle');
+    const lanes = store.s.pats.some((p) => p.kind !== 'circle');
     // "Nur Löcher" names its helper lines and the reference outside the drawing: room as for lanes.
-    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || sketch.s.holes ? PATTERN_ROOM : LABEL_ROOM);
+    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || store.s.holes ? PATTERN_ROOM : LABEL_ROOM);
     untouched = true;
   }
   /** No pan or zoom by hand since the last fit: a new canvas size fits again. */
@@ -73,7 +78,7 @@
   });
   $effect(() => {
     // A sketch opened, a pattern made or grown.
-    void sketch.refits;
+    void store.refits;
     untrack(() => w > 0 && h > 0 && fit());
   });
 
@@ -103,7 +108,7 @@
   function snap(p: { x: number; y: number }, skip?: number): Snap {
     let best: Snap | null = null;
     let d = 24 / view.k;
-    for (const q of sketch.s.pts) {
+    for (const q of store.s.pts) {
       if (q.id === skip) continue;
       const dq = Math.hypot(q.x - p.x, q.y - p.y);
       if (dq < d) {
@@ -123,8 +128,8 @@
   let dimNone = $state(false);
   $effect(() => {
     // A new tool, or the sketch jumped (undo, clearing): start over.
-    void sketch.tool;
-    void sketch.jumps;
+    void store.tool;
+    void store.jumps;
     pending = [];
     dimFirst = null;
     dimNone = false;
@@ -147,12 +152,12 @@
 
   /** Applies a new shape with its automatic conditions; without them if they cannot hold. */
   function draw(fn: (s: Sketch, auto: boolean) => void) {
-    if (!sketch.change((s) => fn(s, true))) sketch.change((s) => fn(s, false), true);
+    if (!store.change((s) => fn(s, true))) store.change((s) => fn(s, false), true);
   }
   const SNAP_ANGLE = Math.tan((3 * Math.PI) / 180);
 
   function tap(p: Snap) {
-    const t = sketch.tool;
+    const t = store.tool;
     if (t === 'select') return;
     const all = [...pending, p];
     if (t === 'line' && all.length === 2) {
@@ -170,7 +175,7 @@
         else if (dx <= dy * SNAP_ANGLE) addCon(s, { kind: 'vertical', e: l });
       });
       // Keep drawing from the end, unless the chain just closed on an old point.
-      const q = sketch.s.pts.find((x) => x.id === end);
+      const q = store.s.pts.find((x) => x.id === end);
       pending = b.pt !== undefined || !q ? [] : [{ x: q.x, y: q.y, pt: q.id }];
       return;
     }
@@ -193,7 +198,7 @@
       const [c, r] = all as [Snap, Snap];
       const rr = Math.hypot(r.x - c.x, r.y - c.y);
       if (rr < 1e-6) return;
-      sketch.change((s) => void addEnt(s, { kind: 'circle', c: resolve(s, c), r: rr }), true);
+      store.change((s) => void addEnt(s, { kind: 'circle', c: resolve(s, c), r: rr }), true);
       pending = [];
       return;
     }
@@ -206,7 +211,7 @@
       const ang = (p: Snap) => Math.atan2(p.y - c.y, p.x - c.x);
       const ccw = (from: number, to: number) => (to - from + 4 * Math.PI) % (2 * Math.PI);
       const through = ccw(ang(a), ang(mid)) < ccw(ang(a), ang(b));
-      sketch.change((s) => {
+      store.change((s) => {
         const ia = resolve(s, a);
         const ib = resolve(s, b);
         const ic = addPoint(s, c.x, c.y);
@@ -248,19 +253,19 @@
   let frame = 0;
   function dragFrame() {
     frame = 0;
-    if (dragTo) sketch.drag(dragTo.id, dragTo.x, dragTo.y);
+    if (dragTo) store.drag(dragTo.id, dragTo.x, dragTo.y);
     dragTo = null;
   }
   function stopDrag(onto?: number, from?: number) {
     if (frame) cancelAnimationFrame(frame);
     dragFrame();
-    sketch.dragEnd(onto !== undefined && from !== undefined ? { from, onto } : undefined);
+    store.dragEnd(onto !== undefined && from !== undefined ? { from, onto } : undefined);
   }
 
   function hitPoint(p: { x: number; y: number }): number | null {
     let best: number | null = null;
     let d = 24 / view.k;
-    for (const q of sketch.s.pts) {
+    for (const q of store.s.pts) {
       const dq = Math.hypot(q.x - p.x, q.y - p.y);
       if (dq < d) {
         d = dq;
@@ -285,8 +290,8 @@
   function tapEnt(at: { x: number; y: number }) {
     const id = hitEnt(at);
     const c = id === null ? undefined : ex.byEnt.get(id);
-    if (c && sketch.lineFor === null) sketch.pickCopy(c.pat, c.index);
-    else sketch.select(c ? null : id);
+    if (c && store.lineFor === null) store.pickCopy(c.pat, c.index);
+    else store.select(c ? null : id);
   }
 
   function down(e: PointerEvent) {
@@ -299,16 +304,20 @@
       gesture = { kind: 'pinch', x0: (p.x + q.x) / 2, y0: (p.y + q.y) / 2, view0: { ...view }, moved: true, d0: Math.hypot(p.x - q.x, p.y - q.y) };
       return;
     }
+    if (readonly) {
+      gesture = { kind: 'pan', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+      return;
+    }
     const at = world(e);
     // "Bemaßen": what is under the finger lights up; sliding the finger moves it; letting go takes it.
-    if (sketch.tool === 'dim') {
+    if (store.tool === 'dim') {
       press = dimHit(at);
       gesture = { kind: 'dim', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
-    let pt = sketch.tool === 'select' ? hitPoint(at) : null;
+    let pt = store.tool === 'select' ? hitPoint(at) : null;
     // Sizes are tapped with "Auswählen" only; the drawing tools put points there.
-    const label = sketch.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-tap]') : null;
+    const label = store.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-tap]') : null;
     const hit = label ? taps[Number(label.getAttribute('data-tap'))] : undefined;
     let tap = hit?.tap;
     if (hit && tap) {
@@ -319,11 +328,11 @@
       if (near && near.px < toLabel) tap = undefined;
       // A label wins over a point, unless the finger is right on the point.
       if (tap && pt !== null) {
-        const p = point(sketch.s, pt);
+        const p = point(store.s, pt);
         if (Math.hypot(p.x - at.x, p.y - at.y) * view.k > 12) pt = null;
       }
     }
-    const badge = sketch.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-pat]') : null;
+    const badge = store.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-pat]') : null;
     if (badge && pt === null) {
       gesture = { kind: 'badge', pat: Number(badge.getAttribute('data-pat')), x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
@@ -335,7 +344,7 @@
   function move(e: PointerEvent) {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const at = world(e);
-    if (sketch.tool !== 'select' && sketch.tool !== 'dim') hover = snap(at);
+    if (store.tool !== 'select' && store.tool !== 'dim') hover = snap(at);
     if (!gesture) return;
     if (gesture.kind === 'dim') {
       press = dimHit(at);
@@ -377,11 +386,11 @@
     gesture = null;
     if (!g) return;
     if (g.kind === 'dim') {
-      const step = dimTap(sketch.s, dimFirst, press);
+      const step = dimTap(store.s, dimFirst, press);
       press = null;
       dimFirst = step.first;
       dimNone = step.none;
-      sketch.pick(step.select);
+      store.pick(step.select);
       if (step.open) onsize?.(step.open);
       return;
     }
@@ -390,7 +399,7 @@
       else tapEnt(world(e));
       return;
     }
-    if (g.moved || g.kind === 'pinch') return;
+    if (g.moved || g.kind === 'pinch' || readonly) return;
     if (g.kind === 'label' && g.tap) {
       sizeTapped(g.tap);
       return;
@@ -400,7 +409,7 @@
       return;
     }
     const at = world(e);
-    if (sketch.tool === 'select') tapEnt(at);
+    if (store.tool === 'select') tapEnt(at);
     else tap(snap(at));
   }
 
@@ -411,8 +420,8 @@
   function sizeTapped(t: SizeTap) {
     const [id] = t.ids;
     if (t.ids.length !== 1 || id === undefined) return onsize?.(t);
-    if (!(sketch.sel.length === 1 && sketch.sel[0] === id)) sketch.select(id);
-    if (sketch.sel.length === 1 && sketch.sel[0] === id) onsize?.(t);
+    if (!(store.sel.length === 1 && store.sel[0] === id)) store.select(id);
+    if (store.sel.length === 1 && store.sel[0] === id) onsize?.(t);
   }
 
   function wheel(e: WheelEvent) {
@@ -429,7 +438,7 @@
 
   /** SVG path of an entity (of the sketch or a copy) in screen coordinates. */
   function entPath(e: Ent): string {
-    const P = (id: number): Pt => exPts.get(id) ?? point(sketch.s, id);
+    const P = (id: number): Pt => exPts.get(id) ?? point(store.s, id);
     if (e.kind === 'line') {
       const a = P(e.a);
       const b = P(e.b);
@@ -473,12 +482,12 @@
   }
 
   /** Patterns shown with their sizes: the one open in the panel, the one a copy of is tapped, the one whose template is chosen. */
-  const active = $derived(new Set(sketch.s.pats.filter((p) => p.id === sketch.panel || p.id === sketch.copy?.pat || p.of.some((id) => sketch.sel.includes(id))).map((p) => p.id)));
+  const active = $derived(new Set(store.s.pats.filter((p) => p.id === store.panel || p.id === store.copy?.pat || p.of.some((id) => store.sel.includes(id))).map((p) => p.id)));
 
   /** How each copy is drawn: left out (dashed), not fitting (amber), tapped (dashed blue). */
   function copyLook(pat: number, index: number, skipped: boolean): string {
     if (skipped) return 'skipped';
-    if (sketch.copy?.pat === pat && sketch.copy.index === index) return 'picked';
+    if (store.copy?.pat === pat && store.copy.index === index) return 'picked';
     const f = findings.find((x) => x.pat === pat);
     return f && (f.out.includes(index) || f.tight.includes(index)) ? 'bad' : '';
   }
@@ -528,7 +537,7 @@
   /** Marks of the patterns: "Vorlage" or "7×", their sizes in a lane outside the part, the bolt circle, and what is left out or does not fit. */
   function patternScene(items: Item[], strokes: Stroke[], rings: { key: string; cx: number; cy: number; r: number }[], bands: Rect[]) {
     const t = say.pattern;
-    for (const p of sketch.s.pats) {
+    for (const p of store.s.pats) {
       const own = ex.copies.filter((c) => c.pat === p.id);
       const tb = screenBox(p.of);
       const on = active.has(p.id);
@@ -554,12 +563,12 @@
         const b = screenBox(left.ents);
         items.push({ key: `t:s${p.id}`, x: (b.x0 + b.x1) / 2, y: b.y1 + 18, text: t.skippedTag, kind: 'tag', tone: 'muted', anchor: { x: (b.x0 + b.x1) / 2, y: b.y1 } });
       }
-      const picked = own.find((c) => sketch.copy?.pat === p.id && sketch.copy.index === c.index);
+      const picked = own.find((c) => store.copy?.pat === p.id && store.copy.index === c.index);
       if (picked) {
         const b = screenBox(picked.ents);
         items.push({ key: `t:c${p.id}`, x: (b.x0 + b.x1) / 2, y: b.y1 + 22, text: t.copyTagAt(picked.index + 1), kind: 'tag', tone: 'accent', anchor: { x: (b.x0 + b.x1) / 2, y: b.y1 } });
       }
-      const d = patternDims(sketch.s, p, LANE / view.k);
+      const d = patternDims(store.s, p, LANE / view.k);
       d.lines.forEach((l, i) => {
         const a = { x: sx(l.from.x), y: sy(l.from.y) };
         const z = { x: sx(l.to.x), y: sy(l.to.y) };
@@ -597,14 +606,14 @@
 
   /** The open size the note points at, as a dashed "? mm" at its element; a tap opens its field. */
   function askScene(items: Item[]) {
-    const e = ask === null ? undefined : sketch.s.ents.find((x) => x.id === ask);
+    const e = ask === null ? undefined : store.s.ents.find((x) => x.id === ask);
     if (!e) return;
-    let mid = middle(sketch.s, e);
+    let mid = middle(store.s, e);
     let dir: XY = { x: 0, y: -1 };
     if (e.kind === 'line') {
-      const nn = away(sketch.s, e);
+      const nn = away(store.s, e);
       dir = nn;
-    } else if (e.kind === 'circle') mid = { x: point(sketch.s, e.c).x, y: point(sketch.s, e.c).y + e.r };
+    } else if (e.kind === 'circle') mid = { x: point(store.s, e.c).x, y: point(store.s, e.c).y + e.r };
     const field = e.kind === 'line' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
     items.push({ key: 'a:ask', x: sx(mid.x) + dir.x * 26, y: sy(mid.y) + dir.y * 24, text: say.unknownSize, kind: 'ask', dir, tap: { ids: [e.id], field } as SizeTap });
   }
@@ -628,7 +637,7 @@
 
   /** Sizes (outside the drawing, moving out past the pattern lanes) and, on the chosen elements, their conditions. */
   function sizeScene(items: Item[]) {
-    const s = sketch.s;
+    const s = store.s;
     const marks = new Map<number, string[]>();
     const mark = (e: number, t: string) => marks.set(e, [...(marks.get(e) ?? []), t]);
     // Lines of a pattern's template: their sizes stay beside the template, not out at the part's edge.
@@ -642,7 +651,7 @@
       for (const id of p.of) home.set(id, c);
     }
     // Signs only for the one chosen element: on a whole template they would crowd it.
-    const one = sketch.sel.length === 1 ? sketch.sel[0] : undefined;
+    const one = store.sel.length === 1 ? store.sel[0] : undefined;
     for (const c of s.cons) {
       const e = s.ents.find((x) => x.id === c.e);
       if (!e) continue;
@@ -680,7 +689,7 @@
    * horizontal gets a short dashed reference from its left end.
    */
   function angleScene(items: Item[], strokes: Stroke[]) {
-    const s = sketch.s;
+    const s = store.s;
     const big = w > 1100 ? 50 : 34;
     let on = false;
     let tap: SizeTap = { ids: [], field: 'slope' };
@@ -698,7 +707,7 @@
     };
     for (const c of s.cons) {
       const e = s.ents.find((x) => x.id === c.e);
-      on = sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f));
+      on = store.sel.includes(c.e) || ('f' in c && store.sel.includes(c.f));
       tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
       if (c.kind === 'angle' && e?.kind === 'arc') {
         const mid = middle(s, e);
@@ -738,14 +747,14 @@
    * a dashed extension of the line leads to it.
    */
   function distanceScene(items: Item[], strokes: Stroke[]) {
-    const s = sketch.s;
+    const s = store.s;
     for (const c of s.cons) {
       if (c.kind !== 'distance') continue;
       const e = s.ents.find((x) => x.id === c.e);
       const f = s.ents.find((x) => x.id === c.f);
       if (!e || !f) continue;
       const { from, to, foot } = gapEnds(s, e, f);
-      const on = sketch.sel.includes(c.e) && sketch.sel.includes(c.f);
+      const on = store.sel.includes(c.e) && store.sel.includes(c.f);
       if (foot) {
         const dx = foot.b.x - foot.a.x;
         const dy = foot.b.y - foot.a.y;
@@ -838,13 +847,13 @@
   );
 
   /** Templates outside the part (or joined to its outline): drawn amber like their copies. */
-  const outside = $derived(new Set(findings.filter((f) => f.out.includes(0)).flatMap((f) => sketch.s.pats.find((p) => p.id === f.pat)?.of ?? [])));
+  const outside = $derived(new Set(findings.filter((f) => f.out.includes(0)).flatMap((f) => store.s.pats.find((p) => p.id === f.pat)?.of ?? [])));
 
   /** Entities not fully defined yet: drawn dashed. */
-  const free = $derived(new Set(sketch.free));
+  const free = $derived(new Set(store.free));
 
   /** "Nur Löcher": the reference point, a magenta cross like the laser crosshair it is found with. */
-  const ref = $derived(sketch.s.holes ? reference(sketch.s) : null);
+  const ref = $derived(store.s.holes ? reference(store.s) : null);
   const refMark = $derived(ref ? { x: sx(ref.x), y: sy(ref.y) } : null);
 
   /**
@@ -852,7 +861,7 @@
    * and "Bezug" beside the cross: placed like the sizes, so neither covers the other nor leaves the view.
    */
   function helpScene(items: Item[]) {
-    const s = sketch.s;
+    const s = store.s;
     const t = say.holes;
     for (const e of s.ents) {
       if (e.kind !== 'line' || !isHelp(e)) continue;
@@ -877,7 +886,7 @@
   /** What the current tool would draw with the finger where it is. */
   const preview = $derived.by(() => {
     const p = hover;
-    const t = sketch.tool;
+    const t = store.tool;
     if (!p || t === 'select' || t === 'dim') return '';
     const [a, b] = pending;
     if (!a) return '';
@@ -895,18 +904,18 @@
   const next = $derived.by(() => {
     const h = say.hint;
     const next = pending.length > 0;
-    if (sketch.lineFor !== null) return h.pickLine;
-    if (sketch.refFor) return say.holes.pickRef;
-    const shown = sketch.s.pats.find((p: Pattern) => active.has(p.id));
-    if (sketch.tool === 'select' && shown) return shown.kind === 'row' && shown.spread === 'edges' ? say.pattern.followEdges : say.pattern.followHint;
+    if (store.lineFor !== null) return h.pickLine;
+    if (store.refFor) return say.holes.pickRef;
+    const shown = store.s.pats.find((p: Pattern) => active.has(p.id));
+    if (store.tool === 'select' && shown) return shown.kind === 'row' && shown.spread === 'edges' ? say.pattern.followEdges : say.pattern.followHint;
     return {
-      select: sketch.multi ? h.selectMulti : h.select,
+      select: store.multi ? h.selectMulti : h.select,
       line: next ? h.lineNext : h.lineStart,
       rect: next ? h.rectEnd : h.rectStart,
       circle: next ? h.circleEdge : h.circleCentre,
       arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
       dim: dimNone ? h.dimNone : dimFirst === null ? h.dimFirst : h.dimSecond,
-    }[sketch.tool];
+    }[store.tool];
   });
   $effect(() => {
     hint = `${next} · ${say.grid(n(grid))}`;
@@ -920,7 +929,7 @@
     bind:this={el}
     class="canvas"
     role="application"
-    aria-label={say.canvas(sketch.s.ents.length)}
+    aria-label={say.canvas(store.s.ents.length)}
     onpointerdown={down}
     onpointermove={move}
     onpointerup={up}
@@ -952,8 +961,8 @@
         {#if e}<path class="copy {look}" d={entPath(e)} />{/if}
       {/each}
     {/each}
-    {#each sketch.s.ents as e (e.id)}
-      <path class="ent" class:help={isHelp(e)} class:sel={sketch.sel.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+    {#each store.s.ents as e (e.id)}
+      <path class="ent" class:help={isHelp(e)} class:sel={store.sel.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
     {/each}
     {#if refMark}
       <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
@@ -967,17 +976,17 @@
       <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={st.on} d={st.d} />
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
-    {#each sketch.s.pts as p (p.id)}
+    {#each store.s.pts as p (p.id)}
       <circle class="pt" cx={sx(p.x)} cy={sy(p.y)} r="4" />
     {/each}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
-    {#if hover && sketch.tool !== 'select' && sketch.tool !== 'dim'}
+    {#if hover && store.tool !== 'select' && store.tool !== 'dim'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
     {#each scene.items as l (l.key)}
       {#if l.leader}<path class="leader {l.tone ?? ''}" d={l.leader} />{/if}
       {#if l.kind === 'tag'}
-        <g class="tag {l.tone}" class:live={l.pat !== undefined && sketch.tool === 'select'} data-pat={l.pat}>
+        <g class="tag {l.tone}" class:live={l.pat !== undefined && store.tool === 'select' && !readonly} data-pat={l.pat}>
           {#if l.pat !== undefined}<rect class="tag-hit" x={l.x - Math.max(l.w, 48) / 2} y={l.y - 24} width={Math.max(l.w, 48)} height="48" />{/if}
           <rect x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx={l.h / 2} />
           <text x={l.x} y={l.y}>{l.text}</text>
@@ -998,10 +1007,10 @@
       {/if}
     {/each}
     {#each taps as t, i (t.key)}
-      <rect class="hit" class:live={sketch.tool === 'select'} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
+      <rect class="hit" class:live={store.tool === 'select' && !readonly} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
     {/each}
   </svg>
-  {#if sketch.tool === 'line' && pending.length}
+  {#if store.tool === 'line' && pending.length}
     <div class="done"><Button variant="primary" onclick={finish}>{say.endLine}</Button></div>
   {/if}
 </div>

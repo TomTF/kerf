@@ -324,7 +324,7 @@ export function boxOf(s: Shape): { minX: number; minY: number; maxX: number; max
  * Puts the outline where the form says it lies, whatever the model wrote for it: a round one
  * around the origin, any other with its box in the corner. The cutouts are given from there.
  */
-function settle(p: Plan) {
+export function settle(p: Plan) {
   const o = p.outline;
   if (o.kind === 'polygon') {
     // Its points may start anywhere, and cutouts were placed in the same numbers.
@@ -342,4 +342,27 @@ function settle(p: Plan) {
     o.x = -b.minX;
     o.y = -b.minY;
   }
+}
+
+/** Width, height and area of one shape, its rounded corners taken off. */
+export function sizeOf(s: Shape): { w: number; h: number; area: number } {
+  const b = boxOf(s);
+  const [w, h] = [b.maxX - b.minX, b.maxY - b.minY];
+  if (s.kind === 'circle') return { w, h, area: (Math.PI * s.diameter ** 2) / 4 };
+  const r = s.kind === 'slot' ? Math.min(s.width, s.height) / 2 : s.corner;
+  if (s.kind !== 'polygon') return { w, h, area: s.width * s.height - (4 - Math.PI) * r * r };
+  let area = 0;
+  let cut = 0;
+  const ps = s.points;
+  const sign = Math.sign(ps.reduce((a, p, i) => a + p.x * ps[(i + 1) % ps.length]!.y - ps[(i + 1) % ps.length]!.x * p.y, 0));
+  ps.forEach((p, i) => {
+    const q = ps[(i + 1) % ps.length]!;
+    area += (p.x * q.y - q.x * p.y) / 2;
+    if (!p.r) return;
+    const o = ps[(i + ps.length - 1) % ps.length]!;
+    const turn = Math.atan2((p.x - o.x) * (q.y - p.y) - (p.y - o.y) * (q.x - p.x), (p.x - o.x) * (q.x - p.x) + (p.y - o.y) * (q.y - p.y));
+    // Between the corner and its arc; added at an inner corner.
+    cut += Math.sign(turn) * sign * p.r * p.r * (Math.tan(Math.abs(turn) / 2) - Math.abs(turn) / 2);
+  });
+  return { w, h, area: Math.abs(area) - cut };
 }
