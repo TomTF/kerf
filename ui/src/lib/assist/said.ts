@@ -38,6 +38,8 @@ export interface Review {
   rows: Row[];
   /** Sizes found in the text, equal ones once. */
   said: Ref[];
+  /** Sizes that follow from the text without standing in it (the step between holes 15 from both edges). */
+  follows: Ref[];
 }
 
 const near = (a: number, b: number) => Math.abs(a - b) < 0.051;
@@ -177,6 +179,7 @@ export function review(plan: Plan, text: string): Review {
   const inText = (vs: number[]) => nums.some((n) => !n.thread && n.values.some((v) => vs.some((x) => near(x, v))));
   const rows: Row[] = [];
   const said: Ref[] = [];
+  const follows: Ref[] = [];
   const shapes = [plan.outline, ...plan.cutouts];
   const means = shapes.map((_, i) => meanings(plan, i));
   const key = (r: Ref) => `${r.shape}.${r.field}`;
@@ -214,7 +217,7 @@ export function review(plan: Plan, text: string): Review {
         if (centred && (round || CENTRED.test(text))) ok = true;
         if (round && r.kind === 'circle' && near(v, 0)) ok = true;
         // At its edge by the same distance as the other way, which was said.
-        if (ok && !(round && centred)) said.push(ref);
+        if (ok && !(round && centred)) (inText(vs) ? said : follows).push(ref);
         if (!ok) rows.push({ kind: 'unsaid', refs: [ref] });
         done.add(key(ref));
         continue;
@@ -230,7 +233,8 @@ export function review(plan: Plan, text: string): Review {
       if (field === 'start' && near(v, 0) && TOP.test(text)) ok = true;
       const refs = alike(ref);
       refs.forEach((x) => done.add(key(x)));
-      if (ok) said.push(refs[0]!);
+      // "4 in den Ecken" says neither columns nor rows.
+      if (ok) (inText(field === 'columns' || field === 'rows' ? [v] : vs) ? said : follows).push(refs[0]!);
       else rows.push({ kind: 'unsaid', refs });
     }
     if (s.kind === 'polygon') {
@@ -266,5 +270,5 @@ export function review(plan: Plan, text: string): Review {
     if (!used) rows.push({ kind: 'unused', raw: n.raw });
   }
   for (const text of plan.missing) rows.push({ kind: 'missing', text });
-  return { rows, said };
+  return { rows, said, follows };
 }

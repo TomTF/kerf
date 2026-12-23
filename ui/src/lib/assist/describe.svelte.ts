@@ -24,6 +24,8 @@ const NOT_SENT = new Set<Failure['kind']>(['key', 'credit', 'busy', 'offline', '
 export interface Item {
   row: Row;
   ticked: boolean;
+  /** The operator put in another size: the model's reason no longer holds. */
+  own?: boolean;
 }
 
 export interface Proposal {
@@ -32,6 +34,7 @@ export interface Proposal {
   text: string;
   items: Item[];
   said: Ref[];
+  follows: Ref[];
   /** Entities of the outline and each cutout, to light one up. */
   ents: number[][];
 }
@@ -90,7 +93,7 @@ export function carry(before: { plan: Plan; items: Item[] }, after: Plan, rows: 
   const out: Item[] = [];
   for (const row of rows) {
     const old = before.items.find((i) => same(i.row, before.plan, row, after));
-    if (old) out.push({ row: row.kind === 'unsaid' && old.row.kind === 'assumed' ? { ...old.row, refs: row.refs } : row, ticked: old.ticked });
+    if (old) out.push({ row: row.kind === 'unsaid' && old.row.kind === 'assumed' ? { ...old.row, refs: row.refs } : row, ticked: old.ticked, own: old.own });
     // A number of the old words that a change replaced is no news.
     else if (row.kind !== 'unused' || fresh.some((f) => f.kind === 'unused' && f.raw === row.raw)) out.push({ row, ticked: false });
   }
@@ -118,8 +121,10 @@ class Describe {
   /** The sketch of the proposal, only to look at. */
   readonly preview = new SketchStore();
 
-  /** The proposal takes the place of the sketch on the canvas. */
-  showing = $derived(assist.usable && this.proposal !== null && this.shown && this.phase === 'write');
+  /** The words of a change to the proposal, while it is asked for and until it worked. */
+  changing = $state<string | null>(null);
+  /** The proposal takes the place of the sketch on the canvas; it stays there while a change is asked for. */
+  showing = $derived(assist.usable && this.proposal !== null && this.shown && (this.phase === 'write' || this.changing !== null));
   /** DescribePanel is on the screen. */
   watched = $state(false);
   left = $derived(this.proposal?.items.filter((i) => !i.ticked).length ?? 0);
@@ -162,6 +167,7 @@ class Describe {
 
   async #ask(request: Request, past = false) {
     this.#request = request;
+    this.changing = request.change?.text ?? null;
     this.failure = null;
     this.question = null;
     if (assist.full && !past) {
@@ -220,9 +226,11 @@ class Describe {
       text: said,
       items: before ? carry(before, plan, r.rows, change) : r.rows.map((row) => ({ row, ticked: false })),
       said: r.said,
+      follows: r.follows,
       ents: drawn.ents,
     };
     this.refused = null;
+    this.changing = null;
     this.preview.load(drawn.sketch);
     const here = this.#here;
     this.phase = 'write';
@@ -253,8 +261,24 @@ class Describe {
     this.failure = null;
   }
 
-  /** "Verwerfen": the words stay. */
+  /** "Verwerfen": the words stay, and it can be had back. */
+  drop() {
+    const p = this.proposal;
+    const text = this.text;
+    this.discard();
+    if (!p) return;
+    const back = () => {
+      // Something new was asked meanwhile: that counts.
+      if (this.phase !== 'write' || this.proposal) return;
+      this.proposal = p;
+      this.text = text;
+      this.look();
+    };
+    notice.show(m().assist.dropped, undoAction(back));
+  }
+
   discard() {
+    this.changing = null;
     this.proposal = null;
     this.shown = false;
     this.refused = null;
@@ -288,6 +312,7 @@ class Describe {
     p.plan = plan;
     p.ents = drawn.ents;
     p.items[i]!.ticked = true;
+    p.items[i]!.own = true;
     this.preview.load(drawn.sketch);
   }
 

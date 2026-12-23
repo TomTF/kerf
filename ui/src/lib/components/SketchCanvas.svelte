@@ -488,6 +488,8 @@
   function copyLook(pat: number, index: number, skipped: boolean): string {
     if (skipped) return 'skipped';
     if (store.copy?.pat === pat && store.copy.index === index) return 'picked';
+    // In a proposal a row is about all of them.
+    if (readonly && store.s.pats.find((p) => p.id === pat)?.of.some((id) => store.sel.includes(id))) return 'lit';
     const f = findings.find((x) => x.pat === pat);
     return f && (f.out.includes(index) || f.tight.includes(index)) ? 'bad' : '';
   }
@@ -578,7 +580,7 @@
         const [nx, ny] = [-u.y * 6, u.x * 6];
         const key = `m:${p.id}-${i}`;
         strokes.push({ key, kind: 'dim', d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
-        const text = l.kind === 'edge' ? n(l.step) : `${l.count} × ${n(l.step)} = ${n(l.count * l.step)}`;
+        const text = l.kind === 'edge' || l.count === 1 ? n(l.step) : `${l.count} × ${n(l.step)} = ${n(l.count * l.step)}`;
         const mid = { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 };
         items.push({ key: `m:${key}`, ...mid, text, kind: 'size', along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key, 'lane'] });
         // Out of the part on the screen: the lane's side.
@@ -1117,6 +1119,10 @@
   .copy.bad {
     stroke: var(--warn);
     stroke-width: 2.5;
+  }
+  .copy.lit {
+    stroke: var(--accent);
+    stroke-width: 3;
   }
   .copy.picked {
     stroke: var(--accent);

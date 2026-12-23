@@ -64,6 +64,10 @@ describe('what the operator said', () => {
     const p = plan(rect(200, 100, 5), [hole(15, 15, 9, { kind: 'grid', columns: 2, rows: 2, dx: 170, dy: 70 })]);
     const got = rows(p, 'Platte 20 x 10 cm, Ecken R5, 4 Löcher 9 mm, 15 vom Rand');
     expect(got).toEqual([]);
+    const names = (refs: { shape: number; field: string }[]) => refs.map((r) => `${r.shape}.${r.field}`);
+    const r = review(p, 'Platte 20 x 10 cm, Ecken R5, 4 Löcher 9 mm, 15 vom Rand');
+    expect(names(r.said)).toEqual(['0.width', '0.height', '0.corner', '1.diameter', '1.x', '1.y']);
+    expect(names(r.follows)).toEqual(['1.columns', '1.rows', '1.dx', '1.dy']);
   });
 
   it('equal cutouts are one row', () => {

@@ -17,8 +17,9 @@
   const t = $derived(m().assist);
   const p = $derived(describe.proposal!);
 
-  let changing = $state(false);
-  let change = $state('');
+  // A change that did not work is there again to be put right.
+  let changing = $state(describe.changing !== null);
+  let change = $state(describe.changing ?? '');
   let list: HTMLElement | undefined = $state();
   /** The row whose shapes are lit up on the canvas. */
   let lit = $state<number | null>(null);
@@ -45,7 +46,8 @@
     return [f === 'corner' ? 0 : 0.1, 5000];
   }
 
-  function words({ row }: Item): { title: string; why: string; shapes: number[]; ref: Ref | null } {
+  function words({ row, own }: Item): { title: string; why: string; shapes: number[]; ref: Ref | null } {
+    if (own && (row.kind === 'assumed' || row.kind === 'unsaid') && row.refs[0]) return { ...words({ row: { kind: 'unsaid', refs: row.refs }, ticked: true }), why: t.byYou };
     switch (row.kind) {
       case 'assumed':
         return { title: row.label, why: row.reason, shapes: row.refs.map((r) => r.shape), ref: row.refs[0] ?? null };
@@ -64,23 +66,26 @@
     }
   }
 
-  /** What was found in the text, in one line: `Loch ⌀ 100 · Teilkreis ⌀ 240 · 7 von 8`. */
-  const fromText = $derived(
-    p.said
-      .map((r) => {
-        const s = shapeAt(p.plan, r.shape)!;
-        const v = num(value(r), 2);
-        if (r.field === 'diameter') return `${shapeName(r.shape)} ⌀ ${v}`;
-        if (r.field === 'circle') return `${upperFirst(t.field.circle)} ⌀ ${v}`;
-        if (r.field === 'count') return `${shapeName(r.shape)}: ${s.repeat.skip.length ? t.countOf(places(s), s.repeat.count) : `${v}×`}`;
-        return `${shapeName(r.shape)}: ${fieldName(r)} ${v}${unit(r.field) === '°' ? '°' : ''}`;
-      })
-      .join(' · '),
-  );
+  /** Sizes, a line for each shape: `Löcher: ⌀ 26, Teilkreis ⌀ 240, 7 von 8`. */
+  function sizes(refs: Ref[]): string[] {
+    const lines = new Map<number, string[]>();
+    for (const r of refs) {
+      const s = shapeAt(p.plan, r.shape)!;
+      const v = num(value(r), 2);
+      const of = lines.get(r.shape) ?? [];
+      lines.set(r.shape, of);
+      if (r.field === 'diameter') of.push(`⌀ ${v}`);
+      else if (r.field === 'circle') of.push(`${upperFirst(t.field.circle)} ⌀ ${v}`);
+      else if (r.field === 'count') of.push(s.repeat.skip.length ? t.countOf(places(s), s.repeat.count) : `${v}×`);
+      else of.push(`${fieldName(r)} ${v}${unit(r.field) === '°' ? '°' : ''}`);
+    }
+    return [...lines].sort((a, b) => a[0] - b[0]).map(([i, of]) => `${shapeName(i)}: ${of.join(', ')}`);
+  }
+  const lists = $derived([[t.fromText, sizes(p.said)], [t.follows, sizes(p.follows)]] as const);
 
   function light(i: number) {
-    lit = lit === i ? null : i;
-    describe.light(lit === null ? [] : words(p.items[i]!).shapes);
+    lit = i;
+    describe.light(words(p.items[i]!).shapes);
   }
 
   function take() {
@@ -88,7 +93,6 @@
     // Leads to the first one open.
     const i = p.items.findIndex((x) => !x.ticked);
     list?.querySelectorAll('.row')[i]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    lit = null;
     light(i);
   }
 
@@ -112,7 +116,8 @@
       <ul class="rows" bind:this={list}>
         {#each p.items as item, i (i)}
           {@const w = words(item)}
-          <li class="row" class:lit={lit === i}>
+          <!-- Touching a row, its size too, shows on the canvas what it is about. -->
+          <li class="row" class:lit={lit === i} onfocusin={() => light(i)}>
             <button
               type="button"
               class="tick"
@@ -120,7 +125,6 @@
               aria-checked={item.ticked}
               onclick={() => {
                 describe.tick(i);
-                lit = null;
                 light(i);
               }}
             >
@@ -129,7 +133,7 @@
             </button>
             {#if w.ref}
               {@const [min, max] = range(w.ref.field)}
-              <span class="size"><NumberField compact label={w.title} unit={unit(w.ref.field)} int={COUNTS.includes(w.ref.field)} value={value(w.ref)} {min} {max} onchange={(v) => describe.set(i, v)} /></span>
+              <span class="size"><NumberField compact label={w.title} sign={w.ref.field === 'diameter' || w.ref.field === 'circle' ? '⌀' : ''} unit={unit(w.ref.field)} int={COUNTS.includes(w.ref.field)} value={value(w.ref)} {min} {max} onchange={(v) => (describe.set(i, v), light(i))} /></span>
             {/if}
             {#if describe.refused === i}<p class="refused" role="status">{t.refused}</p>{/if}
           </li>
@@ -138,10 +142,12 @@
     {:else}
       <p class="hint">{t.nothingToCheck}</p>
     {/if}
-    {#if fromText}
-      <h3>{t.fromText}</h3>
-      <p class="from">{fromText}</p>
-    {/if}
+    {#each lists as [title, lines] (title)}
+      {#if lines.length}
+        <h3>{title}</h3>
+        <div class="from">{#each lines as line (line)}<p>{line}</p>{/each}</div>
+      {/if}
+    {/each}
   </ScrollArea>
   <div class="foot">
     {#if changing}
@@ -149,7 +155,7 @@
         <!-- svelte-ignore a11y_autofocus -->
         <input bind:value={change} maxlength="500" aria-label={t.changeTitle} placeholder={t.changeExample} autocomplete="off" autofocus />
         <div class="pair">
-          <Button onclick={() => (changing = false)}>{m().common.cancel}</Button>
+          <Button onclick={() => ((changing = false), (describe.changing = null))}>{m().common.cancel}</Button>
           <Button type="submit" variant="primary" disabled={!change.trim()}>{t.changeSend}</Button>
         </div>
       </form>
@@ -157,7 +163,7 @@
       <button type="button" class="more" onclick={() => (changing = true)}><strong>{t.changeEntry}</strong><span aria-hidden="true">›</span></button>
       {#if sketch.s.ents.length}<p class="hint">{t.replaces}</p>{/if}
       <div class="pair">
-        <Button size="l" onclick={() => describe.discard()}>{t.discard}</Button>
+        <Button size="l" onclick={() => describe.drop()}>{t.discard}</Button>
         <Button variant="primary" size="l" stacked state={describe.left ? 'open' : 'ready'} why={describe.left ? t.toCheck(describe.left) : null} onclick={take}>{m().common.apply}</Button>
       </div>
     {/if}
@@ -276,6 +282,9 @@
     line-height: 1.45;
     color: var(--text-2);
   }
+  .from p {
+    margin: 0 0 var(--space-1);
+  }
   .hint {
     color: var(--text-muted);
   }
@@ -298,6 +307,10 @@
     font-size: 15px;
     outline: none;
     user-select: text;
+  }
+  input::placeholder {
+    color: var(--text-muted);
+    opacity: 1;
   }
   input:focus {
     border-color: var(--accent);

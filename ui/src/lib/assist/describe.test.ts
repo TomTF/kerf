@@ -30,6 +30,7 @@ const { asked, will, fake } = vi.hoisted(() => {
 });
 vi.mock('./backend', async (real) => ({ ...(await real<typeof import('./backend')>()), assistBackend: fake }));
 
+import { notice } from '../notice.svelte';
 import { sketchOut } from '../cam/draw.svelte';
 import { loadCamSync } from '../cam/wasm';
 import { sketch } from '../sketch/sketch.svelte';
@@ -200,6 +201,28 @@ group('describe', () => {
     will.answers = [say(plate(200, 100))];
     describe.retry();
     await settled();
+    expect(describe.showing).toBe(true);
+  });
+
+  it('leaves the proposal where it is while a change is asked for, and when it fails', async () => {
+    await propose('Platte 200 x 100', say(plate(200, 100)));
+    will.answers = [{ kind: 'offline', detail: '' }];
+    describe.change('220 statt 200');
+    expect(describe.phase).toBe('wait');
+    expect(describe.showing).toBe(true);
+    await settled();
+    expect(describe.failure?.kind).toBe('offline');
+    expect(describe.showing).toBe(true);
+    describe.write();
+    expect(describe.changing).toBe('220 statt 200');
+    expect(describe.proposal!.plan.outline.width).toBe(200);
+  });
+
+  it('a discarded proposal can be had back', async () => {
+    await propose('Platte 200 x 100', say(plate(200, 100)));
+    describe.drop();
+    expect(describe.showing).toBe(false);
+    notice.current!.action!.run();
     expect(describe.showing).toBe(true);
   });
 

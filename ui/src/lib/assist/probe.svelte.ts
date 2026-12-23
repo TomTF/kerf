@@ -11,6 +11,8 @@ class Probe {
   /** Descriptions drawn wrong in the last run, in the language it ran in. */
   wrong = $state<string[]>([]);
   failure = $state<Failure | null>(null);
+  /** Whose result this is: provider and model. */
+  whose = $state('');
   #run = 0;
 
   async start() {
@@ -21,6 +23,7 @@ class Probe {
     // Switched off or another model chosen: the result would belong to nothing.
     const still = () => run === this.#run && assist.usable && assist.provider === p && assist.model(p)?.id === model.id;
     const lang = locale.lang;
+    this.whose = `${p}|${model.id}`;
     this.failure = null;
     this.wrong = [];
     let right = 0;

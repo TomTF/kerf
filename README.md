@@ -17,6 +17,7 @@ Draw a part, lay it out on the sheet, cut it: one desktop app for a CNC plasma t
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.
 - **Simulator** built in, to try all of it without a machine.
 - **Dark or light**, or as the system.
+- **AI support, if you want it:** describe a part in words, check the proposal, take it as a sketch. Off until you switch it on, with your own key for Anthropic, OpenAI, Google or xAI, or a model on your own computer.
 
 ## Hardware
 

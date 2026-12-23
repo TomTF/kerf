@@ -31,6 +31,7 @@
     int = false,
     disabled = false,
     compact = false,
+    sign = '',
     ask = null,
     onchange,
   }: {
@@ -43,6 +44,8 @@
     disabled?: boolean;
     /** Only the value in the field (the label names the keypad), e.g. between − and + buttons. */
     compact?: boolean;
+    /** Before the value: ⌀. */
+    sign?: string;
     /** A size not set yet: dashed, this text in place of the value ("antippen und eingeben"). */
     ask?: string | null;
     onchange: (v: number) => void;
@@ -109,7 +112,7 @@
   {#if ask}
     <span class="asking">{ask}</span>
   {:else}
-    <span class="value">{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
+    <span class="value">{sign ? `${sign} ` : ''}{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
   {/if}
 </button>
 

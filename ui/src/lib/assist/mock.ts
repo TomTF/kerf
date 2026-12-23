@@ -2,7 +2,7 @@
  * A stand-in for the providers in a browser (`?ai=…`, tests and screenshots): no connection, a few
  * answers by heart. `ready`: switched on with a key accepted; `off`: as after installing; `kept`:
  * off with a key stored. `ready-offline`, `ready-key`, …: every question ends in that failure.
- * `ready-wait`: no answer ever comes.
+ * `ready-wait`: no answer ever comes. `ready-change`: only changes to a proposal fail.
  */
 import type { AssistBackend, Failure, FailureKind, Model, Provider } from './backend';
 import { shape, type Assumption, type Shape } from './plan';
@@ -49,7 +49,7 @@ function answer(text: string): string {
 }
 
 export function createMockAssist(how: string): AssistBackend {
-  const [start, fail] = how.split('-') as [string, FailureKind | 'wait' | undefined];
+  const [start, fail] = how.split('-') as [string, FailureKind | 'wait' | 'change' | undefined];
   const keys: Partial<Record<Provider, string>> = start === 'ready' || start === 'kept' ? { anthropic: '7Q4A' } : {};
   if (typeof localStorage !== 'undefined' && !localStorage.getItem('kerf.ai')) {
     const on = start === 'ready';
@@ -72,7 +72,8 @@ export function createMockAssist(how: string): AssistBackend {
     },
     ask: (_p, _address, q) =>
       new Promise((done, failed) => {
-        const timer = fail === 'wait' ? undefined : setTimeout(() => (fail ? failed(refuse(fail)) : done(answer(q.text))), 400);
+        const kind = fail === 'change' ? (/Change to make/.test(q.text) ? 'offline' : undefined) : fail;
+        const timer = kind === 'wait' ? undefined : setTimeout(() => (kind ? failed(refuse(kind)) : done(answer(q.text))), 400);
         stop = () => {
           clearTimeout(timer);
           failed(refuse('cancelled'));

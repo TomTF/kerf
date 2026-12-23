@@ -8,7 +8,8 @@
   import { PROVIDERS, type Provider } from '../../assist/backend';
   import { probe } from '../../assist/probe.svelte';
   import { SAMPLES } from '../../assist/samples';
-  import { assist, hostName, reachOf } from '../../assist/settings.svelte';
+  import { assist } from '../../assist/settings.svelte';
+  import { failureText, reach, whoText } from '../../assist/words';
   import { locale, m } from '../../i18n/i18n.svelte';
   import Button from '../Button.svelte';
   import LinkState from '../LinkState.svelte';
@@ -23,9 +24,9 @@
   const model = $derived(p ? assist.model(p) : null);
   const score = $derived(p ? assist.score(p) : null);
   const failure = $derived(assist.failure?.provider === p ? assist.failure : null);
-  const reach = $derived(p && own ? reachOf(assist.address(p)) : 'internet');
-  /** Who gets the words: the provider, or the server by its name. */
-  const who = $derived(p === null ? '' : own ? hostName(assist.address(p)) || t.names[p] : t.names[p]);
+  const who = $derived(whoText());
+  /** The last run of the sample parts was this model's. */
+  const tested = $derived(probe.whose === `${p}|${model?.id}`);
 
   let key = $state('');
   let address = $state('');
@@ -118,6 +119,7 @@
         </div>
         {#if removing === x}{@render removal(x)}{/if}
       {/each}
+      {#if assist.failure && assist.failure.kind !== 'cancelled'}<p class="state" role="status"><LinkState text={failureText(assist.failure.kind)} tone="lost" /></p>{/if}
     </section>
   {/if}
 {:else}
@@ -130,6 +132,8 @@
         </button>
       {/each}
     </div>
+    <!-- Before the key: what it is for, and what goes there. -->
+    {#if p && (!own || assist.address(p))}<p class="hint">{reach() === 'internet' ? t.sent.internet(who) : t.sent[reach()]}</p>{/if}
   </section>
 
   {#if p}
@@ -146,7 +150,7 @@
         <h3>{t.keyOf(t.names[p])}</h3>
         <div class="join">
           <span class="secret mono">•••••••••••••••• {stored}</span>
-          {#if accepted === null}<Button disabled={assist.checking} onclick={check}>{t.test}</Button>{/if}
+          <Button disabled={assist.checking} onclick={check}>{t.test}</Button>
           <Button onclick={() => (editing = true)}>{t.change}</Button>
         </div>
       {:else}
@@ -160,7 +164,7 @@
       {#if assist.checking}
         <p class="state"><LinkState text={t.testing} tone="busy" /></p>
       {:else if failure && failure.kind !== 'cancelled'}
-        <p class="state" role="status"><LinkState text={t.failure[failure.kind](who)} tone="lost" /></p>
+        <p class="state" role="status"><LinkState text={failureText(failure.kind)} tone="lost" /></p>
         {#if failure.kind === 'server' && failure.detail}<p class="hint">{failure.detail}</p>{/if}
       {:else if accepted !== null && !editing}
         <p class="state"><LinkState text={own ? t.addressOk(when(accepted)) : t.keyOk(when(accepted))} tone="ok" /></p>
@@ -175,7 +179,7 @@
       {#if editing || (p === 'other' && stored !== undefined)}
         <div class="row">
           {#if editing}<Button variant="quiet" onclick={() => ((editing = false), (key = ''), (assist.failure = null))}>{m().common.cancel}</Button>{/if}
-          <Button variant="text" onclick={() => (removing = removing === p ? null : p)}>{t.remove}</Button>
+          <Button variant="text" onclick={() => (removing = removing === p ? null : p)}>{t.removeKey}</Button>
         </div>
         {#if removing === p}{@render removal(p)}{/if}
       {/if}
@@ -192,7 +196,7 @@
           <div class="list" role="radiogroup" aria-label={t.model}>
             {#each assist.lists[p] ?? [] as x (x.id)}
               <button type="button" role="radio" aria-checked={x.id === model.id} class:sel={x.id === model.id} onclick={() => (assist.setModel(p, x), (picking = false))}>
-                <strong>{x.name}</strong>{#if x.name !== x.id}<small>{x.id}</small>{/if}
+                <i class="dot"></i><strong>{x.name}</strong>{#if x.name !== x.id}<small>{x.id}</small>{/if}
               </button>
             {/each}
           </div>
@@ -205,7 +209,7 @@
           {:else}
             <span class="v">
               {#if score}<strong>{t.score(score.right, score.of)}</strong><small>{t.scoreAt(when(score.at))}</small>
-              {:else}<strong>{t.sampleCount(SAMPLES.length)}</strong><small>{t.untested}</small>{/if}
+              {:else}<strong>{t.untested}</strong><small>{t.samplesWhat}</small>{/if}
             </span>
             <Button variant="text" onclick={() => (asking = !asking)}>{score ? t.rerun : t.run}</Button>
           {/if}
@@ -219,8 +223,8 @@
             </div>
           </div>
         {/if}
-        {#if probe.failure && probe.failure.kind !== 'cancelled'}<p class="state" role="status"><LinkState text={t.failure[probe.failure.kind](who)} tone="lost" /></p>{/if}
-        {#if probe.wrong.length}
+        {#if tested && probe.failure && probe.failure.kind !== 'cancelled'}<p class="state" role="status"><LinkState text={failureText(probe.failure.kind)} tone="lost" /></p>{/if}
+        {#if tested && probe.wrong.length}
           <div class="wrong">
             <p class="hint">{t.wrong}</p>
             <ul>{#each probe.wrong as w (w)}<li>{w}</li>{/each}</ul>
@@ -235,7 +239,6 @@
           <span class="pad"><NumberField bind:this={limiting} compact label={t.limitLabel} unit="" int value={assist.limit} min={1} max={10000} onchange={(v) => assist.setLimit(v)} /></span>
         {/if}
       </section>
-      <p class="hint">{reach === 'internet' ? t.sent.internet(who) : t.sent[reach]}</p>
     {/if}
   {/if}
 {/if}
@@ -269,7 +272,6 @@
     flex: none;
     width: 18px;
     height: 18px;
-    margin-top: 1px;
     border-radius: 50%;
     border: 2px solid var(--text-muted);
   }
@@ -278,6 +280,9 @@
   }
   strong {
     font-weight: 600;
+  }
+  .tile .dot {
+    margin-top: 1px;
   }
   .tile strong {
     display: block;
@@ -333,6 +338,10 @@
     min-height: 56px;
     border-top: 1px solid var(--border);
   }
+  /* A text button's words end where the rows end. */
+  .line > :global(.btn) {
+    margin-right: calc(-1 * var(--space-4));
+  }
   .k {
     font-size: 14px;
     color: var(--text-muted);
@@ -360,6 +369,10 @@
     line-height: 1.45;
     color: var(--text-2);
   }
+  /* A text button's words stand in line with everything else. */
+  section > .row {
+    margin-left: calc(-1 * var(--space-4));
+  }
   .pair {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 180px));
@@ -376,7 +389,7 @@
   .list button {
     display: flex;
     flex-wrap: wrap;
-    align-items: baseline;
+    align-items: center;
     align-content: center;
     gap: 0 var(--space-3);
     flex: none;

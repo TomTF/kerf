@@ -353,6 +353,14 @@
   }
 </script>
 
+{#snippet toDescribe()}
+  {#if assist.usable}
+    <button type="button" class="describe" onclick={openDescribe}>
+      <span><strong>{ta.title}</strong><small role="status">{entry}</small></span><span class="on" aria-hidden="true">›</span>
+    </button>
+  {/if}
+{/snippet}
+
 <svelte:window onkeydown={key} />
 
 <div class="draw-grid side-foot sketch">
@@ -438,7 +446,9 @@
   </section>
 
   <div class="side">
-    {#if proposal}
+    {#if proposal && describing.phase !== 'write'}
+      <DescribePanel />
+    {:else if proposal}
       <ProposalPanel />
     {:else}
     {#if copyPat && sketch.copy}
@@ -457,6 +467,8 @@
               <span class="v">{ref ? th.refName[ref.how] : th.refMissing}</span>
               <Button variant="quiet" onclick={() => sketch.pickRef()}>{sketch.refFor ? th.changing : th.change}</Button>
             </div>
+            <!-- Only what is under way: a described part has an outline. -->
+            {#if describing.proposal || describing.phase !== 'write'}{@render toDescribe()}{/if}
             <p class="hint">{!ref ? th.noRefWhat : hasLaser() ? th.refWhat : th.refWhatTorch}</p>
             <div class="extra" class:open={more}>
               <p class="hint">{th.what}</p>
@@ -471,11 +483,7 @@
         {:else if sel.length === 0}
           <ScrollArea>
             <p class="hint">{t.help}</p>
-            {#if assist.usable}
-              <button type="button" class="describe" onclick={openDescribe}>
-                <span><strong>{ta.title}</strong><small role="status">{entry}</small></span><span class="on" aria-hidden="true">›</span>
-              </button>
-            {/if}
+            {@render toDescribe()}
             {#if result?.warnings.length}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
