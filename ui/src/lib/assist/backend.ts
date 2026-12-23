@@ -1,7 +1,7 @@
 /**
  * The way to the providers: the app core (src-tauri/src/ai.rs), which has the keys. A browser has
  * none, so the web demo knows nothing of the support; `?ai=…` puts a stand-in there for tests and
- * screenshots (mock.ts).
+ * screenshots (mock.ts), on this computer only.
  */
 import { invoke } from '@tauri-apps/api/core';
 import { isTauri } from '../backend';
@@ -49,7 +49,12 @@ const core: AssistBackend = {
   cancel: () => invoke('ai_cancel'),
 };
 
-const staged = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('ai');
+/**
+ * Never on a published page, whatever its address says: the stand-in shows a field for a key, and
+ * nobody should type a real one into a web page.
+ */
+const here = typeof location !== 'undefined' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
+const staged = here ? new URLSearchParams(location.search).get('ai') : null;
 
 /** Null: this Kerf has no AI support, and says nothing of it. */
 export const assistBackend: AssistBackend | null = isTauri ? core : staged === null ? null : createMockAssist(staged);

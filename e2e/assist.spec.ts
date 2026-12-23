@@ -50,6 +50,19 @@ test('the web demo knows nothing of it', async ({ page }) => {
   expect(seen).toEqual([]);
 });
 
+test('a published page has no field for a key, whatever its address says', async ({ page }) => {
+  // The same build under another name, as on GitHub Pages.
+  await page.route('https://demo.test/**', async (r) => r.fulfill({ response: await r.fetch({ url: r.request().url().replace('https://demo.test', 'http://localhost:4173') }) }));
+  for (const how of ['off', 'ready', 'kept']) {
+    await page.goto(`https://demo.test/?ai=${how}`);
+    expect(await traces(page)).toEqual([]);
+    await view(page, 'Optionen');
+    await expect(page.getByRole('navigation', { name: 'Einstellungen' })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Einstellungen' })).not.toContainText('KI');
+    await expect(page.locator('input[type=password]')).toHaveCount(0);
+  }
+});
+
 test('off from the start: only its line in the settings', async ({ page }) => {
   await open(page, '?ai=off');
   expect(await traces(page)).toEqual([]);
