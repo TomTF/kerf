@@ -140,10 +140,11 @@ pub fn placed_shape(input: &str) -> String {
     })
 }
 
-/// Reads a DXF drawing: `{ parts: [{shape, x, y}], warnings, unit }`.
+/// Reads a DXF drawing: `{ parts: [{shape, x, y}], warnings, unit, unitStated }`. Without a unit in
+/// the file its numbers are inches (`inch`) or mm.
 #[wasm_bindgen(js_name = importDxf)]
-pub fn import_dxf(text: &str) -> String {
-    match kerf_cam::dxf::import(text) {
+pub fn import_dxf(text: &str, inch: bool) -> String {
+    match kerf_cam::dxf::import_in(text, inch) {
         Ok(r) => json!(r).to_string(),
         Err(e) => json!({ "error": e }).to_string(),
     }

@@ -155,13 +155,19 @@ export interface ImportedPart {
   y: number;
 }
 
-export interface DxfImport {
+/** Parts read from a drawing, a sketch or a text. */
+export interface Import {
   parts: ImportedPart[];
   warnings: string[];
   unit: string;
 }
 
-export interface SvgImport extends DxfImport {
+export interface DxfImport extends Import {
+  /** The file states its unit; if not, `unit` is what the operator chose. */
+  unitStated: boolean;
+}
+
+export interface SvgImport extends Import {
   /** The file states its size in mm, cm, inches or points. */
   sized: boolean;
   /** Without a real size: the scale that takes the numbers in the file as mm. */

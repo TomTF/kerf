@@ -30,6 +30,16 @@ pub struct Import {
     pub unit: String,
 }
 
+/// A DXF drawing: the parts and whether the file says what its numbers are.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DxfImport {
+    #[serde(flatten)]
+    pub import: Import,
+    /// The drawing names a unit Kerf knows. If not, the operator says whether it is mm or inches.
+    pub unit_stated: bool,
+}
+
 /// Points closer than this join (mm).
 const JOIN: f64 = 0.01;
 /// Second try for drawings with small gaps (mm).
@@ -421,7 +431,13 @@ fn join(mut segs: Vec<Seg>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
     (closed, open)
 }
 
+/// Reads a DXF drawing in the unit it states, else in mm.
 pub fn import(text: &str) -> Result<Import, String> {
+    import_in(text, false).map(|d| d.import)
+}
+
+/// Reads a DXF drawing in the unit it states; without one its numbers are inches (`inch`) or mm.
+pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
     let p = pairs(text)?;
     let (unit, ents) = sections(&p);
     if ents.is_empty() {
@@ -432,23 +448,16 @@ pub fn import(text: &str) -> Result<Import, String> {
         .into());
     }
     let mut warnings = Vec::new();
-    let (scale, unit) = match unit {
-        Some(1) => (25.4, pick("Zoll", "inch")),
-        Some(2) => (304.8, pick("Fuß", "feet")),
-        Some(5) => (10.0, "cm"),
-        Some(6) => (1000.0, "m"),
-        Some(4) => (1.0, "mm"),
-        _ => {
-            warnings.push(
-                pick(
-                    "Die Zeichnung nennt keine Einheit, Kerf nimmt Millimeter an",
-                    "The drawing names no unit, Kerf assumes millimeters",
-                )
-                .into(),
-            );
-            (1.0, "mm")
-        }
+    let inches = (25.4, pick("Zoll", "inch"));
+    let stated = match unit {
+        Some(1) => Some(inches),
+        Some(2) => Some((304.8, pick("Fuß", "feet"))),
+        Some(5) => Some((10.0, "cm")),
+        Some(6) => Some((1000.0, "m")),
+        Some(4) => Some((1.0, "mm")),
+        _ => None,
     };
+    let (scale, unit) = stated.unwrap_or(if inch { inches } else { (1.0, "mm") });
 
     let mut f = Found {
         chord: CHORD / scale,
@@ -506,10 +515,13 @@ pub fn import(text: &str) -> Result<Import, String> {
         .into());
     }
 
-    Ok(Import {
-        parts: sort_into_parts(contours),
-        warnings,
-        unit: unit.into(),
+    Ok(DxfImport {
+        import: Import {
+            parts: sort_into_parts(contours),
+            warnings,
+            unit: unit.into(),
+        },
+        unit_stated: stated.is_some(),
     })
 }
 
@@ -695,6 +707,22 @@ mod tests {
         let expect = (25.4 * 25.4) * (1.0 + PI * 0.25);
         assert!((a - expect).abs() < 1e-6, "{a} {expect}");
         assert_eq!(r.unit, "Zoll");
+        // A unit the file states holds, whatever the operator chose for the drawing before.
+        let same = import_in(&dxf(MM, lw), true).unwrap();
+        assert!(same.unit_stated);
+        assert_eq!(same.import.unit, "mm");
+        // Without one: mm, or inches on request.
+        for (header, inch, want) in [
+            ("", false, 1.0),
+            ("", true, 25.4),
+            ("9\n$INSUNITS\n70\n0\n", true, 25.4),
+        ] {
+            let r = import_in(&dxf(header, lw), inch).unwrap();
+            assert!(!r.unit_stated && r.import.warnings.is_empty(), "{r:?}");
+            let a = r.import.parts[0].shape.outer.area();
+            assert!((a - want * want * (1.0 + PI * 0.25)).abs() < 1e-6, "{a}");
+            assert_eq!(r.import.unit, if inch { "Zoll" } else { "mm" });
+        }
 
         // A D-shape from a line and an ARC (90° → 270°, counter-clockwise on the left).
         let e =
