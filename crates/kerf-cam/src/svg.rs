@@ -753,7 +753,8 @@ struct Walk<'a, 'd> {
     page: P,
     seen: usize,
     outlines: Vec<Outline>,
-    segs: Vec<Seg>,
+    /// Loose lines and curves, each as one piece.
+    pieces: Vec<Vec<Seg>>,
     skipped: BTreeMap<&'static str, usize>,
     broken: usize,
     clipped: bool,
@@ -943,11 +944,17 @@ impl<'a, 'd> Walk<'a, 'd> {
             let area = |v: &[Vertex]| Contour { verts: v.to_vec() }.area().abs();
             if !(closed || ends < 1e-6 || (s.fill != Fill::None && v.len() > 2 && area(&v) > 1e-6))
             {
-                self.segs.extend(v.windows(2).map(|w| Seg {
-                    a: (w[0].x, w[0].y),
-                    z: (w[1].x, w[1].y),
-                    b: w[0].b,
-                }));
+                let piece: Vec<Seg> = v
+                    .windows(2)
+                    .map(|w| Seg {
+                        a: (w[0].x, w[0].y),
+                        z: (w[1].x, w[1].y),
+                        b: w[0].b,
+                    })
+                    .collect();
+                if !piece.is_empty() {
+                    self.pieces.push(piece);
+                }
                 continue;
             }
             // The last point is the first again, up to the rounding of the file.
@@ -1305,7 +1312,7 @@ pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
         page,
         seen: 0,
         outlines: Vec::new(),
-        segs: Vec::new(),
+        pieces: Vec::new(),
         skipped: BTreeMap::new(),
         broken: 0,
         clipped: false,
@@ -1332,7 +1339,7 @@ pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
     walk.outlines
         .retain(|o| o.fill != Fill::White || o.stroke || !paper_box(&o.c.bbox()));
 
-    let joined = close_up(std::mem::take(&mut walk.segs), Vec::new(), &mut warnings);
+    let joined = close_up(std::mem::take(&mut walk.pieces), Vec::new(), &mut warnings);
     walk.outlines.extend(joined.into_iter().map(|c| Outline {
         c: round(c),
         element: 0,

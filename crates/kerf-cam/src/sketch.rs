@@ -17,18 +17,20 @@ pub struct SketchSeg {
 /// The parts the segments form. Fails if no closed contour comes out.
 pub fn shapes(segs: &[SketchSeg]) -> Result<Import, String> {
     let ok = |v: &[f64; 2]| v.iter().all(|c| c.is_finite());
-    let segs: Vec<Seg> = segs
+    let pieces: Vec<Vec<Seg>> = segs
         .iter()
         .filter(|s| ok(&s.a) && ok(&s.z) && s.b.is_finite())
         .filter(|s| (s.z[0] - s.a[0]).hypot(s.z[1] - s.a[1]) > 1e-9)
-        .map(|s| Seg {
-            a: (s.a[0], s.a[1]),
-            z: (s.z[0], s.z[1]),
-            b: s.b,
+        .map(|s| {
+            vec![Seg {
+                a: (s.a[0], s.a[1]),
+                z: (s.z[0], s.z[1]),
+                b: s.b,
+            }]
         })
         .collect();
     let mut warnings = Vec::new();
-    let contours = close_up(segs, Vec::new(), &mut warnings);
+    let contours = close_up(pieces, Vec::new(), &mut warnings);
     if contours.is_empty() {
         return Err(kerf_i18n::pick(
             "Noch keine geschlossene Form: die Linien müssen sich an den Enden treffen",
