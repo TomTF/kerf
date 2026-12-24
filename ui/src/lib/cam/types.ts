@@ -153,6 +153,48 @@ export interface ImportedPart {
   /** Where it was in the drawing. */
   x: number;
   y: number;
+  /** Holes whose outline is open in the drawing: they are not cut. Absent: none. */
+  missing?: number;
+}
+
+/** A place in a drawing to look at: an end that meets no other, or a line that belongs to no shape. */
+export interface Spot {
+  /** Its number, the same whatever is repaired. */
+  id: number;
+  kind: 'gap' | 'over' | 'line' | 'run';
+  /** `auto`: with one button for all; `single`: only one by one, it may be meant. */
+  fix: 'auto' | 'single' | 'none';
+  state: 'open' | 'done' | 'left';
+  /** What there is once its outline is closed. */
+  closes: 'hole' | 'part' | null;
+  /** The gap, how far the line reaches over, or the length of the open line (mm). */
+  size: number;
+  x: number;
+  y: number;
+  /** Lines (open, first to last vertex) the repair adds, and those it cuts off. */
+  add: Contour[];
+  cut: Contour[];
+}
+
+/** What a drawing holds besides its parts (kerf-cam, ends.rs). */
+export interface DrawingRest {
+  /** What was put right without asking. */
+  notes: string[];
+  spots: Spot[];
+  /** Lines that are not cut, open from the first to the last vertex. */
+  lines: Contour[];
+  /** How many of `lines`, from the first on, belong to no shape. */
+  loose: number;
+  /** Outlines within an open one: neither parts nor holes until it is closed. */
+  stranded: Contour[];
+  /** Outlines still open that would be parts. */
+  missingParts: number;
+}
+
+/** What to do with the spots, by their numbers. */
+export interface SpotChoice {
+  repair: number[];
+  leave: number[];
 }
 
 /** Parts read from a drawing, a sketch or a text. */
@@ -162,12 +204,12 @@ export interface Import {
   unit: string;
 }
 
-export interface DxfImport extends Import {
+export interface DxfImport extends Import, DrawingRest {
   /** The file states its unit; if not, `unit` is what the operator chose. */
   unitStated: boolean;
 }
 
-export interface SvgImport extends Import {
+export interface SvgImport extends Import, DrawingRest {
   /** The file states its size in mm, cm, inches or points. */
   sized: boolean;
   /** Without a real size: the scale that takes the numbers in the file as mm. */

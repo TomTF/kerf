@@ -7,6 +7,7 @@
 //! and named in the warnings.
 
 use crate::Shape;
+use crate::ends::{Choice, Closes, Rest, Ring, close_up, mend};
 use crate::geom::{Contour, Vertex};
 use kerf_i18n::pick;
 use serde::Serialize;
@@ -19,6 +20,13 @@ pub struct ImportedPart {
     pub shape: Shape,
     pub x: f64,
     pub y: f64,
+    /// Holes of the part whose outline is open in the drawing: they are not cut.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub missing: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -36,14 +44,12 @@ pub struct Import {
 pub struct DxfImport {
     #[serde(flatten)]
     pub import: Import,
+    #[serde(flatten)]
+    pub rest: Rest,
     /// The drawing names a unit Kerf knows. If not, the operator says whether it is mm or inches.
     pub unit_stated: bool,
 }
 
-/// Points closer than this join (mm).
-const JOIN: f64 = 0.01;
-/// Second try for drawings with small gaps (mm).
-const JOIN_LOOSE: f64 = 0.1;
 /// Splines and ellipses: largest deviation of the line segments from the curve (mm).
 const CHORD: f64 = 0.02;
 
@@ -160,7 +166,7 @@ impl Seg {
     }
 }
 
-fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
+pub(crate) fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
     (p.0 - q.0).hypot(p.1 - q.1)
 }
 
@@ -418,7 +424,7 @@ fn nurbs(
 }
 
 /// The same way from the other end.
-fn turned(piece: &[Seg]) -> Vec<Seg> {
+pub(crate) fn turned(piece: &[Seg]) -> Vec<Seg> {
     piece
         .iter()
         .rev()
@@ -433,7 +439,7 @@ fn turned(piece: &[Seg]) -> Vec<Seg> {
 /// Joins pieces (a line, an arc, a whole curve) into closed contours; returns them and the chains
 /// that stay open. The nearest end within `tol` is the neighbour: a drawing can hold curves
 /// shorter than `tol`, and any other end within reach may be the far end of such a curve.
-fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
+pub(crate) fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
     let mut closed = Vec::new();
     let mut open = Vec::new();
     while let Some(mut chain) = pieces.pop() {
@@ -484,11 +490,12 @@ fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
 
 /// Reads a DXF drawing in the unit it states, else in mm.
 pub fn import(text: &str) -> Result<Import, String> {
-    import_in(text, false).map(|d| d.import)
+    import_in(text, false, &Choice::default()).map(|d| d.import)
 }
 
 /// Reads a DXF drawing in the unit it states; without one its numbers are inches (`inch`) or mm.
-pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
+/// `choice`: what to repair of the open ends found in it.
+pub fn import_in(text: &str, inch: bool, choice: &Choice) -> Result<DxfImport, String> {
     let p = pairs(text)?;
     let (unit, ents) = sections(&p);
     if ents.is_empty() {
@@ -545,8 +552,10 @@ pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
         .iter()
         .map(|p| p.iter().map(scale_s).collect())
         .collect();
-    let contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
-    let contours = close_up(pieces, contours, &mut warnings);
+    let mut contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
+    let mut rest = Rest::default();
+    let open = close_up(pieces, &mut contours, &mut rest.notes);
+    let rings = mend(open, choice, &mut contours, &mut rest);
     if !f.skipped.is_empty() {
         let list: Vec<String> = f
             .skipped
@@ -559,7 +568,8 @@ pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
             list.join(", ")
         ));
     }
-    if contours.is_empty() {
+    // With open lines there is something to show, and maybe to repair.
+    if contours.is_empty() && rest.spots.is_empty() {
         return Err(pick(
             "Keine geschlossene Kontur gefunden. Kerf schneidet nur geschlossene Formen.",
             "No closed contour found. Kerf cuts closed shapes only.",
@@ -569,76 +579,57 @@ pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
 
     Ok(DxfImport {
         import: Import {
-            parts: sort_into_parts(contours),
+            parts: parts_of(contours, &rings, &mut rest),
             warnings,
             unit: unit.into(),
         },
+        rest,
         unit_stated: stated.is_some(),
     })
 }
 
-/// Joins loose pieces into closed contours (exactly, then across small gaps), adds them to
-/// `contours`, drops contours without area. Reports gaps, open chains and dropped contours.
-pub(crate) fn close_up(
-    pieces: Vec<Vec<Seg>>,
-    mut contours: Vec<Contour>,
-    warnings: &mut Vec<String>,
-) -> Vec<Contour> {
-    let (joined, open) = join(pieces, JOIN);
-    contours.extend(joined);
-    let (joined, still_open) = join(open, JOIN_LOOSE);
-    if !joined.is_empty() {
-        let (n, gap) = (joined.len(), crate::gcode::num(JOIN_LOOSE));
-        warnings.push(pick(
-            format!(
-                "{n} Kontur{} mit kleinen Lücken (bis {gap} mm) geschlossen",
-                if n == 1 { "" } else { "en" }
-            ),
-            format!(
-                "{n} contour{} with small gaps (up to {gap} mm) closed",
-                if n == 1 { "" } else { "s" }
-            ),
-        ));
-    }
-    contours.extend(joined);
-    if !still_open.is_empty() {
-        let n = still_open.len();
-        warnings.push(if n == 1 {
-            pick(
-                "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht",
-                "An open polyline is not cut: its ends do not meet",
-            )
-            .into()
-        } else {
-            pick(
-                format!(
-                    "{n} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht"
-                ),
-                format!("{n} open polylines are not cut: their ends do not meet"),
-            )
-        });
-    }
-    // Drop contours without area (e.g. a line drawn twice).
-    let before = contours.len();
-    contours.retain(|c| c.verts.len() >= 2 && c.area().abs() > 1e-6);
-    if contours.len() < before {
-        let n = before - contours.len();
-        warnings.push(pick(
-            format!("{n} Konturen ohne Fläche übergangen"),
-            format!("{n} contours without area skipped"),
-        ));
-    }
-    contours
+/// Outlines and their holes by nesting depth: even depth = part, odd = hole of its parent.
+pub(crate) fn sort_into_parts(contours: Vec<Contour>) -> Vec<ImportedPart> {
+    parts_of(contours, &[], &mut Rest::default())
 }
 
-/// Outlines and their holes by nesting depth: even depth = part, odd = hole of its parent.
-pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
-    contours.sort_by(|a, b| b.area().abs().total_cmp(&a.area().abs()));
+/// As `sort_into_parts`, with the outlines that are still open in their places: a hole that is
+/// missing is counted at its part, and what lies in an open outline is no part of its own.
+pub(crate) fn parts_of(
+    contours: Vec<Contour>,
+    rings: &[Ring],
+    rest: &mut Rest,
+) -> Vec<ImportedPart> {
+    let ghosts: Vec<&Ring> = rings.iter().filter(|r| !r.repaired).collect();
+    // What each ring is: a part or a hole.
+    for r in rings {
+        let (area, v) = (r.contour.area().abs(), r.contour.verts[0]);
+        let depth = (contours.iter())
+            .chain(ghosts.iter().map(|g| &g.contour))
+            .filter(|c| c.area().abs() > area * 1.000_001 && c.contains(v.x, v.y))
+            .count();
+        let closes = if depth.is_multiple_of(2) {
+            Closes::Part
+        } else {
+            Closes::Hole
+        };
+        for s in &r.spots {
+            rest.spots[*s].closes = Some(closes);
+        }
+    }
+    let is_part = |r: &Ring| rest.spots[r.spots[0]].closes == Some(Closes::Part);
+    // An outline the operator leaves open is none.
+    let mut all: Vec<(Contour, bool)> = (ghosts.iter())
+        .filter(|r| !(r.left && is_part(r)))
+        .map(|r| (r.contour.clone(), true))
+        .collect();
+    all.extend(contours.into_iter().map(|c| (c, false)));
+    all.sort_by(|a, b| b.0.area().abs().total_cmp(&a.0.area().abs()));
     // Parent: the smallest larger contour containing this one's first vertex.
-    let parent: Vec<Option<usize>> = (0..contours.len())
+    let parent: Vec<Option<usize>> = (0..all.len())
         .map(|i| {
-            let v = contours[i].verts[0];
-            (0..i).rev().find(|&j| contours[j].contains(v.x, v.y))
+            let v = all[i].0.verts[0];
+            (0..i).rev().find(|&j| all[j].0.contains(v.x, v.y))
         })
         .collect();
     let depth = |mut i: usize| {
@@ -650,21 +641,23 @@ pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
         d
     };
     let mut parts = Vec::new();
-    for i in 0..contours.len() {
+    for i in 0..all.len() {
         if depth(i) % 2 != 0 {
             continue;
         }
-        let holes: Vec<Contour> = (0..contours.len())
+        let (open, holes): (Vec<usize>, Vec<usize>) = (0..all.len())
             .filter(|&j| parent[j] == Some(i))
-            .map(|j| contours[j].clone())
-            .collect();
-        let b = contours[i].bbox();
+            .partition(|&j| all[j].1);
+        let holes = holes.iter().map(|&j| &all[j].0);
+        if all[i].1 {
+            rest.missing_parts += 1;
+            rest.stranded.extend(holes.cloned());
+            continue;
+        }
+        let b = all[i].0.bbox();
         let shape = Shape {
-            outer: contours[i]
-                .with_ccw(true)
-                .transformed(0.0, -b.min_x, -b.min_y),
+            outer: all[i].0.with_ccw(true).transformed(0.0, -b.min_x, -b.min_y),
             holes: holes
-                .iter()
                 .map(|h| h.with_ccw(true).transformed(0.0, -b.min_x, -b.min_y))
                 .collect(),
         };
@@ -672,6 +665,7 @@ pub(crate) fn sort_into_parts(mut contours: Vec<Contour>) -> Vec<ImportedPart> {
             shape,
             x: b.min_x,
             y: b.min_y,
+            missing: open.len(),
         });
     }
     in_rows(&mut parts);
@@ -728,6 +722,10 @@ mod tests {
         format!("0\nLINE\n8\n0\n10\n{x1}\n20\n{y1}\n11\n{x2}\n21\n{y2}\n")
     }
 
+    fn read(text: &str) -> DxfImport {
+        import_in(text, false, &Choice::default()).unwrap()
+    }
+
     const MM: &str = "9\n$INSUNITS\n70\n4\n";
 
     #[test]
@@ -759,7 +757,7 @@ mod tests {
         assert!((a - expect).abs() < 1e-6, "{a} {expect}");
         assert_eq!(r.unit, "Zoll");
         // A unit the file states holds, whatever the operator chose for the drawing before.
-        let same = import_in(&dxf(MM, lw), true).unwrap();
+        let same = import_in(&dxf(MM, lw), true, &Choice::default()).unwrap();
         assert!(same.unit_stated);
         assert_eq!(same.import.unit, "mm");
         // Without one: mm, or inches on request.
@@ -768,7 +766,7 @@ mod tests {
             ("", true, 25.4),
             ("9\n$INSUNITS\n70\n0\n", true, 25.4),
         ] {
-            let r = import_in(&dxf(header, lw), inch).unwrap();
+            let r = import_in(&dxf(header, lw), inch, &Choice::default()).unwrap();
             assert!(!r.unit_stated && r.import.warnings.is_empty(), "{r:?}");
             let a = r.import.parts[0].shape.outer.area();
             assert!((a - want * want * (1.0 + PI * 0.25)).abs() < 1e-6, "{a}");
@@ -788,13 +786,14 @@ mod tests {
         // Ring with a disc in its hole: two parts. Plus an open line.
         let e = "0\nCIRCLE\n10\n0\n20\n0\n40\n50\n0\nCIRCLE\n10\n0\n20\n0\n40\n30\n0\nCIRCLE\n10\n0\n20\n0\n40\n20\n".to_string()
             + &line(200.0, 0.0, 300.0, 0.0);
-        let r = import(&dxf(MM, &e)).unwrap();
+        let d = read(&dxf(MM, &e));
+        let r = d.import;
         assert_eq!(r.parts.len(), 2);
         assert_eq!(
             r.parts.iter().map(|p| p.shape.holes.len()).sum::<usize>(),
             1
         );
-        assert!(r.warnings.iter().any(|w| w.contains("offene")));
+        assert_eq!((d.rest.spots.len(), d.rest.lines.len()), (1, 1));
 
         // A square with a 0,05 mm gap closes on the second try.
         let e = [
@@ -804,9 +803,9 @@ mod tests {
             line(0.0, 10.0, 0.0, 0.05),
         ]
         .concat();
-        let r = import(&dxf(MM, &e)).unwrap();
-        assert_eq!(r.parts.len(), 1);
-        assert!(r.warnings.iter().any(|w| w.contains("Lücken")));
+        let d = read(&dxf(MM, &e));
+        assert_eq!(d.import.parts.len(), 1);
+        assert!(d.rest.notes[0].contains("Lücken"));
     }
 
     #[test]
@@ -857,8 +856,9 @@ mod tests {
             line(0.0, 1.0, 0.0, 0.0),
         ];
         for order in orders(&ents) {
-            let d = import(&dxf(MM, &order)).unwrap();
-            assert_eq!(d.warnings, Vec::<String>::new());
+            let d = read(&dxf(MM, &order));
+            assert!(d.rest.notes.is_empty() && d.rest.spots.is_empty());
+            let d = d.import;
             assert_eq!(d.parts.len(), 1);
             let area = d.parts[0].shape.outer.area().abs();
             assert!((area - 2.026).abs() < 0.01, "{area}");
@@ -875,11 +875,8 @@ mod tests {
         ];
         for order in orders(&ents) {
             let circle = "0\nCIRCLE\n10\n50\n20\n50\n40\n5\n";
-            let d = import(&dxf(MM, &(order + circle))).unwrap();
-            assert_eq!(
-                d.warnings,
-                ["Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"]
-            );
+            let d = read(&dxf(MM, &(order + circle)));
+            assert_eq!((d.import.parts.len(), d.rest.spots.len()), (1, 1));
         }
     }
 
@@ -887,6 +884,9 @@ mod tests {
     fn refuses_what_it_cannot_read() {
         assert!(import("").is_err());
         assert!(import("hello\nworld\n").is_err());
-        assert!(import(&dxf(MM, &line(0.0, 0.0, 1.0, 1.0))).is_err());
+        assert!(import(&dxf(MM, "0\nTEXT\n8\n0\n1\nHallo\n")).is_err());
+        // An open line alone is no part, but there is something to show.
+        let d = read(&dxf(MM, &line(0.0, 0.0, 1.0, 1.0)));
+        assert_eq!((d.import.parts.len(), d.rest.spots.len()), (0, 1));
     }
 }

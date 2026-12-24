@@ -33,6 +33,11 @@ export function contourPath(c: Contour): string {
   return svgPath(c.verts);
 }
 
+/** An open line from its first to its last vertex. */
+export function linePath(c: Contour): string {
+  return c.verts.length > 1 ? svgPath(c.verts.slice(0, -1), c.verts[c.verts.length - 1]) : '';
+}
+
 /** Outline plus holes, for an even-odd filled SVG path. */
 export function shapePath(s: Shape): string {
   return [s.outer, ...s.holes].map(contourPath).join(' ');
@@ -46,6 +51,19 @@ export function contourBox(c: Contour): Box {
     box.minY = Math.min(box.minY, y);
     box.maxX = Math.max(box.maxX, x);
     box.maxY = Math.max(box.maxY, y);
+  }
+  return box;
+}
+
+/** The box around several groups of contours. */
+export function boxOf(...groups: Contour[][]): Box {
+  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+  for (const c of groups.flat()) {
+    const b = contourBox(c);
+    box.minX = Math.min(box.minX, b.minX);
+    box.minY = Math.min(box.minY, b.minY);
+    box.maxX = Math.max(box.maxX, b.maxX);
+    box.maxY = Math.max(box.maxY, b.maxY);
   }
   return box;
 }

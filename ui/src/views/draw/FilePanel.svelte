@@ -3,9 +3,10 @@
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
-  import PartsView from '../../lib/components/PartsView.svelte';
+  import DrawingView from '../../lib/components/DrawingView.svelte';
+  import SpotList from '../../lib/components/SpotList.svelte';
   import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
-  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, takeAsMm } from '../../lib/cam/file.svelte';
+  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -48,27 +49,40 @@
 
   const facts = $derived.by(() => {
     const r = drawing.result;
-    if (!r || r.parts.length === 0) return null;
+    if (!r) return null;
     const items = r.parts.map((p, i) => {
       const box = contourBox(p.shape.outer);
-      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)} mm`, holes: p.shape.holes.length };
+      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)} mm`, holes: p.shape.holes.length, missing: p.missing ?? 0 };
     });
     return { items, ...drawingSize(r) };
   });
+  const sizeText = $derived(
+    facts && drawing.result ? t.size(fmt(facts.w), fmt(facts.h)) + (!drawing.svg && drawing.inch === null ? ` · ${t.unit(drawing.result.unit)}` : '') : '',
+  );
   const chosen = $derived(drawing.on.filter(Boolean).length);
   /** From this many parts on, all of them can be ticked at once. */
   const MANY = 5;
   const asMm = $derived(sizeAsMm());
   let askBox = $state<HTMLElement>();
+  /** Holes and parts that are missing on the sheet as long as nobody has decided about them. */
+  const missing = $derived.by(() => {
+    const r = drawing.result;
+    if (!r?.spots.some((s) => s.closes && s.state === 'open')) return null;
+    const holes = r.parts.reduce((n, p, i) => n + (drawing.on[i] ? (p.missing ?? 0) : 0), 0);
+    return holes + r.missingParts > 0 ? t.spots.missingWhat(holes, r.missingParts) : null;
+  });
   const next = $derived.by((): NextButton => {
+    if (drawing.result?.parts.length === 0) return { state: 'locked', why: drawing.result.missingParts ? t.spots.repairFirst : t.spots.nothingClosed };
     if (!chosen) return { state: 'locked', why: t.nonePicked };
     if (drawing.svg?.size === 'ask') return { state: 'open', why: t.sizeFirst };
+    // It places all the same: what is missing may be meant.
+    if (missing) return { state: 'open', why: missing };
     return { state: 'ready', why: null };
   });
 
   /** "Aufs Blech"; with the size open it leads to the question instead. */
   function go() {
-    if (next.state === 'ready') return add();
+    if (drawing.svg?.size !== 'ask') return add();
     askBox?.scrollIntoView({ block: 'nearest' });
     askBox?.querySelector('button')?.focus();
   }
@@ -122,9 +136,8 @@
 
 {#if drawing.result && facts}
   <div class="draw-grid side-foot two">
-    <section class="draw-preview" aria-label={t.drawing(drawing.file ?? '')}>
-      <PartsView parts={drawing.result.parts} on={drawing.on} label={t.drawing(drawing.file ?? '')} />
-      <p class="draw-size">{fmt(facts.w)} × {fmt(facts.h)} mm{#if !drawing.svg && drawing.inch === null}&nbsp;· {t.unit(drawing.result.unit)}{/if}</p>
+    <section class="draw-preview pic" aria-label={t.drawing(drawing.file ?? '')}>
+      <DrawingView result={drawing.result} on={drawing.on} label={t.drawing(drawing.file ?? '')} size={sizeText} />
     </section>
 
     <div class="side">
@@ -172,12 +185,15 @@
           </div>
         {/if}
 
+        <SpotList />
+
         {#if drawing.result.warnings.length}
           <ul class="draw-warnings">
             {#each drawing.result.warnings as w (w)}<li>{w}</li>{/each}
           </ul>
         {/if}
 
+        {#if facts.items.length && !spotAt()}
         <div class="head">
           <h3>{facts.items.length > 1 ? t.partsOf(chosen, facts.items.length) : t.parts}</h3>
           {#if facts.items.length >= MANY}
@@ -195,12 +211,19 @@
                 <span class="what">
                   <!-- The file name stands above; here the number, as in the picture. -->
                   <span class="pname">{facts.items.length > 1 ? t.part(it.i + 1) : partName(it.i)}</span>
-                  <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}</span>
+                  <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}{#if it.missing}{it.holes ? ', ' : ' · '}<strong>{it.holes ? t.spots.missing(it.missing) : t.spots.missingWhat(it.missing, 0)}</strong>{/if}</span>
                 </span>
               </button>
             </li>
           {/each}
         </ul>
+        {/if}
+        <!-- What was put right without asking. -->
+        {#if drawing.result.notes.length && !spotAt()}
+          <ul class="notes">
+            {#each drawing.result.notes as n (n)}<li>{n}</li>{/each}
+          </ul>
+        {/if}
       </div>
 
       <div class="foot">
@@ -232,6 +255,11 @@
 <style>
   .two {
     grid-template-columns: minmax(300px, 1fr) var(--draw-side);
+  }
+  /* Seen close up, the drawing goes to the edges. */
+  .draw-preview.pic {
+    position: relative;
+    overflow: hidden;
   }
   .empty {
     flex: 1;
@@ -422,6 +450,16 @@
   .psize {
     font-family: var(--font-mono);
     font-size: 13px;
+    color: var(--text-muted);
+  }
+  .psize strong {
+    color: var(--warn);
+  }
+  .notes {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    font-size: 14px;
     color: var(--text-muted);
   }
 </style>

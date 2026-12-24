@@ -141,23 +141,23 @@ pub fn placed_shape(input: &str) -> String {
 }
 
 /// Reads a DXF drawing: `{ parts: [{shape, x, y}], warnings, unit, unitStated }`. Without a unit in
-/// the file its numbers are inches (`inch`) or mm.
+/// the file its numbers are inches (`inch`) or mm. With them what is open in the drawing: `{ notes,
+/// spots, lines, stranded, missingParts }`; `choice` (`{ repair, leave }`, numbers of spots) says
+/// what of it to repair.
 #[wasm_bindgen(js_name = importDxf)]
-pub fn import_dxf(text: &str, inch: bool) -> String {
-    match kerf_cam::dxf::import_in(text, inch) {
-        Ok(r) => json!(r).to_string(),
-        Err(e) => json!({ "error": e }).to_string(),
-    }
+pub fn import_dxf(text: &str, inch: bool, choice: &str) -> String {
+    run(choice, |c: kerf_cam::ends::Choice| {
+        kerf_cam::dxf::import_in(text, inch, &c).map(|r| json!(r))
+    })
 }
 
 /// Reads an SVG drawing, `scale` times the size it states: as `importDxf`, with `sized` (it states a
 /// real size) and `mmScale` (the scale that takes its numbers as mm).
 #[wasm_bindgen(js_name = importSvg)]
-pub fn import_svg(text: &str, scale: f64) -> String {
-    match kerf_cam::svg::import(text, scale) {
-        Ok(r) => json!(r).to_string(),
-        Err(e) => json!({ "error": e }).to_string(),
-    }
+pub fn import_svg(text: &str, scale: f64, choice: &str) -> String {
+    run(choice, |c: kerf_cam::ends::Choice| {
+        kerf_cam::svg::import_choosing(text, scale, &c).map(|r| json!(r))
+    })
 }
 
 /// Parts from sketch segments `[{a, z, b}]`: `{ parts, warnings, unit }`.

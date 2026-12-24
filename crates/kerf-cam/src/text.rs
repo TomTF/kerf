@@ -431,6 +431,7 @@ fn plate(
         },
         x: x0 - m,
         y: y0 - m,
+        missing: 0,
     })
 }
 

@@ -4,6 +4,7 @@
 
 pub mod cam;
 pub mod dxf;
+pub mod ends;
 pub mod gcode;
 pub mod geom;
 pub mod machine;
