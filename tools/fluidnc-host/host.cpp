@@ -14,6 +14,7 @@
 //     say TEXT            what FluidNC printed
 //     at T X Y H WHAT     time (s), position (mm), height of the torch tip over the sheet (mm):
 //                           torch_on torch_off arc_on arc_off thc_on thc_off touch
+//                           ohmic  the shield of the torch has contact
 //                           stand  the motors stopped
 //                           go     … and started again
 //                           pos    on the way
@@ -23,6 +24,10 @@
 // Options: --sheet=Z      machine Z where the torch tip touches the sheet (-80)
 //          --slope=A,B    the sheet rises A mm per mm of X and B per mm of Y
 //          --switch=MM    way of the floating head until its switch closes (1.5)
+//          --ohmic=MM     ohmic sensing: the shield of the torch is a second contact on
+//                         toolsetter_pin, closed once it is pressed on by this much (0: at the
+//                         touch). After a probe and after the way back to its contact the sender
+//                         waits until the machine stands and asks for a status report.
 //          --arc-delay=S  seconds from torch on to arc OK (0.3); negative: it never lights
 //          --max-time=S   give up after this simulated time (36000)
 
@@ -38,6 +43,7 @@
 #include "FluidPath.h"
 #include "Pins/GPIOPinDetail.h"
 #include "Protocol.h"
+#include "Report.h"
 #include "Stepping.h"
 #include "Machine/MachineConfig.h"
 #include "System.h"
@@ -74,9 +80,10 @@ struct Wire {
 static struct {
     double sheet = -80, slope_x = 0, slope_y = 0;
     double switch_way = 1.5, arc_delay = 0.3, max_time = 36000;
-    Wire   probe, arc_ok, torch, thc;
+    double ohmic_lag = -1;  // negative: none
+    Wire   probe, ohmic, arc_ok, torch, thc;
 
-    bool     is_torch = false, is_arc = false, is_thc = false, is_touch = false;
+    bool     is_torch = false, is_arc = false, is_thc = false, is_touch = false, is_ohmic = false;
     uint64_t torch_since = 0;
     double   last[3]     = { 1e9, 1e9, 1e9 };
 } table;
@@ -130,6 +137,14 @@ static void update_table() {
         set_input(table.probe, touch);
         if (touch) {
             at("touch");
+        }
+    }
+    bool ohmic = table.ohmic_lag >= 0 && p.h <= -table.ohmic_lag;
+    if (ohmic != table.is_ohmic) {
+        table.is_ohmic = ohmic;
+        set_input(table.ohmic, ohmic);
+        if (ohmic) {
+            at("ohmic");
         }
     }
     bool arc = table.is_torch && (table.is_arc || (table.arc_delay >= 0 && p.h <= ARC_REACH &&
@@ -494,6 +509,7 @@ class Sender : public Channel {
     size_t                   _prelude = 0;  // lines of our own before the program
     bool                     _waiting = false;
     int                      _quiet   = 0;
+    int                      _look    = 0;  // rounds at rest until a report is asked for
     std::string              _text;
 
 public:
@@ -526,6 +542,12 @@ public:
         if (_waiting) {
             return Error::NoData;
         }
+        if (_look) {
+            if (state_is(State::Idle) && --_look == 0) {
+                report_realtime_status(*this);
+            }
+            return Error::NoData;
+        }
         if (_next == _lines.size()) {
             if (state_is(State::Idle) && ++_quiet > 5) {
                 finish("done");
@@ -535,6 +557,10 @@ public:
         if (_next == _prelude) {
             started = now;
             program = true;
+        }
+        if (table.ohmic_lag >= 0 && program &&
+            (_lines[_next].rfind("G38.2", 0) == 0 || _lines[_next].rfind("G53 G0 Z#5063", 0) == 0)) {
+            _look = 20;
         }
         push(_lines[_next++]);
         push('\n');
@@ -613,6 +639,7 @@ static std::string host_config(std::istream& in) {
         };
         if (section == "probe") {
             wire("pin:", table.probe);
+            wire("toolsetter_pin:", table.ohmic);
         }
         if (section == "PlasmaSpindle") {
             wire("arc_ok_pin:", table.arc_ok);
@@ -644,6 +671,7 @@ int main(int argc, char** argv) {
         if (arg.compare(0, 8, "--slope=") == 0) {
             sscanf(arg.c_str() + 8, "%lf,%lf", &table.slope_x, &table.slope_y);
         } else if (!value("--sheet=", table.sheet) && !value("--switch=", table.switch_way) &&
+                   !value("--ohmic=", table.ohmic_lag) &&
                    !value("--arc-delay=", table.arc_delay) && !value("--max-time=", table.max_time)) {
             files.push_back(arg);
         }

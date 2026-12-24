@@ -52,6 +52,8 @@ export interface MachineProfile {
     laser: boolean;
     /** The plasma source reports the arc: M3 waits for it. Without, the pierce delay covers the ignition. */
     arcOk: boolean;
+    /** Ohmic sensing: the shield of the torch is a second probe contact, on `toolsetter_pin`. */
+    ohmic: boolean;
     /** Way of the probe switch from the touch until it triggers (mm). */
     probeOffset: number;
     probeFeed: number;
@@ -168,6 +170,8 @@ export function readProfile(raw: unknown): MachineProfile {
       thcOutput,
       laser: bool(e, 'laser', 'equipment'),
       arcOk: bool(e, 'arcOk', 'equipment'),
+      // Profiles from before there was ohmic sensing do not have it.
+      ohmic: e.ohmic === undefined ? false : bool(e, 'ohmic', 'equipment'),
       probeOffset: eq('probeOffset'),
       probeFeed: eq('probeFeed'),
       torchRadius: eq('torchRadius'),

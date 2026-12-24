@@ -8,7 +8,7 @@ Kerf's other G-code tests check against our own reading of FluidNC. A wrong beli
 
 **What is checked** (`crates/kerf-cam/tests/fluidnc_firmware.rs`): FluidNC takes every line; the torch follows the planned way in the planned order; pierce and cut height, pierce delay, THC on and off; no low moves between cuts; soft limits; alarm without arc or sheet; the run time against Kerf's estimate.
 
-The lines the UI writes itself (`ui/src/lib/job/firmware.test.ts`): "Z antasten" and the probe test, jogging, zeroing and its undo, moves to a point, the tour of the holes, the outline, the drill marks, the test hole for the laser; and jobs it changes: probes put in, turned, gone on with after a stop. Before each run the controller is left in inches, relative, G55, so nothing may rely on the modes it finds.
+The lines the UI writes itself (`ui/src/lib/job/firmware.test.ts`): "Z antasten" and the probe test, jogging, zeroing and its undo, moves to a point, the tour of the holes, the outline, the drill marks, the test hole for the laser; and jobs it changes: probes put in, turned, gone on with after a stop. With a second probe contact (`toolsetter_pin`, only in the test's copy of the config) also ohmic sensing: what the controller reports after a probe tells which contact it was, and the height is right for both. Before each run the controller is left in inches, relative, G55, so nothing may rely on the modes it finds.
 
 Tests called `known_…` hold on to differences that are not fixed yet.
 

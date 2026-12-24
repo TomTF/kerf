@@ -24,6 +24,11 @@
 //! holds its `ok` until the probe touched (`Run` meanwhile); a probe that fails gets none, only
 //! its alarm.
 //!
+//! With ohmic sensing wired ([`Machine::ohmic`], off by default) there is a second contact: the
+//! shield of the torch touches the sheet the switch travel above the place where the switch
+//! closes. A probe then stops at the first of the two and runs on while it brakes
+//! ([`OVERRUN_PER_FEED`]), and the reports name the contacts that are closed (`Pn:`).
+//!
 //! Not modelled: acceleration, G18/G19 arcs, G28/G30/G92 (accepted, nothing moves), tool length.
 
 use crate::gcode::{self, Word};
@@ -53,6 +58,9 @@ pub struct Config {
 pub const SHEET_Z: f64 = -80.0;
 /// Steps per mm of X, Y and Z in `Corgi/config.yaml`: X/Y move in 0.075 mm steps.
 pub const STEPS_PER_MM: [f64; 3] = [13.333, 13.333, 320.0];
+/// How far (mm) a probe runs on after the contact, per mm/min of its feed: FluidNC first empties
+/// its step buffer, 2.3 mm at F1000 (kerf-cam's `tests/fluidnc_firmware.rs`).
+const OVERRUN_PER_FEED: f64 = 0.0023;
 const HOMING_MM_MIN: f64 = 1500.0;
 
 impl Default for Config {
@@ -77,6 +85,16 @@ impl Config {
     fn home(&self) -> [f64; 3] {
         [self.min[0], self.min[1], self.max[2]]
     }
+}
+
+/// The ohmic contact between the shield of the torch and the sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ohmic {
+    /// Way (mm) the torch presses on until the contact conducts: 0 on bare metal, more on paint or
+    /// scale. Endless: it never does.
+    pub lag: f64,
+    /// Way (mm) from the touch until the switch of the floating head closes.
+    pub switch_travel: f64,
 }
 
 /// An SD job reads ahead until this many motions are queued, like the planner buffer.
@@ -207,6 +225,8 @@ pub struct Machine {
     pub soft_limits: bool,
     /// Steps per mm per axis; a probe ends on this grid ([`STEPS_PER_MM`] by default).
     pub steps_per_mm: [f64; 3],
+    /// Ohmic sensing on the second probe input; `None`: nothing is wired there.
+    pub ohmic: Option<Ohmic>,
     config: Config,
     relative: bool,
     /// G20: words are in inches.
@@ -253,6 +273,7 @@ impl Machine {
             wco: [0.0; 3],
             soft_limits: true,
             steps_per_mm: config.steps_per_mm,
+            ohmic: None,
             config,
             relative: false,
             inches: false,
@@ -372,8 +393,46 @@ impl Machine {
                     ]
                 }
             }
+            ("/probe/toolsetter_pin", None) => vec![
+                format!(
+                    "$/probe/toolsetter_pin={}",
+                    if self.ohmic.is_some() {
+                        "gpio.2:low:pu"
+                    } else {
+                        "NO_PIN"
+                    }
+                ),
+                "ok".into(),
+            ],
+            // Only the simulator has it: wires the ohmic contact or takes it off.
+            ("Sim/Ohmic", Some(v)) => {
+                let mut n = v.split(',').map(|n| n.trim().parse::<f64>());
+                self.ohmic = match (n.next(), n.next()) {
+                    (Some(Ok(lag)), Some(Ok(switch_travel))) => Some(Ohmic { lag, switch_travel }),
+                    _ => None,
+                };
+                vec!["ok".into()]
+            }
             _ => vec!["ok".into()],
         }
+    }
+
+    /// Whether the ohmic contact and the switch of the floating head are closed with Z at `z`.
+    fn contacts(&self, z: f64) -> (bool, bool) {
+        /// Both let go a little above the place where they closed, as real ones do.
+        const PLAY: f64 = 0.02;
+        let switch = self.config.sheet_z();
+        let ohmic = self
+            .ohmic
+            .is_some_and(|o| z <= switch + o.switch_travel - o.lag + PLAY);
+        (ohmic, z <= switch + PLAY)
+    }
+
+    /// Machine Z where a probe stops: at the first contact.
+    fn contact_z(&self) -> f64 {
+        let switch = self.config.sheet_z();
+        self.ohmic
+            .map_or(switch, |o| switch.max(switch + o.switch_travel - o.lag))
     }
 
     fn sd_run(&mut self, path: &str) -> Vec<String> {
@@ -699,7 +758,7 @@ impl Machine {
         if self.out_of_travel(&[target]) {
             return self.soft_limit_alarm();
         }
-        let sheet = self.config.sheet_z();
+        let sheet = self.contact_z();
         let (target, end) = if start[2] <= sheet + 1e-6 {
             (start, Probe::AlreadyOn)
         } else if target[2] <= sheet {
@@ -964,6 +1023,10 @@ impl Machine {
                 }
                 Kind::Probe(Probe::Contact) => {
                     self.probed = self.mpos;
+                    if self.ohmic.is_some() {
+                        let on = m.mm_per_min * OVERRUN_PER_FEED;
+                        self.mpos[2] = (self.mpos[2] - on).max(self.config.min[2]);
+                    }
                     self.release();
                 }
                 // The rest of the tick goes on into the next feed move, as the planner blends
@@ -997,6 +1060,15 @@ impl Machine {
         let feed = self.current.map_or(0.0, |m| m.mm_per_min);
         let [x, y, z] = self.mpos;
         let mut s = format!("<{state}|MPos:{x:.3},{y:.3},{z:.3}|FS:{feed:.0},0");
+        if self.ohmic.is_some() {
+            let pins = match self.contacts(z) {
+                (true, true) => "|Pn:PT",
+                (true, false) => "|Pn:T",
+                (false, true) => "|Pn:P",
+                (false, false) => "",
+            };
+            s.push_str(pins);
+        }
         if self.reports.is_multiple_of(10) {
             let [a, b, c] = self.wco;
             s.push_str(&format!("|WCO:{a:.3},{b:.3},{c:.3}"));

@@ -95,7 +95,7 @@ function report(
     wco,
     feed: 0,
     spindle: 0,
-    pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    pins: { limitX: false, limitY: false, limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: null,
     sd,
   };
@@ -776,7 +776,7 @@ describe('events', () => {
       wco: null,
       feed: 0,
       spindle: 0,
-      pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+      pins: { limitX: false, limitY: false, limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
       overrides: { feed: 120, rapid: 100, spindle: 100 },
       sd: null,
     });

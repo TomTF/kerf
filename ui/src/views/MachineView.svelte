@@ -28,6 +28,7 @@
   import { m } from '../lib/i18n/i18n.svelte';
   import { zeroing } from '../lib/zeroing.svelte';
   import { setup } from '../lib/setup-state.svelte';
+  import { profiles } from '../lib/profile/profile.svelte';
   import { phase } from '../lib/phase-state.svelte';
   import { finish } from '../lib/finish-state.svelte';
   import { sheetForm } from '../lib/sheet-form.svelte';
@@ -150,6 +151,7 @@
     { id: 'limitY', label: t.limit('Y'), short: 'Y', on: st?.pins.limitY },
     { id: 'limitZ', label: t.limit('Z'), short: 'Z', on: st?.pins.limitZ },
     { id: 'probe', label: t.probe, short: t.short.probe, on: st?.pins.probe },
+    ...(profiles.active.equipment.ohmic ? [{ id: 'ohmic', label: t.ohmic, short: t.short.ohmic, on: st?.pins.toolsetter }] : []),
     { id: 'hold', label: t.hold, short: t.short.hold, on: st?.pins.hold },
   ]);
   /**
@@ -213,11 +215,11 @@
   <ul class="inputs">
     {#each inputs as i (i.id)}
       <li class:on={i.on}><span class="led"></span>{i.label}<span class="val">{i.on ? t.active : '–'}</span></li>
-      {#if i.id === 'probe'}
+      {#if i.id === (profiles.active.equipment.ohmic ? 'ohmic' : 'probe')}
         <!-- A check of the float switch, not a set-up step: it sets nothing. -->
         <li class="test">
-          <Button variant="quiet" disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{t.testProbe}</Button>
-          <span class="testsub">{setup.current.test ?? t.testSub}</span>
+          <Button variant="quiet" disabled={!!setup.current.test} onclick={() => setup.testProbe()}><span class="moves-dot"></span>{profiles.active.equipment.ohmic ? m().settings.probe.test : t.testProbe}</Button>
+          <span class="testsub">{setup.current.test ?? (profiles.active.equipment.ohmic ? m().settings.probe.testHint : t.testSub)}</span>
         </li>
       {/if}
     {/each}

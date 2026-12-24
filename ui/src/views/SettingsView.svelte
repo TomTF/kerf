@@ -10,6 +10,7 @@
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
   import PlasmaSettings from '../lib/components/settings/PlasmaSettings.svelte';
+  import ProbeSettings from '../lib/components/settings/ProbeSettings.svelte';
   import ProfileSettings from '../lib/components/settings/ProfileSettings.svelte';
   import ThcSettings from '../lib/components/settings/ThcSettings.svelte';
   import { assist } from '../lib/assist/settings.svelte';
@@ -74,6 +75,7 @@
       { id: 'plasma', now: source ? sourceTitle(source) : sourceName() },
       { id: 'axes', now: `${travel('x')} × ${travel('y')} mm` },
       { id: 'thc', now: p.equipment.thc ? thcSummary(thc) : t.none },
+      { id: 'probe', now: p.equipment.ohmic ? t.probe.both : t.probe.float(num(p.equipment.probeOffset)) },
       { id: 'laser', now: !p.equipment.laser ? t.none : sheetForm.laserSet ? `X ${num(sheetForm.laser.x)} · Y ${num(sheetForm.laser.y)} mm` : t.noOffset },
     ],
     [
@@ -82,8 +84,11 @@
       { id: 'assist', now: assistNow },
     ],
   ]);
-  /** The topics whose values belong to the machine profile: nothing changes while connected. */
-  const ofProfile = $derived(topic !== 'connection' && topic !== 'theme' && topic !== 'language' && topic !== 'assist');
+  /**
+   * The topics whose values belong to the machine profile: nothing changes while connected. Not
+   * probing: its contacts are checked and measured at the connected machine.
+   */
+  const ofProfile = $derived(topic !== 'connection' && topic !== 'probe' && topic !== 'theme' && topic !== 'language' && topic !== 'assist');
 </script>
 
 <div class="settings">
@@ -116,6 +121,8 @@
           <AxesSettings locked={block !== null} />
         {:else if topic === 'thc'}
           <ThcSettings locked={block !== null} />
+        {:else if topic === 'probe'}
+          <ProbeSettings />
         {:else if topic === 'laser'}
           <section>
             <SwitchRow label={t.profile.laser} hint={t.profile.laserHint} on={p.equipment.laser} disabled={block !== null} onchange={(v) => edit((d) => (d.equipment.laser = v))} />

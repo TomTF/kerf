@@ -144,7 +144,7 @@ async function fresh(sheet = false) {
       wco: { x: 100, y: 100, z: -15 },
       feed: 0,
       spindle: 0,
-      pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+      pins: { limitX: false, limitY: false, limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
       overrides: { feed, rapid: 100, spindle: 100 },
       sd: null,
     };

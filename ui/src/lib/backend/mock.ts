@@ -113,7 +113,7 @@ export function createMockBackend(
     wco: { ...wco },
     feed: 0,
     spindle: 0,
-    pins: { limitX: opts.alarm === 'start' || limitHit, limitY: opts.alarm === 'start', limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+    pins: { limitX: opts.alarm === 'start' || limitHit, limitY: opts.alarm === 'start', limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
     overrides: { feed, rapid: 100, spindle: 100 },
     sd: opts.adopt === 'sd' ? { percent: 42, file: 'kerf-job.nc' } : null,
   });

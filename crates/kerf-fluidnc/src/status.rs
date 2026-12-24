@@ -97,6 +97,8 @@ pub struct Pins {
     pub limit_y: bool,
     pub limit_z: bool,
     pub probe: bool,
+    /// The second probe input (`toolsetter_pin`): the ohmic contact of the torch.
+    pub toolsetter: bool,
     pub door: bool,
     pub hold: bool,
     pub reset: bool,
@@ -112,6 +114,7 @@ impl Pins {
                 'Y' => p.limit_y = true,
                 'Z' => p.limit_z = true,
                 'P' => p.probe = true,
+                'T' => p.toolsetter = true,
                 'D' => p.door = true,
                 'H' => p.hold = true,
                 'R' => p.reset = true,

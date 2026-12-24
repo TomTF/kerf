@@ -1,6 +1,7 @@
 import type { MachineState, Message } from './backend/types';
 import { decimalSign, fixed, minus } from './i18n/format';
 import { m } from './i18n/i18n.svelte';
+import { profiles } from './profile/profile.svelte';
 
 /** `text`: the normal case in the text colour (a running job is not a warning, 11.2); `neutral`: muted. */
 export type Tone = 'ok' | 'warn' | 'danger' | 'neutral' | 'text';
@@ -38,6 +39,8 @@ export function describeState(state: MachineState | undefined): { label: string;
  */
 export function alarmText(code: number): string {
   const c = m().codes;
+  // With ohmic sensing it is hardly ever the switch.
+  if (code === 4 && profiles.active.equipment.ohmic) return c.alarmOhmicStuck;
   return (c.alarm as Record<number, string | undefined>)[code] ?? c.alarmOther(code);
 }
 

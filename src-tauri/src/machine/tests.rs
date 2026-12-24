@@ -105,7 +105,7 @@ fn lines(text: &str) -> Vec<String> {
 async fn cutting(sim: &Simulator) -> (MachineState, Arc<Recorder>) {
     let (state, rec) = connected(&sim.ws_url()).await;
     state
-        .job_start(rec.clone(), lines("M3\nG1 X900 F600"), false)
+        .job_start(rec.clone(), lines("M3\nG1 X900 F600"), false, false)
         .unwrap();
     until("cutting", || {
         let m = sim.machine();
@@ -180,7 +180,7 @@ async fn file_job_on_the_controller_locks_the_console_and_is_reset_on_disconnect
     let err = state.send("G0 X1").await.unwrap_err();
     assert!(err.contains("SD-Karte"), "{err}");
     assert_eq!(
-        state.job_start(rec.clone(), lines("G0 X1"), false),
+        state.job_start(rec.clone(), lines("G0 X1"), false, false),
         Err("Es läuft schon ein Job".into())
     );
     assert!(state.disconnect(true).await);
@@ -301,6 +301,7 @@ async fn lines_with_control_bytes_are_refused() {
         state.job_start(
             rec.clone(),
             vec!["G0 X1".into(), "G0 X2\rG0 X3".into()],
+            false,
             false
         ),
         Err("Job nicht gestartet: Zeile 2 enthält einen Zeilenumbruch".into())
@@ -326,6 +327,7 @@ async fn lines_beyond_ascii_are_refused() {
         state.job_start(
             rec.clone(),
             vec!["G0 X1".into(), "G0 X2".into(), "M117 Größe".into()],
+            false,
             false
         ),
         Err(format!("Job nicht gestartet: Zeile 3 {why}"))
@@ -342,11 +344,11 @@ async fn console_and_second_job_are_refused_while_a_job_runs() {
         Err("Während ein Job läuft, ist die Konsole gesperrt".into())
     );
     assert_eq!(
-        state.job_start(rec.clone(), lines("G0 X1"), false),
+        state.job_start(rec.clone(), lines("G0 X1"), false, false),
         Err("Es läuft schon ein Job".into())
     );
     assert_eq!(
-        state.job_start(rec.clone(), Vec::new(), false),
+        state.job_start(rec.clone(), Vec::new(), false, false),
         Err("Der Job ist leer".into())
     );
 }
@@ -364,14 +366,16 @@ async fn job_waits_for_the_console_answer() {
     let script = async {
         assert_eq!(ctl.line().await.unwrap(), "G0 X1");
         assert_eq!(
-            state.job_start(rec.clone(), lines("G0 X2"), false),
+            state.job_start(rec.clone(), lines("G0 X2"), false, false),
             Err("Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal".into())
         );
         ctl.send_line("ok");
     };
     let (sent, ()) = tokio::join!(state.send("G0 X1"), script);
     sent.unwrap();
-    state.job_start(rec.clone(), lines("G0 X2"), false).unwrap();
+    state
+        .job_start(rec.clone(), lines("G0 X2"), false, false)
+        .unwrap();
     assert_eq!(ctl.line().await.unwrap(), "G0 X2");
 }
 
@@ -421,7 +425,7 @@ fn refusals_in_the_set_language() {
     let rec = Arc::new(Recorder::default());
     let both = |f: &dyn Fn() -> CmdResult| (scoped(Lang::De, f), scoped(Lang::En, f));
     assert_eq!(
-        both(&|| state.job_start(rec.clone(), vec![], false)),
+        both(&|| state.job_start(rec.clone(), vec![], false, false)),
         (
             Err("Der Job ist leer".into()),
             Err("The job is empty".into())
@@ -432,10 +436,49 @@ fn refusals_in_the_set_language() {
         (Err("Nicht verbunden".into()), Err("Not connected".into()))
     );
     assert_eq!(
-        both(&|| state.job_start(rec.clone(), vec!["G0 X1\n".into()], false)),
+        both(&|| state.job_start(rec.clone(), vec!["G0 X1\n".into()], false, false)),
         (
             Err("Job nicht gestartet: Zeile 1 enthält einen Zeilenumbruch".into()),
             Err("Job not started: line 1 contains a line break".into())
         )
     );
+}
+
+/// With ohmic sensing the window learns which contact stopped each probe, and the height follows.
+#[tokio::test]
+async fn an_ohmic_probe_is_told_and_never_runs_from_the_sd_card() {
+    let sim = sim().await;
+    sim.machine().ohmic = Some(kerf_sim::machine::Ohmic {
+        lag: 0.0,
+        switch_travel: 1.5,
+    });
+    let (state, rec) = connected(&sim.ws_url()).await;
+    let job = lines("G90\nG38.2 Z-95 F3000\nG53 G0 Z#5063\nG10 L20 P1 Z-1.5\nG0 Z5");
+    assert_eq!(
+        state.job_start(rec.clone(), job.clone(), true, true),
+        Err(
+            "Mit Ohmic Sensing läuft ein Job nur über die Verbindung, nicht von der SD-Karte"
+                .into()
+        )
+    );
+    state.job_start(rec.clone(), job, false, true).unwrap();
+    until("the job ends", || rec.job_end().is_some()).await;
+    assert_eq!(rec.job_end().unwrap()["kind"], "done");
+    let jobs = rec.jobs.lock().unwrap();
+    let told = |kind: &str| -> Vec<Value> {
+        jobs.iter()
+            .filter(|(_, v)| v["type"] == kind)
+            .map(|(_, v)| v["value"].clone())
+            .collect()
+    };
+    assert_eq!(
+        told("probed"),
+        [serde_json::json!({ "index": 1, "by": "ohmic" })]
+    );
+    assert_eq!(
+        told("progress").last().unwrap(),
+        &serde_json::json!({ "acked": 5, "total": 5 })
+    );
+    let above = sim.machine().mpos[2] - (kerf_sim::machine::SHEET_Z + 1.5);
+    assert!((above - 5.0).abs() < 0.01, "{above} mm over the sheet");
 }

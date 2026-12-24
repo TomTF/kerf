@@ -5,7 +5,7 @@
   import type { Vec3 } from '../job/program';
   import { job } from '../job/job.svelte';
   import { minutesText } from '../job/preflight';
-  import { contourText, openContour } from '../job/run';
+  import { contourText, missedText, openContour } from '../job/run';
   import { feedButtons, feedSince, pauseTorch } from '../finish';
   import { finish } from '../finish-state.svelte';
   import { machine } from '../machine.svelte';
@@ -47,6 +47,7 @@
     return () => cancelAnimationFrame(frame);
   });
   const st = $derived(thc.link === 'connected' && !thc.stale ? thc.status : null);
+  const missed = $derived(missedText(job.contacts));
   const faults = $derived(st ? thcFaults(st) : []);
   const paused = $derived(phase.current === 'paused');
   /** The torch in the pause, as the THC sees it: a feed hold alone does not switch the plasma off. */
@@ -133,6 +134,7 @@
       </div>
     </div>
     {#each faults as f (f)}<p class="fault">{f}</p>{/each}
+    {#if missed}<p class="fault" role="status">{missed} {m().jobRun.ohmic.goesOn}</p>{/if}
     {#if paused && arc !== 'on'}<p class="note">{t.pause.resumeNote(r.contour)}</p>{/if}
   </section>
 {/if}

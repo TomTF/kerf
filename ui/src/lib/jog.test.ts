@@ -22,6 +22,19 @@ describe('jog', () => {
     expect(probeTest(null)?.[1]).toBe('G38.2 Z-30 F300');
   });
 
+  it('after a probe without a contact the test lifts first and stays near that place', () => {
+    const at = (z: number, floor: number | null, closed = false) => probeTest({ x: 0, y: 0, z }, { closed, floor })!.slice(1, 3);
+    // Still down where the job stopped: 5 mm up, then at most 5 mm below that place.
+    expect(at(-80, -85)).toEqual(['G0 Z5', 'G38.2 Z-10 F300']);
+    // Lifted by hand to look at the ring: down to the same depth.
+    expect(at(-60, -85)).toEqual(['G38.2 Z-25 F300', 'G53 G0 Z#5063']);
+    // Below that place already: never further down.
+    expect(at(-90, -85)).toEqual(['G0 Z5', 'G38.2 Z-5 F300']);
+    // No such place, or far above it: 30 mm as ever.
+    expect(at(-40, null)[0]).toBe('G38.2 Z-30 F300');
+    expect(at(-40, -85)[0]).toBe('G38.2 Z-30 F300');
+  });
+
   it('"Z antasten" searches down to the soft limit and puts Z0 the switch travel above the trigger point', () => {
     // The same lines the kerf-sim test z_probe_puts_the_work_zero_on_the_sheet sends.
     expect(probeZero({ x: 300, y: 200, z: -1 }, 1.5)).toEqual(['G91 G21', 'G38.2 Z-98.5 F300', 'G53 G0 Z#5063', 'G10 L20 P1 Z-1.5', 'G90 G54', 'G0 Z5']);

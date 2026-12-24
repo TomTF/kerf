@@ -116,7 +116,7 @@ describe('interrupted card', () => {
       wco: null,
       feed: 0,
       spindle: 0,
-      pins: { limitX: false, limitY: false, limitZ: false, probe: false, door: false, hold: false, reset: false, cycleStart: false },
+      pins: { limitX: false, limitY: false, limitZ: false, probe: false, toolsetter: false, door: false, hold: false, reset: false, cycleStart: false },
       overrides: null,
       sd: null,
     };

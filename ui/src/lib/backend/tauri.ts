@@ -13,7 +13,7 @@ export const tauriBackend: MachineBackend = {
   send: (line) => invoke('machine_send', { line }),
   realtime: (command) => invoke('machine_realtime', { command }),
   onEvent: (handler) => listen<SessionEvent>(EVENT, (e) => handler(e.payload)),
-  jobStart: (lines, viaSd) => invoke('job_start', { lines, viaSd }),
+  jobStart: (lines, viaSd, ohmic) => invoke('job_start', { lines, viaSd, ohmic }),
   sdReady: () => invoke<boolean>('machine_sd_ready'),
   scan: () => invoke<Device[]>('machine_scan'),
   onJobEvent: (handler) => listen<SessionJobEvent>(JOB_EVENT, (e) => handler(e.payload)),

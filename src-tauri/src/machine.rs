@@ -5,7 +5,7 @@
 //! Events leave through [`Events`]: the window in the app, a recorder in the tests.
 
 use kerf_fluidnc::http::{self, Device};
-use kerf_fluidnc::job::{self, JobEnd, Progress};
+use kerf_fluidnc::job::{self, JobEnd, Step};
 use kerf_fluidnc::{Connection, Event, Message, Realtime};
 use kerf_i18n::pick;
 use kerf_sim::Simulator;
@@ -318,15 +318,24 @@ impl MachineState {
     }
 
     /// Starts a job: uploaded to the SD card and run there when `via_sd`, else streamed line by
-    /// line. Progress and the end go to `events`.
+    /// line. Progress and the end go to `events`. `ohmic`: see [`job::stream`].
     pub(crate) fn job_start(
         &self,
         events: Arc<dyn Events>,
         lines: Vec<String>,
         via_sd: bool,
+        ohmic: bool,
     ) -> CmdResult {
         if lines.is_empty() {
             return Err(pick("Der Job ist leer", "The job is empty").into());
+        }
+        if via_sd && ohmic {
+            // The controller reads the file itself: nobody could tell it which contact it was.
+            return Err(pick(
+                "Mit Ohmic Sensing läuft ein Job nur über die Verbindung, nicht von der SD-Karte",
+                "With ohmic sensing a job runs over the connection only, not from the SD card",
+            )
+            .into());
         }
         for (i, line) in lines.iter().enumerate() {
             check_line(line).map_err(|e| {
@@ -356,10 +365,13 @@ impl MachineState {
             };
             let (cancel, cancel_rx) = watch::channel(false);
             let task = tokio::spawn(async move {
-                let progress = |p| events.job(session, JobEvent::Progress(p));
+                let step = |s| events.job(session, JobEvent::Step(s));
                 let end = match host {
-                    Some(host) => job::run_sd(&conn, &host, &lines, cancel_rx, progress).await,
-                    None => job::stream(&conn, &lines, cancel_rx, progress).await,
+                    Some(host) => {
+                        job::run_sd(&conn, &host, &lines, cancel_rx, |p| step(Step::Progress(p)))
+                            .await
+                    }
+                    None => job::stream(&conn, &lines, ohmic, cancel_rx, step).await,
                 };
                 tracing::info!(?end, "job ended");
                 events.job(session, JobEvent::End(end));
@@ -539,8 +551,9 @@ struct JobPayload {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub(crate) enum JobEvent {
-    Progress(Progress),
     End(JobEnd),
+    #[serde(untagged)]
+    Step(Step),
 }
 
 /// Every event carries the id of its session, so the UI can drop late events of an old one.
@@ -642,8 +655,9 @@ pub async fn job_start(
     state: State<'_, MachineState>,
     lines: Vec<String>,
     via_sd: bool,
+    ohmic: bool,
 ) -> CmdResult {
-    state.job_start(Arc::new(app), lines, via_sd)
+    state.job_start(Arc::new(app), lines, via_sd, ohmic)
 }
 
 #[cfg(test)]

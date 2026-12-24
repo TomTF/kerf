@@ -1,8 +1,9 @@
 import { loadCam } from '../cam/wasm';
 import { locale } from '../i18n/i18n.svelte';
+import { contact, heightLine, isProbe } from '../job/contact';
 import { simConfig } from '../machine-limits';
 import { MachineSim, setLanguage } from '../wasm/pkg/kerf_wasm.js';
-import type { JobEnd, JobEvent, MachineBackend, MachineEvent, SessionEvent, SessionJobEvent, ThcBackend, ThcEvent, ThcSettings, ThcStatus } from './types';
+import type { Contact, JobEnd, JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent, ThcBackend, ThcEvent, ThcSettings, ThcStatus } from './types';
 
 /**
  * The machine in a browser, without the desktop app: the simulator of the app (crates/kerf-sim as
@@ -22,6 +23,8 @@ const STATUS_EVERY = 20;
 const THC_EVERY = 10;
 /** Idle reports in a row after the last `ok` before a job counts as done. */
 const IDLE_REPORTS = 2;
+/** With ohmic sensing: idle reports from one place until a move off the contact counts as made. */
+const AT_CONTACT = 3;
 
 const say = (de: string, en: string) => (locale.lang === 'de' ? de : en);
 
@@ -31,6 +34,12 @@ interface Job {
   sent: number;
   acked: number;
   idle: number;
+  /** Ohmic sensing: after a probe the inputs are read, pressed on the sheet and back at the contact. */
+  ohmic: boolean;
+  look: 'pressed' | 'back' | null;
+  pressed: MachineStatus | null;
+  /** The contact, until the height is set. */
+  by: Contact | null;
 }
 
 /** What the THC sends (THC/firmware `remote.h`), as kerf-thc reads it. */
@@ -95,6 +104,7 @@ export function createSimBackend(): { machine: MachineBackend; thc: ThcBackend }
       running = kind === 'run' || kind === 'hold' || kind === 'home';
       if (!job) return;
       if (kind === 'alarm') return endJob({ kind: 'alarm', code: 0 });
+      if (job.look) return look(job, msg.value);
       if (job.acked < job.lines.length) return;
       job.idle = kind === 'idle' ? job.idle + 1 : 0;
       if (job.idle >= IDLE_REPORTS) endJob({ kind: 'done' });
@@ -109,6 +119,7 @@ export function createSimBackend(): { machine: MachineBackend; thc: ThcBackend }
     else if (msg.type === 'ok') {
       job.acked += 1;
       emitJob({ type: 'progress', value: { acked: job.acked, total: job.lines.length } });
+      if (job?.ohmic) job.look = job.pressed ? 'back' : isProbe(job.lines, job.acked - 1) ? 'pressed' : null;
     } else {
       endJob({ kind: 'rejected', index: job.acked, code: msg.value });
       // Off with the torch: nothing moves on with half a program.
@@ -116,11 +127,33 @@ export function createSimBackend(): { machine: MachineBackend; thc: ThcBackend }
     }
   }
 
+  /** After a probe: which contact stopped it, from the reports of the machine at rest. */
+  function look(j: Job, status: MachineStatus) {
+    j.idle = status.state.kind === 'idle' ? j.idle + 1 : 0;
+    if (!j.idle) return;
+    if (j.look === 'pressed') {
+      j.pressed = status;
+    } else {
+      // The way back was accepted, not made, when its `ok` came.
+      if (status.mpos?.z === j.pressed?.mpos?.z && j.idle < AT_CONTACT) return;
+      const index = j.acked - 2;
+      j.by = contact(j.pressed!.pins, status.pins);
+      j.pressed = null;
+      if (!j.by) return endJob({ kind: 'noContact', index });
+      emitJob({ type: 'probed', value: { index, by: j.by } });
+    }
+    j.look = null;
+    j.idle = 0;
+  }
+
   /** Sends the lines of the job until the machine holds an answer back. */
   function feedJob() {
-    while (sim && job && job.sent === job.acked && job.sent < job.lines.length) {
+    while (sim && job && !job.look && job.sent === job.acked && job.sent < job.lines.length) {
+      const line = job.lines[job.sent]!;
+      const out = job.by ? heightLine(line, job.by) : line;
+      job.by = null;
       job.sent += 1;
-      deliver(sim.send(job.lines[job.sent - 1]!));
+      deliver(sim.send(out));
     }
   }
 
@@ -195,13 +228,13 @@ export function createSimBackend(): { machine: MachineBackend; thc: ThcBackend }
       machineHandlers.add(handler);
       return () => machineHandlers.delete(handler);
     },
-    async jobStart(lines) {
+    async jobStart(lines, _viaSd, ohmic) {
       connected();
       if (!lines.length) throw new Error(say('Der Job ist leer', 'The job is empty'));
       if (job) throw new Error(say('Es läuft schon ein Job', 'A job is already running'));
       if (asked > 0) throw new Error(say('Ein Konsolenbefehl ist noch unterwegs, bitte gleich nochmal', 'A console command is still on its way, please try again in a moment'));
       // The clock sends the first line, so nothing is reported before this returns.
-      job = { lines, sent: 0, acked: 0, idle: 0 };
+      job = { lines, sent: 0, acked: 0, idle: 0, ohmic, look: null, pressed: null, by: null };
     },
     async sdReady() {
       return false;

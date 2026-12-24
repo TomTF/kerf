@@ -7,6 +7,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_OPTIONS } from '../cam/plate.svelte';
+import type { Pins } from '../backend/types';
 import type { CamOptions, CutParams, Placement } from '../cam/types';
 import { cam, loadCamSync } from '../cam/wasm';
 import { dotLines, jobProbe, laserTarget, tourStep } from '../drill-marks';
@@ -19,6 +20,7 @@ import { moveToLines, pointSegDist, type Pt } from '../sheet-shape';
 import { undoLine } from '../zero-undo';
 import { addProbes, PROBE_MAX, type Probed } from './add-probes';
 import { approachLines } from './approach';
+import { contact, heightLine } from './contact';
 import { FILE_WITHOUT_PROBE } from './fixtures';
 import { HAS_FIRMWARE, onFirmware, type FirmwareEvent, type FirmwareRun, type Table } from './firmware';
 import { contourSegments, place } from './fit';
@@ -176,6 +178,35 @@ describe.skipIf(!HAS_FIRMWARE).concurrent('on the real FluidNC', { timeout: 60_0
       const r = await onFirmware('probe-nothing', probeZero({ x: 700, y: 0, z: -1 }, 1.5)!, { start: [700, 0], slope: GONE, height: -1 - SHEET + 140 });
       expect([r.end, r.alarm]).toEqual(['alarm', 5]);
     });
+  });
+
+  /**
+   * Ohmic sensing: the shield is a second probe contact. The rule by which Kerf tells the two apart
+   * (contact.ts) with what the real controller reports, and the height it gives.
+   */
+  describe('ohmic sensing', () => {
+    const table: Table = { zero: [100, 100], start: [300, 200], height: 60, slope: SLOPE, zeroOff: 7 };
+    const at = { x: 300, y: 200, z: SHEET + 60 + 300 * SLOPE[0] + 200 * SLOPE[1] };
+    for (const [name, ohmic, by] of [
+      ['on bare metal', 0, 'ohmic'],
+      ['pressed on a little', 0.4, 'ohmic'],
+      ['never', 1000, 'float'],
+      ['only after the switch stopped it', 1.8, 'float'],
+    ] as const) {
+      it(`${name}: the reports name the ${by} contact, and Z0 is on the sheet`, async () => {
+        const lines = probeZero(at, 1.5)!;
+        const looked = await onFirmware(`ohmic-look-${ohmic}`, lines, { ...table, ohmic });
+        ranThrough(looked);
+        const reports = looked.said.filter((l) => l.startsWith('<Idle'));
+        expect(reports.length, looked.said.join('\n')).toBeGreaterThanOrEqual(2);
+        const [pressed, back] = reports.map((l) => /\|Pn:([A-Z]+)/.exec(l)?.[1] ?? '').map((p) => ({ probe: p.includes('P'), toolsetter: p.includes('T') }) as Pins);
+        expect(contact(pressed!, back!), reports.join('\n')).toBe(by);
+        const r = await onFirmware(`ohmic-height-${ohmic}`, lines.map((l) => heightLine(l, by)), { ...table, ohmic });
+        ranThrough(r);
+        // Pressed on by `ohmic` before the shield conducts, Kerf takes that for the touch.
+        standsAt(r, [300, 200], by === 'ohmic' ? 5 - ohmic : 5);
+      });
+    }
   });
 
   describe('jogging and zeroing', () => {

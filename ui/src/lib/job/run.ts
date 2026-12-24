@@ -76,6 +76,7 @@ export type RunNote =
   | { kind: 'cancelled' }
   | { kind: 'rejected'; line: number; code: number; exact: boolean; step?: number }
   | { kind: 'alarm'; code: number }
+  | { kind: 'noContact' }
   | { kind: 'lost'; reason: string }
   | { kind: 'disconnected' }
   | { kind: 'refused'; error: string }
@@ -106,6 +107,8 @@ export function endReason(n: RunNote): string {
       return t.rejected(rejectedWhat(n), n.code, errorText(n.code));
     case 'alarm':
       return alarmText(n.code);
+    case 'noContact':
+      return t.noContact;
     case 'lost':
       return n.reason;
     case 'disconnected':
@@ -113,6 +116,20 @@ export function endReason(n: RunNote): string {
     default:
       return endText(n);
   }
+}
+
+/** Probes of a job with ohmic sensing: how many, how many only the float switch stopped, the last of those. */
+export interface Contacts {
+  all: number;
+  float: number;
+  contour: number;
+}
+
+/** `Ohmic ohne Kontakt bei Kontur 4, Höhe vom Schwimmer.`; null when the shield always had contact. */
+export function missedText(c: Contacts): string | null {
+  const t = m().jobRun.ohmic;
+  if (!c.float) return null;
+  return c.float === 1 ? t.missed(c.contour) : t.missedMany(c.float, c.all);
 }
 
 /** The end text in the job panel: `Fertig`, `Abgebrochen: Endschalter ausgelöst` … */
@@ -125,6 +142,7 @@ export function endText(n: RunNote): string {
       return m().run.stopped;
     case 'rejected':
     case 'alarm':
+    case 'noContact':
     case 'lost':
     case 'disconnected':
       return t.abortedWith(endReason(n));
