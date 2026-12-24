@@ -8,7 +8,8 @@
 //! Many SVG files state no real size, only pixels. They come in at 96 pixels per inch with
 //! `sized: false`, and the app asks for the size (`scale`).
 
-use crate::dxf::{Import, Seg, close_up, sort_into_parts};
+use crate::dxf::{Import, Seg, parts_of, sort_into_parts};
+use crate::ends::{Choice, Rest, close_up, mend};
 use crate::geom::{BBox, Contour, Vertex, arc_center};
 use cavalier_contours::polyline::{
     BooleanOp, BooleanResultPline, PlineContainsResult, PlineSource, Polyline,
@@ -24,6 +25,8 @@ use std::f64::consts::PI;
 pub struct SvgImport {
     #[serde(flatten)]
     pub import: Import,
+    #[serde(flatten)]
+    pub rest: Rest,
     /// The file states its size in mm, cm, inches or points.
     pub sized: bool,
     /// Without a real size: the `scale` that takes the numbers in the file as millimetres, as many
@@ -1273,6 +1276,11 @@ fn untangle(mut v: Vec<Outline>, warnings: &mut Vec<String>) -> Vec<Contour> {
 
 /// Reads an SVG drawing, `scale` times the size it states.
 pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
+    import_choosing(text, scale, &Choice::default())
+}
+
+/// As `import`; `choice`: what to repair of the open ends found in it.
+pub fn import_choosing(text: &str, scale: f64, choice: &Choice) -> Result<SvgImport, String> {
     let options = ParsingOptions {
         // Illustrator writes its namespaces as entities.
         allow_dtd: true,
@@ -1339,7 +1347,14 @@ pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
     walk.outlines
         .retain(|o| o.fill != Fill::White || o.stroke || !paper_box(&o.c.bbox()));
 
-    let joined = close_up(std::mem::take(&mut walk.pieces), Vec::new(), &mut warnings);
+    let mut rest = Rest::default();
+    let mut joined = Vec::new();
+    let open = close_up(
+        std::mem::take(&mut walk.pieces),
+        &mut joined,
+        &mut rest.notes,
+    );
+    let rings = mend(open, choice, &mut joined, &mut rest);
     walk.outlines.extend(joined.into_iter().map(|c| Outline {
         c: round(c),
         element: 0,
@@ -1394,7 +1409,7 @@ pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
             format!("{} × path only partly readable", walk.broken),
         ));
     }
-    if contours.is_empty() {
+    if contours.is_empty() && rest.spots.is_empty() {
         let why = pick(
             "Keine geschlossene Kontur gefunden. Kerf schneidet nur geschlossene Formen.",
             "No closed contour found. Kerf cuts closed shapes only.",
@@ -1413,10 +1428,11 @@ pub fn import(text: &str, scale: f64) -> Result<SvgImport, String> {
     }
     Ok(SvgImport {
         import: Import {
-            parts: sort_into_parts(contours),
+            parts: parts_of(contours, &rings, &mut rest),
             warnings,
             unit: "mm".into(),
         },
+        rest,
         sized,
         mm_scale: (!sized).then(|| scale / to_mm.0[0].abs()),
     })
@@ -1654,15 +1670,18 @@ mod tests {
             <polyline points="50,30 0,30 0,0.05"/><path d="M80 0L120 40"/></g>"#,
         );
         close(areas(&r)[0], 1500.0, 2.0);
-        assert!(
-            r.import
-                .warnings
-                .iter()
-                .any(|w| w.contains("offener Linienzug")),
-            "{:?}",
-            r.import.warnings
-        );
-        assert!(r.import.warnings.iter().any(|w| w.contains("Lücken")));
+        assert_eq!((r.rest.spots.len(), r.rest.lines.len()), (1, 1));
+        assert!(r.rest.notes[0].contains("Lücken"));
+        // A gap in the lines of an icon is offered for repair, at the size it is read in.
+        let icon = mm(r#"<path fill="none" stroke="black" d="M50 0H0V30H50V0.7"/>"#);
+        assert!(import(&icon, 1.0).unwrap().import.parts.is_empty());
+        let choice = Choice {
+            repair: vec![0],
+            ..Choice::default()
+        };
+        let r = import_choosing(&icon, 2.0, &choice).unwrap();
+        close(areas(&r)[0], 6000.0, 2.0);
+        assert!((r.rest.spots[0].size - 1.4).abs() < 1e-6);
         // Filled, an open path is closed as it looks.
         close(areas(&read(r#"<path d="M0 0H40V40"/>"#))[0], 800.0, 1e-6);
     }

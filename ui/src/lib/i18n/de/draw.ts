@@ -439,7 +439,6 @@ export const draw = {
       unitMissing: 'steht nicht in der Datei',
       millimetres: 'Millimeter',
       inch: 'Zoll',
-      parts: 'Teile',
       partsOf: (on: number, all: number) => `Teile · ${on} von ${all}`,
       part: (n: number) => `Teil ${n}`,
       all: 'Alle',
@@ -463,6 +462,63 @@ export const draw = {
       /** Under "Aufs Blech". */
       sizeFirst: 'erst Größe prüfen ›',
       nonePicked: 'kein Teil angehakt',
+      /** Places where the lines do not meet: shown in the picture, repaired on request. */
+      spots: {
+        canRepair: 'Kerf kann reparieren',
+        repairAll: (n: number) => (n === 1 ? '1 Stelle reparieren' : `${n} Stellen reparieren`),
+        single: 'Einzeln ansehen',
+        notCut: 'Wird nicht geschnitten',
+        done: (n: number) => (n === 1 ? '1 Stelle repariert' : `${n} Stellen repariert`),
+        view: 'Ansehen',
+        undo: 'Rückgängig',
+        fileStays: 'Deine Datei bleibt unverändert.',
+        gap: (mm: string) => `Lücke, ${mm} mm`,
+        outlineOpen: (mm: string) => `Außenkontur offen, ${mm} mm`,
+        over: (mm: string) => `Linie steht ${mm} mm über`,
+        line: (mm: string) => `Einzelne Linie, ${mm} mm`,
+        run: (mm: string) => `Offener Linienzug, ${mm} mm`,
+        /** What the spot costs. */
+        holeMissing: 'Dieses Loch fehlt sonst',
+        partMissing: 'Dieses Teil fehlt sonst',
+        holeLeft: 'Dieses Loch fehlt',
+        partLeft: 'Dieses Teil fehlt',
+        noShape: 'gehört zu keiner Form',
+        notClosed: 'schließt sich nicht',
+        /** Many of a kind on one line. */
+        gaps: (n: number) => (n === 1 ? '1 Lücke' : `${n} Lücken`),
+        overs: (n: number) => (n === 1 ? '1 Linie steht über' : `${n} Linien stehen über`),
+        lines: (n: number) => (n === 1 ? '1 einzelne Linie' : `${n} einzelne Linien`),
+        runs: (n: number) => (n === 1 ? '1 offener Linienzug' : `${n} offene Linienzüge`),
+        upTo: (mm: string) => `bis ${mm} mm`,
+        leftOpen: (mm: string) => `so gelassen, bis ${mm} mm`,
+        /** The spot seen close up. */
+        gapHow: 'Kerf ergänzt die gestrichelte Linie.',
+        overHow: 'Das überstehende Stück fällt weg.',
+        maybeMeant: 'Vielleicht ist das Absicht.',
+        gapDone: 'Die Lücke ist geschlossen.',
+        overDone: 'Das überstehende Stück ist weg.',
+        repair: 'Reparieren',
+        leave: 'So lassen',
+        repairAfterAll: 'Doch reparieren',
+        whole: 'Ganze Zeichnung',
+        next: 'Nächste Stelle',
+        of: (i: number, n: number) => `${i} von ${n}`,
+        mark: (n: number) => `Stelle ${n}`,
+        marks: (n: number) => `${n} Stellen`,
+        missing: (n: number) => (n === 1 ? '1 fehlt' : `${n} fehlen`),
+        /** Under "Aufs Blech". */
+        missingWhat: (holes: number, parts: number) => {
+          const h = holes === 1 ? '1 Loch' : `${holes} Löcher`;
+          const p = parts === 1 ? '1 Teil' : `${parts} Teile`;
+          if (!parts) return holes === 1 ? `${h} fehlt` : `${h} fehlen`;
+          if (!holes) return parts === 1 ? `${p} fehlt` : `${p} fehlen`;
+          return `${p} und ${h} fehlen`;
+        },
+        repairFirst: 'erst reparieren',
+        nothingClosed: 'keine geschlossene Form',
+        savedLacking: (saved: string, missing: string) => `${saved} ${missing}.`,
+        nothingHow: 'Kerf schneidet nur geschlossene Umrisse. Schließe den Umriss im Zeichenprogramm und öffne die Datei neu.',
+      },
     },
   },
 };

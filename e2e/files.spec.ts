@@ -1,5 +1,6 @@
 /** Files from outside, another machine, the other language. */
 import { FILE_WITHOUT_PROBE } from '../ui/src/lib/job/fixtures';
+import { dxf, OPEN_OUTLINE, PLATE } from '../ui/src/lib/cam/drawings';
 import { button, chooseFile, connectAndHome, expect, firstStart, playPreview, setUp, start, test, until, view } from './steps';
 
 test('a G-code file that ignites without probing gets its probes and runs', async ({ page }) => {
@@ -86,6 +87,50 @@ test('an SVG drawing without a size is asked for it, then cut', async ({ page })
   await button(page, 'Prüfen und an die Maschine').click();
   await expect(page.getByText(/^4 Konturen/)).toBeVisible();
   await expect(button(page, '0 Fehler')).toBeVisible();
+});
+
+test('open ends in a drawing are shown, seen close up and repaired', async ({ page }) => {
+  await firstStart(page);
+  await view(page, 'Zeichnen');
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Zeichnung öffnen', 'halteplatte.dxf', dxf(PLATE));
+  await expect(button(page, '2 Stellen reparieren')).toBeVisible();
+  await expect(page.getByText('96 × 68 mm · 4 Löcher, 2 fehlen')).toBeVisible();
+  await expect(button(page, /^Aufs Blech/)).toContainText('2 Löcher fehlen');
+  // The number in the picture leads to the spot; repaired, the next one waits.
+  await button(page, 'Stelle 1').click();
+  await expect(page.getByText('Kerf ergänzt die gestrichelte Linie.')).toBeVisible();
+  await button(page, 'Reparieren').click();
+  await expect(page.getByText('Die Lücke ist geschlossen.')).toBeVisible();
+  await button(page, 'Nächste Stelle ›').click();
+  await expect(page.getByText('Das überstehende Stück fällt weg.')).toBeVisible();
+  await button(page, 'So lassen').click();
+  await button(page, '‹ Ganze Zeichnung').click();
+  await expect(page.getByText('96 × 68 mm · 5 Löcher, 1 fehlt')).toBeVisible();
+  await button(page, 'Rückgängig').click();
+  await button(page, /^2 Linie steht 1,2 mm über/).click();
+  await button(page, 'Doch reparieren').click();
+  await button(page, '‹ Ganze Zeichnung').click();
+  await button(page, '1 Stelle reparieren').click();
+  await expect(page.getByText('2 Stellen repariert')).toBeVisible();
+  await expect(page.getByText('96 × 68 mm · 6 Löcher', { exact: true })).toBeVisible();
+  await button(page, 'Aufs Blech').click();
+  await view(page, 'Schneiden');
+  await button(page, 'Prüfen und an die Maschine').click();
+  await expect(page.getByText(/^7 Konturen/)).toBeVisible();
+  await expect(button(page, '0 Fehler')).toBeVisible();
+});
+
+test('a drawing whose outline is open has no part before the repair', async ({ page }) => {
+  await firstStart(page);
+  await view(page, 'Zeichnen');
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Zeichnung öffnen', 'halteplatte.dxf', dxf(OPEN_OUTLINE));
+  await expect(page.getByText('Außenkontur offen, 0,9 mm')).toBeVisible();
+  await expect(button(page, /^Aufs Blech/)).toBeDisabled();
+  await button(page, '1 Stelle reparieren').click();
+  await expect(page.getByText('96 × 68 mm · 5 Löcher', { exact: true })).toBeVisible();
+  await expect(button(page, 'Aufs Blech')).toBeEnabled();
 });
 
 test('another machine keeps its plasma source, its table and the language', async ({ page }) => {

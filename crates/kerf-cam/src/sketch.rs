@@ -2,7 +2,8 @@
 //! their end points; touching ends are joined into closed contours, nested contours become
 //! holes, as in a DXF drawing.
 
-use crate::dxf::{Import, Seg, close_up, sort_into_parts};
+use crate::dxf::{Import, Seg, sort_into_parts};
+use crate::ends::close_up;
 use serde::Deserialize;
 
 /// A segment from `a` to `z`; `b` is the bulge (0 = line, tan(sweep/4), positive = CCW).
@@ -30,7 +31,22 @@ pub fn shapes(segs: &[SketchSeg]) -> Result<Import, String> {
         })
         .collect();
     let mut warnings = Vec::new();
-    let contours = close_up(pieces, Vec::new(), &mut warnings);
+    let mut contours = Vec::new();
+    let open = close_up(pieces, &mut contours, &mut warnings).len();
+    if open > 0 {
+        warnings.push(if open == 1 {
+            kerf_i18n::pick(
+                "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht",
+                "An open polyline is not cut: its ends do not meet",
+            )
+            .into()
+        } else {
+            kerf_i18n::pick(
+                format!("{open} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht"),
+                format!("{open} open polylines are not cut: their ends do not meet"),
+            )
+        });
+    }
     if contours.is_empty() {
         return Err(kerf_i18n::pick(
             "Noch keine geschlossene Form: die Linien müssen sich an den Enden treffen",

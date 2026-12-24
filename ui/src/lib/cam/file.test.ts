@@ -1,5 +1,25 @@
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, takeAsMm } from './file.svelte';
+import {
+  confirmSize,
+  drawing,
+  drawingSize,
+  leaveSpot,
+  lookAt,
+  nextSpot,
+  openDrawing,
+  repairAll,
+  repairSpot,
+  rereadDrawing,
+  resizeDrawing,
+  setInch,
+  sizeAsMm,
+  sizeIn,
+  spotAt,
+  takeAsMm,
+  undoRepairs,
+  undoSpot,
+} from './file.svelte';
+import { dxf as dxfOf, line, OPEN_OUTLINE, PLATE, SIEVE } from './drawings';
 import { loadCamSync } from './wasm';
 import { locale } from '../i18n/i18n.svelte';
 
@@ -103,6 +123,66 @@ describe('an opened drawing', () => {
     expect(sizeIn(true)).toBeNull();
     setInch(false);
     expect(size()).toEqual([355.6, 50.8]);
+  });
+
+  const states = () => drawing.result!.spots.map((s) => s.state);
+  const holes = () => drawing.result!.parts.map((p) => [p.shape.holes.length, p.missing ?? 0]);
+
+  it('has its open ends repaired on request only, together or one by one, and back', () => {
+    openDrawing('platte.dxf', dxfOf(PLATE));
+    expect(drawing.result!.spots.map((s) => [s.kind, s.fix, s.closes])).toEqual([['gap', 'auto', 'hole'], ['over', 'auto', 'hole'], ['line', 'none', null]]);
+    expect(holes()).toEqual([[4, 2]]);
+    drawing.count = 3;
+    lookAt(0, [0, 1, 2]);
+    repairSpot(0);
+    expect([states(), holes(), spotAt()!.state, nextSpot()]).toEqual([['done', 'open', 'open'], [[5, 1]], 'done', 1]);
+    leaveSpot(1);
+    expect([states(), holes()]).toEqual([['done', 'left', 'open'], [[5, 1]]]);
+    // What was left on purpose is not repaired with the rest.
+    undoSpot(0);
+    repairAll();
+    expect([states(), holes(), drawing.at]).toEqual([['done', 'left', 'open'], [[5, 1]], null]);
+    undoRepairs();
+    expect([states(), holes()]).toEqual([['open', 'left', 'open'], [[4, 2]]]);
+    repairSpot(1);
+    repairAll();
+    expect([holes(), drawing.count]).toEqual([[[6, 0]], 3]);
+    // The next file starts anew, a change of language does not.
+    rereadDrawing();
+    expect(holes()).toEqual([[6, 0]]);
+    openDrawing('platte.dxf', dxfOf(PLATE));
+    expect(holes()).toEqual([[4, 2]]);
+  });
+
+  it('with its outline open opens without a part, and has one once repaired', () => {
+    openDrawing('platte.dxf', dxfOf(OPEN_OUTLINE));
+    expect(drawing).toMatchObject({ on: [], result: { parts: [], missingParts: 1 } });
+    expect(size()).toEqual([96, 68]);
+    repairAll();
+    expect([drawing.on, holes(), size()]).toEqual([[true], [[5, 0]], [96, 68]]);
+  });
+
+  it('keeps the repairs at another size, as far as they are still small gaps', () => {
+    const text = '<path fill="none" stroke="black" d="M50 0H0V30H50V0.4M70 0H100V30H70V0.4"/>';
+    openDrawing('a.svg', svg('width="100mm" height="30mm" viewBox="0 0 100 30"', text));
+    repairSpot(1);
+    leaveSpot(0);
+    resizeDrawing('w', 200);
+    expect(states().sort()).toEqual(['done', 'left']);
+    expect(drawing.result!.spots[0]!.size).toBeCloseTo(0.8, 6);
+    // 0.4 mm of a drawing in mm are 10 mm of one in inches: no slip any more.
+    openDrawing('a.dxf', dxfOf([line(0, 0, 50, 0), line(50, 0, 50, 30), line(50, 30, 0, 30), line(0, 30, 0, 0.4)], false));
+    repairAll();
+    expect(drawing.result!.parts).toHaveLength(1);
+    setInch(true);
+    expect(drawing).toMatchObject({ choice: { repair: [], leave: [] }, result: { parts: [], spots: [{ kind: 'run', fix: 'none' }] } });
+  });
+
+  it('with many spots repairs the small ones and leaves the large one to be looked at', () => {
+    openDrawing('sieb.dxf', dxfOf(SIEVE));
+    repairAll();
+    expect(holes()).toEqual([[39, 1]]);
+    expect(drawing.result!.spots.filter((s) => s.state === 'open')).toMatchObject([{ fix: 'single' }]);
   });
 
   it('a file that cannot be read leaves the open one alone', () => {

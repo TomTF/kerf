@@ -19,9 +19,12 @@ import init, {
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
 import type { Box } from './layout';
-import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SvgImport, Template, TextOptions } from './types';
+import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, SvgImport, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
+
+/** No spot of a drawing repaired, none left on purpose. */
+const NOTHING: SpotChoice = { repair: [], leave: [] };
 
 let ready: Promise<void> | null = null;
 
@@ -56,16 +59,16 @@ function call<T>(fn: (input: string) => string, input: unknown): T {
 export const cam = {
   shape: (t: Template): Shape => call<Shape>(templateShape, t),
   /** Parts in a DXF drawing (text of the file); without a unit in it, its numbers are inches or mm. */
-  dxf: (text: string, inch = false): DxfImport => {
+  dxf: (text: string, inch = false, choice: SpotChoice = NOTHING): DxfImport => {
     speak();
-    const out = JSON.parse(importDxf(text, inch)) as DxfImport | { error: string };
+    const out = JSON.parse(importDxf(text, inch, JSON.stringify(choice))) as DxfImport | { error: string };
     if ('error' in out) throw new CamError(out.error);
     return out;
   },
   /** Parts in an SVG drawing (text of the file), `scale` times the size it states. */
-  svg: (text: string, scale: number): SvgImport => {
+  svg: (text: string, scale: number, choice: SpotChoice = NOTHING): SvgImport => {
     speak();
-    const out = JSON.parse(importSvg(text, scale)) as SvgImport | { error: string };
+    const out = JSON.parse(importSvg(text, scale, JSON.stringify(choice))) as SvgImport | { error: string };
     if ('error' in out) throw new CamError(out.error);
     return out;
   },

@@ -25,6 +25,7 @@
     autofocus = false,
     state = 'ready',
     why = null,
+    warns = false,
     stacked = false,
     expanded,
     onclick,
@@ -42,6 +43,8 @@
     autofocus?: boolean;
     state?: NextState;
     why?: string | null;
+    /** `why` warns instead of leading on: the button works all the same ("2 Löcher fehlen"). */
+    warns?: boolean;
     stacked?: boolean;
     /** What the button opens is open, for a screen reader. */
     expanded?: boolean;
@@ -67,7 +70,7 @@
   {@render children()}
   <!-- The label left, what is missing or why it is locked right (locked without `why`: the lock alone). -->
   {#if (why && state !== 'ready') || state === 'locked'}
-    <span class="why">{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why ?? ''}</span>
+    <span class="why" class:warns>{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why ?? ''}</span>
   {/if}
 </button>
 
@@ -223,6 +226,9 @@
   .open .why {
     font-size: 15px;
     color: var(--accent);
+  }
+  .open .why.warns {
+    color: var(--warn);
   }
   /* The reason reads clearer than the dimmed label: it says what to do. */
   .locked .why {
