@@ -5,7 +5,7 @@ import type { CutParams, Placement } from '../cam/types';
 import { cam, loadCamSync } from '../cam/wasm';
 import { TRAVEL } from '../machine-limits';
 import { sourceOf } from '../profile/sources';
-import { approachLines, cutLine, firstPlace, freeContours } from './approach';
+import { approachLines, cutLine, firstPlace, freeContours, shownWay } from './approach';
 import { checkProgram } from './checks';
 import { readProgram, type Program, type Vec3 } from './program';
 import { randomJob } from './random-job';
@@ -103,6 +103,31 @@ describe('the first way of a rest job', () => {
     expect(straightOver).toBeGreaterThan(8);
     expect(over).toEqual([]);
   }, 30_000);
+
+  it('is the way its preview shows; with the place of the torch unknown none', () => {
+    const text = cam.plan({ name: 'T', parts: row(), cut: steel, options: DEFAULT_OPTIONS }).gcode;
+    const full = readProgram(text);
+    const rest = (restFrom(text, full, 4, WCO) as RestJob).text;
+    const program = readProgram(rest, { wco: WCO });
+    const facts = { program, full, resumedAt: 5, wco: WCO, air: 10, torchRadius: 18, slatSpacing: 60 };
+    const at: Vec3 = [-150, 160, 20];
+    const shown = readProgram(rest, { wco: WCO, way: shownWay(program, facts, at)! });
+    const way = shown.moves.filter((mv) => !mv.line);
+    expect(way[0]!.from).toEqual(at);
+    const sent = goes(approachLines({ ...facts, from: [-150, 160] }));
+    expect(sent.length).toBeGreaterThan(1);
+    expect(way.slice(1).map((mv) => [mv.to[0], mv.to[1]])).toEqual(sent);
+    expect(way.every((mv) => mv.kind === 'rapid' && mv.contour < 0)).toBe(true);
+    // The contours are the same, later by the way.
+    const later = shown.contours[0]!.t0 - program.contours[0]!.t0;
+    expect(shown.contours.map((c) => c.firstLine)).toEqual(program.contours.map((c) => c.firstLine));
+    for (const [k, c] of shown.contours.entries()) expect(c.t0 - program.contours[k]!.t0).toBeCloseTo(later, 6);
+
+    const unknown = readProgram(rest, { wco: WCO, way: shownWay(program, null, null)! });
+    const to = firstPlace(program)!;
+    expect(unknown.moves.every((mv) => mv.line > 0)).toBe(true);
+    expect(unknown.moves[0]!.from.slice(0, 2)).toEqual(to);
+  });
 
   it('is straight, still at the top, with the detours switched off', () => {
     const text = cam.plan({ name: 'T', parts: row(), cut: steel, options: DEFAULT_OPTIONS }).gcode;

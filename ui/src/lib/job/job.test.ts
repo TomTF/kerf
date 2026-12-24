@@ -73,10 +73,10 @@ async function fresh() {
   return { machine, job, notice };
 }
 
-function report(session: number, kind: 'idle' | 'run' | 'alarm' = 'idle', wco: MachineStatus['wco'] = { x: 100, y: 100, z: -15 }, sd: MachineStatus['sd'] = null) {
+function report(session: number, kind: 'idle' | 'run' | 'alarm' | 'jog' = 'idle', wco: MachineStatus['wco'] = { x: 100, y: 100, z: -15 }, sd: MachineStatus['sd'] = null, mpos = { x: 100, y: 100, z: -10 }) {
   const value: MachineStatus = {
     state: { kind },
-    mpos: { x: 100, y: 100, z: -10 },
+    mpos,
     wpos: { x: 0, y: 0, z: 5 },
     wco,
     feed: 0,
@@ -811,6 +811,39 @@ describe('what start sends', () => {
     expect(sent[sent.length - rest.length - 1]).toBe('G0 X-2 Y0');
     fake.jobHandler?.({ session: machine.session, event: { type: 'progress', value: { acked: sent.length - rest.length, total: sent.length } } });
     expect(job.currentLine).toBe(0);
+  });
+
+  it('the pictures of a rest job show the way that is sent, from where the torch stands', async () => {
+    const { machine, job } = await fresh();
+    job.load('a.nc', PLATE_WITH_HOLE);
+    expect(job.shown).toEqual(job.program);
+    expect(job.resumeFrom(1)).toBeNull();
+    // Not connected: nobody knows where the torch stands, so no way is drawn, least of all from the zero.
+    expect(job.showsWay).toBe(false);
+    expect(job.shown!.moves[0]!.from.slice(0, 2)).toEqual([-2, 0]);
+    const torchAt = (x: number, y: number, kind: 'idle' | 'jog' | 'run' = 'idle') => report(machine.session, kind, undefined, null, { x, y, z: -40 });
+    const first = () => job.shown!.moves.find((mv) => mv.from[0] !== mv.to[0] || mv.from[1] !== mv.to[1])!;
+    await machine.connect({ kind: 'simulator' });
+    torchAt(300, 200);
+    const [ox, oy, oz] = job.wco!;
+    expect(job.shown!.moves[0]).toMatchObject({ line: 0, from: [300 - ox, 200 - oy, -40 - oz] });
+    expect(first()).toMatchObject({ line: 0, kind: 'rapid', to: [-2, 0, -1 - oz] });
+    expect(job.showsWay).toBe(true);
+    // Only the way is added: the lines and the length of the job stay.
+    const sideways = (p: typeof job.program) => p!.moves.filter((mv) => mv.line && mv.kind !== 'rapid').length;
+    expect(sideways(job.shown)).toBe(sideways(job.program));
+    expect(job.shown!.bounds!.maxX).toBeLessThan(200);
+
+    // While it moves the way stays; at rest again it follows. Once the job runs it is the one sent.
+    torchAt(350, 200, 'jog');
+    expect(first().from[0]).toBe(300 - ox);
+    torchAt(350, 200);
+    expect(first().from[0]).toBe(350 - ox);
+    await job.start();
+    torchAt(10, 20, 'run');
+    expect(job.run).toBe('running');
+    expect(first().from[0]).toBe(350 - ox);
+    expect(job.sentT).toBe(0);
   });
 
   it('goes by SD card when the controller has a usable one', async () => {

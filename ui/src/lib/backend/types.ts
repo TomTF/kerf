@@ -1,4 +1,5 @@
 // Mirrors the serde output of kerf-fluidnc (crates/kerf-fluidnc/src/{status,message,client}.rs).
+import type { Lang } from '../i18n/languages';
 
 export interface Position {
   x: number;
@@ -146,7 +147,7 @@ export interface MachineBackend {
   scan(): Promise<Device[]>;
   onJobEvent(handler: (ev: SessionJobEvent) => void): Promise<() => void>;
   /** The language of the backend's own texts (errors, notices): the UI's, set at start and on every switch. */
-  setLanguage(lang: 'de' | 'en'): Promise<void>;
+  setLanguage(lang: Lang): Promise<void>;
 }
 
 /** THC status as Kerf passes it on (see crates/kerf-thc `ThcStatus`). */

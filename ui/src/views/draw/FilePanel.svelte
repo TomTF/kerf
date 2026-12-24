@@ -5,7 +5,7 @@
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import PartsView from '../../lib/components/PartsView.svelte';
   import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
-  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, sizeAsMm, takeAsMm } from '../../lib/cam/file.svelte';
+  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, takeAsMm } from '../../lib/cam/file.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -124,7 +124,7 @@
   <div class="draw-grid side-foot two">
     <section class="draw-preview" aria-label={t.drawing(drawing.file ?? '')}>
       <PartsView parts={drawing.result.parts} on={drawing.on} label={t.drawing(drawing.file ?? '')} />
-      <p class="draw-size">{fmt(facts.w)} × {fmt(facts.h)} mm{#if !drawing.svg}&nbsp;· {t.unit(drawing.result.unit)}{/if}</p>
+      <p class="draw-size">{fmt(facts.w)} × {fmt(facts.h)} mm{#if !drawing.svg && drawing.inch === null}&nbsp;· {t.unit(drawing.result.unit)}{/if}</p>
     </section>
 
     <div class="side">
@@ -153,6 +153,22 @@
           <div class="pair">
             <NumberField label={t.width} value={Math.round(facts.w * 10) / 10} min={1} max={3000} onchange={(v) => attempt(resizeDrawing, 'w', v)} />
             <NumberField label={t.height} value={Math.round(facts.h * 10) / 10} min={1} max={3000} onchange={(v) => attempt(resizeDrawing, 'h', v)} />
+          </div>
+        {/if}
+
+        {#if drawing.inch !== null}
+          <div class="unit">
+            <h3 id="file-unit">{t.unitOf}</h3>
+            <span>{t.unitMissing}</span>
+            <div class="seg" role="radiogroup" aria-labelledby="file-unit">
+              {#each [false, true] as inch (inch)}
+                {@const s = sizeIn(inch)}
+                <button type="button" role="radio" aria-checked={drawing.inch === inch} class:sel={drawing.inch === inch} onclick={() => attempt(setInch, inch)}>
+                  {inch ? t.inch : t.millimetres}
+                  {#if s}<span class="mono">{t.size(fmt(s.w), fmt(s.h))}</span>{/if}
+                </button>
+              {/each}
+            </div>
           </div>
         {/if}
 
@@ -282,6 +298,27 @@
   }
   .which {
     display: flex;
+  }
+  /* Head and note on one line, the two units below it over the full width. */
+  .unit {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+  .unit > span {
+    font-size: 13px;
+    color: var(--text-muted);
+    text-align: right;
+  }
+  .unit > .seg {
+    grid-column: 1 / -1;
+  }
+  /* What the drawing measures in each unit: the wrong one shows at a glance. */
+  .unit > .seg span {
+    display: block;
+    font-size: 13px;
+    font-weight: 400;
   }
   .middle {
     flex: 1 1 auto;

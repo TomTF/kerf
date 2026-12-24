@@ -16,7 +16,7 @@
   import { assist } from '../lib/assist/settings.svelte';
   import { chipLabel } from '../lib/connection';
   import { num } from '../lib/i18n/format';
-  import { LANG_NAMES, locale, m } from '../lib/i18n/i18n.svelte';
+  import { language, m } from '../lib/i18n/i18n.svelte';
   import { machine } from '../lib/machine.svelte';
   import { nav } from '../lib/nav.svelte';
   import { profiles } from '../lib/profile/profile.svelte';
@@ -80,7 +80,7 @@
     ],
     [
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
-      { id: 'language', now: LANG_NAMES[locale.lang] },
+      { id: 'language', now: language().name },
       { id: 'assist', now: assistNow },
     ],
   ]);

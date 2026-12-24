@@ -1,4 +1,5 @@
 import type { JobEvent, MachineBackend, MachineEvent, MachineStatus, SessionEvent, SessionJobEvent, Target } from './types';
+import type { Lang } from '../i18n/languages';
 
 /**
  * A job held in contour `contour` (1-based) for screenshots, then ended as `end` says:
@@ -79,7 +80,7 @@ export function createMockBackend(
   const emitJob = (event: JobEvent) => jobHandlers.forEach((h) => h({ session, event }));
   let session = 0;
   /** The language of the backend's own texts, as `setLanguage` set it (the Rust backend's default is German). */
-  let lang: 'de' | 'en' = 'de';
+  let lang: Lang = 'de';
   const say = (de: string, en: string) => (lang === 'de' ? de : en);
   const emit = (event: MachineEvent) => handlers.forEach((h) => h({ session, event }));
   let timer: ReturnType<typeof setInterval> | undefined;

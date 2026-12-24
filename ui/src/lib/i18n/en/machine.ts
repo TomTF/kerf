@@ -1,8 +1,8 @@
 import { fittedEn as fitted, upperFirst, type Fitting } from '../fitting';
-import type { machineDe } from './machine.de';
+import type { machine as German } from '../de/machine';
 
-/** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as machine.de.ts. */
-export const machineEn: typeof machineDe = {
+/** English texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Same shape as de/machine.ts. */
+export const machine: typeof German = {
   machine: {
     tabs: { flow: 'Workflow', job: 'Job', thc: 'THC', inputs: 'Inputs', console: 'Console' },
     connectNow: 'Connect now',
@@ -730,7 +730,8 @@ export const machineEn: typeof machineDe = {
     rotated: (deg: string) => `rotated ${deg}°`,
     exact: 'shows exactly the program the machine gets',
     contoursLeft: (n: number) => `${n === 1 ? '1 contour' : `${n} contours`} left`,
-    exactRest: 'at the start Kerf lays the way there round the cut parts',
+    exactRest: 'with the way there from where the torch stands now',
+    exactRestLater: 'at the start Kerf lays the way there round the cut parts',
     errors: (n: number) => (n === 1 ? '1 error' : `${n} errors`),
     hints: (n: number) => (n === 1 ? '1 hint' : `${n} hints`),
     preview: 'Job preview',

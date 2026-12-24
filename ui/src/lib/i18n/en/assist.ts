@@ -1,7 +1,7 @@
-import type { assistDe } from './assist.de';
+import type { assist as German } from '../de/assist';
 
-/** English texts for: AI support (Settings) and "Describe the part" in the sketch. Same shape as assist.de.ts. */
-export const assistEn: typeof assistDe = {
+/** English texts for: AI support (Settings) and "Describe the part" in the sketch. Same shape as de/assist.ts. */
+export const assist: typeof German = {
   assist: {
     names: { anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', xai: 'xAI', other: 'Another service', local: 'Own computer' },
     what: { anthropic: 'Claude', openai: 'GPT', google: 'Gemini', xai: 'Grok', other: 'at its own address', local: 'e.g. Ollama' },

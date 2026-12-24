@@ -1,10 +1,11 @@
 /**
  * "Datei" in Zeichnen: an opened DXF or SVG drawing. A DXF comes in at the size it states. An SVG
- * often states none, so its size can be set here, and is asked for when the file names no mm.
+ * often states none, so its size can be set here, and is asked for when the file names no mm. A DXF
+ * without a unit is taken as mm, and can be switched to inches.
  */
 import { CamError, cam } from './wasm';
 import { contourBox } from './layout';
-import type { DxfImport, SvgImport } from './types';
+import type { Import, SvgImport } from './types';
 import { locale, m, type Lang } from '../i18n/i18n.svelte';
 
 /** The size of an SVG: stated by the file, not stated (to be checked), or settled by the operator. */
@@ -18,12 +19,14 @@ export const drawing = $state<{
   file: string | null;
   source: string | null;
   lang: Lang | null;
-  result: DxfImport | null;
+  result: Import | null;
+  /** DXF without a unit only: its numbers are inches, not mm. */
+  inch: boolean | null;
   /** SVG only: how many times the size the file states, and what is known about it. */
   svg: { scale: number; size: SizeState; mmScale: number | null } | null;
   on: boolean[];
   count: number;
-}>({ file: null, source: null, lang: null, result: null, svg: null, on: [], count: 1 });
+}>({ file: null, source: null, lang: null, result: null, inch: null, svg: null, on: [], count: 1 });
 
 const isSvg = (name: string, text: string) => /\.svg$/i.test(name) || /^\s*(<\?xml|<!--|<!DOCTYPE svg|<svg)/i.test(text);
 
@@ -35,8 +38,11 @@ export function openDrawing(name: string, text: string) {
     const r = cam.svg(text, 1);
     drawing.svg = { scale: 1, size: r.sized ? 'stated' : 'ask', mmScale: r.mmScale };
     drawing.result = r;
+    drawing.inch = null;
   } else {
-    drawing.result = cam.dxf(text);
+    const r = cam.dxf(text);
+    drawing.result = r;
+    drawing.inch = r.unitStated ? null : false;
     drawing.svg = null;
   }
   drawing.file = base;
@@ -50,7 +56,7 @@ export function openDrawing(name: string, text: string) {
 export function rereadDrawing() {
   if (!drawing.source || drawing.lang === locale.lang) return;
   try {
-    drawing.result = drawing.svg ? cam.svg(drawing.source, drawing.svg.scale) : cam.dxf(drawing.source);
+    drawing.result = drawing.svg ? cam.svg(drawing.source, drawing.svg.scale) : cam.dxf(drawing.source, drawing.inch ?? false);
   } catch {
     // Read before, so it reads again; should it not, the old texts stay.
   }
@@ -58,7 +64,7 @@ export function rereadDrawing() {
 }
 
 /** The box around all parts of a drawing (mm). */
-export function drawingSize(r: DxfImport): { w: number; h: number } {
+export function drawingSize(r: Import): { w: number; h: number } {
   let b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
   for (const p of r.parts) {
     const box = contourBox(p.shape.outer);
@@ -67,13 +73,34 @@ export function drawingSize(r: DxfImport): { w: number; h: number } {
   return { w: b.maxX - b.minX, h: b.maxY - b.minY };
 }
 
+/** Takes the numbers of a DXF without a unit as inches or as mm. */
+export function setInch(inch: boolean) {
+  const { source } = drawing;
+  if (drawing.inch === null || drawing.inch === inch || !source) return;
+  show(cam.dxf(source, inch));
+  drawing.inch = inch;
+}
+
+/** The whole drawing of a DXF without a unit, its numbers taken as mm or as inches. */
+export function sizeIn(inch: boolean): { w: number; h: number } | null {
+  if (drawing.inch === null || !drawing.result) return null;
+  const { w, h } = drawingSize(drawing.result);
+  const k = (inch ? 25.4 : 1) / (drawing.inch ? 25.4 : 1);
+  return { w: w * k, h: h * k };
+}
+
+/** The same drawing read in another size; the ticks stay with their parts. */
+function show(r: Import) {
+  if (r.parts.length !== drawing.on.length) drawing.on = r.parts.map(() => true);
+  drawing.result = r;
+}
+
 /** Reads the SVG again at another scale: curves keep their accuracy at the size they are cut in. */
 function setScale(scale: number) {
   const { svg, source } = drawing;
   if (!svg || !source) return;
   const r: SvgImport = cam.svg(source, scale);
-  if (r.parts.length !== drawing.on.length) drawing.on = r.parts.map(() => true);
-  drawing.result = r;
+  show(r);
   drawing.svg = { ...svg, scale, size: 'set' };
 }
 

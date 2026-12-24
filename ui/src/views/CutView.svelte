@@ -3,7 +3,7 @@
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
   import MaterialSwatch from '../lib/components/MaterialSwatch.svelte';
-  import { dataName, locale, m } from '../lib/i18n/i18n.svelte';
+  import { dataName, m, own } from '../lib/i18n/i18n.svelte';
   import { num } from '../lib/i18n/format';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
   import Icon from '../lib/components/Icon.svelte';
@@ -185,7 +185,8 @@
   /** What the cartridge is for, or why the switch is off. */
   const kindHint = $derived.by(() => {
     const c = consumables().find((k) => k.key === kind && k.hint) ?? consumables().find((k) => k.hint);
-    return (chartsOf(c?.key ?? '').length ? c?.hint : (c?.limit ?? c?.hint))?.[locale.lang];
+    const text = chartsOf(c?.key ?? '').length ? c?.hint : (c?.limit ?? c?.hint);
+    return text && own(text);
   });
   /** The first cartridge goes without saying only where it cuts everything. */
   const named = (k: string | undefined) => k !== standardKey() || (chart !== null && !oneForAll);

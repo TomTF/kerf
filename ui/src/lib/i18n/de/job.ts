@@ -1,7 +1,7 @@
-/** German texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Spread into de.ts; the English twin is job.en.ts. */
+/** German texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Spread into de.ts; the English twin is en/job.ts. */
 import { fittedDe as fitted, type Fitting } from '../fitting';
 
-export const jobDe = {
+export const job = {
   /** How a job run ended or stands (job store, run.ts): the result box, the run line, notices. */
   jobRun: {
     /** End texts; most start with "Abgebrochen:" (abortedWith). */

@@ -74,7 +74,7 @@ export interface Program {
   marks: Mark[];
   contours: Contour[];
   duration: number;
-  /** XY extent of all moves, in work coordinates. */
+  /** XY extent of all moves, in work coordinates; without the way there (`ReadOptions.way`). */
   bounds: Box | null;
   /** Z range of all moves. */
   zRange: [number, number] | null;
@@ -94,6 +94,11 @@ export interface Program {
 export interface ReadOptions {
   /** Work coordinate offset, to place G53 machine moves; default: unknown (0). */
   wco?: Vec3;
+  /**
+   * The way to the program: where the torch stands (work coordinates) and the lines sent before
+   * it. Their moves have line 0. Default: from the work zero, no lines.
+   */
+  way?: { at: Vec3; lines: string[] };
 }
 
 const ARC_STEP_RAD = Math.PI / 36; // 5° per drawn segment
@@ -117,7 +122,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   const arcsAfterProbe: Program['arcsAfterProbe'] = [];
   let xyUnsure = false;
 
-  let pos: Vec3 = [0, 0, 0];
+  let pos: Vec3 = opts.way?.at ?? [0, 0, 0];
   let motion = 0; // modal G0/G1/G2/G3/38.2
   let absolute = true;
   let scale = 1; // G20 → 25.4
@@ -148,8 +153,9 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
     chain = [];
   };
 
-  lines.forEach((raw, i) => {
-    const line = i + 1;
+  const before = opts.way?.lines ?? [];
+  [...before, ...lines].forEach((raw, i) => {
+    const line = Math.max(0, i + 1 - before.length);
     if (beyondAscii(raw)) {
       problems.push({ line, text: msg.beyondAscii });
       return;
@@ -336,7 +342,7 @@ export function readProgram(text: string, opts: ReadOptions = {}): Program {
   });
   sync();
 
-  const pts = moves.flatMap((mv) => [mv.from, mv.to, ...(mv.arc ? arcExtremes(mv.from, mv.to, mv.arc) : [])]);
+  const pts = moves.filter((mv) => mv.line).flatMap((mv) => [mv.from, mv.to, ...(mv.arc ? arcExtremes(mv.from, mv.to, mv.arc) : [])]);
   const bounds = pts.length ? pts.reduce<Box>((b, p) => (grow(b, p), b), box(pts[0]!)) : null;
   const zs = moves.flatMap((mv) => [mv.from[2], mv.to[2]]);
   return {
