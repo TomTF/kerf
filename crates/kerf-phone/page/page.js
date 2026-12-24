@@ -56,7 +56,8 @@ const T = {
     failed: 'That did not work. Try again.',
   },
 };
-const t = T[document.documentElement.lang] || T.en;
+// A text a language does not have yet shows in English.
+const t = { ...T.en, ...T[document.documentElement.lang] };
 const $ = (id) => document.getElementById(id);
 for (const e of document.querySelectorAll('[data-t]')) e.textContent = t[e.dataset.t];
 $('picture').alt = t.picture;

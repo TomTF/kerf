@@ -38,6 +38,21 @@ test('a DXF drawing becomes a part on the sheet and a program', async ({ page })
   await expect(button(page, '0 Fehler')).toBeVisible();
 });
 
+test('a DXF drawing without a unit can be taken as inches', async ({ page }) => {
+  await firstStart(page);
+  await view(page, 'Zeichnen');
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Zeichnung öffnen', 'platte.dxf', DXF.replace('9\n$INSUNITS\n70\n4\n', ''));
+  await expect(page.getByText(/80 × 50 mm · 1 Loch/)).toBeVisible();
+  await expect(page.getByRole('radio', { name: 'Millimeter' })).toBeChecked();
+  await page.getByRole('radio', { name: 'Zoll' }).click();
+  await expect(page.getByText(/2032 × 1270 mm · 1 Loch/)).toBeVisible();
+  await page.getByRole('radio', { name: 'Millimeter' }).click();
+  await button(page, 'Aufs Blech').click();
+  await view(page, 'Schneiden');
+  await expect(page.getByRole('region', { name: 'Teile (1)' })).toBeVisible();
+});
+
 /** A coat rack as a drawing program writes it: numbers meant as mm, no unit, curves, a text. */
 const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 140">
   <path fill="#444" fill-rule="evenodd" d="M20 0H300A20 20 0 0 1 320 20V120A20 20 0 0 1 300 140H20A20 20 0 0 1 0 120V20A20 20 0 0 1 20 0Z

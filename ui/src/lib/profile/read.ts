@@ -3,6 +3,7 @@
  * files, so every value is checked and an error names its field.
  */
 import type { CutParams } from '../cam/types';
+import { LANGS, type OwnText } from '../i18n/languages';
 
 /** A consumable of the plasma source that comes with its own cut values. */
 export interface Consumable {
@@ -20,8 +21,8 @@ export interface Consumable {
   limit?: Texts;
 }
 
-/** A text of a data file, in the languages of the UI. */
-export type Texts = Readonly<Record<'de' | 'en', string>>;
+/** A text of a data file: German and English, any other language of the UI where it has it. */
+export type Texts = OwnText;
 
 /** Marking with the arc: what is fitted, the current and the height, and how long a dot takes. */
 export interface Marking {
@@ -117,7 +118,8 @@ export function cleanKey(v: string): string {
 function readTexts(o: Obj, key: 'hint' | 'limit', at: string): Partial<Record<typeof key, Texts>> {
   if (o[key] === undefined) return {};
   const t = obj(o[key], `${at}.${key}`);
-  return { [key]: { de: text(t, 'de', `${at}.${key}`, 200), en: text(t, 'en', `${at}.${key}`, 200) } };
+  const more = LANGS.filter((l) => t[l] !== undefined).map((l) => [l, text(t, l, `${at}.${key}`, 200)]);
+  return { [key]: { ...Object.fromEntries(more), de: text(t, 'de', `${at}.${key}`, 200), en: text(t, 'en', `${at}.${key}`, 200) } };
 }
 
 export function readConsumables(v: unknown, at = 'plasma.consumables'): Consumable[] {

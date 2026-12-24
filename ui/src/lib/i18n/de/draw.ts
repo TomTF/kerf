@@ -1,4 +1,4 @@
-/** German texts for: Draw: sketch, text, file, templates, catalog. Spread into de.ts; the English twin is draw.en.ts. */
+/** German texts for: Draw: sketch, text, file, templates, catalog. Spread into de.ts; the English twin is en/draw.ts. */
 
 /** What went on the sheet, for the note after "Aufs Blech". */
 export type PlacedWhat = 'part' | 'set' | 'sign' | 'lettering';
@@ -13,7 +13,7 @@ const NOUN: Record<PlacedWhat, [string, string, string]> = {
 
 const q = (s: string) => `„${s}“`;
 
-export const drawDe = {
+export const draw = {
   /** "Zeichnen": the four kinds of drawing and what all of them share. */
   draw: {
     modes: {
@@ -434,6 +434,11 @@ export const drawDe = {
       defaultName: 'Form',
       drawing: (file: string) => `Zeichnung ${file}`,
       unit: (unit: string) => `Einheit ${unit}`,
+      /** DXF that states no unit: the operator says what its numbers are. */
+      unitOf: 'Einheit',
+      unitMissing: 'steht nicht in der Datei',
+      millimetres: 'Millimeter',
+      inch: 'Zoll',
       parts: 'Teile',
       partsOf: (on: number, all: number) => `Teile · ${on} von ${all}`,
       part: (n: number) => `Teil ${n}`,

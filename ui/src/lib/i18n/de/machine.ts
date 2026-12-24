@@ -1,7 +1,7 @@
-/** German texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Spread into de.ts; the English twin is machine.en.ts. */
+/** German texts for: Machine view, jog, zeroing, edge align, THC panel, console, G-code help, simulation view. Spread into de.ts; the English twin is en/machine.ts. */
 import { fittedDe as fitted, type Fitting } from '../fitting';
 
-export const machineDe = {
+export const machine = {
   /** Maschine: the view, the jog pad, zeroing and the sheet edge (MachineView, JogPad, EdgeAlign, zeroing). */
   machine: {
     /** `flow` and `inputs` only on narrow screens, where the side panel is the left column. */

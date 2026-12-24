@@ -1,9 +1,9 @@
-/** German texts for: Cut view, sheet dialog, plate, sheet view, library. Spread into de.ts; the English twin is cut.en.ts. */
+/** German texts for: Cut view, sheet dialog, plate, sheet view, library. Spread into de.ts; the English twin is en/cut.ts. */
 import { fittedDe as fitted, type Fitting } from '../fitting';
 
 const two = (n: number) => String(n).padStart(2, '0');
 
-export const cutDe = {
+export const cut = {
   /** Schneiden: the sheet, the cut data, the parts list and the way to the machine. */
   cut: {
     /** A day as the operator reads it (checked mark, library). */

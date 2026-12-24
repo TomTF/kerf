@@ -1,8 +1,8 @@
 import { fittedEn as fitted, upperFirst, type Fitting } from '../fitting';
-import type { jobDe } from './job.de';
+import type { job as German } from '../de/job';
 
-/** English texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Same shape as job.de.ts. */
-export const jobEn: typeof jobDe = {
+/** English texts for: Job panel, job store, run, preflight, checks, program, preview, RunView, RunResult. Same shape as de/job.ts. */
+export const job: typeof German = {
   jobRun: {
     end: {
       abortedWith: (why: string) => `Aborted: ${why}`,
