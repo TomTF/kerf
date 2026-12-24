@@ -169,7 +169,7 @@
       {@const stop = phase.interruption}
       <button type="button" class="preview" aria-label={t.preview} onclick={onsimulate}>
         <JobPreview
-          program={p}
+          program={job.shown ?? p}
           t={job.sentT}
           wco={job.wco}
           ghost={job.fullProgram}
