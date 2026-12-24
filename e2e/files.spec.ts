@@ -99,11 +99,11 @@ test('open ends in a drawing are shown, seen close up and repaired', async ({ pa
   await expect(button(page, /^Aufs Blech/)).toContainText('2 Löcher fehlen');
   // The number in the picture leads to the spot; repaired, the next one waits.
   await button(page, 'Stelle 1').click();
-  await expect(page.getByText('Kerf schließt die Lücke wie gestrichelt gezeigt.')).toBeVisible();
+  await expect(page.getByText('Kerf ergänzt die gestrichelte Linie.')).toBeVisible();
   await button(page, 'Reparieren').click();
   await expect(page.getByText('Die Lücke ist geschlossen.')).toBeVisible();
   await button(page, 'Nächste Stelle ›').click();
-  await expect(page.getByText('Kerf schneidet das überstehende Stück ab.')).toBeVisible();
+  await expect(page.getByText('Das überstehende Stück fällt weg.')).toBeVisible();
   await button(page, 'So lassen').click();
   await button(page, '‹ Ganze Zeichnung').click();
   await expect(page.getByText('96 × 68 mm · 5 Löcher, 1 fehlt')).toBeVisible();

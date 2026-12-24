@@ -16,7 +16,7 @@
   import { m } from '../i18n/i18n.svelte';
   import { motion } from '../motion';
 
-  let { result, on, label, size }: { result: Drawing; on: boolean[]; label: string; /** Said below the whole drawing. */ size: string } = $props();
+  let { result, on, label, size, missing }: { result: Drawing; on: boolean[]; label: string; /** Said below the whole drawing. */ size: string; missing: string | null } = $props();
 
   const t = $derived(m().draw.file.spots);
   let w = $state(0);
@@ -139,11 +139,12 @@
         {/if}
         {#each marks.filter((k) => k.tag) as k (k.ids[0])}
           <!-- A line of no shape is seen whole: its number points at it, no ring. -->
-          {@const r = k.tag && result.spots[k.ids[0]!]?.fix === 'none' ? 0 : 17}
-          {#if r}<circle class="ring" cx={k.x} cy={k.y} {r} />{/if}
+          {@const s = result.spots[k.ids[0]!]}
+          {@const r = s?.fix === 'none' ? 0 : 17}
+          {#if r}<circle class="ring" class:left={s?.state === 'left'} cx={k.x} cy={k.y} {r} />{/if}
           {#if k.tag}
             {@const d = Math.hypot(k.tag.x - k.x, k.tag.y - k.y)}
-            <path class="lead" d="M{k.x + ((k.tag.x - k.x) * r) / d} {k.y + ((k.tag.y - k.y) * r) / d}L{k.x + ((k.tag.x - k.x) * 27) / d} {k.y + ((k.tag.y - k.y) * 27) / d}" />
+            <path class="lead" class:left={s?.state === 'left'} d="M{k.x + ((k.tag.x - k.x) * r) / d} {k.y + ((k.tag.y - k.y) * r) / d}L{k.x + ((k.tag.x - k.x) * 27) / d} {k.y + ((k.tag.y - k.y) * 27) / d}" />
           {/if}
         {/each}
       {/if}
@@ -159,7 +160,7 @@
         aria-label={k.ids.length > 1 ? t.marks(k.ids.length) : t.mark(k.ids[0]! + 1)}
         onclick={() => lookAt(k.ids[0]!, k.ids.length > 1 ? k.ids : open.map((s) => s.id))}
       >
-        {#if k.tag}<span>{k.ids[0]! + 1}</span>{/if}
+        {#if k.tag}<span class:left={result.spots[k.ids[0]!]?.state === 'left'}>{k.ids[0]! + 1}</span>{/if}
       </button>
     {/each}
 
@@ -176,7 +177,7 @@
         <rect x={mini.x} y={mini.y} width={mini.w} height={mini.h} rx="3" />
       </svg>
     {:else}
-      <p class="draw-size">{size}</p>
+      <p class="draw-size">{size}{#if missing}{size.endsWith('mm') ? ' · ' : ', '}<strong>{missing}</strong>{/if}</p>
     {/if}
   {/if}
 </div>
@@ -190,6 +191,10 @@
   .draw-size {
     position: absolute;
     inset: auto 0 var(--space-5);
+  }
+  .draw-size strong {
+    font-weight: 600;
+    color: var(--warn);
   }
   svg {
     position: absolute;
@@ -253,6 +258,11 @@
   .lead {
     stroke: var(--warn);
   }
+  /* Left on purpose: decided, so it no longer calls. */
+  .ring.left,
+  .lead.left {
+    stroke: var(--text-muted);
+  }
   .badge {
     fill: var(--accent-bg-strong);
   }
@@ -296,6 +306,10 @@
     font-size: 14px;
     font-weight: 700;
   }
+  .mark span.left {
+    border-color: var(--text-muted);
+    color: var(--text-muted);
+  }
   .bar {
     position: absolute;
     inset: var(--space-3) var(--space-3) auto;
@@ -317,6 +331,7 @@
   .mini {
     inset: auto auto var(--space-3) var(--space-3);
     background: var(--canvas);
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-s);
     overflow: hidden;
   }

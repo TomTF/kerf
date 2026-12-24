@@ -761,11 +761,20 @@ pub(crate) fn mend(
             },
         });
     }
-    drafts.sort_by(|a, b| {
-        (a.rank.cmp(&b.rank))
-            .then(b.spot.y.total_cmp(&a.spot.y))
-            .then(a.spot.x.total_cmp(&b.spot.x))
-    });
+    // Reading order: row by row from the top. What lies hardly lower stands in the same row.
+    drafts.sort_by(|a, b| (a.rank.cmp(&b.rank)).then(b.spot.y.total_cmp(&a.spot.y)));
+    let (low, high) =
+        (ends.iter()).fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p.1), h.max(p.1)));
+    let row = 0.04 * (high - low);
+    let mut from = 0;
+    while from < drafts.len() {
+        let (rank, top) = (drafts[from].rank, drafts[from].spot.y);
+        let n = (drafts[from..].iter())
+            .take_while(|d| d.rank == rank && top - d.spot.y <= row)
+            .count();
+        drafts[from..from + n].sort_by(|a, b| a.spot.x.total_cmp(&b.spot.x));
+        from += n;
+    }
     let mut id_of: Vec<Vec<usize>> = rounds.iter().map(|r| vec![0; r.len()]).collect();
     for (id, d) in drafts.iter_mut().enumerate() {
         d.spot.id = id;

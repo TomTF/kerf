@@ -38,7 +38,7 @@
 
 {#snippet card(s: Spot)}
   <div class="card">
-    <span class="nr" class:done={s.state === 'done'}>{s.state === 'done' ? '✓' : s.id + 1}</span>
+    <span class="nr" class:done={s.state === 'done'} class:left={s.state === 'left'}>{s.state === 'done' ? '✓' : s.id + 1}</span>
     <span class="what"><strong>{title(s)}</strong><span>{how(s)}</span></span>
     {#if s.fix !== 'none'}
       <div class="pair">
@@ -64,7 +64,7 @@
           {@render card(s)}
         {:else}
           <button type="button" onclick={() => lookAt(s.id, list.many ? g.map((x) => x.id) : open)}>
-            {#if !list.many}<span class="nr">{s.id + 1}</span>{/if}
+            {#if !list.many}<span class="nr" class:left={s.state === 'left'}>{s.id + 1}</span>{/if}
             <span class="what">
               <strong>{g.length > 1 ? kindOf(g) : title(s)}</strong>
               <span>{g.length > 1 ? range(g) : why(s)}</span>
@@ -83,7 +83,8 @@
 {#if list.auto.length}
   <section>
     <h3>{t.canRepair}</h3>
-    {#if !at}<Button variant="primary" onclick={repairAll}>{t.repairAll(list.auto.length)}</Button>{/if}
+    <!-- Among many, after a look at one or two the rest follows from here. -->
+    {#if !at || list.many}<Button variant={at ? 'secondary' : 'primary'} onclick={repairAll}>{t.repairAll(list.auto.length)}</Button>{/if}
     {@render rows(list.auto)}
   </section>
 {/if}
@@ -163,6 +164,10 @@
     color: var(--warn);
     font-size: 13px;
     font-weight: 700;
+  }
+  .nr.left {
+    border-color: var(--text-muted);
+    color: var(--text-muted);
   }
   .nr.done {
     border-color: var(--ok);

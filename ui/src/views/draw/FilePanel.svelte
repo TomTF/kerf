@@ -47,6 +47,7 @@
     return drawing.result && drawing.result.parts.length === 1 ? file : `${file} ${i + 1}`;
   };
 
+  const missingIn = (it: { holes: number; missing: number }) => (it.holes ? t.spots.missing(it.missing) : t.spots.missingWhat(it.missing, 0));
   const facts = $derived.by(() => {
     const r = drawing.result;
     if (!r) return null;
@@ -56,9 +57,19 @@
     });
     return { items, ...drawingSize(r) };
   });
-  const sizeText = $derived(
-    facts && drawing.result ? t.size(fmt(facts.w), fmt(facts.h)) + (!drawing.svg && drawing.inch === null ? ` · ${t.unit(drawing.result.unit)}` : '') : '',
-  );
+  /** Under the drawing: its size, and of a single part the holes, so it needs no list. */
+  const sizeText = $derived.by(() => {
+    const r = drawing.result;
+    if (!facts || !r || (!r.parts.length && !r.missingParts)) return '';
+    const unit = !drawing.svg && drawing.inch === null && r.unit !== 'mm' ? ` · ${t.unit(r.unit)}` : '';
+    return t.size(fmt(facts.w), fmt(facts.h)) + unit + (facts.items.length === 1 && facts.items[0]!.holes ? ` · ${m().draw.holes(facts.items[0]!.holes)}` : '');
+  });
+  const sizeMissing = $derived(facts?.items.length === 1 && facts.items[0]!.missing ? facts.items[0]! : null);
+  /** A size on a narrow button: no decimals where they say nothing. */
+  const short = (s: { w: number; h: number }) => {
+    const f = (v: number) => fmt(Math.max(s.w, s.h) >= 1000 ? Math.round(v) : v);
+    return t.size(f(s.w), f(s.h));
+  };
   const chosen = $derived(drawing.on.filter(Boolean).length);
   /** From this many parts on, all of them can be ticked at once. */
   const MANY = 5;
@@ -128,7 +139,9 @@
   function save(how: 'replace' | 'new') {
     const r = keepParts(pieces(), asking, how);
     asking = null;
-    notice.show(r.text, null, r.ok ? 'info' : 'warn');
+    // In the library a part no longer shows that something of it is missing.
+    const lacks = r.ok ? missing : null;
+    notice.show(lacks ? t.spots.savedLacking(r.text, lacks) : r.text, null, r.ok && !lacks ? 'info' : 'warn');
   }
 </script>
 
@@ -137,7 +150,7 @@
 {#if drawing.result && facts}
   <div class="draw-grid side-foot two">
     <section class="draw-preview pic" aria-label={t.drawing(drawing.file ?? '')}>
-      <DrawingView result={drawing.result} on={drawing.on} label={t.drawing(drawing.file ?? '')} size={sizeText} />
+      <DrawingView result={drawing.result} on={drawing.on} label={t.drawing(drawing.file ?? '')} size={sizeText} missing={sizeMissing ? missingIn(sizeMissing) : null} />
     </section>
 
     <div class="side">
@@ -178,7 +191,7 @@
                 {@const s = sizeIn(inch)}
                 <button type="button" role="radio" aria-checked={drawing.inch === inch} class:sel={drawing.inch === inch} onclick={() => attempt(setInch, inch)}>
                   {inch ? t.inch : t.millimetres}
-                  {#if s}<span class="mono">{t.size(fmt(s.w), fmt(s.h))}</span>{/if}
+                  {#if s}<span class="mono">{short(s)}</span>{/if}
                 </button>
               {/each}
             </div>
@@ -186,6 +199,7 @@
         {/if}
 
         <SpotList />
+        {#if !drawing.result.parts.length && !drawing.result.missingParts}<p class="how">{t.spots.nothingHow}</p>{/if}
 
         {#if drawing.result.warnings.length}
           <ul class="draw-warnings">
@@ -193,9 +207,9 @@
           </ul>
         {/if}
 
-        {#if facts.items.length && !spotAt()}
+        {#if facts.items.length > 1 && !spotAt()}
         <div class="head">
-          <h3>{facts.items.length > 1 ? t.partsOf(chosen, facts.items.length) : t.parts}</h3>
+          <h3>{t.partsOf(chosen, facts.items.length)}</h3>
           {#if facts.items.length >= MANY}
             <span class="which">
               <Button variant="text" disabled={chosen === facts.items.length} onclick={() => (drawing.on = drawing.on.map(() => true))}>{t.all}</Button>
@@ -209,9 +223,9 @@
               <button type="button" class:on={drawing.on[it.i]} aria-pressed={drawing.on[it.i]} onclick={() => (drawing.on[it.i] = !drawing.on[it.i])}>
                 <span class="check" aria-hidden="true">{drawing.on[it.i] ? '✓' : ''}</span>
                 <span class="what">
-                  <!-- The file name stands above; here the number, as in the picture. -->
-                  <span class="pname">{facts.items.length > 1 ? t.part(it.i + 1) : partName(it.i)}</span>
-                  <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}{#if it.missing}{it.holes ? ', ' : ' · '}<strong>{it.holes ? t.spots.missing(it.missing) : t.spots.missingWhat(it.missing, 0)}</strong>{/if}</span>
+                  <!-- The number, as in the picture. -->
+                  <span class="pname">{t.part(it.i + 1)}</span>
+                  <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}{#if it.missing}{it.holes ? ', ' : ' · '}<strong>{missingIn(it)}</strong>{/if}</span>
                 </span>
               </button>
             </li>
@@ -237,7 +251,7 @@
         {:else}
           <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
         {/if}
-        <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={go}>{m().draw.toSheet}</Button>
+        <Button variant="primary" size="l" stacked state={next.state} why={next.why} warns={next.why === missing} onclick={go}>{m().draw.toSheet}</Button>
       </div>
     </div>
   </div>
@@ -454,6 +468,17 @@
   }
   .psize strong {
     color: var(--warn);
+  }
+  .how {
+    margin: 0;
+    font-size: 14px;
+    color: var(--text-2);
+  }
+  /* Both units the same width, whatever their numbers. */
+  .unit .seg > button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 var(--space-1);
   }
   .notes {
     list-style: none;
