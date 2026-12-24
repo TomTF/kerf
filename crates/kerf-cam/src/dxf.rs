@@ -153,11 +153,23 @@ pub(crate) struct Seg {
     pub b: f64,
 }
 
+impl Seg {
+    /// Straight from end to end.
+    fn length(&self) -> f64 {
+        apart(self.a, self.z)
+    }
+}
+
+fn apart(p: (f64, f64), q: (f64, f64)) -> f64 {
+    (p.0 - q.0).hypot(p.1 - q.1)
+}
+
 #[derive(Default)]
 struct Found {
     /// CHORD in the drawing's unit.
     chord: f64,
-    segs: Vec<Seg>,
+    /// Open lines and curves, each as one piece however many segments it has.
+    pieces: Vec<Vec<Seg>>,
     closed: Vec<Contour>,
     skipped: BTreeMap<String, usize>,
 }
@@ -181,14 +193,24 @@ impl Found {
             self.closed.push(Contour { verts });
             return;
         }
-        for w in verts.windows(2) {
-            self.seg((w[0].x, w[0].y), (w[1].x, w[1].y), w[0].b);
+        let piece: Vec<Seg> = verts
+            .windows(2)
+            .map(|w| Seg {
+                a: (w[0].x, w[0].y),
+                z: (w[1].x, w[1].y),
+                b: w[0].b,
+            })
+            .filter(|s| s.length() > 1e-9)
+            .collect();
+        if !piece.is_empty() {
+            self.pieces.push(piece);
         }
     }
 
     fn seg(&mut self, a: (f64, f64), z: (f64, f64), b: f64) {
-        if (z.0 - a.0).hypot(z.1 - a.1) > 1e-9 {
-            self.segs.push(Seg { a, z, b });
+        let s = Seg { a, z, b };
+        if s.length() > 1e-9 {
+            self.pieces.push(vec![s]);
         }
     }
 
@@ -355,7 +377,9 @@ fn nurbs(
         .windows(2)
         .map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1))
         .sum();
-    let n = ((poly / (25.0 * chord)).ceil() as usize).clamp(16, 4000);
+    // A curve hardly longer than the tolerance needs no more than its shape.
+    let least = if poly < 5.0 * chord { 4 } else { 16 };
+    let n = ((poly / (25.0 * chord)).ceil() as usize).clamp(least, 4000);
     (0..=n)
         .map(|k| {
             let u = u0 + (u1 - u0) * k as f64 / n as f64;
@@ -393,16 +417,44 @@ fn nurbs(
         .collect()
 }
 
-/// Joins segments into closed contours; returns them and the open chains' largest gap.
-fn join(mut segs: Vec<Seg>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
-    let near = |p: (f64, f64), q: (f64, f64)| (p.0 - q.0).hypot(p.1 - q.1) <= tol;
+/// The same way from the other end.
+fn turned(piece: &[Seg]) -> Vec<Seg> {
+    piece
+        .iter()
+        .rev()
+        .map(|s| Seg {
+            a: s.z,
+            z: s.a,
+            b: -s.b,
+        })
+        .collect()
+}
+
+/// Joins pieces (a line, an arc, a whole curve) into closed contours; returns them and the chains
+/// that stay open. The nearest end within `tol` is the neighbour: a drawing can hold curves
+/// shorter than `tol`, and any other end within reach may be the far end of such a curve.
+fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
     let mut closed = Vec::new();
     let mut open = Vec::new();
-    while let Some(first) = segs.pop() {
-        let mut chain = vec![first];
+    while let Some(mut chain) = pieces.pop() {
+        let mut length: f64 = chain.iter().map(Seg::length).sum();
+        let mut other_end_done = false;
         loop {
-            let end = chain.last().unwrap().z;
-            if chain.len() > 1 && near(end, chain[0].a) {
+            let (start, end) = (chain[0].a, chain[chain.len() - 1].z);
+            let next = pieces
+                .iter()
+                .enumerate()
+                .flat_map(|(k, p)| {
+                    [
+                        (apart(p[0].a, end), k, false),
+                        (apart(p[p.len() - 1].z, end), k, true),
+                    ]
+                })
+                .filter(|n| n.0 <= tol)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            // Its own start, unless the chain is itself no longer than the gap.
+            let own = apart(start, end);
+            if own <= tol && length > 4.0 * own && next.is_none_or(|n| own <= n.0) {
                 closed.push(Contour {
                     verts: chain
                         .iter()
@@ -411,19 +463,18 @@ fn join(mut segs: Vec<Seg>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
                 });
                 break;
             }
-            if let Some(k) = segs.iter().position(|s| near(s.a, end)) {
-                chain.push(segs.swap_remove(k));
-            } else if let Some(k) = segs.iter().position(|s| near(s.z, end)) {
-                let s = segs.swap_remove(k);
-                chain.push(Seg {
-                    a: s.z,
-                    z: s.a,
-                    b: -s.b,
-                });
-            } else if chain.len() == 1 && near(chain[0].z, chain[0].a) {
-                break;
+            if let Some((_, k, from_its_end)) = next {
+                let p = pieces.swap_remove(k);
+                length += p.iter().map(Seg::length).sum::<f64>();
+                chain.extend(if from_its_end { turned(&p) } else { p });
+            } else if !other_end_done {
+                chain = turned(&chain);
+                other_end_done = true;
             } else {
-                open.push(chain);
+                // A speck shorter than the tolerance is nothing to cut and nothing to report.
+                if length > tol {
+                    open.push(chain);
+                }
                 break;
             }
         }
@@ -484,17 +535,18 @@ pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
             .map(|v| Vertex::new(v.x * scale, v.y * scale, v.b))
             .collect(),
     };
-    let segs: Vec<Seg> = f
-        .segs
+    let scale_s = |s: &Seg| Seg {
+        a: (s.a.0 * scale, s.a.1 * scale),
+        z: (s.z.0 * scale, s.z.1 * scale),
+        b: s.b,
+    };
+    let pieces: Vec<Vec<Seg>> = f
+        .pieces
         .iter()
-        .map(|s| Seg {
-            a: (s.a.0 * scale, s.a.1 * scale),
-            z: (s.z.0 * scale, s.z.1 * scale),
-            b: s.b,
-        })
+        .map(|p| p.iter().map(scale_s).collect())
         .collect();
     let contours: Vec<Contour> = f.closed.into_iter().map(scale_c).collect();
-    let contours = close_up(segs, contours, &mut warnings);
+    let contours = close_up(pieces, contours, &mut warnings);
     if !f.skipped.is_empty() {
         let list: Vec<String> = f
             .skipped
@@ -525,16 +577,15 @@ pub fn import_in(text: &str, inch: bool) -> Result<DxfImport, String> {
     })
 }
 
-/// Joins loose segments into closed contours (exactly, then across small gaps), adds them to
+/// Joins loose pieces into closed contours (exactly, then across small gaps), adds them to
 /// `contours`, drops contours without area. Reports gaps, open chains and dropped contours.
 pub(crate) fn close_up(
-    segs: Vec<Seg>,
+    pieces: Vec<Vec<Seg>>,
     mut contours: Vec<Contour>,
     warnings: &mut Vec<String>,
 ) -> Vec<Contour> {
-    let (joined, open) = join(segs, JOIN);
+    let (joined, open) = join(pieces, JOIN);
     contours.extend(joined);
-    let open: Vec<Seg> = open.into_iter().flatten().collect();
     let (joined, still_open) = join(open, JOIN_LOOSE);
     if !joined.is_empty() {
         let (n, gap) = (joined.len(), crate::gcode::num(JOIN_LOOSE));
@@ -771,6 +822,65 @@ mod tests {
         let r = import(&dxf(MM, el)).unwrap();
         let a = r.parts[0].shape.outer.area().abs();
         assert!((a - PI * 40.0 * 20.0).abs() / a < 0.002, "{a}");
+    }
+
+    /// Every order the elements can stand in the file.
+    fn orders(items: &[String]) -> Vec<String> {
+        if items.len() < 2 {
+            return vec![items.concat()];
+        }
+        (0..items.len())
+            .flat_map(|k| {
+                let mut rest = items.to_vec();
+                let first = rest.remove(k);
+                orders(&rest).into_iter().map(move |r| first.clone() + &r)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn curves_shorter_than_the_tolerance_are_no_gap() {
+        // Letters from Onshape hold curves of 0.027 mm. Every end meets the next one exactly.
+        let curve = |a: (f64, f64), m: (f64, f64), z: (f64, f64)| {
+            format!(
+                "0\nSPLINE\n70\n8\n71\n2\n72\n6\n73\n3\n40\n0\n40\n0\n40\n0\n40\n1\n40\n1\n40\n1\n\
+                 10\n{}\n20\n{}\n10\n{}\n20\n{}\n10\n{}\n20\n{}\n",
+                a.0, a.1, m.0, m.1, z.0, z.1
+            )
+        };
+        let ents = [
+            line(0.0, 0.0, 2.0, 0.0),
+            line(2.0, 0.0, 2.0, 1.0),
+            curve((2.0, 1.0), (2.0, 1.014), (1.99, 1.023)),
+            curve((1.985, 1.026), (1.988, 1.026), (1.99, 1.023)),
+            line(0.0, 1.0, 1.985, 1.026),
+            line(0.0, 1.0, 0.0, 0.0),
+        ];
+        for order in orders(&ents) {
+            let d = import(&dxf(MM, &order)).unwrap();
+            assert_eq!(d.warnings, Vec::<String>::new());
+            assert_eq!(d.parts.len(), 1);
+            let area = d.parts[0].shape.outer.area().abs();
+            assert!((area - 2.026).abs() < 0.01, "{area}");
+        }
+    }
+
+    #[test]
+    fn an_open_run_counts_once() {
+        let ents = [
+            line(0.0, 0.0, 10.0, 0.0),
+            line(10.0, 0.0, 20.0, 0.0),
+            line(20.0, 0.0, 20.0, 10.0),
+            line(30.0, 10.0, 20.0, 10.0),
+        ];
+        for order in orders(&ents) {
+            let circle = "0\nCIRCLE\n10\n50\n20\n50\n40\n5\n";
+            let d = import(&dxf(MM, &(order + circle))).unwrap();
+            assert_eq!(
+                d.warnings,
+                ["Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"]
+            );
+        }
     }
 
     #[test]
