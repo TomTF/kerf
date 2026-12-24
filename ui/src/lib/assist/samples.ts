@@ -2,11 +2,11 @@
  * The sample parts: descriptions with what the drawing must have. They show how well a model
  * draws before it is trusted with a real part. Written as an operator would say it.
  */
-import type { Lang } from '../i18n/i18n.svelte';
+import type { OwnText } from '../i18n/languages';
 import { sizeOf, type Answer, type Plan, places } from './plan';
 
 export interface Sample {
-  text: Record<Lang, string>;
+  text: OwnText;
   /** Null: something is missing, the model has to ask. */
   want: { w: number; h: number; /** Diameter of each round hole, 0 for one that is not round; in any order. */ holes: number[]; /** Area left of the outline without holes, for shapes a box does not tell apart. */ area?: number } | null;
 }

@@ -19,10 +19,10 @@ describe('language at start', () => {
     expect(detectLang(null, 'de-AT')).toBe('de');
     expect(detectLang(null, 'DE')).toBe('de');
     expect(detectLang(null, 'en-GB')).toBe('en');
-    expect(detectLang(null, 'fr-FR')).toBe('en');
+    expect(detectLang(null, 'xx-XX')).toBe('en');
     expect(detectLang(null, undefined)).toBe('en');
     // Anything else saved (an old or broken value) counts as no choice.
-    expect(detectLang('fr', 'de-DE')).toBe('de');
+    expect(detectLang('xx', 'de-DE')).toBe('de');
   });
 });
 

@@ -155,7 +155,7 @@ impl Default for CamOptions {
 
 /// Warning for a lead-in that touches a neighbouring part.
 fn touches(l: Lang) -> &'static str {
-    l.pick(
+    l.say(
         "Anschnitt berührt ein Nachbarteil, Teile weiter auseinanderlegen",
         "lead-in touches a neighboring part, move the parts further apart",
     )
@@ -319,7 +319,8 @@ fn plan_with(
     improve: bool,
     away: bool,
 ) -> Plan {
-    // Warnings and default names in the program's language: everything a plan says goes with it.
+    // Warnings in the program's language: everything a plan says goes with it. The default names
+    // stand in the G-code too, so they are German or English as its comments (`pick`).
     let l = o.lang;
     let mut warnings = Vec::new();
     // Parts whose way from the sheet edge is long, by name: one warning each, after the loop.
@@ -341,7 +342,7 @@ fn plan_with(
     let sheet: &[(f64, f64)] = o.sheet.as_deref().unwrap_or(&[]);
     if edge && !o.holes_only && sheet.len() < 3 {
         warnings.push(
-            l.pick(
+            l.say(
                 "Blechkante unbekannt: ohne Blech kein Anschnitt an der Kante",
                 "sheet edge unknown: no edge start without a sheet",
             )
@@ -368,7 +369,7 @@ fn plan_with(
             }
             let size = hole_size(h);
             if size < cut.thickness && size > cut.kerf {
-                warnings.push(l.pick(
+                warnings.push(l.say(
                     format!(
                         "{name}: Loch {} ist kleiner als die Blechdicke und wird unsauber, besser bohren",
                         n + 1
@@ -382,7 +383,7 @@ fn plan_with(
             match kerf_offset(h, k) {
                 Offset::Done(pieces) => {
                     if pieces.len() > 1 {
-                        warnings.push(l.pick(
+                        warnings.push(l.say(
                             format!(
                                 "{name}: Loch {} hat eine Engstelle schmaler als die Fuge: wird in {} Stücken geschnitten, die Engstelle bleibt stehen",
                                 n + 1,
@@ -397,7 +398,7 @@ fn plan_with(
                     }
                     holes.push((Some(n), pieces));
                 }
-                Offset::Empty => warnings.push(l.pick(
+                Offset::Empty => warnings.push(l.say(
                     format!(
                         "{name}: Loch {} ist kleiner als die Fuge und wird nicht geschnitten",
                         n + 1
@@ -408,7 +409,7 @@ fn plan_with(
                     ),
                 )),
                 Offset::Wrong => {
-                    wrong.get_or_insert((format!("{} {}", l.pick("Loch", "hole"), n + 1), h));
+                    wrong.get_or_insert((format!("{} {}", l.say("Loch", "hole"), n + 1), h));
                 }
             }
         }
@@ -416,7 +417,7 @@ fn plan_with(
             let (a, b) = (what.0 + 1, what.1.map(|n| n + 1));
             let de = b.map_or("dem Rand".into(), |b| format!("Loch {b}"));
             let en = b.map_or("the edge".into(), |b| format!("hole {b}"));
-            warnings.push(l.pick(
+            warnings.push(l.say(
                 format!(
                     "{name}: Steg zwischen Loch {a} und {de} nur {} mm, schmaler als die Fuge, brennt weg",
                     format!("{web:.1}").replace('.', ",")
@@ -436,7 +437,7 @@ fn plan_with(
             Offset::Done(mut c) => {
                 let outline = c.remove(0).reversed();
                 if !c.is_empty() {
-                    warnings.push(l.pick(
+                    warnings.push(l.say(
                         format!(
                             "{name}: Schlitz schmaler als die Fuge: Innenform wird getrennt geschnitten, der Schlitz bleibt geschlossen"
                         ),
@@ -451,7 +452,7 @@ fn plan_with(
                 Some(outline)
             }
             _ => {
-                wrong.get_or_insert((l.pick("Außenkontur", "outline").into(), &s.outer));
+                wrong.get_or_insert((l.say("Außenkontur", "outline").into(), &s.outer));
                 None
             }
         };
@@ -459,16 +460,16 @@ fn plan_with(
             (None, Some(outline)) => cuts.push(Some(PartCut { holes, outline })),
             (what, _) => {
                 let (what, c) =
-                    what.unwrap_or_else(|| (l.pick("Außenkontur", "outline").into(), &s.outer));
+                    what.unwrap_or_else(|| (l.say("Außenkontur", "outline").into(), &s.outer));
                 let why = if c.to_pline().scan_for_self_intersect() {
-                    l.pick("überkreuzt sich selbst", "crosses itself")
+                    l.say("überkreuzt sich selbst", "crosses itself")
                 } else {
-                    l.pick(
+                    l.say(
                         "nicht berechenbar (winzige Kanten oder Bögen in der Zeichnung?)",
                         "cannot be computed (tiny edges or arcs in the drawing?)",
                     )
                 };
-                warnings.push(l.pick(
+                warnings.push(l.say(
                     format!("{name}: {what} {why}, Teil wird nicht geschnitten"),
                     format!("{name}: {what} {why}, the part is not cut"),
                 ));
@@ -547,10 +548,10 @@ fn plan_with(
                 tp.hole = n;
                 if edge && !drill_start(&mut tp, &outline, &all_holes, o.overburn) {
                     let hole = n.map_or_else(
-                        || l.pick("Innenform", "inner shape").into(),
-                        |n| format!("{} {}", l.pick("Loch", "hole"), n + 1),
+                        || l.say("Innenform", "inner shape").into(),
+                        |n| format!("{} {}", l.say("Loch", "hole"), n + 1),
                     );
-                    warnings.push(l.pick(
+                    warnings.push(l.say(
                         format!(
                             "{}: {hole} ist zu klein für eine Startbohrung ⌀ {} mm und wird nicht geschnitten, besser ganz bohren",
                             names[i],
@@ -567,15 +568,15 @@ fn plan_with(
                 let what = match note {
                     HoleNote::Fine => None,
                     HoleNote::Touches => Some(touches(l)),
-                    HoleNote::NoPierce => Some(l.pick(
+                    HoleNote::NoPierce => Some(l.say(
                         "kein Einstichpunkt im Loch gefunden, Einstich prüfen",
                         "no pierce point found in the hole, check the pierce",
                     )),
                 };
                 if let Some(what) = what {
                     let hole = n.map_or_else(
-                        || l.pick("Innenform", "inner shape").into(),
-                        |n| format!("{} {}", l.pick("Loch", "hole"), n + 1),
+                        || l.say("Innenform", "inner shape").into(),
+                        |n| format!("{} {}", l.say("Loch", "hole"), n + 1),
                     );
                     warnings.push(format!("{}: {hole}: {what}", names[i]));
                 }
@@ -701,7 +702,7 @@ fn plan_with(
                     None => {
                         // Not cut at all: its holes stay too.
                         out.retain(|t: &Toolpath| t.part != i);
-                        warnings.push(l.pick(
+                        warnings.push(l.say(
                             format!(
                                 "{}: kein freier Weg von der Blechkante, Teil wird nicht geschnitten",
                                 names[i]
@@ -735,14 +736,14 @@ fn plan_with(
     for (name, lens) in &long_leads {
         let mm: Vec<String> = lens.iter().map(|v| format!("{}", v.round())).collect();
         warnings.push(if lens.len() == 1 {
-            l.pick(
+            l.say(
                 format!("{name}: Weg von der Blechkante {} mm lang, Teil näher an die Kante legen", mm[0]),
                 format!("{name}: way from the sheet edge {} mm long, move the part nearer the edge", mm[0]),
             )
         } else {
             let n = lens.len();
             let last = mm.len() - 1;
-            l.pick(
+            l.say(
                 format!(
                     "{n} × {name}: Weg von der Blechkante {} und {} mm lang, Teile näher an die Kante legen",
                     mm[..last].join(", "),
