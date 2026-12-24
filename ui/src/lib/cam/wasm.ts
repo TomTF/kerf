@@ -5,6 +5,7 @@
 import init, {
   fontName,
   importDxf,
+  importStudio,
   importSvg,
   initSync,
   nestParts,
@@ -19,7 +20,7 @@ import init, {
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
 import type { Box } from './layout';
-import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, SvgImport, Template, TextOptions } from './types';
+import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, StudioImport, SvgImport, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -69,6 +70,13 @@ export const cam = {
   svg: (text: string, scale: number, choice: SpotChoice = NOTHING): SvgImport => {
     speak();
     const out = JSON.parse(importSvg(text, scale, JSON.stringify(choice))) as SvgImport | { error: string };
+    if ('error' in out) throw new CamError(out.error);
+    return out;
+  },
+  /** The flat parts of an Onshape Part Studio, side by side; `text`: its answers as JSON (onshape/backend.ts). */
+  studio: (text: string): StudioImport => {
+    speak();
+    const out = JSON.parse(importStudio(text)) as StudioImport | { error: string };
     if ('error' in out) throw new CamError(out.error);
     return out;
   },

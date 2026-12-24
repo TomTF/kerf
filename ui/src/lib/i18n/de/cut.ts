@@ -357,6 +357,7 @@ export const cut = {
       sketch: 'Skizze',
       text: 'Schild mit Text',
       dxf: 'Aus Datei',
+      onshape: 'Aus Onshape',
       own: 'Eigene Form',
       holes: 'Nur Löcher',
     },

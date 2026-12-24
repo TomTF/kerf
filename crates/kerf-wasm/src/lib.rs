@@ -160,6 +160,15 @@ pub fn import_svg(text: &str, scale: f64, choice: &str) -> String {
     })
 }
 
+/// The flat parts of a Part Studio, from Onshape's answers `{ parts, bodies, flat }`: as `importDxf`,
+/// each part with `id`, `name`, `thickness` and `bent`; nothing in it is ever open.
+#[wasm_bindgen(js_name = importStudio)]
+pub fn import_studio(input: &str) -> String {
+    run(input, |s: kerf_cam::solid::Studio| {
+        Ok(json!(kerf_cam::solid::import(&s)))
+    })
+}
+
 /// Parts from sketch segments `[{a, z, b}]`: `{ parts, warnings, unit }`.
 #[wasm_bindgen(js_name = sketchShapes)]
 pub fn sketch_shapes(input: &str) -> String {

@@ -9,8 +9,9 @@
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
+  import { sameSheet } from '../lib/cam/file.svelte';
   import { cam } from '../lib/cam/wasm';
-  import { editItem, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
+  import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
 
@@ -35,6 +36,14 @@
     const s = i.source?.kind === 'sketch' ? i.source.sketch : null;
     return s?.holes && i.template.kind === 'custom' ? storedPattern(i.name, i.template.shape, s) : null;
   }
+
+  /** From Onshape and made for another sheet than the one set in Schneiden, as in Zeichnen. */
+  const wrongSheet = $derived.by(() => {
+    if (sel?.source?.kind !== 'onshape') return null;
+    const mm = sel.source.thickness;
+    if (mm === null) return m().onshape.unknown;
+    return sameSheet(mm, plate.thickness) ? null : m().onshape.wrongSheet(fmt(mm), fmt(plate.thickness));
+  });
 
   function kindName(i: LibraryItem): string {
     if (holesOf(i)) return t.kind.holes;
@@ -151,6 +160,7 @@
         <dt>{t.size}</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
         {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>{t.font}</dt><dd>{sel.source.text.fontName}</dd>{/if}
         {#if v}<dt>{t.holes}</dt><dd class="mono">{v.holes}</dd>{/if}
+        {#if sel.source?.kind === 'onshape'}<dt>{m().onshape.thickness}</dt><dd class="mono">{sel.source.thickness === null ? '?' : `${fmt(sel.source.thickness)} mm`}</dd>{/if}
         <dt>{t.saved}</dt><dd>{date(sel.saved)}</dd>
       </dl>
       {#if hp}
@@ -158,7 +168,7 @@
         <Button variant="primary" size="l" onclick={add}>{t.toCut}</Button>
       {:else}
         <NumberField label={t.count} value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
-        <Button variant="primary" size="l" disabled={!v} onclick={add}>{t.toSheet}</Button>
+        <Button variant="primary" size="l" stacked disabled={!v} state={wrongSheet ? 'open' : 'ready'} why={wrongSheet} warns onclick={add}>{t.toSheet}</Button>
       {/if}
       {#if replacing}
         <ConfirmBox label={replacing} oncancel={() => (replacing = null)}>
@@ -170,12 +180,14 @@
         </ConfirmBox>
       {:else}
         <div class="pair">
-          <Button disabled={!editable(sel)} onclick={edit}>{t.edit}</Button>
+          <Button disabled={!editable(sel)} onclick={edit}>{sel.source?.kind === 'onshape' ? m().onshape.fetch : t.edit}</Button>
           <Button onclick={remove}>{t.remove}</Button>
         </div>
       {/if}
       {#if sel.source?.kind === 'dxf'}
         <p class="muted">{t.dxfNote(sel.source.file)}</p>
+      {:else if sel.source?.kind === 'onshape'}
+        <p class="muted">{(editable(sel) ? m().onshape.note : sel.source.from.at.kind === 'w' ? m().onshape.noteAway : m().onshape.noteVersion)(sel.source.from.title || sel.source.from.name)}</p>
       {:else if !editable(sel)}
         <p class="muted">{t.notEditable}</p>
       {/if}

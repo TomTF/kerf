@@ -26,6 +26,7 @@ kerf-thc.workspace = true
 kerf-cam.workspace = true
 kerf-i18n.workspace = true
 kerf-ai.workspace = true
+kerf-onshape.workspace = true
 kerf-phone.workspace = true
 # The credential store of Windows; elsewhere (not released yet) keys last until Kerf closes.
 keyring = { version = "3", default-features = false, features = ["windows-native"] }

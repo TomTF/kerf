@@ -13,6 +13,7 @@ pub mod nest;
 mod order;
 mod route;
 pub mod sketch;
+pub mod solid;
 pub mod svg;
 pub mod table;
 pub mod templates;

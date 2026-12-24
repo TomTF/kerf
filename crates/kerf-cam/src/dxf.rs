@@ -369,7 +369,7 @@ fn read_entity(e: &Entity, polyline: Option<&mut Vec<Vertex>>, f: &mut Found) {
 }
 
 /// Points along a NURBS curve, dense enough for plasma (CHORD tolerance on typical sizes).
-fn nurbs(
+pub(crate) fn nurbs(
     p: usize,
     knots: &[f64],
     weights: &[f64],

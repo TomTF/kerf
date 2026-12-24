@@ -3,6 +3,8 @@
  * localStorage for now (later a file in the app's data folder).
  */
 import { validContour, type Sketch } from '../sketch/model';
+import { onshapeBackend } from '../onshape/backend';
+import { validOrigin, type Origin } from '../onshape/link';
 import type { Template, TextOptions } from './types';
 
 /** Text part as typed: the options and the font, by file key and by the name stored in it. */
@@ -13,7 +15,7 @@ export type TextSource = TextOptions & { font: string | null; fontName?: string 
  * this existed have none and stay as they are.
  */
 /** `dxf`: from a file, DXF or SVG (the name is from when there was only the one). */
-export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string };
+export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string } | { kind: 'onshape'; from: Origin; part: string; /** Of the sheet it is for (mm), null if unknown. */ thickness: number | null };
 
 export interface LibraryItem {
   id: number;
@@ -24,9 +26,9 @@ export interface LibraryItem {
   source?: PartSource;
 }
 
-/** A template, or a sketch or text whose input was saved with it, can be opened in "Zeichnen". */
+/** A template, or a sketch or text whose input was saved with it, can be opened in "Zeichnen"; a part from Onshape is fetched again, unless from a version, which never changes. */
 export function editable(i: LibraryItem): boolean {
-  return i.template.kind !== 'custom' || i.source?.kind === 'sketch' || i.source?.kind === 'text';
+  return i.template.kind !== 'custom' || i.source?.kind === 'sketch' || i.source?.kind === 'text' || (i.source?.kind === 'onshape' && onshapeBackend !== null && i.source.from.at.kind === 'w');
 }
 
 const KEY = 'kerf.library';
@@ -49,6 +51,7 @@ function validSource(s: unknown): PartSource | undefined {
   const p = s as PartSource;
   if (p.kind === 'sketch') return validSketch(p.sketch) ? p : undefined;
   if (p.kind === 'text') return validText(p.text) ? p : undefined;
+  if (p.kind === 'onshape') return validOrigin(p.from) && typeof p.part === 'string' && (p.thickness === null || num(p.thickness)) ? p : undefined;
   return p.kind === 'dxf' ? p : undefined;
 }
 

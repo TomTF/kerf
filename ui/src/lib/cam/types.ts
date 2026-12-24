@@ -216,6 +216,20 @@ export interface SvgImport extends Import, DrawingRest {
   mmScale: number | null;
 }
 
+/** A flat part of an Onshape Part Studio (kerf-cam, solid.rs). */
+export interface StudioPart extends ImportedPart {
+  id: string;
+  name: string;
+  /** Of the sheet (mm); null if the part does not say. */
+  thickness: number | null;
+  /** The flat pattern of a bent sheet. */
+  bent: boolean;
+}
+
+export interface StudioImport extends Import, DrawingRest {
+  parts: StudioPart[];
+}
+
 /** A sketch segment from `a` to `z`; `b` is the bulge (0 = line). */
 export interface SketchSeg {
   a: [number, number];

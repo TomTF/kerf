@@ -3,6 +3,7 @@
  * lose the numbers typed in.
  */
 import type { Sketch } from '../sketch/model';
+import { onshape } from '../onshape/onshape.svelte';
 import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
 import type { Import, Template, TemplateKind, TextOptions } from './types';
@@ -92,7 +93,11 @@ export function editItem(i: LibraryItem): boolean {
   if (i.template.kind !== 'custom') editTemplate(i.template, i.name);
   else if (i.source?.kind === 'sketch') editSketch(i.source.sketch, i);
   else if (i.source?.kind === 'text') editText(i.source.text, i);
-  else return false;
+  else if (i.source?.kind === 'onshape') {
+    draw.mode = 'file';
+    onshape.open = true;
+    void onshape.get(i.source.from, { id: i.source.part, name: i.name });
+  } else return false;
   return true;
 }
 

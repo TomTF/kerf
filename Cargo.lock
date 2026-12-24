@@ -1719,6 +1719,7 @@ dependencies = [
  "kerf-cam",
  "kerf-fluidnc",
  "kerf-i18n",
+ "kerf-onshape",
  "kerf-phone",
  "kerf-sim",
  "kerf-thc",
@@ -1777,6 +1778,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "kerf-onshape"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

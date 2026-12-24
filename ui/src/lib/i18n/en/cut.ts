@@ -306,6 +306,7 @@ export const cut: typeof German = {
       sketch: 'Sketch',
       text: 'Sign with text',
       dxf: 'From file',
+      onshape: 'From Onshape',
       own: 'Custom shape',
       holes: 'Holes only',
     },

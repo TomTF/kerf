@@ -3,6 +3,7 @@ import { machine } from './machine';
 import { cut } from './cut';
 import { draw } from './draw';
 import { assist } from './assist';
+import { onshape } from './onshape';
 
 /**
  * German texts: the source. The English ones (en/) have the same shape (type `Messages`), so TypeScript reports a
@@ -15,6 +16,7 @@ export const de = {
   ...cut,
   ...draw,
   ...assist,
+  ...onshape,
   common: {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',
@@ -63,6 +65,7 @@ export const de = {
       theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
       language: { title: 'Sprache', text: 'Gilt sofort, auch für die Kommentare im G-Code.' },
       assist: { title: 'KI-Unterstützung', text: 'Zeichnet Vorschläge aus deiner Beschreibung. Fährt nie die Maschine.' },
+      onshape: { title: 'Onshape', text: 'Holt flache Teile aus deinen Onshape-Dokumenten.' },
     },
     /** In the list, for a THC or a laser crosshair the machine has not. */
     none: 'Nicht vorhanden',

@@ -1,0 +1,237 @@
+//! Against a stand-in server: what goes out, and what is made of the answer. The shape of the
+//! documents and tabs is that of the example document in Onshape's own guide, read 24.12.2026.
+
+use axum::extract::{Request, State as Ax};
+use axum::http::StatusCode;
+use axum::response::IntoResponse;
+use axum::{Json, Router};
+use kerf_onshape::{Key, Kind, Onshape, State, Tab};
+use serde_json::{Value, json};
+use std::sync::{Arc, Mutex};
+
+const DOC: &str = "e60c4803eaf2ac8be492c18e";
+const WS: &str = "d2558da712764516cc9fec62";
+const TAB: &str = "6bed6b43463f6a46a37b4a22";
+
+type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
+type Reply = fn(&str) -> (u16, Value);
+
+/// Answers every request with `reply(path and query)`, and keeps what was asked.
+async fn server(reply: Reply) -> (Onshape, Seen) {
+    let seen = Seen::default();
+    let app = Router::new()
+        .fallback(move |Ax(seen): Ax<Seen>, r: Request| async move {
+            let at = r.uri().path_and_query().unwrap().to_string();
+            let auth = r.headers().get("authorization");
+            let auth = auth.map(|a| a.to_str().unwrap().to_owned());
+            let (status, body) = reply(&at);
+            seen.lock().unwrap().push((at, auth));
+            (StatusCode::from_u16(status).unwrap(), Json(body)).into_response()
+        })
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let key = Key::new(" acc \n", "sec").unwrap();
+    (Onshape::new(key).unwrap().at(&at), seen)
+}
+
+fn doc(id: &str, name: &str) -> Value {
+    json!({ "jsonType": "document", "id": id, "name": name, "modifiedAt": "2026-12-20T10:00:00.000+00:00",
+        "defaultWorkspace": { "type": "workspace", "id": WS, "name": "Main" } })
+}
+
+#[tokio::test]
+async fn documents_come_with_the_key_and_the_last_changed_first() {
+    let (o, seen) = server(|_| {
+        (200, json!({ "items": [doc(DOC, "Halter"), { "jsonType": "folder", "id": DOC, "name": "Ordner" }], "next": "https://cad.onshape.com/api/v17/documents?offset=20" }))
+    })
+    .await;
+    let a = o.documents("Halter & Co", 20).await.unwrap();
+    assert_eq!(a.calls, 1);
+    assert!(a.value.more);
+    assert_eq!(a.value.documents.len(), 1);
+    assert_eq!(a.value.documents[0].workspace, WS);
+    let s = seen.lock().unwrap();
+    assert_eq!(
+        s[0].0,
+        "/documents?filter=0&sortColumn=modifiedAt&sortOrder=desc&limit=20&offset=20&q=Halter+%26+Co"
+    );
+    // base64 of "acc:sec"
+    assert_eq!(s[0].1.as_deref(), Some("Basic YWNjOnNlYw=="));
+}
+
+#[tokio::test]
+async fn tabs_are_the_part_studios_and_a_link_without_a_state_costs_one_call_more() {
+    let reply: Reply = |at| {
+        if at.contains("elements") {
+            (
+                200,
+                json!([
+                    { "id": TAB, "name": "CRANK", "elementType": "PARTSTUDIO" },
+                    { "id": WS, "name": "ENGINE", "elementType": "ASSEMBLY" },
+                ]),
+            )
+        } else {
+            (200, doc(DOC, "Motor"))
+        }
+    };
+    let (o, seen) = server(reply).await;
+    let a = o.tabs(DOC, None).await.unwrap();
+    assert_eq!((a.calls, a.value.document.as_deref()), (2, Some("Motor")));
+    assert_eq!(
+        a.value.tabs,
+        [Tab {
+            id: TAB.into(),
+            name: "CRANK".into()
+        }]
+    );
+    assert_eq!(
+        seen.lock().unwrap()[1].0,
+        format!("/documents/d/{DOC}/w/{WS}/elements?elementType=PARTSTUDIO")
+    );
+    let at = State {
+        kind: "v".into(),
+        id: WS.into(),
+    };
+    assert_eq!(o.tabs(DOC, Some(at)).await.unwrap().calls, 1);
+    assert_eq!(
+        seen.lock().unwrap()[2].0,
+        format!("/documents/d/{DOC}/v/{WS}/elements?elementType=PARTSTUDIO")
+    );
+}
+
+fn main_ws() -> State {
+    State {
+        kind: "w".into(),
+        id: WS.into(),
+    }
+}
+
+#[tokio::test]
+async fn flat_patterns_are_asked_for_only_if_there_are_any() {
+    let plain: Reply = |at| {
+        if at.starts_with("/parts") {
+            (200, json!([{ "partId": "JHD", "isFlattenedBody": false }]))
+        } else {
+            (200, json!({ "bodies": [{ "id": "JHD" }] }))
+        }
+    };
+    let (o, seen) = server(plain).await;
+    let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
+    assert_eq!((a.calls, &a.value["flat"]), (2, &Value::Null));
+    assert_eq!(
+        seen.lock().unwrap()[1].0,
+        format!("/partstudios/d/{DOC}/w/{WS}/e/{TAB}/bodydetails")
+    );
+
+    let bent: Reply = |at| match at {
+        a if a.starts_with("/parts/") => (
+            200,
+            json!([{ "partId": "JHD" }, { "partId": "JH+", "isFlattenedBody": true, "unflattenedPartId": "JHD" }]),
+        ),
+        a if a.contains("partIds") => (200, json!({ "bodies": [{ "id": "JH+" }] })),
+        _ => (200, json!({ "bodies": [{ "id": "JHD" }] })),
+    };
+    let (o, seen) = server(bent).await;
+    let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
+    assert_eq!(
+        (a.calls, &a.value["flat"]["bodies"][0]["id"]),
+        (3, &json!("JH+"))
+    );
+    assert!(
+        seen.lock().unwrap()[2]
+            .0
+            .ends_with("bodydetails?partIds=JH%2B&includeSurfaces=true")
+    );
+
+    // Without the pattern the rest is still there.
+    let refused: Reply = |at| match at {
+        a if a.starts_with("/parts/") => (
+            200,
+            json!([{ "partId": "JHD" }, { "partId": "JH+", "isFlattenedBody": true }]),
+        ),
+        a if a.contains("partIds") => (400, json!({ "message": "no" })),
+        _ => (200, json!({ "bodies": [{ "id": "JHD" }] })),
+    };
+    let (o, _) = server(refused).await;
+    let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
+    assert_eq!((a.calls, &a.value["flat"]), (2, &Value::Null));
+}
+
+#[tokio::test]
+async fn refusals_say_what_to_do() {
+    let cases: [(Reply, Kind); 7] = [
+        (
+            |_| {
+                (
+                    401,
+                    json!({ "message": "Unauthenticated API request", "status": 401 }),
+                )
+            },
+            Kind::Key,
+        ),
+        (|_| (402, json!({})), Kind::Limit),
+        (|_| (403, json!({})), Kind::Access),
+        (|_| (404, json!({})), Kind::Gone),
+        (|_| (429, json!({})), Kind::Busy),
+        (|_| (500, json!({ "message": "x" })), Kind::Server),
+        // Never followed: the key would go along.
+        (|_| (302, json!({})), Kind::Server),
+    ];
+    for (reply, kind) in cases {
+        let (o, _) = server(reply).await;
+        assert_eq!(o.documents("", 0).await.unwrap_err().kind, kind);
+    }
+    let nobody = Onshape::new(Key::new("a", "b").unwrap())
+        .unwrap()
+        .at("http://127.0.0.1:1");
+    assert_eq!(
+        nobody.documents("", 0).await.unwrap_err().kind,
+        Kind::Offline
+    );
+}
+
+/// What stands in a link goes into the address only if it is an id.
+#[tokio::test]
+async fn nothing_but_ids_goes_into_an_address() {
+    let (o, seen) = server(|_| (200, json!([]))).await;
+    for bad in [
+        "",
+        "..",
+        "e60c4803eaf2ac8be492c18",
+        "e60c4803eaf2ac8be492c1/e",
+        "e60c4803eaf2ac8be492c18e?x",
+    ] {
+        assert_eq!(
+            o.tabs(bad, Some(main_ws())).await.unwrap_err().kind,
+            Kind::Gone
+        );
+        assert_eq!(
+            o.studio(DOC, &main_ws(), bad).await.unwrap_err().kind,
+            Kind::Gone
+        );
+    }
+    let odd = State {
+        kind: "x".into(),
+        id: WS.into(),
+    };
+    assert_eq!(o.tabs(DOC, Some(odd)).await.unwrap_err().kind, Kind::Gone);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_key_is_kept_as_one_line() {
+    let k = Key::new("acc", "sec").unwrap();
+    assert_eq!(Key::parse(&k.joined()), Ok(k));
+    for (a, s) in [
+        ("", "x"),
+        ("x", " "),
+        ("a b", "x"),
+        ("a:b", "x"),
+        ("a", "ü"),
+    ] {
+        assert_eq!(Key::new(a, s).unwrap_err().kind, Kind::Key);
+    }
+    assert!(Key::parse("ohne").is_err());
+}

@@ -397,7 +397,7 @@ struct Pen {
 }
 
 /// Bulge of the arc from `a` over `mid` to `z`: tan of a quarter of its sweep.
-fn bulge(a: P, mid: P, z: P) -> f64 {
+pub(crate) fn bulge(a: P, mid: P, z: P) -> f64 {
     let (dx, dy) = (z.0 - a.0, z.1 - a.1);
     let l2 = dx * dx + dy * dy;
     if l2 == 0.0 {
