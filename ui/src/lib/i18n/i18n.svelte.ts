@@ -3,24 +3,20 @@
  * a component or a `$derived` that calls it follows a switch, and plain .ts logic (checks,
  * preflight) can call it without the language passed in. See README.md in this folder.
  */
-import { de, type Messages } from './de';
-import { en } from './en';
+import type { Messages } from './de';
+import { LANGS, LANGUAGES, type Lang, type Language, type OwnText } from './languages';
 
-export type Lang = 'de' | 'en';
-export const LANGS: readonly Lang[] = ['de', 'en'];
-/** Each language named in itself, so a reader finds theirs whatever is shown. */
-export const LANG_NAMES: Record<Lang, string> = { de: 'Deutsch', en: 'English' };
+export { LANGS, type Lang };
 /** The operator's choice; without one the system language decides. */
 export const LANG_KEY = 'kerf.lang';
 
-const MESSAGES: Record<Lang, Messages> = { de, en };
+const isLang = (v: unknown): v is Lang => (LANGS as readonly unknown[]).includes(v);
 
-const isLang = (v: unknown): v is Lang => v === 'de' || v === 'en';
-
-/** The saved choice, else German for a German system and English for any other. */
+/** The saved choice, else the language of the system, else English. */
 export function detectLang(saved: string | null, system: string | undefined): Lang {
   if (isLang(saved)) return saved;
-  return system?.toLowerCase().startsWith('de') ? 'de' : 'en';
+  const own = system?.toLowerCase().split('-')[0];
+  return isLang(own) ? own : 'en';
 }
 
 function savedLang(): string | null {
@@ -31,7 +27,7 @@ function savedLang(): string | null {
   }
 }
 
-/** At start: `?lang=en|de` (browser preview, screenshots; not saved), else as detectLang says. */
+/** At start: `?lang=en` (browser preview, screenshots; not saved), else as detectLang says. */
 function startLang(): Lang {
   const param = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lang');
   if (isLang(param)) return param;
@@ -46,7 +42,17 @@ export const locale = new Locale();
 
 /** The texts of the current language. */
 export function m(): Messages {
-  return MESSAGES[locale.lang];
+  return language().messages;
+}
+
+/** The current language with what goes with it: its name, its decimal sign. */
+export function language(): Language {
+  return LANGUAGES[locale.lang];
+}
+
+/** A text kept beside its data, in the current language; English where it has none of its own. */
+export function own(text: OwnText): string {
+  return text[locale.lang] ?? text.en;
 }
 
 /**

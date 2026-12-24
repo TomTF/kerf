@@ -6,8 +6,8 @@
 //! become short line segments. Everything else (text, dimensions, hatches, blocks) is skipped
 //! and named in the warnings.
 
+use crate::Shape;
 use crate::geom::{Contour, Vertex};
-use crate::{Lang, Shape};
 use kerf_i18n::pick;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -552,16 +552,19 @@ pub(crate) fn close_up(
     contours.extend(joined);
     if !still_open.is_empty() {
         let n = still_open.len();
-        warnings.push(match (n, kerf_i18n::lang()) {
-            (1, Lang::De) => {
-                "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht"
-                    .into()
-            }
-            (1, Lang::En) => "An open polyline is not cut: its ends do not meet".into(),
-            (n, Lang::De) => format!(
-                "{n} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht"
-            ),
-            (n, Lang::En) => format!("{n} open polylines are not cut: their ends do not meet"),
+        warnings.push(if n == 1 {
+            pick(
+                "Ein offener Linienzug wird nicht geschnitten: seine Enden treffen sich nicht",
+                "An open polyline is not cut: its ends do not meet",
+            )
+            .into()
+        } else {
+            pick(
+                format!(
+                    "{n} offene Linienzüge werden nicht geschnitten: ihre Enden treffen sich nicht"
+                ),
+                format!("{n} open polylines are not cut: their ends do not meet"),
+            )
         });
     }
     // Drop contours without area (e.g. a line drawn twice).

@@ -1,5 +1,5 @@
 /**
- * English texts. Same shape as de.ts (the source); TypeScript reports a missing or extra text.
+ * English texts. Same shape as the German ones (de/, the source); TypeScript reports a missing or extra text.
  * Short and plain, the way an operator at the machine says it. One term per thing:
  *
  *   Zeichnen = Draw             Schneiden = Cut               Maschine = Machine
@@ -23,19 +23,19 @@
  * German "du" becomes plain "you". Keep a text about as long as the German one: the layout is
  * made for it.
  */
-import type { Messages } from './de';
-import { jobEn } from './areas/job.en';
-import { machineEn } from './areas/machine.en';
-import { cutEn } from './areas/cut.en';
-import { drawEn } from './areas/draw.en';
-import { assistEn } from './areas/assist.en';
+import type { Messages } from '../de';
+import { job } from './job';
+import { machine } from './machine';
+import { cut } from './cut';
+import { draw } from './draw';
+import { assist } from './assist';
 
 export const en: Messages = {
-  ...jobEn,
-  ...machineEn,
-  ...cutEn,
-  ...drawEn,
-  ...assistEn,
+  ...job,
+  ...machine,
+  ...cut,
+  ...draw,
+  ...assist,
   common: {
     cancel: 'Cancel',
     apply: 'Apply',

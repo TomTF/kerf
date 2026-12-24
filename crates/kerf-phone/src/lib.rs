@@ -251,7 +251,7 @@ async fn guard(ConnectInfo(from): ConnectInfo<SocketAddr>, req: Request, next: N
 }
 
 async fn page() -> impl IntoResponse {
-    let html = include_str!("../page/index.html").replace("{{lang}}", kerf_i18n::pick("de", "en"));
+    let html = include_str!("../page/index.html").replace("{{lang}}", kerf_i18n::lang().code());
     ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], html)
 }
 

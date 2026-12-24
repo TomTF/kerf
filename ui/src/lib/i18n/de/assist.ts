@@ -1,4 +1,4 @@
-/** German texts for: KI-Unterstützung (Einstellungen) and "Teil beschreiben" in the sketch. Spread into de.ts; the English twin is assist.en.ts. */
+/** German texts for: KI-Unterstützung (Einstellungen) and "Teil beschreiben" in the sketch. Spread into de.ts; the English twin is en/assist.ts. */
 import type { Field, ShapeKind } from '../../assist/plan';
 import type { FailureKind, Provider } from '../../assist/backend';
 
@@ -39,7 +39,7 @@ const failure: Record<Exclude<FailureKind, 'cancelled'>, (who: string) => string
   store: () => 'Windows gibt den Schlüsselspeicher nicht frei.',
 };
 
-export const assistDe = {
+export const assist = {
   assist: {
     names,
     what,

@@ -1,4 +1,5 @@
 /** Mirrors of the kerf-cam types (crates/kerf-cam), as JSON crosses the WASM boundary. */
+import type { Lang } from '../i18n/languages';
 
 /** Bulge: 0 = line to the next vertex, else tan(sweep / 4), positive counter-clockwise. */
 export interface Vertex {
@@ -70,7 +71,7 @@ export interface CamOptions {
    * Language of the G-code comments, plan warnings, default part names and errors. Not stored
    * with the other options and not part of the sheet's fingerprint: a switch changes no job.
    */
-  lang?: 'de' | 'en';
+  lang?: Lang;
   /**
    * A hole pattern ("Nur Löcher"): only the holes are cut, the outline stands for the drawing's
    * extent. Set for that one plan, never stored.

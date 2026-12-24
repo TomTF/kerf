@@ -15,7 +15,7 @@ mod machine;
 mod phone;
 mod thc;
 
-/// Language of the messages from here on: `{ lang: "de" | "en" }`.
+/// Language of the messages from here on, by its code: `{ lang: "de" }`.
 #[tauri::command]
 fn set_language(lang: kerf_i18n::Lang) {
     kerf_i18n::set(lang);

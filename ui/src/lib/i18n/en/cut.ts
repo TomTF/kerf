@@ -1,10 +1,10 @@
 import { fittedEn as fitted, type Fitting } from '../fitting';
-import type { cutDe } from './cut.de';
+import type { cut as German } from '../de/cut';
 
 const two = (n: number) => String(n).padStart(2, '0');
 
-/** English texts for: Cut view, sheet dialog, plate, sheet view, library. Same shape as cut.de.ts. */
-export const cutEn: typeof cutDe = {
+/** English texts for: Cut view, sheet dialog, plate, sheet view, library. Same shape as de/cut.ts. */
+export const cut: typeof German = {
   cut: {
     /** Year first: no doubt which number is the month. */
     day: (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`,

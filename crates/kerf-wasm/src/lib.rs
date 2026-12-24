@@ -28,10 +28,10 @@ fn run<T: for<'de> Deserialize<'de>>(
     out.to_string()
 }
 
-/// Language of the messages: `"de"` or `"en"`; anything else is German.
+/// Language of the messages, by its code; English for one there is no file for.
 #[wasm_bindgen(js_name = setLanguage)]
 pub fn set_language(lang: &str) {
-    kerf_i18n::set(if lang == "en" { Lang::En } else { Lang::De });
+    kerf_i18n::set(Lang::of(lang));
 }
 
 /// `Template` → `Shape`.
@@ -58,14 +58,14 @@ pub fn plan_job(input: &str) -> String {
             return Err(j
                 .options
                 .lang
-                .pick("Keine Teile auf der Tafel", "No parts on the sheet")
+                .say("Keine Teile auf der Tafel", "No parts on the sheet")
                 .into());
         }
         if !j.options.machine.usable() {
             return Err(j
                 .options
                 .lang
-                .pick(
+                .say(
                     "Maschinenprofil mit ungültigen Achswerten",
                     "Machine profile with invalid axis values",
                 )
@@ -232,11 +232,9 @@ mod tests {
             let de = gcode(job(de));
             assert!(de.contains("(THC-Soll: "), "{de}");
         }
-        let wrong = job(json!({ "lang": "fr" }));
-        assert!(
-            wrong["error"].as_str().unwrap().contains("unknown variant"),
-            "{wrong}"
-        );
+        // A language of the UI beyond the two: the program is in English.
+        let other = gcode(job(json!({ "lang": "xx" })));
+        assert_eq!(other, en);
     }
 
     #[test]
