@@ -1,4 +1,4 @@
-import type { drawDe, PlacedWhat } from './draw.de';
+import type { draw as German, PlacedWhat } from '../de/draw';
 
 /** One and many of what was placed. */
 const NOUN: Record<PlacedWhat, [string, string]> = {
@@ -10,8 +10,8 @@ const NOUN: Record<PlacedWhat, [string, string]> = {
 
 const q = (s: string) => `"${s}"`;
 
-/** English texts for: Draw: sketch, text, file, templates, catalog. Same shape as draw.de.ts. */
-export const drawEn: typeof drawDe = {
+/** English texts for: Draw: sketch, text, file, templates, catalog. Same shape as de/draw.ts. */
+export const draw: typeof German = {
   draw: {
     modes: {
       label: 'Kind of drawing',

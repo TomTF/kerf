@@ -1,20 +1,20 @@
-import { jobDe } from './areas/job.de';
-import { machineDe } from './areas/machine.de';
-import { cutDe } from './areas/cut.de';
-import { drawDe } from './areas/draw.de';
-import { assistDe } from './areas/assist.de';
+import { job } from './job';
+import { machine } from './machine';
+import { cut } from './cut';
+import { draw } from './draw';
+import { assist } from './assist';
 
 /**
- * German texts: the source. en.ts has the same shape (type `Messages`), so TypeScript reports a
+ * German texts: the source. The English ones (en/) have the same shape (type `Messages`), so TypeScript reports a
  * missing or extra text there. Nested by area; a text with values is a function, plurals included.
- * Decimals come in formatted (see format.ts), counts as numbers. How to add texts: README.md.
+ * Decimals come in formatted (see format.ts), counts as numbers. How to add texts: ../README.md.
  */
 export const de = {
-  ...jobDe,
-  ...machineDe,
-  ...cutDe,
-  ...drawDe,
-  ...assistDe,
+  ...job,
+  ...machine,
+  ...cut,
+  ...draw,
+  ...assist,
   common: {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',

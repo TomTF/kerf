@@ -2,11 +2,11 @@
  * Numbers as the current language writes them: `446,15` in German, `446.15` in English. No
  * thousands separator: `1500` stays `1500`, so a German reader never takes `1,500` for 1,5.
  */
-import { locale } from './i18n.svelte';
+import { language } from './i18n.svelte';
 
 /** The decimal sign of the current language. */
 export function decimalSign(): ',' | '.' {
-  return locale.lang === 'de' ? ',' : '.';
+  return language().decimal;
 }
 
 /** Rounded to at most `max` decimals, without trailing zeros: 2.5 → `2,5` / `2.5`. */

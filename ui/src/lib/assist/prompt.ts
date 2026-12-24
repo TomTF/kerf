@@ -3,10 +3,8 @@
  * for in the language of the app. The form itself goes along twice: as a schema where the provider
  * takes one, and in words here for those that do not.
  */
-import type { Lang } from '../i18n/i18n.svelte';
+import { LANGUAGES, type Lang } from '../i18n/languages';
 import type { Plan } from './plan';
-
-const LANGUAGE: Record<Lang, string> = { de: 'German (informal "du")', en: 'English' };
 
 /** What goes with the rules when there is a photo: the numbers in it are for the operator to check, so none may be put right in silence. */
 const PHOTO = `
@@ -63,7 +61,7 @@ Rules:
 6. All cutouts lie inside the outline and do not touch each other or the edge.
 7. If the text does not describe a part, ask what it should be.
 8. "name" is a short name for the part, at most 3 words.
-Write question, answers, name, label, reason and missing in ${LANGUAGE[lang]}.
+Write question, answers, name, label, reason and missing in ${LANGUAGES[lang].ai}.
 
 Example. Description: "Flange 200, bore 60, 6 holes for M12 on 150"
 {"question":"","answers":[],"name":"Flange 200","outline":{"kind":"circle","x":0,"y":0,"width":0,"height":0,"diameter":200,"corner":0,"angle":0,"points":[],"repeat":{"kind":"none","count":1,"columns":1,"rows":1,"dx":0,"dy":0,"diameter":0,"start":0,"skip":[]}},"cutouts":[{"kind":"circle","x":0,"y":0,"width":0,"height":0,"diameter":60,"corner":0,"angle":0,"points":[],"repeat":{"kind":"none","count":1,"columns":1,"rows":1,"dx":0,"dy":0,"diameter":0,"start":0,"skip":[]}},{"kind":"circle","x":0,"y":0,"width":0,"height":0,"diameter":13.5,"corner":0,"angle":0,"points":[],"repeat":{"kind":"circle","count":6,"columns":1,"rows":1,"dx":0,"dy":0,"diameter":150,"start":0,"skip":[]}}],"assumptions":[{"label":"Holes","reason":"clearance for M12","shape":2,"field":"diameter"},{"label":"200 is the outside","reason":"not the nominal size","shape":0,"field":"diameter"},{"label":"First hole","reason":"at the top","shape":2,"field":"start"}],"missing":[]}`;
