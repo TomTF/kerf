@@ -1,20 +1,22 @@
 <script lang="ts">
   /**
-   * Zeichnen › Datei, from Onshape: the documents (or a link), then the Part Studios of one. A tap
-   * on a Part Studio fetches its flat parts, and the drawing takes this place.
+   * Zeichnen › Datei, from Onshape: the documents (or a link), then the Part Studios of one, each
+   * with Onshape's picture. A tap on a Part Studio fetches its parts (OnshapeParts.svelte).
    */
   import Button from '../../lib/components/Button.svelte';
   import OnshapeFailure from './OnshapeFailure.svelte';
+  import OnshapePicture from './OnshapePicture.svelte';
   import LinkState from '../../lib/components/LinkState.svelte';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { nav } from '../../lib/nav.svelte';
-  import { onshape } from '../../lib/onshape/onshape.svelte';
+  import { called } from '../../lib/onshape/link';
+  import { onshape, type Recent } from '../../lib/onshape/onshape.svelte';
 
   let { onfile, error }: { onfile: () => void; /** Why the file chosen here cannot be read. */ error: string | null } = $props();
 
   const t = $derived(m().onshape);
   let text = $state('');
-  const settings = () => (nav.settings = 'onshape');
+  const settings = () => (nav.settings = 'interfaces');
 
   function date(iso: string): string {
     const d = new Date(iso);
@@ -37,13 +39,16 @@
     text = '';
     void onshape.documents('');
   }
+  /** Under a Part Studio fetched before: its document, or its own name where that one stands above. */
+  const besides = (r: Recent) => (!r.title ? '' : called(r) === r.title ? (r.name === r.title ? '' : r.name) : r.title);
   const waiting = $derived(onshape.busy === 'studio' ? t.fetching : onshape.busy && onshape.busy !== 'more' ? t.loading : null);
 </script>
 
-{#snippet row(name: string, note: string, run: () => void)}
+{#snippet tile(name: string, note: string, picture: string | null | undefined, run: () => void)}
   <li>
     <button type="button" disabled={onshape.busy !== null && onshape.busy !== 'more'} onclick={run}>
-      <span class="name">{name}</span>{#if note}<span class="note">{note}</span>{/if}<span class="go" aria-hidden="true">›</span>
+      <span class="pic"><OnshapePicture address={picture} /></span>
+      <span class="words"><span class="name">{name}</span>{#if note}<span class="note">{note}</span>{/if}</span>
     </button>
   </li>
 {/snippet}
@@ -63,24 +68,14 @@
     {:else if onshape.hint === undefined}
       {#if onshape.failure}<OnshapeFailure />{/if}
     {:else}
-      <form onsubmit={(e) => (e.preventDefault(), void onshape.search(text))}>
-        <input bind:value={text} aria-label={t.search} placeholder={t.searchHint} spellcheck="false" autocomplete="off" />
-        <Button type="submit" disabled={!text.trim() || onshape.busy !== null}>{t.go}</Button>
-      </form>
-
-      <!-- Its room is always there, so the rows below do not move under the finger. -->
-      <div class="tell">
-        {#if waiting}
-          <div class="wait" role="status"><LinkState text={waiting} tone="busy" /><Button variant="text" onclick={() => onshape.stop()}>{m().common.cancel}</Button></div>
-        {:else if onshape.failure}
-          <OnshapeFailure />
-        {:else if onshape.nothing}
-          <div class="none" role="status">
-            <p><strong>{t.nothing(onshape.nothing.name)}</strong> {t.nothingHow}</p>
-            {#each onshape.nothing.why as w (w)}<p>{w}</p>{/each}
-          </div>
-        {/if}
+      <div class="ask">
+        <form onsubmit={(e) => (e.preventDefault(), void onshape.search(text))}>
+          <input bind:value={text} aria-label={t.search} placeholder={t.searchHint} spellcheck="false" autocomplete="off" />
+          <Button type="submit" disabled={!text.trim() || onshape.busy !== null}>{t.go}</Button>
+        </form>
+        {#if waiting}<div class="wait" role="status"><LinkState text={waiting} tone="busy" /><Button variant="text" onclick={() => onshape.stop()}>{m().common.cancel}</Button></div>{/if}
       </div>
+      {#if !waiting && onshape.failure}<OnshapeFailure />{/if}
 
       <div class="lists">
         {#if onshape.document}
@@ -90,14 +85,14 @@
           </div>
           {#if onshape.otherTab && d.tabs.length}<p class="say">{t.otherTab}</p>{/if}
           {#if d.tabs.length}
-            <ul>{#each d.tabs as x (x.id)}{@render row(x.name, '', () => onshape.openTab(x))}{/each}</ul>
+            <ul>{#each d.tabs as x (x.id)}{@render tile(x.name, '', x.picture, () => onshape.openTab(x))}{/each}</ul>
           {:else}
             <p class="say">{t.noStudios}</p>
           {/if}
         {:else}
           {#if onshape.recent.length && !onshape.found?.find}
             <div class="head"><h3>{t.recent}</h3></div>
-            <ul>{#each onshape.recent as r (`${r.document}${r.at.id}${r.tab}`)}{@render row(r.title || r.name, r.title ? r.name : '', () => onshape.get(r))}{/each}</ul>
+            <ul class="low">{#each onshape.recent as r (`${r.document}${r.at.id}${r.tab}`)}{@render tile(called(r), besides(r), r.picture, () => onshape.get(r))}{/each}</ul>
           {/if}
           {#if onshape.found}
             {@const f = onshape.found}
@@ -106,7 +101,7 @@
               <Button variant="text" disabled={onshape.busy !== null} onclick={all}>{f.find ? t.all : t.refresh} ›</Button>
             </div>
             {#if f.documents.length}
-              <ul>{#each f.documents as x (x.id)}{@render row(x.name, date(x.modified), () => onshape.openDocument(x))}{/each}</ul>
+              <ul>{#each f.documents as x (x.id)}{@render tile(x.name, date(x.modified), x.picture, () => onshape.openDocument(x))}{/each}</ul>
             {:else}
               <p class="say">{f.find ? t.noneFound(f.find) : t.none}</p>
             {/if}
@@ -125,12 +120,10 @@
     flex: 1;
     min-height: 0;
     display: flex;
-    justify-content: center;
-    margin: var(--space-4) var(--space-6) var(--space-5);
+    margin: var(--space-3) var(--space-6) 0;
   }
   .in {
     width: 100%;
-    max-width: 680px;
     min-height: 0;
     display: flex;
     flex-direction: column;
@@ -171,7 +164,15 @@
     font-weight: 600;
     color: var(--text-muted);
   }
+  .ask {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-4);
+  }
   form {
+    flex: 0 1 560px;
     display: flex;
     gap: var(--space-2);
   }
@@ -187,17 +188,10 @@
     font: inherit;
     user-select: text;
   }
-  .say,
-  .none p {
+  .say {
     margin: 0;
     line-height: 1.45;
     color: var(--text-2);
-  }
-  .none strong {
-    color: var(--warn);
-  }
-  .tell {
-    min-height: var(--touch);
   }
   .wait {
     display: flex;
@@ -222,23 +216,22 @@
     list-style: none;
     margin: 0 0 var(--space-3);
     padding: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: var(--space-3);
   }
-  /* Rows with a line between them, as in the settings. */
   li {
-    border-top: 1px solid var(--border);
-  }
-  li:last-child {
-    border-bottom: 1px solid var(--border);
+    min-width: 0;
   }
   li button {
     width: 100%;
-    min-height: 52px;
     display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    padding: 0;
-    border: none;
-    background: transparent;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    background: var(--surface);
+    border: 1px solid transparent;
+    border-radius: var(--radius-m);
     color: var(--text);
     font: inherit;
     text-align: left;
@@ -246,28 +239,49 @@
   }
   li button:hover:enabled {
     background: var(--hover);
+    border-color: var(--border-strong);
   }
   li button:disabled {
     cursor: default;
     color: var(--text-muted);
   }
-  .name {
-    flex: 1;
+  .pic {
+    height: 104px;
+  }
+  .words {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
+  }
+  /* Fetched before: low, the picture beside the name. */
+  .low button {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-2) var(--space-3);
+  }
+  .low .pic {
+    flex: none;
+    width: 66px;
+    height: 44px;
+  }
+  @media (max-height: 740px) {
+    li:not(.low li) .pic {
+      height: 76px;
+    }
+  }
+  .name,
+  .note {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .name {
+    font-weight: 600;
   }
   .note {
-    flex: none;
-    max-width: 45%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-size: 14px;
-    color: var(--text-muted);
-  }
-  .go {
+    font-size: 13px;
     color: var(--text-muted);
   }
 </style>

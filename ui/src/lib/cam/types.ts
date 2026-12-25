@@ -216,18 +216,52 @@ export interface SvgImport extends Import, DrawingRest {
   mmScale: number | null;
 }
 
-/** A flat part of an Onshape Part Studio (kerf-cam, solid.rs). */
-export interface StudioPart extends ImportedPart {
-  id: string;
-  name: string;
-  /** Of the sheet (mm); null if the part does not say. */
+/** Where a face of a part looks. */
+export type Side = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'slanted';
+
+/** One thing that can be cut of a part of an Onshape Part Studio (kerf-cam, solid.rs). */
+export interface Cut {
+  /** `flat`, `face:` with Onshape's id, `view:` with `top`, `front` or `side`; of a sketch `sketch:` with its number. */
+  key: string;
+  side: Side | null;
+  shape: Shape;
+  /** Of the sheet it is for (mm); null if the part does not say. */
   thickness: number | null;
-  /** The flat pattern of a bent sheet. */
-  bent: boolean;
+  /** Of an outline: how deep the whole part is behind it (mm). */
+  depth: number | null;
 }
 
-export interface StudioImport extends Import, DrawingRest {
-  parts: StudioPart[];
+/** The triangles of a part: nine numbers each (mm, counter-clockwise from outside), and to which of `faces` it belongs. */
+export interface PartMesh {
+  points: number[];
+  face: number[];
+  faces: string[];
+}
+
+export interface StudioPart {
+  id: string;
+  name: string;
+  /** `bent`: a sheet with its flat pattern; `solid`: anything else, of which a face or the outline is cut. */
+  kind: 'flat' | 'bent' | 'solid';
+  /** Faces first, the largest at the top, then outlines. */
+  cuts: Cut[];
+  /** The key of the one to begin with. */
+  proposed: string | null;
+  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern')[];
+  mesh: PartMesh | null;
+}
+
+/** A sketch of a Part Studio (kerf-cam, sketches.rs). */
+export interface StudioSketch {
+  id: string;
+  name: string;
+  parts: ImportedPart[];
+  /** What does not close, each open from its first to its last vertex. */
+  lines: Contour[];
+  /** Curves Kerf cannot read. */
+  unread: number;
+  /** The sketch as a drawing, if something is open. */
+  dxf?: string;
 }
 
 /** A sketch segment from `a` to `z`; `b` is the bulge (0 = line). */

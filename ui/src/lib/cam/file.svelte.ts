@@ -1,29 +1,25 @@
 /**
  * "Datei" in Zeichnen: an opened DXF or SVG drawing. A DXF comes in at the size it states. An SVG
  * often states none, so its size can be set here, and is asked for when the file names no mm. A DXF
- * without a unit is taken as mm, and can be switched to inches. The flat parts of an Onshape Part
- * Studio open here too, side by side and each with its name and thickness.
+ * without a unit is taken as mm, and can be switched to inches.
  */
 import { CamError, cam } from './wasm';
 import { boxOf, contourBox } from './layout';
-import type { DrawingRest, Import, Spot, SpotChoice, StudioPart } from './types';
-import { called, type Origin } from '../onshape/link';
+import type { DrawingRest, Import, Spot, SpotChoice } from './types';
 import { locale, m, type Lang } from '../i18n/i18n.svelte';
 
 /** The size of an SVG: stated by the file, not stated (to be checked), or settled by the operator. */
 export type SizeState = 'stated' | 'ask' | 'set';
 
-export type Drawing = Omit<Import, 'parts'> & DrawingRest & { parts: (Import['parts'][number] & Partial<StudioPart>)[] };
+export type Drawing = Import & DrawingRest;
 
 /**
- * `source` is the file's text (or the Part Studio `from` Onshape as JSON) and `lang` the language `result` was read in: its warnings and unit
+ * `source` is the file's text and `lang` the language `result` was read in: its warnings and unit
  * come from the CAM core, so the panel reads it again after a switch.
  */
 export const drawing = $state<{
   file: string | null;
   source: string | null;
-  /** The Part Studio it is, null for a file. */
-  from: Origin | null;
   lang: Lang | null;
   result: Drawing | null;
   /** DXF without a unit only: its numbers are inches, not mm. */
@@ -37,7 +33,7 @@ export const drawing = $state<{
   /** The spot seen close up, and the ones "Nächste Stelle" goes through. */
   at: number | null;
   tour: number[];
-}>({ file: null, source: null, from: null, lang: null, result: null, inch: null, svg: null, on: [], count: 1, choice: { repair: [], leave: [] }, at: null, tour: [] });
+}>({ file: null, source: null, lang: null, result: null, inch: null, svg: null, on: [], count: 1, choice: { repair: [], leave: [] }, at: null, tour: [] });
 
 const isSvg = (name: string, text: string) => /\.svg$/i.test(name) || /^\s*(<\?xml|<!--|<!DOCTYPE svg|<svg)/i.test(text);
 
@@ -56,69 +52,18 @@ export function openDrawing(name: string, text: string) {
     drawing.inch = r.unitStated ? null : false;
     drawing.svg = null;
   }
-  drawing.from = null;
-  opened(base, text);
+  drawing.file = base;
+  drawing.source = text;
+  drawing.lang = locale.lang;
   drawing.on = drawing.result.parts.map(() => true);
   drawing.count = 1;
-}
-
-function opened(name: string, source: string) {
-  drawing.file = name;
-  drawing.source = source;
-  drawing.lang = locale.lang;
   drawing.choice = { repair: [], leave: [] };
   wholeDrawing();
-}
-
-/** Thicknesses this close are the same sheet (mm). */
-export const sameSheet = (a: number, b: number) => Math.abs(a - b) < 0.05;
-
-/** The parts as thick as the sheet; without any those of the thickness most of them have. */
-export function tickBySheet(parts: { thickness?: number | null }[], sheet: number): boolean[] {
-  const like = (t: number | null | undefined) => (p: { thickness?: number | null }) => (t == null ? p.thickness == null : p.thickness != null && sameSheet(p.thickness, t));
-  if (parts.some(like(sheet))) return parts.map(like(sheet));
-  let best = parts[0]?.thickness;
-  for (const p of parts) if (parts.filter(like(p.thickness)).length > parts.filter(like(best)).length) best = p.thickness;
-  return parts.map(like(best));
-}
-
-/**
- * Opens a Part Studio, `text` being what Onshape said about it. Ticked are the parts for the sheet
- * `sheet` mm thick, or only `part` (none if it is not there any more); fetched again, the ticks and the count stay. Without a flat
- * part nothing opens, and the answer says why.
- */
-export function openStudio(text: string, from: Origin, sheet: number, part?: string): string[] | null {
-  const r = cam.studio(text);
-  if (!r.parts.length) return [...r.warnings, ...r.notes];
-  const before = drawing.from;
-  const again = before && before.document === from.document && before.tab === from.tab && before.at.id === from.at.id;
-  const was = new Map(again ? drawing.result?.parts.map((p, i) => [p.id, drawing.on[i]!]) : []);
-  const byRule = tickBySheet(r.parts, sheet);
-  drawing.on = r.parts.map((p, i) => (part !== undefined ? p.id === part : (was.get(p.id) ?? byRule[i]!)));
-  if (!again) drawing.count = 1;
-  drawing.result = r;
-  drawing.inch = null;
-  drawing.svg = null;
-  drawing.from = from;
-  opened(called(from), text);
-  return null;
-}
-
-/** The names of its parts, each only once: Onshape allows the same name twice. */
-export function partNames(parts: { name?: string }[]): string[] {
-  const used = new Set<string>();
-  return parts.map(({ name = '' }) => {
-    let free = name;
-    for (let n = 2; used.has(free.toLowerCase()); n++) free = `${name} ${n}`;
-    used.add(free.toLowerCase());
-    return free;
-  });
 }
 
 /** The open drawing as it is set, with these spots repaired or left. */
 function read(choice: SpotChoice, scale = drawing.svg?.scale ?? 1, inch = drawing.inch ?? false): Drawing {
   const text = drawing.source ?? '';
-  if (drawing.from) return cam.studio(text);
   return drawing.svg ? cam.svg(text, scale, choice) : cam.dxf(text, inch, choice);
 }
 

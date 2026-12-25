@@ -24,6 +24,8 @@ export interface Origin {
   title: string;
 }
 
+export const samePlace = (a: Origin, b: Origin): boolean => a.document === b.document && a.tab === b.tab && a.at.id === b.at.id;
+
 /** What the operator calls it: Onshape names every first tab "Part Studio 1", so then the document. */
 export const called = (o: Pick<Origin, 'name' | 'title'>): string => (/^Part Studio \d+$/.test(o.name) && o.title ? o.title : o.name);
 

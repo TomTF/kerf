@@ -1,9 +1,9 @@
 <script lang="ts">
   /** One thing that is there or not: label and hint left, the switch right; the whole row is the target. */
-  let { label, hint = '', on, disabled = false, onchange }: { label: string; hint?: string; on: boolean; disabled?: boolean; onchange: (on: boolean) => void } = $props();
+  let { label, hint = '', on, disabled = false, plain = false, onchange }: { label: string; hint?: string; on: boolean; disabled?: boolean; /** Within a row that has its own lines. */ plain?: boolean; onchange: (on: boolean) => void } = $props();
 </script>
 
-<button type="button" class="switch" role="switch" aria-checked={on} {disabled} onclick={() => onchange(!on)}>
+<button type="button" class="switch" class:plain role="switch" aria-checked={on} {disabled} onclick={() => onchange(!on)}>
   <span class="text"><span class="label">{label}</span>{#if hint}<small>{hint}</small>{/if}</span>
   <span class="track" class:on aria-hidden="true"><span class="knob"></span></span>
 </button>
@@ -24,6 +24,15 @@
     font: inherit;
     text-align: left;
     cursor: pointer;
+  }
+  .switch.plain {
+    padding: var(--space-2) 0;
+    background: none;
+    border-color: transparent;
+    border-width: 0;
+  }
+  .switch.plain .label {
+    font-weight: 600;
   }
   .switch:hover:not(:disabled) {
     border-color: var(--border-strong);

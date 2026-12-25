@@ -3,17 +3,17 @@
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
-  import OnshapeFailure from './OnshapeFailure.svelte';
+  import OnshapeParts from './OnshapeParts.svelte';
   import OnshapePicker from './OnshapePicker.svelte';
   import DrawingView from '../../lib/components/DrawingView.svelte';
-  import LinkState from '../../lib/components/LinkState.svelte';
   import SpotList from '../../lib/components/SpotList.svelte';
   import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
-  import { confirmSize, drawing, drawingSize, openDrawing, partNames, rereadDrawing, resizeDrawing, sameSheet, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
+  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
+  import { called } from '../../lib/onshape/link';
   import { onshape } from '../../lib/onshape/onshape.svelte';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -34,7 +34,7 @@
     attempt(openDrawing, file.name, await file.text());
     // Read: it shows. If not, the reason does, beside what was open.
     onshape.stop();
-    onshape.open = false;
+    if (!error) onshape.open = false;
   }
 
   /** Runs a change of the drawing; if it cannot be read, the reason shows and all stays. */
@@ -51,29 +51,19 @@
     if (plate.ready) rereadDrawing();
   });
 
-  /** Those from Onshape have their own names. */
-  const names = $derived(drawing.from && drawing.result ? partNames(drawing.result.parts) : null);
   /** Name a part of the drawing gets on the sheet and in the list. */
   const partName = (i: number) => {
-    if (names) return names[i]!;
     const file = drawing.file ?? t.defaultName;
     return drawing.result && drawing.result.parts.length === 1 ? file : `${file} ${i + 1}`;
   };
 
   const missingIn = (it: { holes: number; missing: number }) => (it.holes ? t.spots.missing(it.missing) : t.spots.missingWhat(it.missing, 0));
-  /** From Onshape: how thick the part is, and whether it is made for another sheet. */
-  const sheetOf = (p: { thickness?: number | null; bent?: boolean }) => ({
-    thick: !drawing.from ? null : p.thickness == null ? to.unknown : to.thick(fmt(p.thickness)),
-    unknown: !!drawing.from && p.thickness == null,
-    other: p.thickness != null && !sameSheet(p.thickness, plate.thickness) ? p.thickness : null,
-    bent: p.bent ?? false,
-  });
   const facts = $derived.by(() => {
     const r = drawing.result;
     if (!r) return null;
     const items = r.parts.map((p, i) => {
       const box = contourBox(p.shape.outer);
-      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)} mm`, holes: p.shape.holes.length, missing: p.missing ?? 0, ...sheetOf(p) };
+      return { i, size: `${fmt(box.maxX)} × ${fmt(box.maxY)} mm`, holes: p.shape.holes.length, missing: p.missing ?? 0 };
     });
     return { items, ...drawingSize(r) };
   });
@@ -81,8 +71,6 @@
   const sizeText = $derived.by(() => {
     const r = drawing.result;
     if (!facts || !r || (!r.parts.length && !r.missingParts)) return '';
-    // Laid side by side by Kerf: together they have no size of their own.
-    if (drawing.from && facts.items.length > 1) return '';
     const unit = !drawing.svg && drawing.inch === null && r.unit !== 'mm' ? ` · ${t.unit(r.unit)}` : '';
     return t.size(fmt(facts.w), fmt(facts.h)) + unit + (facts.items.length === 1 && facts.items[0]!.holes ? ` · ${m().draw.holes(facts.items[0]!.holes)}` : '');
   });
@@ -104,19 +92,12 @@
     const holes = r.parts.reduce((n, p, i) => n + (drawing.on[i] ? (p.missing ?? 0) : 0), 0);
     return holes + r.missingParts > 0 ? t.spots.missingWhat(holes, r.missingParts) : null;
   });
-  /** Ticked parts for another sheet than the one set in Schneiden. */
-  const wrongSheet = $derived.by(() => {
-    const others = (facts?.items ?? []).filter((it) => drawing.on[it.i] && it.other !== null).map((it) => it.other!);
-    if (!others.length) return facts?.items.some((it) => drawing.on[it.i] && it.unknown) ? to.unknown : null;
-    const sheet = fmt(plate.thickness);
-    return others.every((x) => sameSheet(x, others[0]!)) ? to.wrongSheet(fmt(others[0]!), sheet) : to.wrongSheets(sheet);
-  });
   const next = $derived.by((): NextButton => {
     if (drawing.result?.parts.length === 0) return { state: 'locked', why: drawing.result.missingParts ? t.spots.repairFirst : t.spots.nothingClosed };
     if (!chosen) return { state: 'locked', why: t.nonePicked };
     if (drawing.svg?.size === 'ask') return { state: 'open', why: t.sizeFirst };
     // It places all the same: what is missing may be meant.
-    if (missing ?? wrongSheet) return { state: 'open', why: missing ?? wrongSheet };
+    if (missing) return { state: 'open', why: missing };
     return { state: 'ready', why: null };
   });
 
@@ -153,9 +134,8 @@
     const r = drawing.result;
     if (!r) return [];
     const file = drawing.file ?? undefined;
-    const from = $state.snapshot(drawing.from);
     return r.parts.flatMap((p, i) =>
-      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: from && p.id ? { kind: 'onshape', from, part: p.id, thickness: p.thickness ?? null } : { kind: 'dxf', file } }] : [],
+      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: { kind: 'dxf', file } }] : [],
     );
   }
 
@@ -177,7 +157,9 @@
 
 <input bind:this={fileInput} type="file" accept=".dxf,.svg" hidden onchange={open} />
 
-{#if onshape.open}
+{#if onshape.open && onshape.view === 'parts'}
+  <OnshapeParts onfile={() => fileInput?.click()} {error} {onopensheet} />
+{:else if onshape.open}
   <OnshapePicker onfile={() => fileInput?.click()} {error} />
 {:else if drawing.result && facts}
   <div class="draw-grid side-foot two">
@@ -191,28 +173,16 @@
         {#if !onshape.hint}<Button variant="text" onclick={() => fileInput?.click()}>{t.openOther} ›</Button>{/if}
       </div>
       {#if onshape.hint}
-        <!-- Both ways to other parts; of a Part Studio also the way to its state of now. -->
+        <!-- Both ways to other parts. -->
         <div class="ways">
-          {#if drawing.from}
-            {@const from = drawing.from}
-            {#if onshape.busy}
-              <LinkState text={to.fetching} tone="busy" />
-              <Button variant="text" onclick={() => onshape.stop()}>{m().common.cancel}</Button>
-            {:else}
-              <!-- A version never changes. -->
-              {#if from.at.kind === 'w'}<Button variant="text" onclick={() => onshape.get(from)}>{to.again} ›</Button>{/if}
-              <Button variant="text" onclick={() => onshape.show()}>{to.otherPart} ›</Button>
-            {/if}
+          {#if onshape.studio.from && onshape.mending === drawing.source}
+            <Button variant="text" onclick={() => onshape.show()}>‹ {called(onshape.studio.from)}</Button>
+            <Button variant="text" onclick={() => fileInput?.click()}>{to.otherFile} ›</Button>
           {:else}
             <Button variant="text" onclick={() => fileInput?.click()}>{to.otherFile} ›</Button>
-            <Button variant="text" onclick={() => onshape.show()}>{to.from} ›</Button>
+            <Button variant="text" onclick={() => onshape.show()}>{to.open} ›</Button>
           {/if}
         </div>
-        {#if drawing.from && onshape.failure}
-          <OnshapeFailure onfile={() => fileInput?.click()} />
-        {:else if drawing.from && onshape.lost && !chosen}
-          <p class="draw-why" role="status">{to.lost(onshape.lost, drawing.file ?? '')}</p>
-        {/if}
       {/if}
       {#if error}<p class="draw-why">{error}</p>{/if}
 
@@ -255,7 +225,7 @@
         {/if}
 
         <SpotList />
-        {#if !drawing.from && !drawing.result.parts.length && !drawing.result.missingParts}<p class="how">{t.spots.nothingHow}</p>{/if}
+        {#if !drawing.result.parts.length && !drawing.result.missingParts}<p class="how">{t.spots.nothingHow}</p>{/if}
 
         {#if drawing.result.warnings.length}
           <ul class="draw-warnings">
@@ -263,14 +233,7 @@
           </ul>
         {/if}
 
-        {#snippet notes()}
-          <ul class="notes">
-            {#each drawing.result?.notes ?? [] as n (n)}<li>{n}</li>{/each}
-          </ul>
-        {/snippet}
-        <!-- From Onshape: parts that are not in the list below. -->
-        {#if drawing.from && drawing.result.notes.length}{@render notes()}{/if}
-        {#if (facts.items.length > 1 || drawing.from) && !spotAt()}
+        {#if facts.items.length > 1 && !spotAt()}
         <div class="head">
           <h3>{t.partsOf(chosen, facts.items.length)}</h3>
           {#if facts.items.length >= MANY}
@@ -287,19 +250,20 @@
                 <span class="check" aria-hidden="true">{drawing.on[it.i] ? '✓' : ''}</span>
                 <span class="what">
                   <!-- The number, as in the picture. -->
-                  <span class="pname">{names ? (names.length > 1 ? `${it.i + 1} · ${names[it.i]}` : names[it.i]) : t.part(it.i + 1)}</span>
+                  <span class="pname">{t.part(it.i + 1)}</span>
                   <span class="psize">{it.size}{it.holes ? ` · ${m().draw.holes(it.holes)}` : ''}{#if it.missing}{it.holes ? ', ' : ' · '}<strong>{missingIn(it)}</strong>{/if}</span>
                 </span>
-                {#if it.thick}
-                  <span class="sheet"><span class:other={(it.other !== null || it.unknown) && drawing.on[it.i]}>{it.thick}</span>{#if it.bent}<span>{to.bent}</span>{/if}</span>
-                {/if}
               </button>
             </li>
           {/each}
         </ul>
         {/if}
         <!-- What was put right without asking. -->
-        {#if !drawing.from && drawing.result.notes.length && !spotAt()}{@render notes()}{/if}
+        {#if drawing.result.notes.length && !spotAt()}
+          <ul class="notes">
+            {#each drawing.result.notes as n (n)}<li>{n}</li>{/each}
+          </ul>
+        {/if}
       </div>
 
       <div class="foot">
@@ -313,8 +277,7 @@
         {:else}
           <SaveChoice question={asking} many={pieces().length > 1} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
         {/if}
-        {#if wrongSheet && !asking}<div class="ways"><Button variant="text" onclick={onopensheet}>{to.changeSheet} ›</Button></div>{/if}
-        <Button variant="primary" size="l" stacked state={next.state} why={next.why} warns={next.why === (missing ?? wrongSheet)} onclick={go}>{m().draw.toSheet}</Button>
+        <Button variant="primary" size="l" stacked state={next.state} why={next.why} warns={next.why === missing} onclick={go}>{m().draw.toSheet}</Button>
       </div>
     </div>
   </div>
@@ -325,7 +288,7 @@
     <span class="gap" aria-hidden="true"></span>
     <div class="start" class:both={onshape.available}>
       <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>{t.open}</Button>
-      {#if onshape.available}<Button size="l" disabled={!plate.ready} onclick={() => onshape.show()}>{to.from}</Button>{/if}
+      {#if onshape.available}<Button size="l" disabled={!plate.ready} onclick={() => onshape.show()}>{to.open}</Button>{/if}
     </div>
     {#if error}<p class="draw-why">{error}</p>{/if}
     {#if !error}<p class="aside">{t.program}{#if !onshape.available}<br />{to.inApp}{/if}</p>{/if}
@@ -370,8 +333,6 @@
     justify-content: space-between;
     min-height: var(--touch);
     margin-top: calc(-1 * var(--space-2));
-    font-size: 14px;
-    color: var(--text-2);
   }
   /* The words begin and end where the fields do. */
   .ways > :global(.btn) {
@@ -550,20 +511,6 @@
     font-family: var(--font-mono);
     font-size: 13px;
     color: var(--text-muted);
-  }
-  /* For which sheet it is, at the right edge. */
-  .sheet {
-    flex: none;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    font-size: 13px;
-    line-height: 1.5;
-    color: var(--text-muted);
-  }
-  .sheet .other {
-    font-weight: 600;
-    color: var(--warn);
   }
   .psize strong {
     color: var(--warn);

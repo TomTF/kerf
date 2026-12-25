@@ -16,7 +16,7 @@
   <div class="failure" role="status">
     <LinkState text={failureText(f)} tone="lost" />
     {#if f.kind === 'key' || f.kind === 'access'}
-      <Button variant="text" onclick={() => (nav.settings = 'onshape')}>{t.newKey} ›</Button>
+      <Button variant="text" onclick={() => (nav.settings = 'interfaces')}>{t.newKey} ›</Button>
     {:else if f.kind === 'limit'}
       {#if onfile}<Button variant="text" onclick={onfile}>{m().draw.file.open} ›</Button>{/if}
     {:else if f.kind !== 'gone'}

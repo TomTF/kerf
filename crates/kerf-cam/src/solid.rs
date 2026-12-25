@@ -1,25 +1,27 @@
-//! Flat parts of a 3D model as outlines, from Onshape's "body details" (faces, edges, curves).
+//! The parts of an Onshape Part Studio and what can be cut of each, from Onshape's "body details"
+//! (faces, edges, curves) and the triangles of its bodies.
 //!
 //! A part is flat when its two outermost faces are parallel and show the same outline. What is cut
 //! are the edges of those faces; a pocket that does not go through is not, and of a countersink only
-//! the hole. A bent sheet has a flat pattern of its own, asked for beside it.
+//! the hole. A bent sheet has a flat pattern of its own, asked for beside it. Of any other part a flat
+//! face can be cut, or the outline it has from above, from the front or from the side.
 //!
 //! Onshape says of every edge where it starts, ends and has its middle, and how long it is. Each
-//! curve built here is held against that. One that does not match makes the part unreadable: better
-//! no part than one of a wrong shape.
+//! curve built here is held against that. Where one does not match, the triangles take its place:
+//! coarser, but never of a wrong shape.
 
 use crate::Shape;
 use crate::dxf::{ImportedPart, Seg, apart, join, nurbs, sort_into_parts};
-use crate::ends::Rest;
 use crate::geom::{Contour, Vertex, point_on, segment_nearest};
+use crate::mesh::{Mesh, Triangles};
 use crate::svg::bulge;
 use kerf_i18n::pick;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-type P = (f64, f64);
-type V3 = [f64; 3];
+pub(crate) type P = (f64, f64);
+pub(crate) type V3 = [f64; 3];
 
 /// Points nearer than this are one (mm).
 const SAME: f64 = 0.01;
@@ -27,6 +29,14 @@ const SAME: f64 = 0.01;
 const OFF: f64 = 0.03;
 /// Largest deviation of line segments from an ellipse or spline (mm).
 const CHORD: f64 = 0.02;
+/// A face narrower than this is not offered (mm).
+const NARROW: f64 = 5.0;
+/// That many faces of a part, the largest first.
+const FACES: usize = 40;
+/// A part whose largest flat face shows less of it than this is cut by its outline instead.
+const LARGE: f64 = 0.25;
+/// Thicker is no sheet: far beyond what the torch cuts (mm).
+const THICK: f64 = 40.0;
 
 /// The answers of Onshape about one Part Studio, as they came.
 #[derive(Debug, Deserialize)]
@@ -38,30 +48,73 @@ pub struct Studio {
     /// The same of the flat patterns, if there are any.
     #[serde(default)]
     pub flat: Value,
+    /// "Tessellated faces" of all parts, if they came.
+    #[serde(default)]
+    pub mesh: Value,
 }
 
-/// A part ready to cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    Flat,
+    /// A bent sheet with its flat pattern.
+    Bent,
+    /// Anything else: the operator says what of it is cut.
+    Solid,
+}
+
+/// What has to be known about a part.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Note {
+    /// It has pockets, which are not cut.
+    Pockets,
+    /// Its rim is slanted or rounded; the cut is straight.
+    Slanted,
+    /// A curve of it could not be read, so it comes from the triangles.
+    Unread,
+    /// A bent sheet whose flat pattern did not come.
+    NoPattern,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side {
+    Top,
+    Bottom,
+    Front,
+    Back,
+    Left,
+    Right,
+    Slanted,
+}
+
+/// One thing that can be cut of a part.
 #[derive(Debug, Clone, Serialize)]
-pub struct FlatPart {
-    #[serde(flatten)]
-    pub part: ImportedPart,
+pub struct Cut {
+    /// `flat`, `face:` with Onshape's id, or `view:` with `top`, `front` or `side`.
+    pub key: String,
+    /// Where a face looks, or where an outline is seen from.
+    pub side: Option<Side>,
+    pub shape: Shape,
+    /// Of the sheet it is for (mm), if the part says so.
+    pub thickness: Option<f64>,
+    /// Of an outline: how deep the whole part is behind it (mm).
+    pub depth: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StudioPart {
     /// Onshape's id of the part, the same as long as the part is.
     pub id: String,
     pub name: String,
-    /// Between the two faces (mm); none for a flat pattern that comes as a mere surface.
-    pub thickness: Option<f64>,
-    /// The flat pattern of a bent sheet.
-    pub bent: bool,
-}
-
-/// As `DxfImport`, so the drawing is shown the same way; nothing is ever open in it.
-#[derive(Debug, Serialize)]
-pub struct StudioImport {
-    pub parts: Vec<FlatPart>,
-    pub warnings: Vec<String>,
-    pub unit: String,
-    #[serde(flatten)]
-    pub rest: Rest,
+    pub kind: Kind,
+    /// Faces first, the largest at the top, then outlines.
+    pub cuts: Vec<Cut>,
+    /// The key of the one to begin with.
+    pub proposed: Option<String>,
+    pub notes: Vec<Note>,
+    pub mesh: Option<Triangles>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,30 +125,37 @@ enum Why {
     Unreadable,
 }
 
-fn sub(a: V3, b: V3) -> V3 {
+pub(crate) fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: V3, b: V3) -> f64 {
+pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: V3, b: V3) -> V3 {
+pub(crate) fn cross(a: V3, b: V3) -> V3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn unit(a: V3) -> Option<V3> {
+pub(crate) fn unit(a: V3) -> Option<V3> {
     let l = dot(a, a).sqrt();
     (l > 1e-12).then(|| a.map(|c| c / l))
 }
 
-fn vector(v: &Value) -> Option<V3> {
-    let c = |k: &str| v[k].as_f64().filter(|c| c.is_finite());
-    Some([c("x")?, c("y")?, c("z")?])
+pub(crate) fn number(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|c| c.is_finite())
+}
+/// Three numbers by name or in a row; a flat point has two.
+pub(crate) fn vector(v: &Value) -> Option<V3> {
+    if let Some(a) = v.as_array() {
+        let z = a.get(2).map_or(Some(0.0), number)?;
+        return Some([number(a.first()?)?, number(a.get(1)?)?, z]);
+    }
+    Some([number(&v["x"])?, number(&v["y"])?, number(&v["z"])?])
 }
 /// A point: Onshape counts in metres.
-fn point(v: &Value) -> Option<V3> {
+pub(crate) fn point(v: &Value) -> Option<V3> {
     vector(v).map(|p| p.map(|c| c * 1000.0))
 }
 fn length(v: &Value) -> Option<f64> {
@@ -103,17 +163,17 @@ fn length(v: &Value) -> Option<f64> {
         .filter(|l| l.is_finite() && *l >= 0.0)
         .map(|l| l * 1000.0)
 }
-fn is(v: &Value, name: &str) -> bool {
+pub(crate) fn is(v: &Value, name: &str) -> bool {
     v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name))
 }
-fn list(v: &Value) -> &[Value] {
+pub(crate) fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
 
 /// The view a face is drawn in: `n` towards the eye, `u` to the right, `v` up. As in Onshape's own
 /// views from above, from the front and from the right.
-struct View {
-    n: V3,
+pub(crate) struct View {
+    pub(crate) n: V3,
     u: V3,
     v: V3,
 }
@@ -127,8 +187,12 @@ impl View {
         } else {
             n[0] < 0.0
         };
-        let n = unit(if away { n.map(|c| -c) } else { n })?;
-        let u = if n[2] > 1.0 - 1e-9 {
+        View::facing(if away { n.map(|c| -c) } else { n })
+    }
+    /// With `n` towards the eye, whichever way that is.
+    pub(crate) fn facing(n: V3) -> Option<View> {
+        let n = unit(n)?;
+        let u = if n[2].abs() > 1.0 - 1e-9 {
             [1.0, 0.0, 0.0]
         } else {
             unit(cross([0.0, 0.0, 1.0], n))?
@@ -139,15 +203,15 @@ impl View {
             v: cross(n, u),
         })
     }
-    fn at(&self, p: V3) -> P {
+    pub(crate) fn at(&self, p: V3) -> P {
         (dot(p, self.u), dot(p, self.v))
     }
-    fn height(&self, p: V3) -> f64 {
+    pub(crate) fn height(&self, p: V3) -> f64 {
         dot(p, self.n)
     }
 }
 
-struct Edge<'a> {
+pub(crate) struct Edge<'a> {
     curve: &'a Value,
     start: Option<V3>,
     end: Option<V3>,
@@ -157,7 +221,7 @@ struct Edge<'a> {
 }
 
 impl<'a> Edge<'a> {
-    fn of(e: &'a Value) -> Self {
+    pub(crate) fn of(e: &'a Value) -> Self {
         let g = &e["geometry"];
         Edge {
             curve: &e["curve"],
@@ -184,20 +248,23 @@ impl<'a> Edge<'a> {
         out
     }
 
-    /// A whole circle seen face on: its middle and radius.
-    fn full_circle(&self, view: &View) -> Option<(P, f64)> {
+    /// The circle it lies on, seen face on.
+    fn round(&self, view: &View) -> Option<(P, f64)> {
         let c = self.curve;
-        let closed = self
-            .start
-            .zip(self.end)
-            .is_some_and(|(a, z)| dot(sub(a, z), sub(a, z)) < 1e-12);
         let face_on = dot(unit(vector(&c["normal"])?)?, view.n).abs() > 1.0 - 1e-9;
-        (is(&c["type"], "CIRCLE") && closed && face_on)
+        (is(&c["type"], "CIRCLE") && face_on)
             .then(|| Some((view.at(point(&c["origin"])?), length(&c["radius"])?)))?
     }
 
+    /// A whole circle seen face on: its middle and radius.
+    fn full_circle(&self, view: &View) -> Option<(P, f64)> {
+        let (a, z) = self.start.zip(self.end)?;
+        self.round(view)
+            .filter(|_| dot(sub(a, z), sub(a, z)) < 1e-12)
+    }
+
     /// The edge as drawn in the view, checked against what is known of it.
-    fn drawn(&self, view: &View) -> Option<Vec<Seg>> {
+    pub(crate) fn drawn(&self, view: &View) -> Option<Vec<Seg>> {
         let kind = &self.curve["type"];
         let ends = self
             .start
@@ -538,11 +605,23 @@ struct Flat {
     slanted: bool,
 }
 
-fn flatten(body: &Value) -> Result<Flat, Why> {
-    let edges: HashMap<&str, Edge> = list(&body["edges"])
-        .iter()
+fn edges_of(body: &Value) -> HashMap<&str, Edge<'_>> {
+    (list(&body["edges"]).iter())
         .filter_map(|e| Some((e["id"].as_str()?, Edge::of(e))))
-        .collect();
+        .collect()
+}
+
+fn to_corner(s: &Shape) -> Shape {
+    let b = s.outer.bbox();
+    let move_it = |c: &Contour| c.with_ccw(true).transformed(0.0, -b.min_x, -b.min_y);
+    Shape {
+        outer: move_it(&s.outer),
+        holes: s.holes.iter().map(move_it).collect(),
+    }
+}
+
+fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
+    let edges = edges_of(body);
     let planes: Vec<(V3, V3, f64, &Value)> = list(&body["faces"])
         .iter()
         .filter(|f| is(&f["surface"]["type"], "PLANE"))
@@ -601,14 +680,8 @@ fn flatten(body: &Value) -> Result<Flat, Why> {
     let over = top.outline(&edges, &view)?;
     if levels.len() == 1 {
         // A mere surface.
-        let b = over.outer.bbox();
         return Ok(Flat {
-            shape: Shape {
-                outer: over.outer.transformed(0.0, -b.min_x, -b.min_y),
-                holes: (over.holes.iter())
-                    .map(|h| h.transformed(0.0, -b.min_x, -b.min_y))
-                    .collect(),
-            },
+            shape: to_corner(&over),
             thickness: None,
             pockets: false,
             slanted: false,
@@ -638,7 +711,10 @@ fn flatten(body: &Value) -> Result<Flat, Why> {
     let limit = outer.bbox().grown(2.0 * OFF);
     // A rim with a step in it is no slant: a shaft, a lid with a rebate. Nor is a bar a sheet.
     let stepped = |f: &Shape| (just_inside(&f.outer).iter()).any(|p| !narrow.contains(p.0, p.1));
-    if (slanted && floors.iter().any(stepped)) || thickness > limit.width().max(limit.height()) {
+    if (slanted && floors.iter().any(stepped))
+        || thickness > limit.width().max(limit.height()).min(THICK)
+        || mesh.is_some_and(|m| m.hollow(&view))
+    {
         return Err(Why::NotFlat);
     }
     if (edges.values()).any(|e| e.known().any(|p| !limit.holds(view.at(p)))) {
@@ -683,34 +759,151 @@ fn flatten(body: &Value) -> Result<Flat, Why> {
         }
         holes.push(through);
     }
-    let b = outer.bbox();
-    let to_zero = |c: &Contour| c.with_ccw(true).transformed(0.0, -b.min_x, -b.min_y);
     Ok(Flat {
-        shape: Shape {
-            holes: holes.iter().map(to_zero).collect(),
-            outer: to_zero(&outer),
-        },
+        shape: to_corner(&Shape { outer, holes }),
         thickness: Some(thickness),
         pockets: pockets || !below.is_empty(),
         slanted,
     })
 }
 
-/// "A, B and 3 more".
-fn names(v: &[String]) -> String {
-    let shown = v.len().min(4);
-    let head = v[..shown].join(", ");
-    match v.len() - shown {
-        0 => head,
-        n => pick(
-            format!("{head} und {n} weitere"),
-            format!("{head} and {n} more"),
-        ),
+fn thousandth(t: f64) -> f64 {
+    (t * 1000.0).round() / 1000.0
+}
+
+fn side_of(n: V3) -> Side {
+    let k = (0..3).max_by(|&a, &b| n[a].abs().total_cmp(&n[b].abs()));
+    match k {
+        Some(k) if n[k].abs() > 0.9999 => match (k, n[k] > 0.0) {
+            (0, true) => Side::Right,
+            (0, false) => Side::Left,
+            (1, true) => Side::Back,
+            (1, false) => Side::Front,
+            (_, true) => Side::Top,
+            (_, false) => Side::Bottom,
+        },
+        _ => Side::Slanted,
     }
 }
 
-/// The flat parts of a Part Studio, side by side in the order Onshape lists them.
-pub fn import(studio: &Studio) -> StudioImport {
+/// The flat faces of a body that are large enough to cut, each seen from outside.
+fn faces(body: &Value, mesh: Option<&Mesh>) -> Vec<Cut> {
+    let edges = edges_of(body);
+    let mut out: Vec<(f64, Cut)> = vec![];
+    let mut planes: Vec<&Value> = (list(&body["faces"]).iter())
+        .filter(|f| is(&f["surface"]["type"], "PLANE"))
+        .collect();
+    let area = |f: &Value| number(&f["area"]).unwrap_or(0.0);
+    planes.sort_by(|a, b| area(b).total_cmp(&area(a)));
+    for f in planes.into_iter().take(FACES) {
+        let Some(id) = f["id"].as_str() else { continue };
+        let at = mesh.and_then(|m| Some((m, m.face(id)?)));
+        let said = vector(&f["surface"]["normal"]).and_then(unit).map(|n| {
+            if f["orientation"] == false {
+                n.map(|c| -c)
+            } else {
+                n
+            }
+        });
+        // The triangles say for sure which side is out; the surface says exactly how it lies.
+        let out_side = at.and_then(|(m, k)| m.out(k));
+        let n = match (said, out_side) {
+            (Some(n), Some(o)) if dot(n, o) < 0.0 => n.map(|c| -c),
+            (Some(n), _) => n,
+            (None, Some(o)) => o,
+            (None, None) => continue,
+        };
+        let Some(view) = View::facing(n) else {
+            continue;
+        };
+        let level = Level {
+            height: 0.0,
+            faces: vec![f],
+        };
+        let shape = level.outline(&edges, &view).ok().or_else(|| {
+            let (m, k) = at?;
+            m.outline(&view, Some(k), &rounds(&edges, &view))
+        });
+        let Some(shape) = shape.map(|s| to_corner(&s)) else {
+            continue;
+        };
+        let b = shape.outer.bbox();
+        if b.width().min(b.height()) < NARROW {
+            continue;
+        }
+        out.push((
+            shape.outer.area().abs(),
+            Cut {
+                key: format!("face:{id}"),
+                side: Some(side_of(view.n)),
+                shape,
+                thickness: at.and_then(|(m, k)| m.thickness(k, view.n)).map(thousandth),
+                depth: None,
+            },
+        ));
+    }
+    // Of two alike the one that lies on top.
+    let rank = |c: &Cut| u8::from(c.side != Some(Side::Top));
+    out.sort_by(|a, b| {
+        let same = (a.0 - b.0).abs() < 1e-6 * a.0;
+        if same {
+            rank(&a.1).cmp(&rank(&b.1))
+        } else {
+            b.0.total_cmp(&a.0)
+        }
+    });
+    out.into_iter().map(|o| o.1).collect()
+}
+
+fn rounds(edges: &HashMap<&str, Edge>, view: &View) -> Vec<(P, f64)> {
+    let mut out: Vec<(P, f64)> = vec![];
+    for (c, r) in edges.values().filter_map(|e| e.round(view)) {
+        if !(out.iter()).any(|(d, s)| apart(c, *d) < 1e-4 && (r - s).abs() < 1e-4) {
+            out.push((c, r));
+        }
+    }
+    out
+}
+
+/// The outline of the whole body from three sides.
+fn views(body: &Value, mesh: &Mesh) -> Vec<Cut> {
+    let edges = edges_of(body);
+    let from = [
+        ("top", Side::Top, [0.0, 0.0, 1.0]),
+        ("front", Side::Front, [0.0, -1.0, 0.0]),
+        ("side", Side::Right, [1.0, 0.0, 0.0]),
+    ];
+    (from.into_iter())
+        .filter_map(|(key, side, n)| {
+            let view = View::facing(n)?;
+            Some(Cut {
+                key: format!("view:{key}"),
+                side: Some(side),
+                shape: to_corner(&mesh.outline(&view, None, &rounds(&edges, &view))?),
+                thickness: None,
+                depth: Some(thousandth(mesh.depth(&view))),
+            })
+        })
+        .collect()
+}
+
+fn area(c: &Cut) -> f64 {
+    c.shape.outer.area().abs()
+}
+
+/// The largest face, or the largest outline if no face shows much of the part.
+fn proposal(faces: &[Cut], views: &[Cut]) -> Option<String> {
+    let view = views.iter().max_by(|a, b| area(a).total_cmp(&area(b)));
+    match (faces.first(), view) {
+        (Some(f), Some(v)) if area(f) < LARGE * area(v) => Some(v),
+        (Some(f), _) => Some(f),
+        (None, v) => v,
+    }
+    .map(|c| c.key.clone())
+}
+
+/// The parts of a Part Studio in the order Onshape lists them.
+pub fn import(studio: &Studio) -> Vec<StudioPart> {
     let of_part: HashMap<&str, &Value> = list(&studio.parts)
         .iter()
         .filter_map(|p| Some((p["partId"].as_str()?, p)))
@@ -740,8 +933,16 @@ pub fn import(studio: &Studio) -> StudioImport {
         .filter(|p| p["isFlattenedBody"] == true)
         .filter_map(|p| p["unflattenedPartId"].as_str())
         .collect();
-    let mut parts: Vec<FlatPart> = vec![];
-    let (mut round, mut odd, mut deep, mut slant) = (vec![], vec![], vec![], vec![]);
+    // The list alone, or with the parts beside it.
+    let bodies = match &studio.mesh {
+        Value::Array(a) => a.as_slice(),
+        m => list(&m["bodies"]),
+    };
+    let shared = list(&studio.mesh["facetPoints"]);
+    let meshes: HashMap<&str, &Value> = (bodies.iter())
+        .filter_map(|b| Some((b["id"].as_str()?, b)))
+        .collect();
+    let mut parts = vec![];
     for body in list(&studio.bodies["bodies"]) {
         let Some(id) = body["id"].as_str() else {
             continue;
@@ -753,96 +954,59 @@ pub fn import(studio: &Studio) -> StudioImport {
         {
             continue;
         }
-        let name = name_of(id, body);
+        let mesh = meshes.get(id).and_then(|b| Mesh::of(b, shared));
         let pattern = patterns.get(id);
+        let lacks = pattern.is_none() && sheets.contains(id);
+        let mut notes = vec![];
         let flat = match pattern {
-            Some(b) => flatten(b),
-            // A bent sheet whose flat pattern did not come.
-            None if sheets.contains(id) => Err(Why::Unreadable),
-            None => flatten(body),
+            Some(b) => flatten(b, None),
+            None if lacks => Err(Why::NotFlat),
+            None => flatten(body, mesh.as_ref()),
         };
-        match flat {
+        let (kind, cuts, proposed) = match flat {
             Ok(f) => {
                 if f.pockets {
-                    deep.push(name.clone());
+                    notes.push(Note::Pockets);
                 }
                 if f.slanted {
-                    slant.push(name.clone());
+                    notes.push(Note::Slanted);
                 }
-                parts.push(FlatPart {
-                    part: ImportedPart {
-                        shape: f.shape,
-                        x: 0.0,
-                        y: 0.0,
-                        missing: 0,
-                    },
-                    id: id.to_owned(),
-                    name,
-                    thickness: f.thickness.map(|t| (t * 1000.0).round() / 1000.0),
-                    bent: pattern.is_some(),
-                });
+                let cut = Cut {
+                    key: "flat".into(),
+                    side: None,
+                    shape: f.shape,
+                    thickness: f.thickness.map(thousandth),
+                    depth: None,
+                };
+                let kind = if pattern.is_some() {
+                    Kind::Bent
+                } else {
+                    Kind::Flat
+                };
+                (kind, vec![cut], Some("flat".into()))
             }
-            Err(Why::NotFlat) => round.push(name),
-            Err(Why::Unreadable) => odd.push(name),
-        }
+            Err(why) => {
+                if lacks || (pattern.is_some() && why == Why::Unreadable) {
+                    notes.push(Note::NoPattern);
+                } else if why == Why::Unreadable {
+                    notes.push(Note::Unread);
+                }
+                let mut cuts = faces(body, mesh.as_ref());
+                let seen = mesh.as_ref().map(|m| views(body, m)).unwrap_or_default();
+                let first = proposal(&cuts, &seen);
+                cuts.extend(seen);
+                (Kind::Solid, cuts, first)
+            }
+        };
+        parts.push(StudioPart {
+            id: id.to_owned(),
+            name: name_of(id, body),
+            kind,
+            cuts,
+            proposed,
+            notes,
+            mesh: mesh.map(|m| m.triangles()),
+        });
     }
-    side_by_side(&mut parts);
-    let mut warnings = vec![];
-    if !odd.is_empty() {
-        let n = names(&odd);
-        warnings.push(pick(
-            format!("Kontur nicht lesbar: {n}. In Onshape als DXF exportieren und hier öffnen."),
-            format!("Outline not readable: {n}. Export it as DXF in Onshape and open that here."),
-        ));
-    }
-    if !deep.is_empty() {
-        let n = names(&deep);
-        warnings.push(pick(
-            format!("Vertiefungen gehen nicht durch und werden nicht geschnitten: {n}"),
-            format!("Pockets do not go through and are not cut: {n}"),
-        ));
-    }
-    if !slant.is_empty() {
-        let n = names(&slant);
-        warnings.push(pick(
-            format!("Schräge oder runde Kanten werden gerade geschnitten: {n}"),
-            format!("Slanted or rounded rims are cut straight: {n}"),
-        ));
-    }
-    let mut rest = Rest::default();
-    if !round.is_empty() {
-        let n = names(&round);
-        rest.notes
-            .push(pick(format!("Nicht flach: {n}"), format!("Not flat: {n}")));
-    }
-    StudioImport {
-        parts,
-        warnings,
-        unit: "mm".into(),
-        rest,
-    }
-}
-
-/// In rows from the top left, about as wide as high.
-fn side_by_side(parts: &mut [FlatPart]) {
-    let sizes: Vec<P> = parts
-        .iter()
-        .map(|p| {
-            let b = p.part.shape.outer.bbox();
-            (b.width(), b.height())
-        })
-        .collect();
-    let big = sizes.iter().fold(0.0_f64, |m, s| m.max(s.0).max(s.1));
-    let gap = big * 0.12;
-    let area: f64 = sizes.iter().map(|s| (s.0 + gap) * (s.1 + gap)).sum();
-    let wide = (area.sqrt() * 1.3).max(big);
-    let (mut x, mut top, mut high) = (0.0, 0.0, 0.0_f64);
-    for (p, (w, h)) in parts.iter_mut().zip(&sizes) {
-        if x > 0.0 && x + w > wide {
-            (x, top, high) = (0.0, top - high - gap, 0.0);
-        }
-        (p.part.x, p.part.y) = (x, top - h);
-        x += w + gap;
-        high = high.max(*h);
-    }
+    parts
 }

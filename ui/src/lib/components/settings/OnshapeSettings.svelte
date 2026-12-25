@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** Einstellungen › Onshape: the key, as far as Kerf shows it, and how much of the yearly allowance was used. */
+  /** Einstellungen › Schnittstellen › Onshape: the key, as far as Kerf shows it, and how much of the yearly allowance was used, the pictures. */
   import { num } from '../../i18n/format';
   import { m } from '../../i18n/i18n.svelte';
   import { draw } from '../../cam/draw.svelte';
@@ -8,6 +8,7 @@
   import { failureText } from '../../onshape/words';
   import Button from '../Button.svelte';
   import LinkState from '../LinkState.svelte';
+  import SwitchRow from '../SwitchRow.svelte';
 
   const t = $derived(m().onshape);
   let access = $state('');
@@ -41,7 +42,7 @@
   <section class="rows">
     <div class="line">
       <span class="k">{t.key}</span>
-      <span class="v"><strong class="mono">•••• {onshape.hint}</strong><small class:lost={onshape.refused !== null}>{onshape.refused ? t.failure[onshape.refused] : t.connected}</small></span>
+      <span class="v"><strong class="mono">•••• {onshape.hint}</strong></span>
       <Button variant="text" onclick={() => (removing = !removing)}>{t.remove} ›</Button>
     </div>
     {#if removing}
@@ -53,10 +54,17 @@
         </div>
       </div>
     {/if}
+    <!-- Not now: a new key comes first. -->
+    {#if !onshape.refused}
     <div class="line">
       <span class="k">{t.calls}</span>
       <span class="v"><strong>{t.used(onshape.used())}</strong><small>{t.usedOf(num(FREE_CALLS))}</small></span>
     </div>
+    <div class="line pictures">
+      <span class="k">{t.pictures}</span>
+      <SwitchRow plain label={t.picturesDo} hint={t.picturesHint} on={onshape.withPictures} onchange={(on) => (onshape.withPictures = on)} />
+    </div>
+    {/if}
   </section>
   {#if !onshape.refused}
     {@render failure()}
@@ -110,9 +118,6 @@
     font-size: 13px;
     color: var(--text-muted);
   }
-  small.lost {
-    color: var(--warn);
-  }
   .state {
     margin: 0;
     font-size: 14px;
@@ -129,6 +134,9 @@
     gap: var(--space-3);
     min-height: 56px;
     border-top: 1px solid var(--border);
+  }
+  .line.pictures {
+    grid-template-columns: 116px minmax(0, 1fr);
   }
   /* A text button's words end where the rows end. */
   .line > :global(.btn) {

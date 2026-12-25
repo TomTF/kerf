@@ -15,7 +15,17 @@ export type TextSource = TextOptions & { font: string | null; fontName?: string 
  * this existed have none and stay as they are.
  */
 /** `dxf`: from a file, DXF or SVG (the name is from when there was only the one). */
-export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string } | { kind: 'onshape'; from: Origin; part: string; /** Of the sheet it is for (mm), null if unknown. */ thickness: number | null };
+export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string } | OnshapeSource;
+
+/** `cut`: which face or outline of the part, or which shape of the sketch (Cut in types.ts). */
+export interface OnshapeSource {
+  kind: 'onshape';
+  from: Origin;
+  part: string;
+  cut: string;
+  /** Of the sheet it is for (mm), null if unknown. */
+  thickness: number | null;
+}
 
 export interface LibraryItem {
   id: number;
@@ -51,7 +61,7 @@ function validSource(s: unknown): PartSource | undefined {
   const p = s as PartSource;
   if (p.kind === 'sketch') return validSketch(p.sketch) ? p : undefined;
   if (p.kind === 'text') return validText(p.text) ? p : undefined;
-  if (p.kind === 'onshape') return validOrigin(p.from) && typeof p.part === 'string' && (p.thickness === null || num(p.thickness)) ? p : undefined;
+  if (p.kind === 'onshape') return validOrigin(p.from) && typeof p.part === 'string' && typeof p.cut === 'string' && (p.thickness === null || num(p.thickness)) ? p : undefined;
   return p.kind === 'dxf' ? p : undefined;
 }
 

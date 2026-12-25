@@ -3,21 +3,29 @@
  * Studio, and what was fetched last. An account has a limited number of calls a year, so nothing
  * is asked for that nobody wants to see, and lists are kept until "Aktualisieren".
  */
-import { drawing, openStudio } from '../cam/file.svelte';
+import { openDrawing } from '../cam/file.svelte';
 import { plate } from '../cam/plate.svelte';
 import { failureOf, onshapeBackend, type Answer, type Doc, type DocState, type Failure, type OnshapeBackend, type Tab } from './backend';
-import { called, obj, parseLink, validOrigin, type Origin } from './link';
+import { m } from '../i18n/i18n.svelte';
+import { notice } from '../notice.svelte';
+import { called, obj, parseLink, samePlace, validOrigin, type Origin } from './link';
+import { Pictures } from './pictures.svelte';
+import { pageOf, Studio, type Item, type Page as StudioPage, type Wanted } from './studio.svelte';
 
 const KEY = 'kerf.onshape';
 /** Calls a year with a free account (December 2026). */
 export const FREE_CALLS = 2500;
 const RECENT = 4;
 
+/** A Part Studio fetched before, and where its picture is. */
+export type Recent = Origin & { picture?: string | null };
+
 interface Saved {
   used: { year: number; n: number };
-  recent: Origin[];
+  recent: Recent[];
+  /** Load the pictures of documents and Part Studios. */
+  pictures: boolean;
 }
-
 
 /** What was saved, each part only if it is what it should be. */
 export function readSaved(text: string | null): Saved {
@@ -31,7 +39,8 @@ export function readSaved(text: string | null): Saved {
   const ok = Number.isInteger(used.year) && Number.isInteger(used.n) && (used.n as number) >= 0;
   return {
     used: ok ? { year: used.year as number, n: used.n as number } : { year: 0, n: 0 },
-    recent: Array.isArray(o.recent) ? o.recent.filter(validOrigin).slice(0, RECENT) : [],
+    recent: Array.isArray(o.recent) ? o.recent.filter(validOrigin).slice(0, RECENT).map((r: Recent) => ({ ...r, picture: typeof r.picture === 'string' ? r.picture : null })) : [],
+    pictures: o.pictures !== false,
   };
 }
 
@@ -46,28 +55,26 @@ function storage(): string | null {
 /** What is being waited for. */
 export type Busy = 'connect' | 'documents' | 'more' | 'tabs' | 'studio';
 
-/** The one part wanted from a Part Studio, by a library entry. */
-export interface Wanted {
-  id: string;
-  name: string;
-}
-
 export class OnshapeParts {
   readonly available: boolean;
   #core: OnshapeBackend | null;
   #s = $state<Saved>(readSaved(null));
   /** Last characters of the stored key; null without one, undefined until the credential store answered. */
   hint = $state<string | null | undefined>(undefined);
-  /** Zeichnen › Datei shows the way to Onshape instead of the open drawing. */
+  /** Zeichnen › Datei shows Onshape instead of the open drawing. */
   open = $state(false);
+  /** There the lists to choose from, or the parts of the open Part Studio. */
+  view = $state<'choose' | 'parts'>('choose');
+  readonly studio = new Studio();
+  /** The sketch of it that was opened as a drawing. */
+  mending = $state.raw<string | null>(null);
+  readonly pictures: Pictures;
+  /** Where the picture of a tab is, as far as it was listed. */
+  #tabPictures = new Map<string, string | null>();
   busy = $state<Busy | null>(null);
   failure = $state<Failure | null>(null);
   /** Onshape turned the stored key down: Einstellungen ask for a new one. */
   refused = $state<'key' | 'access' | null>(null);
-  /** The part from the library is not in the Part Studio any more. */
-  lost = $state<string | null>(null);
-  /** A Part Studio without a flat part: its name, and why each is none. */
-  nothing = $state<{ name: string; why: string[] } | null>(null);
   /** A link led to a tab that is no Part Studio. */
   otherTab = $state(false);
   found = $state<{ find: string; documents: Doc[]; more: boolean } | null>(null);
@@ -82,10 +89,21 @@ export class OnshapeParts {
     this.#core = core;
     this.available = core !== null;
     if (core) this.#s = readSaved(storage());
+    this.pictures = new Pictures(
+      (address) => (core ? core.picture(address) : Promise.resolve({ calls: 0, value: null })),
+      (calls) => this.#count(calls),
+    );
   }
 
-  get recent(): Origin[] {
+  get recent(): Recent[] {
     return this.#s.recent;
+  }
+  get withPictures(): boolean {
+    return this.#s.pictures;
+  }
+  set withPictures(on: boolean) {
+    this.#s.pictures = on;
+    this.#save();
   }
   /** Calls this year, as far as this device made them. */
   used(now = new Date()): number {
@@ -100,6 +118,12 @@ export class OnshapeParts {
     }
   }
 
+  #count(calls: number) {
+    if (!calls) return;
+    this.#s.used = { year: new Date().getFullYear(), n: this.used() + calls };
+    this.#save();
+  }
+
   async #run<T>(what: Busy, call: (core: OnshapeBackend) => Promise<Answer<T>>): Promise<T | null> {
     if (!this.#core) return null;
     const mine = ++this.#asked;
@@ -108,8 +132,8 @@ export class OnshapeParts {
     try {
       const a = await call(this.#core);
       // Counted there even if nobody waits for it any more.
-      this.#s.used = { year: new Date().getFullYear(), n: this.used() + a.calls };
-      this.#save();
+      this.#count(a.calls);
+      this.pictures.resume();
       if (mine !== this.#asked) return null;
       this.refused = null;
       return a.value;
@@ -127,9 +151,8 @@ export class OnshapeParts {
   /** Takes back what the last question had to say. */
   clear() {
     this.failure = null;
-    this.nothing = null;
     this.otherTab = false;
-    this.lost = null;
+    this.studio.lost = null;
   }
 
   /** Asks the last question again, or starts with the documents. */
@@ -144,11 +167,13 @@ export class OnshapeParts {
     this.busy = null;
   }
 
-  /** Shows the way to Onshape; the documents are asked for the first time only. */
+  /** Shows Onshape as it was left; the documents are asked for the first time only. */
   show() {
     this.clear();
     this.#last = null;
     this.open = true;
+    if (this.studio.from) return;
+    this.view = 'choose';
     void this.look().then(() => {
       if (this.hint && !this.found && !this.document && !this.busy) void this.documents('');
     });
@@ -189,6 +214,10 @@ export class OnshapeParts {
       await this.#core?.forget();
       this.hint = this.refused = this.#last = null;
       this.found = this.document = null;
+      this.studio.close();
+      this.mending = null;
+      this.view = 'choose';
+      this.pictures.clear();
       this.#s.recent = [];
       this.#save();
     } catch (e) {
@@ -232,6 +261,7 @@ export class OnshapeParts {
     const r = await this.#run('tabs', (c) => c.tabs(id, at));
     if (!r) return;
     const title = r.document ?? name;
+    for (const t of r.tabs) this.#tabPictures.set(`${id}/${t.id}`, t.picture);
     const wanted = tab === null ? (r.tabs.length === 1 ? r.tabs[0] : undefined) : r.tabs.find((t) => t.id === tab);
     // With only one there is nothing to choose, so the way back leads to the documents.
     this.document = r.tabs.length === 1 ? null : { id, name: title, at: r.at, tabs: r.tabs };
@@ -247,34 +277,86 @@ export class OnshapeParts {
     return d ? this.get({ document: d.id, at: d.at, tab: t.id, name: t.name, title: d.name }) : Promise.resolve();
   }
 
-  /** Fetches a Part Studio and opens its flat parts; `part`: ticks only this one (from the library). */
-  async get(from: Origin, part?: Wanted) {
-    const o = $state.snapshot(from) as Origin;
-    this.#last = () => this.get(o, part);
+  /** From the lists: fetches the parts of a Part Studio and shows them. */
+  async get(from: Origin) {
+    this.view = 'choose';
+    await this.#fetch('parts', plain(from));
+  }
+
+  /** From the library: only that part, as it is now. */
+  async getAgain(from: Origin, wanted: Wanted) {
+    this.open = true;
+    this.view = 'choose';
+    await this.#fetch(pageOf(wanted.id), plain(from), wanted);
+  }
+
+  /** The open Part Studio as it is now, as far as it was fetched. */
+  async refresh() {
+    const { from, parts, sketches, page } = this.studio;
+    if (!from) return;
+    const other: StudioPage = page === 'parts' ? 'sketches' : 'parts';
+    if (!(await this.#fetch(page, from))) return;
+    const lost = this.studio.lost;
+    if ((other === 'parts' ? parts : sketches) && (await this.#fetch(other, from))) {
+      this.studio.page = page;
+      this.studio.lost ??= lost;
+    }
+  }
+
+  /** Parts or sketches of the open Part Studio; asked for when they are wanted first. */
+  async turn(page: StudioPage) {
+    this.stop();
+    this.clear();
+    this.studio.page = page;
+    if (this.studio.from && this.studio[page] === null) await this.#fetch(page, this.studio.from);
+  }
+
+  async #fetch(page: StudioPage, from: Origin, wanted?: Wanted): Promise<boolean> {
+    this.#last = async () => void (await this.#fetch(page, from, wanted));
     await this.look();
     if (!this.hint) {
       this.open = true;
-      return;
+      return false;
     }
-    const raw = await this.#run('studio', (c) => c.studio(o.document, o.at, o.tab));
-    if (raw === null) return;
-    let why: string[] | null;
+    const answers = await this.#run('studio', (c) => (page === 'parts' ? c.studio : c.sketches)(from.document, from.at, from.tab));
+    if (answers === null) return false;
+    const { studio } = this;
+    // Another one takes its place: what was ticked there can come back.
+    const left = studio.from && studio.touched && studio.pieces && !samePlace(from, studio.from) ? { text: m().onshape.left(studio.pieces, called(studio.from)), back: studio.keep() } : null;
     try {
-      why = openStudio(JSON.stringify(raw), o, plate.thickness, part?.id);
+      this.studio.take(page, from, answers, plate.thickness, wanted);
     } catch (e) {
       this.failure = { kind: 'server', detail: e instanceof Error ? e.message : '' };
-      return;
+      return false;
     }
-    if (why) {
-      this.nothing = { name: called(o), why };
-      this.open = true;
-      return;
+    this.view = 'parts';
+    if (left) {
+      const run = () => {
+        this.stop();
+        this.clear();
+        left.back();
+        this.open = true;
+        this.view = 'parts';
+      };
+      notice.show(left.text, { label: m().onshape.getBack, run });
     }
-    if (part && !drawing.result?.parts.some((p) => p.id === part.id)) this.lost = part.name;
-    this.open = false;
-    this.#s.recent = [o, ...this.#s.recent.filter((r) => r.document !== o.document || r.tab !== o.tab || r.at.id !== o.at.id)].slice(0, RECENT);
+    const known = this.recent.find((r) => samePlace(r, from));
+    const picture = this.#tabPictures.get(`${from.document}/${from.tab}`) ?? known?.picture ?? null;
+    this.#s.recent = [{ ...from, picture }, ...this.recent.filter((r) => !samePlace(r, from))].slice(0, RECENT);
     this.#save();
+    return true;
+  }
+
+  /** An open sketch goes the way of any drawing with gaps: the places are marked, and closed on request. */
+  repair(item: Item) {
+    if (!item.sketch?.dxf) return;
+    this.mending = item.sketch.dxf;
+    openDrawing(`${item.name}.dxf`, item.sketch.dxf);
+    this.open = false;
   }
 }
+
+/** Without what a list knows besides. */
+const plain = ({ document, at, tab, name, title }: Origin): Origin => ({ document, at: { kind: at.kind, id: at.id }, tab, name, title });
 
 export const onshape = new OnshapeParts();

@@ -34,6 +34,8 @@ export interface Doc {
   workspace: string;
   /** ISO date, may be empty. */
   modified: string;
+  /** Where Onshape has its picture; the address changes with the picture. */
+  picture: string | null;
 }
 export interface Page {
   documents: Doc[];
@@ -47,6 +49,7 @@ export interface DocState {
 export interface Tab {
   id: string;
   name: string;
+  picture: string | null;
 }
 export interface Tabs {
   /** The document's name, if it had to be asked for. */
@@ -66,6 +69,10 @@ export interface OnshapeBackend {
   tabs(document: string, at: DocState | null): Promise<Answer<Tabs>>;
   /** What `cam.studio` reads. */
   studio(document: string, at: DocState, tab: string): Promise<Answer<unknown>>;
+  /** What `cam.sketches` reads. */
+  sketches(document: string, at: DocState, tab: string): Promise<Answer<unknown>>;
+  /** The picture at an address Onshape gave, as a data URL; null if it is none. */
+  picture(address: string): Promise<Answer<string | null>>;
 }
 
 const core: OnshapeBackend = {
@@ -75,6 +82,8 @@ const core: OnshapeBackend = {
   documents: (find, from) => invoke('onshape_documents', { find, from }),
   tabs: (document, at) => invoke('onshape_tabs', { document, at }),
   studio: (document, at, tab) => invoke('onshape_studio', { document, at, tab }),
+  sketches: (document, at, tab) => invoke('onshape_sketches', { document, at, tab }),
+  picture: (address) => invoke('onshape_picture', { address }),
 };
 
 /** Never on a published page: the stand-in shows fields for a key, and nobody should type a real one into a web page. */

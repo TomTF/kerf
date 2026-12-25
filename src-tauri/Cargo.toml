@@ -28,6 +28,8 @@ kerf-i18n.workspace = true
 kerf-ai.workspace = true
 kerf-onshape.workspace = true
 kerf-phone.workspace = true
+# Pictures from Onshape go to the UI as data URLs.
+base64 = "0.22"
 # The credential store of Windows; elsewhere (not released yet) keys last until Kerf closes.
 keyring = { version = "3", default-features = false, features = ["windows-native"] }
 

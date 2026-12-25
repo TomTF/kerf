@@ -1,8 +1,10 @@
-//! Parts of an Onshape Part Studio as cut outlines. The bodies are built here as Onshape describes
+//! Parts and sketches of an Onshape Part Studio as cut outlines. The bodies are built here as Onshape describes
 //! them in its published interface (metres, edges with start, middle, end and length); no answer
 //! of a real document is among them, as those need an account.
 
-use kerf_cam::solid::{Studio, StudioImport, import};
+use kerf_cam::Shape;
+use kerf_cam::sketches;
+use kerf_cam::solid::{Cut, Kind, Note, Side, Studio, StudioPart, import};
 use serde_json::{Value, json};
 use std::f64::consts::{PI, TAU};
 
@@ -96,6 +98,41 @@ fn long(e: &E) -> f64 {
 struct Body {
     edges: Vec<Value>,
     faces: Vec<Value>,
+    /// The triangles, face by face.
+    mesh: Vec<Value>,
+}
+
+/// An outline as points, as fine as Onshape is asked for.
+fn points(ring: &[E]) -> Vec<P> {
+    let n = |e: &E| if matches!(e, Line(..)) { 1 } else { 48 };
+    (ring.iter())
+        .flat_map(|e| (0..n(e)).map(move |k| on(e, k as f64 / n(e) as f64)))
+        .collect()
+}
+
+/// Between all heights of the corners the area falls apart into strips, each two triangles.
+fn strips(rings: &[Vec<P>]) -> Vec<[P; 3]> {
+    let mut ys: Vec<f64> = rings.iter().flatten().map(|p| p.1).collect();
+    ys.sort_by(f64::total_cmp);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let mut out = vec![];
+    for w in ys.windows(2) {
+        let (lo, hi, mid) = (w[0], w[1], (w[0] + w[1]) / 2.0);
+        let mut cross: Vec<(f64, f64)> = (rings.iter())
+            .flat_map(|r| (0..r.len()).map(move |i| (r[i], r[(i + 1) % r.len()])))
+            .filter(|(a, b)| (a.1 < mid) != (b.1 < mid))
+            .map(|(a, b)| {
+                let x = |y: f64| a.0 + (b.0 - a.0) * (y - a.1) / (b.1 - a.1);
+                (x(lo), x(hi))
+            })
+            .collect();
+        cross.sort_by(|a, b| (a.0 + a.1).total_cmp(&(b.0 + b.1)));
+        for c in cross.chunks(2) {
+            let (a, b, d, e) = ((c[0].0, lo), (c[1].0, lo), (c[1].1, hi), (c[0].1, hi));
+            out.extend([[a, b, d], [a, d, e]]);
+        }
+    }
+    out
 }
 
 impl Body {
@@ -172,12 +209,88 @@ impl Body {
         b
     }
 
+    fn facets(&mut self, face: usize, tris: Vec<[Value; 3]>, normal: Option<Value>) {
+        let facets: Vec<_> = (tris.into_iter())
+            .map(|v| match &normal {
+                Some(n) => json!({ "vertices": v, "normal": n }),
+                None => json!({ "vertices": v }),
+            })
+            .collect();
+        self.mesh
+            .push(json!({ "id": format!("F{face}"), "facets": facets }));
+    }
+
+    /// A body from `z0` to `z1` along the eye, with its triangles.
+    fn prism(&mut self, f: Frame, z0: f64, z1: f64, outer: &[E], holes: &[Vec<E>]) {
+        let rings: Vec<&[E]> = std::iter::once(outer)
+            .chain(holes.iter().map(Vec::as_slice))
+            .collect();
+        let mut ids = vec![];
+        for (k, ring) in rings.iter().enumerate() {
+            let face = self.faces.len();
+            ids.push(self.wall(f, ring, z0, z1));
+            let p = points(ring);
+            let tris = (0..p.len()).flat_map(|i| {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let (a, b) = if k == 0 { (a, b) } else { (b, a) };
+                [
+                    [f.at(a, z0), f.at(b, z0), f.at(b, z1)],
+                    [f.at(a, z0), f.at(b, z1), f.at(a, z1)],
+                ]
+            });
+            self.facets(face, tris.collect(), None);
+        }
+        let all: Vec<Vec<P>> = rings.iter().map(|r| points(r)).collect();
+        let tris = strips(&all);
+        let area: f64 = (tris.iter())
+            .map(|[a, b, c]| ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)) / 2.0)
+            .sum();
+        for (k, (z, up)) in [(z0, -1.0), (z1, 1.0)].into_iter().enumerate() {
+            let face = self.faces.len();
+            let loops = (ids.iter().enumerate()).map(|(i, r)| Self::loop_of(&r[k], i == 0));
+            self.plane(f, z, up, area, loops.collect());
+            // The way round is not to be relied on: the normal is.
+            let tris = tris.iter().map(|t| t.map(|p| f.at(p, z)));
+            self.facets(face, tris.collect(), Some(f.dir((0., 0.), up)));
+        }
+    }
+
     fn json(self, id: &str) -> Value {
         json!({ "id": id, "type": "SOLID", "faces": self.faces, "edges": self.edges, "properties": { "name": "aus dem Körper" } })
     }
 }
 
-fn read(bodies: Vec<Value>) -> StudioImport {
+/// With the triangles of the bodies, as Onshape sends them beside.
+fn solid(b: Body, change: fn(&mut Value)) -> StudioPart {
+    let mesh = json!([{ "id": "A", "faces": b.mesh }]);
+    let mut body = b.json("A");
+    change(&mut body);
+    let mut r = import(&Studio {
+        parts: json!([{ "partId": "A", "name": "Teil" }]),
+        bodies: json!({ "bodies": [body] }),
+        flat: Value::Null,
+        mesh,
+    });
+    assert_eq!(r.len(), 1);
+    r.remove(0)
+}
+
+fn cut<'a>(p: &'a StudioPart, key: &str) -> &'a Cut {
+    p.cuts.iter().find(|c| c.key == key).unwrap()
+}
+/// The faces that look to one side.
+fn looks(p: &StudioPart, s: Side) -> Vec<&Cut> {
+    let faces = p.cuts.iter().filter(|c| c.key.starts_with("face:"));
+    faces.filter(|c| c.side == Some(s)).collect()
+}
+fn size(s: &Shape) -> P {
+    let b = s.outer.bbox();
+    near(b.min_x, 0.0, 1e-9);
+    near(b.min_y, 0.0, 1e-9);
+    (b.width(), b.height())
+}
+
+fn read(bodies: Vec<Value>) -> Vec<StudioPart> {
     let parts: Vec<_> = bodies
         .iter()
         .map(|b| json!({ "partId": b["id"], "name": format!("Teil {}", b["id"].as_str().unwrap()), "bodyType": "solid", "isFlattenedBody": false }))
@@ -186,6 +299,7 @@ fn read(bodies: Vec<Value>) -> StudioImport {
         parts: json!(parts),
         bodies: json!({ "bodies": bodies }),
         flat: Value::Null,
+        mesh: Value::Null,
     })
 }
 
@@ -199,8 +313,8 @@ fn near(a: f64, b: f64, d: f64) {
 }
 
 /// Areas of the outline and its holes.
-fn areas(r: &StudioImport, i: usize) -> (f64, Vec<f64>) {
-    let s = &r.parts[i].part.shape;
+fn areas(r: &[StudioPart], i: usize) -> (f64, Vec<f64>) {
+    let s = &r[i].cuts[0].shape;
     let mut h: Vec<f64> = s.holes.iter().map(|h| h.area().abs()).collect();
     h.sort_by(f64::total_cmp);
     (s.outer.area().abs(), h)
@@ -218,21 +332,18 @@ fn a_plate_with_a_hole_comes_in_millimetres() {
         )
         .json("A"),
     ]);
-    assert!(
-        r.warnings.is_empty() && r.rest.notes.is_empty(),
-        "{:?}",
-        r.warnings
-    );
-    let p = &r.parts[0];
+    let p = &r[0];
+    assert!(p.notes.is_empty());
     assert_eq!(
-        (p.name.as_str(), p.thickness, p.bent),
-        ("Teil A", Some(5.0), false)
+        (p.name.as_str(), p.cuts[0].thickness, p.kind),
+        ("Teil A", Some(5.0), Kind::Flat)
     );
-    let b = p.part.shape.outer.bbox();
+    assert_eq!(p.proposed.as_deref(), Some("flat"));
+    let b = p.cuts[0].shape.outer.bbox();
     near(b.max_x, 100.0, 1e-6);
     near(b.max_y, 50.0, 1e-6);
     near(b.min_x, 0.0, 1e-6);
-    let hole = &p.part.shape.holes[0];
+    let hole = &p.cuts[0].shape.holes[0];
     near(hole.circle_diameter().unwrap(), 12.0, 1e-6);
     let h = hole.bbox();
     near((h.min_x + h.max_x) / 2.0, 20.0, 1e-6);
@@ -253,10 +364,10 @@ fn a_part_is_never_mirrored() {
             )
             .json("A"),
         ]);
-        let h = r.parts[0].part.shape.holes[0].bbox();
+        let h = r[0].cuts[0].shape.holes[0].bbox();
         near((h.min_x + h.max_x) / 2.0, 10.0, 1e-6);
         near((h.min_y + h.max_y) / 2.0, 40.0, 1e-6);
-        assert_eq!(r.parts[0].thickness, Some(3.0));
+        assert_eq!(r[0].cuts[0].thickness, Some(3.0));
     }
 }
 
@@ -272,7 +383,7 @@ fn arcs_stay_arcs_also_beyond_a_half_circle() {
         ),
     ];
     let r = read(vec![Body::plate(TOP, 4.0, 942.0, &ring, &[]).json("A")]);
-    let c = &r.parts[0].part.shape.outer;
+    let c = &r[0].cuts[0].shape.outer;
     near(c.area().abs(), PI * 400.0 * 0.75, 1e-3);
     assert!(c.verts.len() <= 5, "{}", c.verts.len());
 }
@@ -298,7 +409,7 @@ fn ellipses_and_splines_keep_their_shape() {
             Line((0., 30.), (0., 0.)),
         ];
         let r = read(vec![Body::plate(FRONT, 4.0, 700.0, &ring, &[]).json("A")]);
-        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
+        assert!(r[0].notes.is_empty(), "{:?}", r[0].notes);
         near(areas(&r, 0).0, PI * 900.0 / 4.0, 1.0);
     }
     let wave = Spline(
@@ -320,7 +431,7 @@ fn ellipses_and_splines_keep_their_shape() {
     ];
     let r = read(vec![Body::plate(TOP, 4.0, 2400.0, &ring, &[]).json("A")]);
     near(areas(&r, 0).0, 2400.0, 1.0);
-    assert!(r.parts[0].part.shape.outer.bbox().max_x > 65.0);
+    assert!(r[0].cuts[0].shape.outer.bbox().max_x > 65.0);
 }
 
 /// Onshape may give the whole spline and only a stretch of it as the edge.
@@ -354,8 +465,8 @@ fn an_edge_can_be_a_stretch_of_its_spline() {
             b.plane(TOP, h, 1.0, 500.0, vec![Body::loop_of(&ids[k], true)]);
         }
         let r = read(vec![b.json("A")]);
-        assert!(r.warnings.is_empty(), "{:?}", r.warnings);
-        let c = &r.parts[0].part.shape.outer.bbox();
+        assert!(r[0].notes.is_empty(), "{:?}", r[0].notes);
+        let c = &r[0].cuts[0].shape.outer.bbox();
         near(c.width(), z.0 - a.0, 0.02);
         assert!(c.height() < 25.0);
     }
@@ -405,10 +516,7 @@ fn pockets_are_left_out_and_countersinks_cut_to_their_hole() {
     assert_eq!(holes.len(), 2);
     near(holes[0], PI * 16.0, 1e-3);
     near(holes[1], PI * 25.0, 1e-3);
-    assert_eq!(
-        r.warnings,
-        ["Vertiefungen gehen nicht durch und werden nicht geschnitten: Teil A"]
-    );
+    assert_eq!(r[0].notes, [Note::Pockets]);
 }
 
 #[test]
@@ -436,12 +544,12 @@ fn pockets_from_both_sides_are_no_hole() {
     );
     let r = read(vec![b.json("A")]);
     assert!(areas(&r, 0).1.is_empty());
-    assert_eq!(r.warnings.len(), 1);
+    assert_eq!(r[0].notes, [Note::Pockets]);
 }
 
 /// A plate with a stud on it, and one with a slanted rim.
 #[test]
-fn what_is_not_flat_is_named_and_a_slanted_rim_is_cut_straight() {
+fn what_is_not_flat_is_said_and_a_slanted_rim_is_cut_straight() {
     let mut stud = Body::plate(TOP, 5.0, 5000.0, &rect(100., 50.), &[]);
     let s = stud.wall(TOP, &[Circle((50., 25.), 5.)], 5.0, 25.0);
     stud.plane(TOP, 25.0, 1.0, 78.0, vec![Body::loop_of(&s[1], true)]);
@@ -460,12 +568,9 @@ fn what_is_not_flat_is_named_and_a_slanted_rim_is_cut_straight() {
     rim.plane(TOP, 0.0, -1.0, 5000.0, vec![Body::loop_of(&low[0], true)]);
     rim.plane(TOP, 5.0, 1.0, 4416.0, vec![Body::loop_of(&high[1], true)]);
     let r = read(vec![stud.json("Bolzen"), rim.json("Fase")]);
-    assert_eq!(r.rest.notes, ["Nicht flach: Teil Bolzen"]);
-    assert_eq!(
-        r.warnings,
-        ["Schräge oder runde Kanten werden gerade geschnitten: Teil Fase"]
-    );
-    near(areas(&r, 0).0, 5000.0, 1e-3);
+    assert_eq!((r[0].kind, r[1].kind), (Kind::Solid, Kind::Flat));
+    assert_eq!(r[1].notes, [Note::Slanted]);
+    near(areas(&r, 1).0, 5000.0, 1e-3);
 }
 
 /// Round bars have flat ends, but are no sheets.
@@ -506,8 +611,7 @@ fn a_shaft_is_no_sheet() {
         Body::plate(TOP, 150.0, 314.0, &c(20.), &[]).json("B"),
         lid.json("C"),
     ]);
-    assert_eq!(r.rest.notes, ["Nicht flach: Teil A, Teil B, Teil C"]);
-    assert!(r.parts.is_empty());
+    assert!(r.iter().all(|p| p.kind == Kind::Solid));
 }
 
 /// Of a bent sheet its flat pattern is taken; the bend lines split its faces but are not cut.
@@ -545,23 +649,24 @@ fn a_bent_sheet_gives_its_flat_pattern() {
         ]),
         bodies: json!({ "bodies": [bent.json("B")] }),
         flat: json!({ "bodies": [flat.json("BF")] }),
+        mesh: Value::Null,
     });
-    assert_eq!(r.parts.len(), 1);
+    assert_eq!(r.len(), 1);
     assert_eq!(
         (
-            r.parts[0].name.as_str(),
-            r.parts[0].id.as_str(),
-            r.parts[0].bent,
-            r.parts[0].thickness
+            r[0].name.as_str(),
+            r[0].id.as_str(),
+            r[0].kind,
+            r[0].cuts[0].thickness
         ),
-        ("Winkel", "B", true, Some(2.0))
+        ("Winkel", "B", Kind::Bent, Some(2.0))
     );
     near(areas(&r, 0).0, 68.0 * 50.0, 1e-3);
 }
 
-/// Without it the bent part is not cut as it stands.
+/// Without it the bent part is not taken for a flat one, and that is said.
 #[test]
-fn a_bent_sheet_without_its_flat_pattern_is_no_part() {
+fn a_bent_sheet_without_its_flat_pattern_says_so() {
     let r = import(&Studio {
         parts: json!([
             { "partId": "B", "name": "Winkel", "isFlattenedBody": false },
@@ -569,23 +674,17 @@ fn a_bent_sheet_without_its_flat_pattern_is_no_part() {
         ]),
         bodies: json!({ "bodies": [Body::plate(TOP, 2.0, 2000.0, &rect(40., 50.), &[]).json("B")] }),
         flat: Value::Null,
+        mesh: Value::Null,
     });
-    assert!(r.parts.is_empty());
-    assert_eq!(r.warnings.len(), 1);
+    assert_eq!(
+        (r[0].kind, &r[0].notes[..]),
+        (Kind::Solid, &[Note::NoPattern][..])
+    );
 }
 
-/// Better no part than a wrong one.
+/// Then the triangles take its place: never a wrong shape.
 #[test]
-fn a_curve_that_does_not_match_its_points_makes_the_part_unreadable() {
-    let good = || {
-        Body::plate(
-            TOP,
-            5.0,
-            5000.0,
-            &rect(100., 50.),
-            &[vec![Circle((20., 30.), 6.)]],
-        )
-    };
+fn a_curve_that_does_not_match_its_points_is_not_used() {
     let broken: [fn(&mut Value); 6] = [
         |b| b["edges"][8]["curve"]["radius"] = json!(0.007),
         |b| b["edges"][8]["geometry"]["length"] = json!(0.03),
@@ -594,15 +693,285 @@ fn a_curve_that_does_not_match_its_points_makes_the_part_unreadable() {
         |b| b["edges"][8]["curve"] = Value::Null,
         |b| b["edges"][9]["geometry"]["midPoint"]["y"] = json!(0.5),
     ];
-    assert_eq!(read(vec![good().json("A")]).parts.len(), 1);
-    for (i, f) in broken.iter().enumerate() {
-        let mut b = good().json("A");
-        f(&mut b);
-        let r = read(vec![b, good().json("B")]);
-        assert_eq!(r.parts.len(), 1, "case {i}");
-        assert_eq!(r.parts[0].id, "B");
-        assert!(r.warnings.len() + r.rest.notes.len() == 1, "case {i}");
+    for (i, f) in broken.into_iter().enumerate() {
+        let mut b = Body::default();
+        let hole = vec![Circle((20., 30.), 6.)];
+        b.prism(TOP, 0.0, 5.0, &rect(100., 50.), &[hole]);
+        let p = solid(b, f);
+        assert_eq!((p.kind, &p.notes[..]), (Kind::Solid, &[Note::Unread][..]));
+        for side in [Side::Top, Side::Bottom] {
+            let c = looks(&p, side)[0];
+            assert_eq!(size(&c.shape), (100.0, 50.0), "case {i}");
+            near(c.shape.outer.area().abs(), 5000.0, 1e-6);
+            near(c.shape.holes[0].area().abs(), PI * 36.0, 0.5);
+            assert_eq!(c.thickness, Some(5.0));
+        }
     }
+}
+
+/// A plate with a wall standing at its back, as a console: `l` long.
+fn console() -> Body {
+    let mut b = Body::default();
+    let holes = [(18., 18.), (142., 18.), (18., 50.), (100., 50.)];
+    let holes: Vec<_> = holes.map(|c| vec![Circle(c, 5.5)]).to_vec();
+    b.prism(TOP, 0.0, 10.0, &rect(160., 100.), &holes);
+    let wall = [
+        (0., 0.),
+        (160., 0.),
+        (160., 40.),
+        (105., 105.),
+        (55., 105.),
+        (0., 40.),
+    ];
+    let wall: Vec<E> = (0..6).map(|i| Line(wall[i], wall[(i + 1) % 6])).collect();
+    b.prism(
+        FRONT,
+        -110.0,
+        -100.0,
+        &wall,
+        &[vec![Circle((60., 72.), 17.)]],
+    );
+    b
+}
+
+#[test]
+fn of_a_part_that_is_not_flat_each_face_can_be_cut() {
+    let p = solid(console(), |_| ());
+    assert_eq!((p.kind, p.notes.len()), (Kind::Solid, 0));
+    // The largest first, of two alike the upper one.
+    assert_eq!(p.proposed.as_deref(), Some(p.cuts[0].key.as_str()));
+    let c = &p.cuts[0];
+    assert_eq!((c.side, c.thickness), (Some(Side::Top), Some(10.0)));
+    assert_eq!(size(&c.shape), (160.0, 100.0));
+    assert_eq!(c.shape.holes.len(), 4);
+    for h in &c.shape.holes {
+        near(h.circle_diameter().unwrap(), 11.0, 1e-6);
+    }
+    let middle = |c: &Cut| {
+        let b = c.shape.holes[0].bbox();
+        ((b.min_x + b.max_x) / 2.0, (b.min_y + b.max_y) / 2.0)
+    };
+    // From behind the wall is seen the other way round.
+    for (side, x) in [(Side::Front, 60.0), (Side::Back, 100.0)] {
+        let c = looks(&p, side)
+            .into_iter()
+            .find(|c| c.shape.holes.len() == 1)
+            .unwrap();
+        assert_eq!((size(&c.shape), c.thickness), ((160.0, 105.0), Some(10.0)));
+        near(middle(c).0, x, 1e-6);
+        near(middle(c).1, 72.0, 1e-6);
+    }
+    let t = p.mesh.as_ref().unwrap();
+    assert_eq!(t.points.len(), t.face.len() * 9);
+    assert!(t.face.iter().all(|f| *f < t.faces.len()));
+}
+
+#[test]
+fn the_outline_has_only_holes_one_can_look_through() {
+    let p = solid(console(), |_| ());
+    let top = cut(&p, "view:top");
+    assert_eq!((top.side, top.depth), (Some(Side::Top), Some(105.0)));
+    let (w, h) = size(&top.shape);
+    near(w, 160.0, 1e-3);
+    near(h, 110.0, 1e-3);
+    assert_eq!(top.shape.outer.verts.len(), 4);
+    // Round again, not a chain of short lines.
+    assert_eq!(top.shape.holes.len(), 4);
+    for h in &top.shape.holes {
+        near(h.circle_diameter().unwrap(), 11.0, 1e-3);
+    }
+    assert_eq!(cut(&p, "view:front").shape.holes.len(), 1);
+    // From the right: an L.
+    let side = cut(&p, "view:side");
+    near(side.shape.outer.area().abs(), 100. * 10. + 105. * 10., 0.1);
+    assert_eq!(side.shape.outer.verts.len(), 6);
+}
+
+#[test]
+fn a_part_without_a_large_face_is_cut_by_its_outline() {
+    let mut b = Body::default();
+    b.prism(RIGHT, 0.0, 210.0, &[Circle((0., 0.), 20.)], &[]);
+    b.prism(RIGHT, 210.0, 280.0, &[Circle((0., 0.), 12.)], &[]);
+    let p = solid(b, |_| ());
+    let c = cut(&p, p.proposed.as_ref().unwrap());
+    assert!(c.key.starts_with("view:"));
+    near(size(&c.shape).0, 280.0, 1e-3);
+    near(size(&c.shape).1, 40.0, 0.05);
+    let end = cut(&p, "view:side");
+    near(end.shape.outer.circle_diameter().unwrap(), 40.0, 1e-3);
+    // Half round, half straight: arcs only where there is one.
+    let half = [
+        Arc((0., 0.), 30., 0.0, PI),
+        Line((-30., 0.), (-30., -40.)),
+        Line((-30., -40.), (30., -40.)),
+        Line((30., -40.), (30., 0.)),
+    ];
+    let mut b = Body::default();
+    b.prism(TOP, 0.0, 5.0, &half, &[]);
+    b.prism(TOP, 5.0, 60.0, &[Circle((0., 0.), 5.)], &[]);
+    let p = solid(b, |_| ());
+    let c = &cut(&p, "view:top").shape.outer;
+    near(c.area().abs(), PI * 450.0 + 2400.0, 1e-2);
+    assert!(c.verts.len() <= 6, "{}", c.verts.len());
+}
+
+/// The triangles can also come as numbers into one list of points.
+#[test]
+fn triangles_by_number_and_a_tube_whose_wall_is_measured() {
+    let mut b = Body::default();
+    let inner: Vec<E> = rect(52., 52.)
+        .into_iter()
+        .map(|e| match e {
+            Line(a, z) => Line((a.0 + 4., a.1 + 4.), (z.0 + 4., z.1 + 4.)),
+            e => e,
+        })
+        .collect();
+    b.prism(RIGHT, 0.0, 210.0, &rect(60., 60.), &[inner]);
+    // Its walls as faces of their own.
+    let z = [0.0, 60.0];
+    for (k, h) in z.into_iter().enumerate() {
+        let ring = rect(210., 60.);
+        let ids: Vec<_> = ring.iter().map(|e| b.edge(TOP, e, h, false)).collect();
+        let up = if k == 0 { -1.0 } else { 1.0 };
+        let face = b.faces.len();
+        b.plane(TOP, h, up, 12600.0, vec![Body::loop_of(&ids, true)]);
+        let p = points(&ring);
+        let at = |i: usize| TOP.at(p[i], h);
+        b.facets(
+            face,
+            vec![[at(0), at(1), at(2)], [at(0), at(2), at(3)]],
+            Some(TOP.dir((0., 0.), up)),
+        );
+    }
+    let mut points = vec![];
+    for f in &mut b.mesh {
+        for t in f["facets"].as_array_mut().unwrap() {
+            let from = points.len();
+            points.extend(t["vertices"].as_array().unwrap().clone());
+            t["indices"] = json!([from, from + 1, from + 2]);
+            t.as_object_mut().unwrap().remove("vertices");
+        }
+    }
+    let mesh = json!({ "facetPoints": points, "bodies": [{ "id": "A", "faces": b.mesh }] });
+    let r = import(&Studio {
+        parts: Value::Null,
+        bodies: json!({ "bodies": [b.json("A")] }),
+        flat: Value::Null,
+        mesh,
+    });
+    let c = cut(&r[0], r[0].proposed.as_ref().unwrap());
+    assert_eq!((c.side, c.thickness), (Some(Side::Top), Some(4.0)));
+    assert_eq!(size(&c.shape), (210.0, 60.0));
+    assert_eq!(cut(&r[0], "view:side").shape.holes.len(), 1);
+}
+
+/// A small tube is thin enough to be a sheet, but there is room inside.
+#[test]
+fn a_tube_is_no_sheet_and_a_plate_with_a_pocket_is_one() {
+    let four = |w: f64, h: f64, at: f64| -> Vec<E> {
+        let p = [(at, at), (at + w, at), (at + w, at + h), (at, at + h)];
+        (0..4).map(|i| Line(p[i], p[(i + 1) % 4])).collect()
+    };
+    let add = |b: &mut Body, z: f64, up: f64, ring: Vec<E>| {
+        let ids: Vec<_> = ring.iter().map(|e| b.edge(TOP, e, z, false)).collect();
+        let face = b.faces.len();
+        b.plane(TOP, z, up, 1.0, vec![Body::loop_of(&ids, true)]);
+        let p = points(&ring);
+        let t = [[0, 1, 2], [0, 2, 3]].map(|t| t.map(|i| TOP.at(p[i], z)));
+        b.facets(face, t.to_vec(), Some(TOP.dir((0., 0.), up)));
+    };
+    let mut tube = Body::default();
+    add(&mut tube, 0.0, -1.0, four(200., 20., 0.));
+    add(&mut tube, 2.0, 1.0, four(200., 16., 2.));
+    add(&mut tube, 18.0, -1.0, four(200., 16., 2.));
+    add(&mut tube, 20.0, 1.0, four(200., 20., 0.));
+    let p = solid(tube, |_| ());
+    assert_eq!(p.kind, Kind::Solid);
+    assert_eq!(p.cuts[0].thickness, Some(2.0));
+    let mut plate = Body::default();
+    add(&mut plate, 0.0, -1.0, four(200., 20., 0.));
+    add(&mut plate, 4.0, 1.0, four(150., 16., 2.));
+    add(&mut plate, 20.0, 1.0, four(200., 20., 0.));
+    // The top is open over the pocket: only what lies beside it is there.
+    plate.mesh.pop();
+    let p = [(152., 0.), (200., 0.), (200., 20.), (152., 20.)];
+    let t = [[0, 1, 2], [0, 2, 3]].map(|t| t.map(|i| TOP.at(p[i], 20.0)));
+    plate.facets(2, t.to_vec(), Some(TOP.dir((0., 0.), 1.0)));
+    let p = solid(plate, |_| ());
+    assert_eq!((p.kind, p.cuts[0].thickness), (Kind::Flat, Some(20.0)));
+}
+
+fn sketch(entities: Value) -> Vec<sketches::StudioSketch> {
+    sketches::read(
+        &json!({ "sketches": [{ "sketch": "Skizze 1", "featureId": "F", "geomEntities": entities }] }),
+    )
+}
+fn straight(a: P, z: P) -> Value {
+    json!({ "entityType": "lineSegment", "startPoint": [a.0 / 1e3, a.1 / 1e3], "endPoint": [z.0 / 1e3, z.1 / 1e3] })
+}
+
+#[test]
+fn a_sketch_gives_its_closed_shapes() {
+    let bow = |extra: Value| {
+        let mut e = json!({ "entityType": "arc", "center": [0.03, 0.05], "radius": 0.03, "startPoint": [0.06, 0.05], "endPoint": [0.0, 0.05] });
+        for (k, v) in extra.as_object().unwrap() {
+            e[k] = v.clone();
+        }
+        json!([
+            straight((0., 0.), (60., 0.)), straight((60., 0.), (60., 50.)), e, straight((0., 50.), (0., 0.)),
+            { "entityType": "circle", "center": [0.03, 0.05], "radius": 0.01 },
+            { "entityType": "circle", "center": [0.2, 0.05], "radius": 0.02 },
+            { "entityType": "lineSegment", "isConstruction": true, "startPoint": [0, 0], "endPoint": [1, 1] },
+            { "entityType": "point", "point": [0, 0] },
+        ])
+    };
+    // The middle as Onshape gives it, or worked out from the way round.
+    for (extra, area) in [
+        (json!({ "midPoint": [0.03, 0.08] }), 3000.0 + PI * 450.0),
+        (json!({ "clockwise": false }), 3000.0 + PI * 450.0),
+        (json!({ "clockwise": true }), 3000.0 - PI * 450.0),
+    ] {
+        let r = sketch(bow(extra));
+        let s = &r[0];
+        assert_eq!(
+            (s.name.as_str(), s.id.as_str(), s.unread),
+            ("Skizze 1", "F", 0)
+        );
+        assert!(s.dxf.is_none() && s.lines.is_empty());
+        let big = s.parts.iter().find(|p| p.x < 100.0).unwrap();
+        near(big.shape.outer.area().abs(), area, 1e-3);
+        assert!(s.parts.len() >= 2);
+    }
+    // A spline, checked against its own points.
+    let r = sketch(json!([
+        straight((0., 30.), (0., 0.)), straight((0., 0.), (30., 0.)),
+        { "entityType": "spline", "degree": 2, "knots": [0, 0, 0, 1, 1, 1], "rational": true,
+          "controlPoints": [[0.03, 0, 1], [0.03, 0.03, 0.5_f64.sqrt()], [0, 0.03, 1]],
+          "startPoint": [0.03, 0], "endPoint": [0, 0.03], "curveLength": 0.03 * PI / 2.0 },
+    ]));
+    near(r[0].parts[0].shape.outer.area().abs(), PI * 225.0, 0.5);
+}
+
+#[test]
+fn an_open_sketch_goes_on_as_a_drawing() {
+    let r = sketch(json!([
+        straight((0., 0.), (60., 0.)),
+        straight((60., 0.), (60., 50.)),
+        straight((60., 50.), (0., 50.)),
+        straight((0., 50.), (0., 0.4)),
+        { "entityType": "circle", "center": [0.03, 0.025], "radius": 0.01 },
+    ]));
+    let s = &r[0];
+    assert_eq!((s.lines.len(), s.unread), (1, 0));
+    let d = kerf_cam::dxf::import_in(s.dxf.as_ref().unwrap(), false, &Default::default()).unwrap();
+    assert!(d.unit_stated);
+    assert_eq!(d.rest.spots.len(), 1);
+    // A curve through points, or nonsense: said, and nothing of it is cut.
+    let r = sketch(json!([{ "entityType": "interpolatedSpline" }, straight((0., 0.), (60., 0.))]));
+    assert_eq!((r[0].unread, r[0].dxf.is_none()), (1, true));
+    assert!(sketch(json!([])).is_empty());
+    assert!(sketch(json!([{ "entityType": "point" }, 5])).len() <= 1);
+    assert!(sketches::read(&json!({ "sketches": 5 })).is_empty());
 }
 
 #[test]
@@ -615,42 +984,10 @@ fn nonsense_gives_no_parts_and_no_crash() {
     ] {
         let r = import(&Studio {
             parts: v.clone(),
-            bodies: v,
+            bodies: v.clone(),
             flat: Value::Null,
+            mesh: v,
         });
-        assert!(r.parts.is_empty());
-    }
-}
-
-#[test]
-fn parts_lie_side_by_side() {
-    let one = |id: &str, w: f64| Body::plate(TOP, 5.0, w * 50.0, &rect(w, 50.), &[]).json(id);
-    let r = read(vec![
-        one("A", 100.),
-        one("B", 60.),
-        one("C", 80.),
-        one("D", 30.),
-    ]);
-    let boxes: Vec<_> = r
-        .parts
-        .iter()
-        .map(|p| {
-            let b = p.part.shape.outer.bbox();
-            (
-                p.part.x,
-                p.part.y,
-                p.part.x + b.width(),
-                p.part.y + b.height(),
-            )
-        })
-        .collect();
-    for i in 0..4 {
-        for j in 0..i {
-            let (a, b) = (boxes[i], boxes[j]);
-            assert!(
-                a.0 >= b.2 || b.0 >= a.2 || a.1 >= b.3 || b.1 >= a.3,
-                "{i} on {j}"
-            );
-        }
+        assert!(r.iter().all(|p| p.cuts.is_empty() && p.proposed.is_none()));
     }
 }

@@ -95,8 +95,7 @@ export function editItem(i: LibraryItem): boolean {
   else if (i.source?.kind === 'text') editText(i.source.text, i);
   else if (i.source?.kind === 'onshape') {
     draw.mode = 'file';
-    onshape.open = true;
-    void onshape.get(i.source.from, { id: i.source.part, name: i.name });
+    void onshape.getAgain(i.source.from, { id: i.source.part, cut: i.source.cut, name: i.name });
   } else return false;
   return true;
 }

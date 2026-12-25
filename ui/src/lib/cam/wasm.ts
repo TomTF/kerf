@@ -5,6 +5,7 @@
 import init, {
   fontName,
   importDxf,
+  importSketches,
   importStudio,
   importSvg,
   initSync,
@@ -20,7 +21,7 @@ import init, {
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
 import type { Box } from './layout';
-import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, StudioImport, SvgImport, Template, TextOptions } from './types';
+import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, StudioPart, StudioSketch, SvgImport, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -73,13 +74,10 @@ export const cam = {
     if ('error' in out) throw new CamError(out.error);
     return out;
   },
-  /** The flat parts of an Onshape Part Studio, side by side; `text`: its answers as JSON (onshape/backend.ts). */
-  studio: (text: string): StudioImport => {
-    speak();
-    const out = JSON.parse(importStudio(text)) as StudioImport | { error: string };
-    if ('error' in out) throw new CamError(out.error);
-    return out;
-  },
+  /** The parts of an Onshape Part Studio and what can be cut of each; `answers`: what onshape/backend.ts got. */
+  studio: (answers: unknown): StudioPart[] => call<{ parts: StudioPart[] }>(importStudio, answers).parts,
+  /** The sketches of an Onshape Part Studio. */
+  sketches: (answers: unknown): StudioSketch[] => call<{ sketches: StudioSketch[] }>(importSketches, answers).sketches,
   /** Parts formed by sketch segments. */
   sketch: (segs: SketchSeg[]): Import => call<Import>(sketchShapes, segs),
   /** Letters or a sign plate in the given font. */

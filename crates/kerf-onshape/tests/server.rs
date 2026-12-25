@@ -38,7 +38,8 @@ async fn server(reply: Reply) -> (Onshape, Seen) {
 
 fn doc(id: &str, name: &str) -> Value {
     json!({ "jsonType": "document", "id": id, "name": name, "modifiedAt": "2026-12-20T10:00:00.000+00:00",
-        "defaultWorkspace": { "type": "workspace", "id": WS, "name": "Main" } })
+        "defaultWorkspace": { "type": "workspace", "id": WS, "name": "Main" },
+        "thumbnail": { "sizes": [{ "size": "300x300", "href": "https://x/300" }, { "size": "300x170", "href": "https://x/170" }] } })
 }
 
 #[tokio::test]
@@ -52,6 +53,8 @@ async fn documents_come_with_the_key_and_the_last_changed_first() {
     assert!(a.value.more);
     assert_eq!(a.value.documents.len(), 1);
     assert_eq!(a.value.documents[0].workspace, WS);
+    let picture = a.value.documents[0].picture.as_deref();
+    assert_eq!(picture, Some("https://x/170"));
     let s = seen.lock().unwrap();
     assert_eq!(
         s[0].0,
@@ -68,7 +71,7 @@ async fn tabs_are_the_part_studios_and_a_link_without_a_state_costs_one_call_mor
             (
                 200,
                 json!([
-                    { "id": TAB, "name": "CRANK", "elementType": "PARTSTUDIO" },
+                    { "id": TAB, "name": "CRANK", "elementType": "PARTSTUDIO", "thumbnailInfo": { "sizes": [{ "size": "70x40", "href": "https://x/70" }] } },
                     { "id": WS, "name": "ENGINE", "elementType": "ASSEMBLY" },
                 ]),
             )
@@ -83,12 +86,13 @@ async fn tabs_are_the_part_studios_and_a_link_without_a_state_costs_one_call_mor
         a.value.tabs,
         [Tab {
             id: TAB.into(),
-            name: "CRANK".into()
+            name: "CRANK".into(),
+            picture: Some("https://x/70".into()),
         }]
     );
     assert_eq!(
         seen.lock().unwrap()[1].0,
-        format!("/documents/d/{DOC}/w/{WS}/elements?elementType=PARTSTUDIO")
+        format!("/documents/d/{DOC}/w/{WS}/elements?elementType=PARTSTUDIO&withThumbnails=true")
     );
     let at = State {
         kind: "v".into(),
@@ -97,7 +101,7 @@ async fn tabs_are_the_part_studios_and_a_link_without_a_state_costs_one_call_mor
     assert_eq!(o.tabs(DOC, Some(at)).await.unwrap().calls, 1);
     assert_eq!(
         seen.lock().unwrap()[2].0,
-        format!("/documents/d/{DOC}/v/{WS}/elements?elementType=PARTSTUDIO")
+        format!("/documents/d/{DOC}/v/{WS}/elements?elementType=PARTSTUDIO&withThumbnails=true")
     );
 }
 
@@ -111,7 +115,7 @@ fn main_ws() -> State {
 #[tokio::test]
 async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     let plain: Reply = |at| {
-        if at.starts_with("/parts") {
+        if at.starts_with("/parts/") {
             (200, json!([{ "partId": "JHD", "isFlattenedBody": false }]))
         } else {
             (200, json!({ "bodies": [{ "id": "JHD" }] }))
@@ -119,7 +123,14 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     };
     let (o, seen) = server(plain).await;
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
-    assert_eq!((a.calls, &a.value["flat"]), (2, &Value::Null));
+    assert_eq!((a.calls, &a.value["flat"]), (3, &Value::Null));
+    assert_eq!(a.value["mesh"]["bodies"][0]["id"], "JHD");
+    assert_eq!(
+        seen.lock().unwrap()[2].0,
+        format!(
+            "/partstudios/d/{DOC}/w/{WS}/e/{TAB}/tessellatedfaces?chordTolerance=0.00005&angleTolerance=0.35"
+        )
+    );
     assert_eq!(
         seen.lock().unwrap()[1].0,
         format!("/partstudios/d/{DOC}/w/{WS}/e/{TAB}/bodydetails")
@@ -137,7 +148,7 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
     assert_eq!(
         (a.calls, &a.value["flat"]["bodies"][0]["id"]),
-        (3, &json!("JH+"))
+        (4, &json!("JH+"))
     );
     assert!(
         seen.lock().unwrap()[2]
@@ -145,18 +156,52 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
             .ends_with("bodydetails?partIds=JH%2B&includeSurfaces=true")
     );
 
-    // Without the pattern the rest is still there.
+    // Without the pattern and the triangles the rest is still there.
     let refused: Reply = |at| match at {
         a if a.starts_with("/parts/") => (
             200,
             json!([{ "partId": "JHD" }, { "partId": "JH+", "isFlattenedBody": true }]),
         ),
         a if a.contains("partIds") => (400, json!({ "message": "no" })),
+        a if a.contains("tessellated") => (500, json!({})),
         _ => (200, json!({ "bodies": [{ "id": "JHD" }] })),
     };
     let (o, _) = server(refused).await;
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
     assert_eq!((a.calls, &a.value["flat"]), (2, &Value::Null));
+    assert_eq!(a.value["mesh"], Value::Null);
+}
+
+#[tokio::test]
+async fn sketches_come_flat_with_the_points_to_check_them_by() {
+    let (o, seen) = server(|_| (200, json!({ "sketches": [] }))).await;
+    let a = o.sketches(DOC, &main_ws(), TAB).await.unwrap();
+    assert_eq!((a.calls, &a.value), (1, &json!({ "sketches": [] })));
+    assert_eq!(
+        seen.lock().unwrap()[0].0,
+        format!(
+            "/partstudios/d/{DOC}/w/{WS}/e/{TAB}/sketches?includeGeometry=true&curvePoints=true&output3D=false"
+        )
+    );
+}
+
+/// The key goes along, so only to Onshape and only to a picture.
+#[tokio::test]
+async fn a_picture_is_fetched_only_from_onshape_itself() {
+    let (o, seen) = server(|_| (200, json!("bild"))).await;
+    let own = o.base().to_owned();
+    let a = (o.picture(&format!("{own}/thumbnails/d/{DOC}?t=5")).await).unwrap();
+    assert_eq!((a.calls, a.value.as_slice()), (1, &b"\"bild\""[..]));
+    for bad in [
+        "https://example.com/api/thumbnails/d/1".into(),
+        format!("{own}/documents"),
+        format!("{own}@example.com/thumbnails/"),
+        "file:///c:/thumbnails/".into(),
+        "thumbnails".into(),
+    ] {
+        assert_eq!(o.picture(&bad).await.unwrap_err().kind, Kind::Gone, "{bad}");
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]

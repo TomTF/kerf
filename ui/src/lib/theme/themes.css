@@ -32,6 +32,9 @@
   --sheet: #1e2632; /* the sheet in the small pictures of a step, a part while it is drawn */
   --paper: #0b0e13; /* the sheet close up, and the rim of words lying on it */
   --hatch: #2e3744; /* locked areas */
+  --solid-lit: #c6cbd2; /* a part in space: its side to the light, the one away from it, its edges */
+  --solid-shade: #3f454e;
+  --solid-edge: #0a0d11;
   --swatch-rim: #0e1116; /* around the material samples */
   --canvas: #0b0e13; /* behind the pictures */
   --band: #0e1116; /* a switch between options, on the page itself, and the chosen one on it */
@@ -101,6 +104,9 @@
   --sheet: #ffffff;
   --paper: #ffffff;
   --hatch: #8f9cab;
+  --solid-lit: #d3d8df;
+  --solid-shade: #6a727d;
+  --solid-edge: #17202b;
   --swatch-rim: #556272;
   --canvas: #e4e9ef;
   --band: #dde4ec;

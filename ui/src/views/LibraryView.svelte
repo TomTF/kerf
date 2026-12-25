@@ -9,7 +9,7 @@
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
-  import { sameSheet } from '../lib/cam/file.svelte';
+  import { sameSheet } from '../lib/onshape/names';
   import { cam } from '../lib/cam/wasm';
   import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
@@ -37,9 +37,12 @@
     return s?.holes && i.template.kind === 'custom' ? storedPattern(i.name, i.template.shape, s) : null;
   }
 
+  /** An outline and a sketch say nothing about the sheet they are for. */
+  const hasThickness = (cut: string) => cut === 'flat' || cut.startsWith('face:');
+
   /** From Onshape and made for another sheet than the one set in Schneiden, as in Zeichnen. */
   const wrongSheet = $derived.by(() => {
-    if (sel?.source?.kind !== 'onshape') return null;
+    if (sel?.source?.kind !== 'onshape' || !hasThickness(sel.source.cut)) return null;
     const mm = sel.source.thickness;
     if (mm === null) return m().onshape.unknown;
     return sameSheet(mm, plate.thickness) ? null : m().onshape.wrongSheet(fmt(mm), fmt(plate.thickness));
@@ -160,7 +163,7 @@
         <dt>{t.size}</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
         {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>{t.font}</dt><dd>{sel.source.text.fontName}</dd>{/if}
         {#if v}<dt>{t.holes}</dt><dd class="mono">{v.holes}</dd>{/if}
-        {#if sel.source?.kind === 'onshape'}<dt>{m().onshape.thickness}</dt><dd class="mono">{sel.source.thickness === null ? '?' : `${fmt(sel.source.thickness)} mm`}</dd>{/if}
+        {#if sel.source?.kind === 'onshape' && hasThickness(sel.source.cut)}<dt>{m().onshape.thickness}</dt><dd class="mono">{sel.source.thickness === null ? '?' : `${fmt(sel.source.thickness)} mm`}</dd>{/if}
         <dt>{t.saved}</dt><dd>{date(sel.saved)}</dd>
       </dl>
       {#if hp}

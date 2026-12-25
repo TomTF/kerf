@@ -49,7 +49,7 @@ This AI support is in the Windows app only, not in the browser demo: nobody shou
 ## What it does
 
 - **Draw** parts from templates, sketches, text, DXF or SVG files. Open ends in a file are marked in the picture and repaired on request. Free shapes such as animals are one contour, changed at its corners.
-- **Onshape** (preview, Windows app): with your own API key, fetch the flat parts of a Part Studio with name and thickness, sheet metal as its flat pattern.
+- **Onshape** (preview, Windows app): with your own API key, pick a document by its picture and fetch parts and sketches. Flat parts come with their thickness, sheet metal as its flat pattern. Of any other part you choose faces to cut, or its outline.
 - **Cut:** arrange parts on the sheet, with lead-ins, kerf compensation and a cut table.
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.
 - **Simulator** built in, to try all of it without a machine.

@@ -18,7 +18,7 @@ test('the web demo has no field for a key and no way there', async ({ page }) =>
   await expect(button(page, 'Zeichnung öffnen')).toBeVisible();
   await expect(button(page, /Onshape/)).toHaveCount(0);
   await view(page, 'Optionen');
-  await button(page, /^Onshape/).click();
+  await button(page, /^Schnittstellen/).click();
   await expect(page.getByText('In dieser Demo absichtlich ausgeschaltet')).toBeVisible();
   await expect(page.locator('input')).toHaveCount(0);
 });
@@ -41,25 +41,48 @@ test('from the key to the parts on the sheet and in the library', async ({ page 
   await answer(page);
   await button(page, /^Halterung/).click();
   await answer(page);
-  await expect(button(page, /Grundplatte/)).toHaveAttribute('aria-pressed', 'true');
-  await expect(button(page, /Rippe.*5 mm dick/)).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByText('Nicht flach: Welle')).toBeVisible();
+  const box = (name: string) => page.getByRole('checkbox', { name: `${name} mitschneiden` });
+  await expect(box('Grundplatte')).toBeChecked();
+  await expect(box('Rippe')).not.toBeChecked();
+  await expect(page.getByText('3 Stück angehakt')).toBeVisible();
   // For another sheet: said, and placed all the same.
-  await button(page, /Rippe/).click();
-  await expect(button(page, /^Aufs Blech/)).toContainText('5 mm dick, Blech hat 3 mm');
-  await button(page, /Rippe/).click();
-  await button(page, 'Aufs Blech').click();
+  await box('Rippe').click();
+  await expect(button(page, /^4 Stück aufs Blech/)).toContainText('5 mm dick, Blech hat 3 mm');
+  await box('Rippe').click();
+  // Two faces of a part in space, one of them tapped on the part itself.
+  await button(page, /^Konsole/).click();
+  await button(page, 'Flächen ändern').click();
+  await button(page, /^hinten/).click();
+  await button(page, '2 Flächen übernehmen').click();
+  await expect(page.getByText('2 Flächen, werden 2 Teile')).toBeVisible();
+  await button(page, 'Flächen ändern').click();
+  const part = (await page.getByRole('img', { name: 'Konsole' }).boundingBox())!;
+  await page.mouse.click(part.x + part.width / 2, part.y + part.height / 2);
+  await expect(button(page, /übernehmen$/)).not.toContainText('2 Flächen');
+  // The other side of a plate is the same plate.
+  await expect(button(page, /^unten/)).toHaveCount(0);
+  await button(page, '‹ Zurück').click();
+  await expect(page.getByText('5 Stück angehakt')).toBeVisible();
+  await button(page, /^5 Stück aufs Blech/).click();
   await expect(page.getByRole('status').getByText(/auf dem Blech\.$/)).toBeVisible();
+  // A sketch counts as well; an open one goes on as a drawing.
+  await button(page, 'Skizzen').click();
+  await answer(page);
+  await box('Dichtung').click();
+  await expect(page.getByText('6 Stück angehakt')).toBeVisible();
   await button(page, 'In Bibliothek').click();
+  await button(page, /^Schablone/).click();
+  await button(page, 'Lücken zeigen ›').click();
+  await expect(button(page, '‹ Halterung')).toBeVisible();
   await view(page, 'Bibliothek');
-  await button(page, /Lasche/).click();
+  await button(page, /^Konsole 2/).click();
   await button(page, 'Neu holen').click();
   await answer(page);
-  await expect(button(page, /Lasche/)).toHaveAttribute('aria-pressed', 'true');
-  await expect(button(page, /Grundplatte/)).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.getByText('1 Stück angehakt')).toBeVisible();
+  await expect(box('Konsole')).toBeChecked();
   // The key can go again.
   await view(page, 'Optionen');
-  await button(page, /^Onshape/).click();
+  await button(page, /^Schnittstellen/).click();
   await button(page, 'Entfernen ›').click();
   await button(page, 'Entfernen').click();
   await expect(page.getByLabel('Geheimer Schlüssel')).toBeVisible();

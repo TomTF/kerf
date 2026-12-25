@@ -2,7 +2,8 @@
 //!
 //! Only reads, only at `cad.onshape.com`, and only when asked: an Onshape account has a limited
 //! number of calls a year (2,500 with a free one), so every answer says how many it took.
-//! What the parts look like flat is worked out in `kerf-cam` (`solid.rs`) from the answers here.
+//! What can be cut of the parts is worked out in `kerf-cam` (`solid.rs`, `sketches.rs`) from the
+//! answers here.
 
 use reqwest::{Client, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,13 @@ const CONNECT: Duration = Duration::from_secs(10);
 const ANSWER: Duration = Duration::from_secs(90);
 /// Largest answer read (bytes).
 const MAX_BODY: usize = 64 << 20;
+/// Largest picture taken (bytes).
+const MAX_PICTURE: usize = 2 << 20;
+/// The picture asked for: twice the width of a tile, sharp on any screen.
+const PICTURE: &str = "300x170";
+/// How far the triangles may be off a round face (m), and turn between two of them (rad).
+const CHORD: &str = "0.00005";
+const ANGLE: &str = "0.35";
 /// Documents asked for at once: the most Onshape gives.
 pub const PAGE: usize = 20;
 
@@ -113,6 +121,8 @@ pub struct Document {
     pub workspace: String,
     /// ISO date, may be empty.
     pub modified: String,
+    /// Where Onshape has its picture; the address changes with the picture.
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -125,6 +135,7 @@ pub struct Page {
 pub struct Tab {
     pub id: String,
     pub name: String,
+    pub picture: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -185,23 +196,62 @@ impl Onshape {
         self
     }
 
+    pub fn base(&self) -> &str {
+        &self.base
+    }
+
+    /// An answer that did not come is no reason to do without the rest.
+    fn or_nothing(answer: Result<Value, Error>, calls: &mut u32) -> Result<Value, Error> {
+        match answer {
+            Ok(v) => {
+                *calls += 1;
+                Ok(v)
+            }
+            Err(e) if matches!(e.kind, Kind::Server | Kind::Gone | Kind::Timeout) => {
+                tracing::info!(e = e.detail, "Onshape leaves something out");
+                Ok(Value::Null)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     async fn get(&self, path: &str, query: &[(&str, &str)]) -> Result<Value, Error> {
         let mut url =
             Url::parse(&format!("{}/{path}", self.base)).map_err(|_| Error::new(Kind::Gone))?;
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
+        let body = (self.fetch(url, "application/json;charset=UTF-8; qs=0.09", MAX_BODY)).await?;
+        serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Server))
+    }
+
+    async fn fetch(&self, url: Url, accept: &str, max: usize) -> Result<Vec<u8>, Error> {
         let ask = (self.client.get(url))
             .basic_auth(&self.key.access, Some(&self.key.secret))
-            .header("accept", "application/json;charset=UTF-8; qs=0.09")
+            .header("accept", accept)
             .send();
         let res = ask.await.map_err(late)?;
         let status = res.status();
-        let body = text_of(res).await?;
+        let body = text_of(res, max).await?;
         if !status.is_success() {
             return Err(failure(status, &body));
         }
-        serde_json::from_slice(&body).map_err(|_| Error::new(Kind::Server))
+        Ok(body)
+    }
+
+    /// A picture by the address of a [`Document`] or [`Tab`].
+    pub async fn picture(&self, address: &str) -> Result<Answer<Vec<u8>>, Error> {
+        let gone = || Error::new(Kind::Gone);
+        let url = Url::parse(address).map_err(|_| gone())?;
+        let own = Url::parse(&self.base).map_err(|_| gone())?;
+        // The key goes along, so nowhere else and to nothing else.
+        if url.origin() != own.origin() || !url.path().contains("/thumbnails/") {
+            return Err(gone());
+        }
+        Ok(Answer {
+            calls: 1,
+            value: self.fetch(url, "image/*", MAX_PICTURE).await?,
+        })
     }
 
     /// The operator's documents whose name holds `find`, the last changed first.
@@ -248,13 +298,15 @@ impl Onshape {
             }
         };
         let path = format!("documents/d/{did}/{}/elements", at.path()?);
-        let v = self.get(&path, &[("elementType", "PARTSTUDIO")]).await?;
+        let query = [("elementType", "PARTSTUDIO"), ("withThumbnails", "true")];
+        let v = self.get(&path, &query).await?;
         let tabs = (v.as_array().ok_or(Error::new(Kind::Server))?.iter())
             .filter(|e| e["elementType"] == "PARTSTUDIO")
             .filter_map(|e| {
                 Some(Tab {
                     id: id(e["id"].as_str()?).ok()?.to_owned(),
                     name: e["name"].as_str()?.to_owned(),
+                    picture: picture(&e["thumbnailInfo"]).or_else(|| picture(&e["thumbnail"])),
                 })
             })
             .collect();
@@ -268,7 +320,8 @@ impl Onshape {
         })
     }
 
-    /// Everything `kerf_cam::solid` needs of a Part Studio: `{ parts, bodies, flat }`.
+    /// Everything `kerf_cam::solid` needs of a Part Studio:
+    /// `{ parts, bodies, flat, mesh }`.
     pub async fn studio(
         &self,
         document_id: &str,
@@ -295,21 +348,37 @@ impl Onshape {
         if !patterns.is_empty() {
             let mut query = patterns;
             query.push(("includeSurfaces", "true"));
-            // Without them the other parts are still of use.
-            match self.get(&details, &query).await {
-                Ok(v) => {
-                    calls += 1;
-                    flat = v;
-                }
-                Err(e) if matches!(e.kind, Kind::Server | Kind::Gone) => {
-                    tracing::info!(e = e.detail, "Onshape gives no flat patterns");
-                }
-                Err(e) => return Err(e),
-            }
+            flat = Self::or_nothing(self.get(&details, &query).await, &mut calls)?;
+        }
+        let mut mesh = Value::Null;
+        if !there.is_empty() {
+            let fine = [("chordTolerance", CHORD), ("angleTolerance", ANGLE)];
+            let faces = format!("partstudios/{place}/tessellatedfaces");
+            mesh = Self::or_nothing(self.get(&faces, &fine).await, &mut calls)?;
         }
         Ok(Answer {
             calls,
-            value: serde_json::json!({ "parts": parts, "bodies": bodies, "flat": flat }),
+            value: serde_json::json!({ "parts": parts, "bodies": bodies, "flat": flat, "mesh": mesh }),
+        })
+    }
+
+    /// Everything `kerf_cam::sketches` needs of a Part Studio.
+    pub async fn sketches(
+        &self,
+        document_id: &str,
+        at: &State,
+        tab: &str,
+    ) -> Result<Answer<Value>, Error> {
+        let place = format!("d/{}/{}/e/{}", id(document_id)?, at.path()?, id(tab)?);
+        // The middle of a curve and its length, to check it against; flat, as it was drawn.
+        let query = [
+            ("includeGeometry", "true"),
+            ("curvePoints", "true"),
+            ("output3D", "false"),
+        ];
+        Ok(Answer {
+            calls: 1,
+            value: (self.get(&format!("partstudios/{place}/sketches"), &query)).await?,
         })
     }
 }
@@ -320,7 +389,14 @@ fn document(v: &Value) -> Option<Document> {
         name: v["name"].as_str()?.to_owned(),
         workspace: id(v["defaultWorkspace"]["id"].as_str()?).ok()?.to_owned(),
         modified: v["modifiedAt"].as_str().unwrap_or_default().to_owned(),
+        picture: picture(&v["thumbnail"]),
     })
+}
+
+fn picture(v: &Value) -> Option<String> {
+    let sizes = v["sizes"].as_array()?;
+    let one = (sizes.iter().find(|s| s["size"] == PICTURE)).or(sizes.first())?;
+    Some(one["href"].as_str()?.to_owned())
 }
 
 fn late(e: reqwest::Error) -> Error {
@@ -331,10 +407,10 @@ fn late(e: reqwest::Error) -> Error {
     }
 }
 
-async fn text_of(mut res: Response) -> Result<Vec<u8>, Error> {
+async fn text_of(mut res: Response, max: usize) -> Result<Vec<u8>, Error> {
     let mut out = Vec::new();
     while let Some(chunk) = res.chunk().await.map_err(late)? {
-        if out.len() + chunk.len() > MAX_BODY {
+        if out.len() + chunk.len() > max {
             return Err(Error::new(Kind::Server));
         }
         out.extend_from_slice(&chunk);

@@ -60,6 +60,8 @@ pub fn run() {
             onshape::onshape_documents,
             onshape::onshape_tabs,
             onshape::onshape_studio,
+            onshape::onshape_sketches,
+            onshape::onshape_picture,
             phone::phone_link,
             phone::phone_resume,
             phone::phone_hide,
