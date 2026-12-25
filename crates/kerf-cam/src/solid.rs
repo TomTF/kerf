@@ -15,6 +15,7 @@ use crate::geom::{Contour, Inside, Vertex, point_on, segment_nearest};
 use crate::mesh::{Solid, Triangles};
 use crate::model::{Body, Curve, Edge, Face, Pattern, Surface, V3, cross, dot, unit};
 use crate::svg::bulge;
+use crate::unfold::{self, Bent, Mark, take_apart};
 use crate::work::each;
 use kerf_i18n::pick;
 use serde::Serialize;
@@ -25,9 +26,9 @@ pub(crate) type P = (f64, f64);
 /// Points nearer than this are one (mm).
 const SAME: f64 = 0.01;
 /// How far a curve may be from the points Onshape gives of it (mm).
-const OFF: f64 = 0.03;
+pub(crate) const OFF: f64 = 0.03;
 /// Largest deviation of line segments from an ellipse or spline (mm).
-const CHORD: f64 = 0.02;
+pub(crate) const CHORD: f64 = 0.02;
 /// A face narrower than this is not offered (mm).
 const NARROW: f64 = 5.0;
 /// That many faces of a part, the largest first.
@@ -35,7 +36,7 @@ const FACES: usize = 40;
 /// A part whose largest flat face shows less of it than this is cut by its outline instead.
 const LARGE: f64 = 0.25;
 /// Thicker is no sheet: far beyond what the torch cuts (mm).
-const THICK: f64 = 40.0;
+pub(crate) const THICK: f64 = 40.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -59,8 +60,14 @@ pub enum Note {
     Unread,
     /// A bent sheet whose flat pattern did not come.
     NoPattern,
-    /// It looks like bent sheet, and only one side of it is proposed.
-    Bent,
+    /// Bent sheet, but not laid flat: of uneven thickness or with sharp bends, ...
+    BentUneven,
+    /// ... closed round, ...
+    BentClosed,
+    /// ... it would overlap itself flat, ...
+    BentOverlap,
+    /// ... or curved in two directions.
+    BentCurved,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -78,7 +85,7 @@ pub enum Side {
 /// One thing that can be cut of a part.
 #[derive(Debug, Clone, Serialize)]
 pub struct Cut {
-    /// `flat`, `face:` with its id, or `view:` with `top`, `front` or `side`.
+    /// `flat`, `unfold` (its shape with an estimated K), `face:` with its id, or `view:` with `top`, `front` or `side`.
     pub key: String,
     /// Where a face looks, or where an outline is seen from.
     pub side: Option<Side>,
@@ -100,6 +107,8 @@ pub struct StudioPart {
     /// The key of the one to begin with.
     pub proposed: Option<String>,
     pub notes: Vec<Note>,
+    /// With a cut `unfold`: to lay it flat with another K.
+    pub bent: Option<Bent>,
     pub mesh: Option<Triangles>,
 }
 
@@ -115,8 +124,8 @@ enum Why {
 /// shows it from above, from the front and from the right.
 pub(crate) struct View {
     pub(crate) n: V3,
-    u: V3,
-    v: V3,
+    pub(crate) u: V3,
+    pub(crate) v: V3,
 }
 
 impl View {
@@ -480,7 +489,7 @@ impl Level<'_> {
     }
 }
 
-fn in_place(p: &ImportedPart) -> Shape {
+pub(crate) fn in_place(p: &ImportedPart) -> Shape {
     Shape {
         outer: p.shape.outer.transformed(0.0, p.x, p.y),
         holes: (p.shape.holes.iter())
@@ -498,7 +507,7 @@ fn box_of(c: &Contour) -> (P, P) {
     )
 }
 
-fn same_outline(a: &Contour, b: &Contour) -> bool {
+pub(crate) fn same_outline(a: &Contour, b: &Contour) -> bool {
     let ((m, s), (n, t)) = (box_of(a), box_of(b));
     apart(m, n) < 2.0 * OFF
         && apart(s, t) < 2.0 * OFF
@@ -700,7 +709,7 @@ fn flatten(body: &Body, mesh: Option<&Solid>) -> Result<Flat, Why> {
     })
 }
 
-fn thousandth(t: f64) -> f64 {
+pub(crate) fn thousandth(t: f64) -> f64 {
     (t * 1000.0).round() / 1000.0
 }
 
@@ -814,43 +823,11 @@ fn proposal(faces: &[Cut], views: &[Cut]) -> Option<String> {
     .map(|c| c.key.clone())
 }
 
-/// Bends beside the face `cut`: rounded inside and outside about one axis, as far apart as the sheet
-/// is thick.
-fn bent(body: &Body, cut: &Cut) -> bool {
-    let Some(thick) = cut.thickness else {
-        return false;
-    };
-    let normal = body.faces.iter().find_map(|f| match f.surface {
-        Surface::Plane { normal, .. } if cut.key.strip_prefix("face:") == Some(&f.id) => {
-            Some(normal)
-        }
-        _ => None,
-    });
-    let Some(normal) = normal else { return false };
-    let round: Vec<_> = (body.faces.iter())
-        .filter_map(|f| match f.surface {
-            Surface::Cylinder {
-                origin,
-                axis,
-                radius,
-            } if dot(axis, normal).abs() < 1e-3 => Some((origin, axis, radius)),
-            _ => None,
-        })
-        .collect();
-    round.iter().enumerate().any(|(i, (o, a, r))| {
-        round[i + 1..].iter().any(|(p, b, s)| {
-            let off = cross([p[0] - o[0], p[1] - o[1], p[2] - o[2]], *a);
-            dot(*a, *b).abs() > 0.9999
-                && dot(off, off).sqrt() < OFF
-                && ((r - s).abs() - thick).abs() < OFF
-        })
-    })
-}
-
 /// What can be cut of one body.
 pub fn part(body: &Body) -> StudioPart {
     let mesh = Solid::of(body);
     let mut notes = vec![];
+    let mut bent = None;
     let flat = match &body.pattern {
         Pattern::Flat(b) => flatten(b, None),
         Pattern::Missing => Err(Why::NotFlat),
@@ -878,22 +855,56 @@ pub fn part(body: &Body) -> StudioPart {
             (kind, vec![cut], Some("flat".into()))
         }
         Err(why) => {
-            let unread = why == Why::Unreadable;
-            match body.pattern {
-                Pattern::Missing => notes.push(Note::NoPattern),
-                Pattern::Flat(_) if unread => notes.push(Note::NoPattern),
-                _ if unread || body.unread => notes.push(Note::Unread),
-                _ => {}
-            }
             let mut cuts = faces(body, mesh.as_ref());
             let seen = mesh.as_ref().map(|m| views(body, m)).unwrap_or_default();
-            let first = proposal(&cuts, &seen);
+            let mut first = proposal(&cuts, &seen);
             cuts.extend(seen);
-            let thick = cuts.iter().find(|c| Some(&c.key) == first.as_ref());
-            if notes.is_empty() && thick.is_some_and(|c| bent(body, c)) {
-                notes.push(Note::Bent);
+            let laid = (mesh.as_ref())
+                .ok_or(unfold::Why::None)
+                .and_then(|m| take_apart(body, m))
+                .and_then(|b| b.flat(&b.estimated(), Mark::None).map(|f| (b, f)));
+            let mut kind = Kind::Solid;
+            match laid {
+                Ok((b, f)) => {
+                    if f.pockets {
+                        notes.push(Note::Pockets);
+                    }
+                    if f.slanted {
+                        notes.push(Note::Slanted);
+                    }
+                    let cut = Cut {
+                        key: "unfold".into(),
+                        side: None,
+                        shape: f.shape,
+                        thickness: Some(b.thickness),
+                        depth: None,
+                    };
+                    cuts.insert(0, cut);
+                    first = Some("unfold".into());
+                    kind = Kind::Bent;
+                    bent = Some(b);
+                }
+                Err(not) => {
+                    let unread = why == Why::Unreadable;
+                    let missing = match body.pattern {
+                        Pattern::Missing => true,
+                        Pattern::Flat(_) => unread,
+                        Pattern::None => false,
+                    };
+                    notes.extend(match not {
+                        unfold::Why::Uneven => Some(Note::BentUneven),
+                        unfold::Why::Closed => Some(Note::BentClosed),
+                        unfold::Why::Overlap => Some(Note::BentOverlap),
+                        unfold::Why::Curved => Some(Note::BentCurved),
+                        unfold::Why::None if missing => Some(Note::NoPattern),
+                        unfold::Why::None => None,
+                    });
+                    if notes.is_empty() && (unread || body.unread) {
+                        notes.push(Note::Unread);
+                    }
+                }
             }
-            (Kind::Solid, cuts, first)
+            (kind, cuts, first)
         }
     };
     let name = body.name.trim();
@@ -908,6 +919,7 @@ pub fn part(body: &Body) -> StudioPart {
         cuts,
         proposed,
         notes,
+        bent,
         mesh: mesh.map(|m| m.triangles()),
     }
 }

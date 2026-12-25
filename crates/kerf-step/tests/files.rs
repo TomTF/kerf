@@ -161,8 +161,10 @@ fn a_bent_sheet_has_its_faces_and_says_where_it_is_bent() {
     // Two bends from inside and outside, a hole of 12 and two of 8.
     assert_eq!(radii, [3, 3, 4, 4, 6, 6, 6]);
     let p = &m.parts()[0];
-    assert_eq!((p.kind, &p.notes[..]), (Kind::Solid, &[Note::Bent][..]));
-    let base = &p.cuts[0];
+    assert_eq!((p.kind, p.notes.len()), (Kind::Bent, 0));
+    assert_eq!(p.proposed.as_deref(), Some("unfold"));
+    // Besides the flat form its faces can still be cut.
+    let base = &p.cuts[1];
     assert_eq!(base.thickness, Some(3.0));
     near(base.shape.outer.bbox().width(), 68.0, 1e-6, "base");
 }

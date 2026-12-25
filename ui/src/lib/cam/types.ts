@@ -85,6 +85,8 @@ export interface CamOptions {
   sheet?: [number, number][];
   edgeHoles?: EdgeHoles;
   avoid?: [number, number, number, number][];
+  /** Places on bend lines to be marked before the cut (sheet coordinates); the program only lists them. Set per plan. */
+  bendPoints?: [number, number][];
 }
 
 /** Holes in a sheet too thick to pierce: from drilled start holes, or not cut (outline only). */
@@ -141,8 +143,8 @@ export type Template =
   | { kind: 'slot'; l: number; w: number }
   | { kind: 'gusset'; a: number; b: number; c: number }
   | { kind: 'angle'; a: number; b: number; t: number }
-  /** A drawn or imported shape (DXF, SVG). */
-  | { kind: 'custom'; shape: Shape };
+  /** A drawn or imported shape (DXF, SVG), or a bent sheet laid flat, which knows its bends. */
+  | { kind: 'custom'; shape: Shape; bent?: BentInfo };
 
 /** The built-in templates (not imported shapes). */
 export type TemplateKind = Exclude<Template['kind'], 'custom'>;
@@ -221,7 +223,7 @@ export type Side = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'sla
 
 /** One thing that can be cut of a part of a model, wherever it comes from (kerf-cam, solid.rs). */
 export interface Cut {
-  /** `flat`, `face:` with its id, `view:` with `top`, `front` or `side`; of a sketch `sketch:` with its number. */
+  /** `flat`, `unfold` (a bent sheet laid flat by Kerf), `face:` with its id, `view:` with `top`, `front` or `side`; of a sketch `sketch:` with its number. */
   key: string;
   side: Side | null;
   shape: Shape;
@@ -229,6 +231,8 @@ export interface Cut {
   thickness: number | null;
   /** Of an outline: how deep the whole part is behind it (mm). */
   depth: number | null;
+  /** Of `unfold`, with the K factors and marks of the operator (models/bending.svelte.ts). */
+  bent?: BentInfo;
 }
 
 /** The triangles of a part (kerf-cam, mesh.rs), counter-clockwise from outside; read by models/solid-picture.ts. */
@@ -242,16 +246,73 @@ export interface PartMesh {
   faces: string[];
 }
 
+/** Places marked on the bend lines: notches at the rim, dots, or nothing. */
+export type BendMark = 'none' | 'notches' | 'dots';
+
+/** A bend line in a flat sheet (kerf-cam, unfold.rs). */
+export interface BendLine {
+  /** Its pieces from end to end; more than one where an opening breaks it. */
+  parts: [[number, number], [number, number]][];
+  /** Of the strip that is bent (mm). */
+  width: number;
+  /** Degrees from flat. */
+  angle: number;
+  /** Inside (mm). */
+  radius: number;
+  /** Towards the eye, as the sheet lies on the table. */
+  up: boolean;
+  /** It has the notch or dot that was asked for. */
+  marked: boolean;
+}
+
+/** Distances over the bend lines of one direction (mm). */
+export interface BendChain {
+  /** Rim, bend lines, rim; empty: no bend line in this direction. */
+  at: number[];
+  /** The sides of the bent part, each measured outside; empty: they do not follow each other. */
+  legs: number[];
+}
+
+/** A bent sheet laid flat, as `cam.unfold` answers. */
+export interface FlatSheet {
+  shape: Shape;
+  bends: BendLine[];
+  dots: [number, number][];
+  across: BendChain;
+  up: BendChain;
+}
+
+/** Where a K factor came from. */
+export type KFrom = 'estimated' | 'typed' | 'measured';
+
+/** What a flat sheet knows of its bends, kept with the part. */
+export interface BentInfo extends Omit<FlatSheet, 'shape'> {
+  mark: BendMark;
+  /** For each inner radius the K it was laid flat with. */
+  k: { r: number; k: number; from: KFrom }[];
+}
+
+/** A bent sheet taken apart by the core, to lay it flat with any K. */
+export interface BentSheet {
+  thickness: number;
+  /** Its inner radii (mm) with an estimated K each. */
+  radii: { r: number; k: number }[];
+  /** Only for the core. */
+  sides: unknown;
+}
+
 export interface StudioPart {
   id: string;
   name: string;
-  /** `bent`: a sheet with its flat pattern; `solid`: anything else, of which a face or the outline is cut. */
+  /** `bent`: a sheet with its flat form, from its source or worked out; `solid`: anything else, of which a face or the outline is cut. */
   kind: 'flat' | 'bent' | 'solid';
   /** Faces first, the largest at the top, then outlines. */
   cuts: Cut[];
   /** The key of the one to begin with. */
   proposed: string | null;
-  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern' | 'bent')[];
+  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern' | 'bentUneven' | 'bentClosed' | 'bentOverlap' | 'bentCurved')[];
+  /** With a cut `unfold`. */
+  bent: BentSheet | null;
   mesh: PartMesh | null;
 }
 

@@ -199,6 +199,28 @@ pub fn import_step(text: &str, name: &str) -> String {
     )
 }
 
+/// A bent sheet laid flat: `{ bent, k: [one for each radius], mark }` → its shape, bend lines and
+/// distances, or an error where it would overlap itself with these K.
+#[wasm_bindgen(js_name = unfoldSheet)]
+pub fn unfold_sheet(input: &str) -> String {
+    #[derive(Deserialize)]
+    struct Input {
+        bent: kerf_cam::unfold::Bent,
+        k: Vec<f64>,
+        #[serde(default)]
+        mark: kerf_cam::unfold::Mark,
+    }
+    run(input, |i: Input| {
+        i.bent.flat(&i.k, i.mark).map(|f| json!(f)).map_err(|_| {
+            kerf_i18n::pick(
+                "Mit diesem Biegefaktor überdeckt sich das flache Blech.",
+                "With this K factor the flat sheet overlaps itself.",
+            )
+            .to_string()
+        })
+    })
+}
+
 /// The sketches of a Part Studio, from Onshape's answer: `{ sketches }`.
 #[wasm_bindgen(js_name = importSketches)]
 pub fn import_sketches(input: &str) -> String {

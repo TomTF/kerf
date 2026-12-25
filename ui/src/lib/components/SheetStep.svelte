@@ -16,7 +16,7 @@
   import { setup as live } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
   import { zeroing } from '../zeroing.svelte';
-  import { drillMarks } from '../drill-marks.svelte';
+  import { drillMarks, drillText } from '../drill-marks.svelte';
 
   /**
    * The body of the step "Blech" (Design-Konzept M1, M6, 12/D1): the handgrip as one large
@@ -57,7 +57,7 @@
   /** A job that starts at the sheet edge: the torch fires over the edge, so the corner must sit exactly (Review Kanten-Anschnitt 7). */
   const edge = $derived(!!job.program && isEdgeStart(job.program.lines));
   /** "Bohrpunkte markieren" (M11): offered once the corner is set, for a job with start holes. */
-  const dt = $derived(m().machine.drills);
+  const dt = $derived(drillText());
   const drillN = $derived(drillMarks.points.length);
   const drillsDone = $derived(drillMarks.marked || (drillN > 0 && drillMarks.punched.length === drillN));
   const drillState = $derived(

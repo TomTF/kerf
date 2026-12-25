@@ -10,7 +10,7 @@ use crate::Shape;
 use crate::ends::{Choice, Closes, Rest, Ring, close_up, mend};
 use crate::geom::{Contour, Inside, Vertex};
 use kerf_i18n::pick;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::PI;
 
@@ -152,7 +152,7 @@ fn sections<'a>(p: &[Pair<'a>]) -> (Option<i64>, Vec<Entity<'a>>) {
 }
 
 /// A segment between two points; `b` is the bulge (0 = line).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Seg {
     pub a: (f64, f64),
     pub z: (f64, f64),
@@ -389,38 +389,49 @@ pub(crate) fn nurbs(
     (0..=n)
         .map(|k| {
             let u = u0 + (u1 - u0) * k as f64 / n as f64;
-            // Knot span.
-            let mut span = p;
-            while span < ctrl.len() - 1 && u >= knots[span + 1] {
-                span += 1;
-            }
-            // de Boor in homogeneous coordinates.
-            let mut d: Vec<(f64, f64, f64)> = (0..=p)
-                .map(|j| {
-                    let i = span + j - p;
-                    let (x, y) = ctrl[i];
-                    (x * w(i), y * w(i), w(i))
-                })
-                .collect();
-            for r in 1..=p {
-                for j in (r..=p).rev() {
-                    let i = span + j - p;
-                    let den = knots[i + p + 1 - r] - knots[i];
-                    let a = if den == 0.0 {
-                        0.0
-                    } else {
-                        (u - knots[i]) / den
-                    };
-                    d[j] = (
-                        (1.0 - a) * d[j - 1].0 + a * d[j].0,
-                        (1.0 - a) * d[j - 1].1 + a * d[j].1,
-                        (1.0 - a) * d[j - 1].2 + a * d[j].2,
-                    );
-                }
-            }
-            (d[p].0 / d[p].2, d[p].1 / d[p].2)
+            let [x, y] = nurbs_at(p, knots, w, |i| [ctrl[i].0, ctrl[i].1], ctrl.len(), u);
+            (x, y)
         })
         .collect()
+}
+
+/// The point at `u` of a spline of degree `p` with `n` control points.
+pub(crate) fn nurbs_at<const D: usize>(
+    p: usize,
+    knots: &[f64],
+    w: impl Fn(usize) -> f64,
+    ctrl: impl Fn(usize) -> [f64; D],
+    n: usize,
+    u: f64,
+) -> [f64; D] {
+    let mut span = p;
+    while span < n - 1 && u >= knots[span + 1] {
+        span += 1;
+    }
+    // de Boor in homogeneous coordinates.
+    let mut d: Vec<([f64; D], f64)> = (0..=p)
+        .map(|j| {
+            let i = span + j - p;
+            (ctrl(i).map(|c| c * w(i)), w(i))
+        })
+        .collect();
+    for r in 1..=p {
+        for j in (r..=p).rev() {
+            let i = span + j - p;
+            let den = knots[i + p + 1 - r] - knots[i];
+            let a = if den == 0.0 {
+                0.0
+            } else {
+                (u - knots[i]) / den
+            };
+            let (from, to) = (d[j - 1], d[j]);
+            d[j] = (
+                std::array::from_fn(|k| (1.0 - a) * from.0[k] + a * to.0[k]),
+                (1.0 - a) * from.1 + a * to.1,
+            );
+        }
+    }
+    d[p].0.map(|c| c / d[p].1)
 }
 
 /// The same way from the other end.

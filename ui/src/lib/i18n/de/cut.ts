@@ -133,6 +133,7 @@ export const cut = {
       edgeSkip: 'Nur Außenkontur',
       edgeSkipHint: 'Löcher werden nicht geschnitten, die Teile kommen ohne sie heraus.',
       drillHint: (n: number, d: string) => (n === 1 ? `1 Startbohrung ⌀ ${d} mm vor dem Schneiden bohren. Sie ist im Blechbild eingezeichnet.` : `${n} Startbohrungen ⌀ ${d} mm vor dem Schneiden bohren. Sie sind im Blechbild eingezeichnet.`),
+      bendHint: (n: number) => `${n === 1 ? '1 Biegepunkt' : `${n} Biegepunkte`} vor dem Schneiden markieren (+ im Blechbild), in „Maschine“ beim Schritt Blech.`,
       drillList: 'Bohrpunkte ab Ecke links vorne',
       drillAt: (x: string, y: string) => `von links ${x} mm · von vorne ${y} mm`,
     },

@@ -21,6 +21,7 @@ pub mod svg;
 pub mod table;
 pub mod templates;
 pub mod text;
+pub mod unfold;
 pub mod work;
 
 use geom::Contour;

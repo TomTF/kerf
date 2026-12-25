@@ -17,12 +17,13 @@ import init, {
   sketchShapes,
   templateShape,
   textShapes,
+  unfoldSheet,
   wayRound,
 } from '../wasm/pkg/kerf_wasm.js';
 import wasmUrl from '../wasm/pkg/kerf_wasm_bg.wasm?url';
 import { locale } from '../i18n/i18n.svelte';
 import type { Box } from './layout';
-import type { CamOptions, CutParams, DxfImport, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, StudioPart, StudioSketch, SvgImport, Template, TextOptions } from './types';
+import type { BendMark, BentSheet, CamOptions, CutParams, DxfImport, FlatSheet, Import, Placement, PlannedJob, Shape, Sheet, SketchSeg, SpotChoice, StudioPart, StudioSketch, SvgImport, Template, TextOptions } from './types';
 
 export class CamError extends Error {}
 
@@ -90,6 +91,8 @@ export const cam = {
     speak();
     return readStep(importStep(text, name));
   },
+  /** A bent sheet laid flat with these K factors, one for each of its radii. */
+  unfold: (bent: BentSheet, k: number[], mark: BendMark): FlatSheet => call<FlatSheet>(unfoldSheet, { bent, k, mark }),
   /** The sketches of an Onshape Part Studio. */
   sketches: (answers: unknown): StudioSketch[] => call<{ sketches: StudioSketch[] }>(importSketches, answers).sketches,
   /** Parts formed by sketch segments. */

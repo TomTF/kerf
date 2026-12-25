@@ -21,7 +21,7 @@
   import { holeSetup } from '../hole-setup.svelte';
   import { setup as live } from '../setup-state.svelte';
   import { ring, spot } from '../spot.svelte';
-  import { drillMarks } from '../drill-marks.svelte';
+  import { drillMarks, drillText } from '../drill-marks.svelte';
 
   /**
    * "Einrichten" (Design-Konzept M1, M4, M5, M6): four numbered steps from the homing to Start.
@@ -500,7 +500,7 @@
               </button>
               {#if step.id === 'sheet' && drillMarks.offered}
                 <!-- Optional help for start holes (M11): opens the step with the drill row open. -->
-                {@const dt = m().machine.drills}
+                {@const dt = drillText()}
                 <button
                   type="button"
                   class="drills-link"

@@ -21,6 +21,7 @@
     selected = null,
     clashes = new Set<number>(),
     paths = null,
+    dots = [],
     focus = null,
     disabled = false,
     used = [],
@@ -35,6 +36,8 @@
     selected?: number | null;
     clashes?: Set<number>;
     paths?: Toolpath[] | null;
+    /** Dots on bend lines (sheet mm). */
+    dots?: [number, number][];
     /** Area to show (sheet mm); the whole sheet when null. */
     focus?: Box | null;
     disabled?: boolean;
@@ -296,6 +299,11 @@
     {#each order as o (o.n)}
       <text class="num" x={o.x} y={o.y} text-anchor={o.anchor} font-size={font} stroke-width={3 / scale}>{o.n}</text>
     {/each}
+    <!-- Dots on bend lines, to be marked before the cut. -->
+    {#each dots as [x, y], k (k)}
+      {@const r = 4 / scale}
+      <path class="dot" d="M{x - r} {sheet.h - y}h{2 * r}M{x} {sheet.h - y - r}v{2 * r}" />
+    {/each}
     <!-- Start holes are named B1, B2 … as in the list in Schneiden and the start confirmation; always shown. -->
     {#each drills as [x, y], k (k)}
       <text class="drillname" x={x - Math.max(DRILL_DIAMETER / 2, 7 / scale) - font * 0.3} y={sheet.h - y + font * 1.1} text-anchor="end" font-size={font} stroke-width={3 / scale}>B{k + 1}</text>
@@ -432,6 +440,13 @@
   .hit {
     fill: transparent;
     cursor: grab;
+  }
+  .dot {
+    fill: none;
+    stroke: var(--text);
+    stroke-width: 1.5;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
   }
   .drillname {
     fill: var(--text);

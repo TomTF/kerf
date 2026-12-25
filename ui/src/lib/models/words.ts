@@ -3,7 +3,7 @@ import type { Cut } from '../cam/types';
 import { fmt } from '../cam/draw.svelte';
 import { m } from '../i18n/i18n.svelte';
 import { sameSheet } from './names';
-import { isFace, isView, type Item } from './parts.svelte';
+import { isFace, isUnfold, isView, type Item } from './parts.svelte';
 
 export function sizeOf(c: Cut): string {
   const b = contourBox(c.shape.outer);
@@ -12,7 +12,7 @@ export function sizeOf(c: Cut): string {
 const holes = (c: Cut) => (c.shape.holes.length ? [m().draw.holes(c.shape.holes.length)] : []);
 
 /** The outline of a part and a sketch say nothing about the sheet they are for. */
-const saysThickness = (c: Cut) => c.key === 'flat' || isFace(c);
+const saysThickness = (c: Cut) => c.key === 'flat' || isUnfold(c) || isFace(c);
 
 /** How thick what is cut is, and whether that is another sheet than the one `sheet` mm thick. */
 export function thickness(cuts: Cut[], sheet: number): { text: string; wrong: boolean; mm: number | null } | null {
@@ -51,7 +51,7 @@ export function facts(i: Item): string {
   if (!c) return '';
   if (i.cuts.length > 1) return i.part ? t.becomes(i.cuts.length) : [t.shapes(i.cuts.length), i.cuts.map(sizeOf).join(', ')].join(' · ');
   const side = isFace(c) && c.side ? [t.sides[c.side]] : isView(c) ? [t.outlineFrom[c.key.slice(5) as 'top']] : [];
-  return [...side, sizeOf(c), ...holes(c), ...(i.part?.kind === 'bent' ? [t.bent] : [])].join(' · ');
+  return [...side, sizeOf(c), ...holes(c), ...(i.part?.kind === 'bent' && !side.length ? [t.bent] : [])].join(' · ');
 }
 
 /** Of one face or outline in the large view. */

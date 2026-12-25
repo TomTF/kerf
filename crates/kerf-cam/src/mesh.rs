@@ -94,6 +94,26 @@ impl<'a> Solid<'a> {
         self.of_face(face).next().map(|t| self.out[t])
     }
 
+    /// Whether a cylinder is round outwards, like a shaft and not like a hole.
+    pub fn round_out(&self, face: usize, origin: V3, axis: V3) -> Option<bool> {
+        let t = self.of_face(face).next()?;
+        let to = sub(self.tris[t][0], origin);
+        let along = dot(to, axis);
+        let from_axis: V3 = std::array::from_fn(|i| to[i] - axis[i] * along);
+        Some(dot(self.out[t], from_axis) > 0.0)
+    }
+
+    pub fn volume(&self) -> f64 {
+        // From a corner of the body, not from far away.
+        let o = self.tris.first().map_or([0.0; 3], |t| t[0]);
+        (self.tris.iter())
+            .map(|t| {
+                let [a, b, c] = t.map(|p| sub(p, o));
+                dot(a, cross(b, c)) / 6.0
+            })
+            .sum()
+    }
+
     /// How far the body reaches along the view.
     pub fn depth(&self, view: &View) -> f64 {
         let (lo, hi) = (self.tris.iter().flatten())

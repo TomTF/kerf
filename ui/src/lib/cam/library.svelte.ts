@@ -5,6 +5,7 @@
 import { validContour, type Sketch } from '../sketch/model';
 import { onshapeBackend } from '../onshape/backend';
 import { validOrigin, type Origin } from '../onshape/link';
+import { validBent } from '../models/bent-info';
 import type { Template, TextOptions } from './types';
 
 /** Text part as typed: the options and the font, by file key and by the name stored in it. */
@@ -49,10 +50,16 @@ function read(): LibraryItem[] {
     if (!Array.isArray(raw)) return [];
     return raw
       .filter((i): i is LibraryItem => !!i && typeof i.name === 'string' && typeof i.template === 'object' && i.template !== null)
-      .map((i, k) => ({ ...i, id: k + 1, saved: String(i.saved ?? ''), source: validSource(i.source) }));
+      .map((i, k) => ({ ...i, id: k + 1, saved: String(i.saved ?? ''), template: validTemplate(i.template), source: validSource(i.source) }));
   } catch {
     return [];
   }
+}
+
+/** Bends that cannot be drawn are dropped, the shape stays. */
+function validTemplate(t: Template): Template {
+  if (t.kind !== 'custom' || t.bent === undefined || validBent(t.bent)) return t;
+  return { kind: 'custom', shape: t.shape };
 }
 
 /** A stored source without the expected shape is dropped; the part itself stays. */

@@ -256,6 +256,7 @@ export const job: typeof German = {
         cutAgainTick: 'Yes, a new sheet lies here',
         notTouredTick: 'I start without having traced the holes',
         cartridgeBack: (f: Fitting | null, source: string) => (f ? `${upperFirst(fitted(f, true))} fitted again, the job's current set on the ${source}` : `The job's current set on the ${source}`),
+        bendsLeft: (n: number) => `${n === 1 ? '1 bend point is' : `${n} bend points are`} not marked yet. After cutting it is too late.`,
         drillTick: (n: number) => (n === 1 ? 'The start hole ⌀ 8 mm is drilled (B1, list in Cut)' : `All ${n} start holes ⌀ 8 mm are drilled (B1–B${n}, list in Cut)`),
       },
       open: (list: string) => `Open: ${list}.`,

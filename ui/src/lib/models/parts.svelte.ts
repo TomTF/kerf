@@ -5,6 +5,7 @@
 import type { Cut, StudioPart, StudioSketch } from '../cam/types';
 import { m } from '../i18n/i18n.svelte';
 import { notice } from '../notice.svelte';
+import { bending } from './bending.svelte';
 import { nameOf, sameModel, type From } from './from';
 import { onceEach, sameSheet } from './names';
 
@@ -44,8 +45,12 @@ const SKETCH = 'sketch:';
 export const pageOf = (id: string): Page => (id.startsWith(SKETCH) ? 'sketches' : 'parts');
 export const isFace = (c: Cut) => c.key.startsWith('face:');
 export const isView = (c: Cut) => c.key.startsWith('view:');
+export const isUnfold = (c: Cut) => c.key === 'unfold';
 
 const shapesOf = (s: StudioSketch): Cut[] => (s.unread ? [] : s.parts.map((p, i) => ({ key: `${SKETCH}${i}`, side: null, shape: p.shape, thickness: null, depth: null })));
+
+/** A bent sheet as it is laid flat now; with the estimate where that does not go. */
+export const laid = (p: StudioPart, c: Cut): Cut => (isUnfold(c) && p.bent ? (bending.lay(c, p.bent) ?? c) : c);
 
 export class ModelParts {
   from = $state.raw<From | null>(null);
@@ -89,7 +94,7 @@ export class ModelParts {
 
   #cutsOf(p: StudioPart): Cut[] {
     const keys = this.#chosen[p.id] ?? (p.proposed ? [p.proposed] : []);
-    return p.cuts.filter((c) => keys.includes(c.key));
+    return p.cuts.filter((c) => keys.includes(c.key)).map((c) => laid(p, c));
   }
 
   show(id: string) {

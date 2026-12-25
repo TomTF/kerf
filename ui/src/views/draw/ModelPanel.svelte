@@ -4,6 +4,7 @@
    * A tap shows, the box ticks. Where it came from says FilePanel.svelte, with what only that can do.
    */
   import type { Snippet } from 'svelte';
+  import BendDrawing from '../../lib/components/BendDrawing.svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkState from '../../lib/components/LinkState.svelte';
@@ -21,7 +22,8 @@
   import { notice } from '../../lib/notice.svelte';
   import { inView } from '../../lib/when-seen';
   import { nameOf, sourceOf } from '../../lib/models/from';
-  import { isFace, isView, model, type Item, type Page } from '../../lib/models/parts.svelte';
+  import { isFace, isUnfold, isView, model, type Item, type Page } from '../../lib/models/parts.svelte';
+  import { templateOf } from '../../lib/models/bending.svelte';
   import { facts, thickness, tileNote } from '../../lib/models/words';
 
   interface Props {
@@ -48,6 +50,8 @@
   const sel = $derived(studio.shown);
   const sheet = $derived(plate.thickness);
   let changing = $state(false);
+  /** Bent sheet that Kerf cannot lay flat, and why: that says already that only a side of it is cut. */
+  const folded = $derived(sel?.part?.notes.filter((n) => n.startsWith('bent')) ?? []);
 
   const groups = $derived(
     studio.page === 'sketches'
@@ -102,7 +106,7 @@
     let placed = 0;
     for (const i of studio.ticked) {
       const n = studio.counts[i.id]!;
-      for (const { cut, name } of cutsOf(i)) placed += n - plate.add({ kind: 'custom', shape: structuredClone(cut.shape) }, name, n);
+      for (const { cut, name } of cutsOf(i)) placed += n - plate.add(templateOf(cut), name, n);
     }
     studio.touched = false;
     showPlaced(placedNote(placed, studio.pieces), placed === studio.pieces, onopensheet);
@@ -110,7 +114,7 @@
 
   let asking = $state<Question | null>(null);
   const pieces = (): Piece[] =>
-    studio.ticked.flatMap((i) => cutsOf(i).map(({ cut, name }) => ({ name, template: { kind: 'custom', shape: structuredClone(cut.shape) }, source: sourceOf(structuredClone(from), i.id, cut) })));
+    studio.ticked.flatMap((i) => cutsOf(i).map(({ cut, name }) => ({ name, template: templateOf(cut), source: sourceOf(structuredClone(from), i.id, cut) })));
   $effect(() => {
     void studio.ticked;
     asking = null;
@@ -128,7 +132,7 @@
 </script>
 
 {#if changing && sel?.part}
-  <ModelCut item={sel} onclose={() => (changing = false)} />
+  <ModelCut item={sel} onclose={() => (changing = false)} {onopensheet} />
 {:else}
   <section class="studio" aria-label={name}>
     <div class="head">
@@ -197,22 +201,26 @@
             {#if sel.cuts.length}
               <div class="contours" class:many={sel.cuts.length > 1} class:small={sel.part?.kind === 'solid'}>
                 {#each sel.cuts as c (c.key)}
-                  {@const v = shapeView(c.shape, 0.12)}
-                  <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
+                  {#if c.bent}
+                    <div class="flat"><BendDrawing shape={c.shape} info={c.bent} /></div>
+                  {:else}
+                    {@const v = shapeView(c.shape, 0.12)}
+                    <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
+                  {/if}
                 {/each}
               </div>
-              <p class="facts">{facts(sel)}{#if thick}<br /><span class:warns={thick.wrong && on}>{thick.text}</span>{/if}</p>
+              <p class="facts">{facts(sel)}{#if thick}<br /><span class:warns={thick.wrong && on}>{thick.text}</span>{/if}{sel.cuts[0]!.bent ? ` · ${t.bends(sel.cuts[0]!.bent.bends.length)}` : ''}</p>
             {:else if sel.sketch}
               <div class="contours"><ModelPicture item={sel} /></div>
             {/if}
             {#if sel.part}
               {#if !sel.cuts.length}<p class="say">{t.nothingToCut}</p>
-              {:else if sel.cuts.some(isFace)}<p class="say">{sel.part.notes.includes('bent') ? t.notes.bent : t.onlyFaces(sel.cuts.length)}</p>
-              {:else if sel.part.kind === 'solid'}<p class="say">{sel.part.proposed?.startsWith('view:') ? t.noFace : t.outlineLead} {t.sheetThick}</p>{/if}
-              {#if sel.part.kind === 'solid' && sel.part.cuts.length > 1}
-                <Button onclick={() => (changing = true)}>{isView(sel.cuts[0]!) ? t.changeOutline : t.changeFaces}</Button>
+              {:else if sel.cuts.some(isFace)}{#if !folded.length}<p class="say">{t.onlyFaces(sel.cuts.length)}</p>{/if}
+              {:else if isView(sel.cuts[0]!)}<p class="say">{sel.part.proposed?.startsWith('view:') ? t.noFace : t.outlineLead} {t.sheetThick}</p>{/if}
+              {#if sel.part.cuts.length > 1}
+                <Button onclick={() => (changing = true)}>{sel.cuts.some(isUnfold) ? t.showUnfolded : sel.cuts[0] && isView(sel.cuts[0]) ? t.changeOutline : t.changeFaces}</Button>
               {/if}
-              {#each sel.part.notes.filter((n) => n !== 'bent') as n (n)}<p class="say">{t.notes[n]}</p>{/each}
+              {#each sel.part.notes as n (n)}<p class="say">{t.notes[n]}</p>{/each}
             {:else if sel.sketch?.dxf && onrepair}
               <p class="say">{t.sketchOpen}</p>
               <Button onclick={() => onrepair(sel)}>{t.showGaps} ›</Button>
@@ -474,7 +482,8 @@
     grid-template-columns: 1fr 1fr;
     gap: var(--space-2);
   }
-  .contours > :global(svg) {
+  .contours > :global(svg),
+  .flat {
     display: block;
     width: 100%;
     height: 100%;

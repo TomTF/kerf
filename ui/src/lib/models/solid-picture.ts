@@ -40,6 +40,26 @@ export function corner(n?: V3 | null): Eye {
   return { round: Math.atan2(x, -y), up: Math.atan2(z, Math.hypot(x, y)) };
 }
 
+const told = new WeakMap<PartMesh, Eye>();
+/** From that corner from which most of the part's faces show: a leg of a bent sheet may hide the rest. */
+export function telling(mesh: PartMesh): Eye {
+  let best = told.get(mesh);
+  if (best) return best;
+  let most = -1;
+  for (const z of [1, -1])
+    for (const x of [1, -1])
+      for (const y of [-1, 1]) {
+        const eye = corner([x, y, z]);
+        const seen = new Map<number, number>();
+        for (const f of see(mesh, eye, 64, 64, 2).face) if (f >= 0) seen.set(f, (seen.get(f) ?? 0) + 1);
+        const shows = [...seen.values()].reduce((n, c) => n + Math.sqrt(c), 0);
+        // From above unless below tells clearly more.
+        if (shows > most * 1.1) [best, most] = [eye, shows];
+      }
+  told.set(mesh, best!);
+  return best!;
+}
+
 interface Solid {
   /** Three numbers a corner; triangles of one face share theirs, two faces never do. */
   points: Float32Array;

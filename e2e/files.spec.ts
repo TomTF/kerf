@@ -148,16 +148,46 @@ test('another machine keeps its plasma source, its table and the language', asyn
   await expect(button(page, /^Material: Mild steel 3 mm/)).toContainText('85 A');
 });
 
-test('a 3D model as STEP: its parts, one face on the sheet', async ({ page }) => {
+test('a 3D model as STEP: bent sheet laid flat, its bends marked before the cut', async ({ page }) => {
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
   await chooseFile(page, 'Datei öffnen', 'winkel.step', readFileSync('crates/kerf-step/tests/files/u_profile.step', 'utf8'));
   await expect(page.getByRole('heading', { name: 'winkel' })).toBeVisible();
-  await page.getByRole('checkbox', { name: /mitschneiden$/ }).first().click();
+  // Bent sheet of the thickness that lies on the table is ticked by itself.
+  await expect(page.getByText('3 mm dick · 2 Biegungen')).toBeVisible();
+  await button(page, 'Abwicklung ansehen').click();
+  await expect(page.getByText('Zuschnitt 148,5 × 120 mm')).toBeVisible();
+  await expect(page.getByText('Fertig außen 40 · 80 · 40 mm')).toBeVisible();
+  // A test strip says how the sheet really bends.
+  await button(page, /^Genau messen/).click();
+  const type = async (field: 'Maß A' | 'Maß B', value: string) => {
+    await button(page, new RegExp(`^${field}`)).click();
+    await expect(page.getByRole('dialog', { name: field })).toBeFocused();
+    await page.keyboard.type(value);
+    await page.keyboard.press('Enter');
+  };
+  await type('Maß A', '53');
+  await type('Maß B', '57');
+  await expect(button(page, /^K merken/)).toBeDisabled();
+  await type('Maß B', '52,5');
+  await button(page, 'K 0,38 merken').click();
+  await expect(page.getByText('Zuschnitt 149 × 120 mm')).toBeVisible();
+  await button(page, 'Punkte').click();
+  await button(page, 'Abwicklung übernehmen').click();
   await button(page, '1 Stück aufs Blech').click();
   await view(page, 'Schneiden');
   await expect(page.getByRole('region', { name: 'Teile (1)' })).toBeVisible();
+  await expect(page.getByText('4 Biegepunkte vor dem Schneiden markieren (+ im Blechbild), in „Maschine“ beim Schritt Blech.')).toBeVisible();
+  await button(page, 'Prüfen und an die Maschine').click();
+  await playPreview(page);
+  await connectAndHome(page);
+  await setUp(page);
+  await button(page, 'Start').click();
+  await expect(page.getByText('4 Biegepunkte sind noch nicht markiert.')).toBeVisible();
+  await button(page, 'Abbrechen').click();
+  await button(page, /Biegepunkte markieren/).click();
+  await expect(button(page, 'B1–B4 markieren')).toBeVisible();
   await view(page, 'Zeichnen');
   // What it cannot read is said, and the model stays.
   await chooseFile(page, 'Andere Datei ›', 'kaputt.step', 'nichts');

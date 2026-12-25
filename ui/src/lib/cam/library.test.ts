@@ -34,6 +34,12 @@ const text = { text: 'KERF', height: 40, spacing: 2, mode: 'plate' as const, mar
 describe('library round trip', () => {
   beforeEach(() => stored.clear());
 
+  it('bends that cannot be drawn are dropped, the part stays', async () => {
+    stored.set('kerf.library', JSON.stringify([{ name: 'U', template: { kind: 'custom', shape, bent: { bends: 'x' } } }]));
+    const m = await load();
+    expect(m.library.items.map((i) => i.template)).toEqual([{ kind: 'custom', shape }]);
+  });
+
   it('opens a saved sketch again with its points and sizes', async () => {
     const m = await load();
     const s = plateSketch();
