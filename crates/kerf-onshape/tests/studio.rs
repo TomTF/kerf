@@ -2,9 +2,10 @@
 //! them in its published interface (metres, edges with start, middle, end and length); no answer
 //! of a real document is among them, as those need an account.
 
+use base64::{Engine, prelude::BASE64_STANDARD};
 use kerf_cam::Shape;
-use kerf_cam::sketches;
-use kerf_cam::solid::{Cut, Kind, Note, Side, Studio, StudioPart, import};
+use kerf_cam::sketches::{self, StudioSketch};
+use kerf_cam::solid::{Cut, Kind, Note, Side, StudioPart};
 use serde_json::{Value, json};
 use std::f64::consts::{PI, TAU};
 
@@ -29,6 +30,25 @@ enum Weights {
     Multiplied,
 }
 use E::*;
+
+/// The answers about one Part Studio, as the app keeps them.
+#[derive(serde::Serialize)]
+struct Studio {
+    parts: Value,
+    bodies: Value,
+    flat: Value,
+    mesh: Value,
+}
+
+fn import(s: &Studio) -> Vec<StudioPart> {
+    let text = serde_json::to_string(s).unwrap();
+    kerf_onshape::read::model(&text).map_or(vec![], |m| m.parts())
+}
+
+fn read_sketches(answer: &Value) -> Vec<StudioSketch> {
+    let all = kerf_onshape::read::sketches(answer);
+    all.iter().filter_map(sketches::read).collect()
+}
 
 /// Where the flat drawing lies in space: `u` right, `v` up, `n` towards the eye.
 #[derive(Clone, Copy)]
@@ -762,8 +782,11 @@ fn of_a_part_that_is_not_flat_each_face_can_be_cut() {
         near(middle(c).1, 72.0, 1e-6);
     }
     let t = p.mesh.as_ref().unwrap();
-    assert_eq!(t.points.len(), t.face.len() * 9);
-    assert!(t.face.iter().all(|f| *f < t.faces.len()));
+    let numbers = |s: &str| BASE64_STANDARD.decode(s).unwrap().len() / 4;
+    assert_eq!(t.ends.len(), t.faces.len());
+    assert!(t.ends.is_sorted());
+    assert_eq!(numbers(&t.corners), t.ends.last().unwrap() * 3);
+    assert_eq!(numbers(&t.points) % 3, 0);
 }
 
 #[test]
@@ -901,8 +924,8 @@ fn a_tube_is_no_sheet_and_a_plate_with_a_pocket_is_one() {
     assert_eq!((p.kind, p.cuts[0].thickness), (Kind::Flat, Some(20.0)));
 }
 
-fn sketch(entities: Value) -> Vec<sketches::StudioSketch> {
-    sketches::read(
+fn sketch(entities: Value) -> Vec<StudioSketch> {
+    read_sketches(
         &json!({ "sketches": [{ "sketch": "Skizze 1", "featureId": "F", "geomEntities": entities }] }),
     )
 }
@@ -971,7 +994,7 @@ fn an_open_sketch_goes_on_as_a_drawing() {
     assert_eq!((r[0].unread, r[0].dxf.is_none()), (1, true));
     assert!(sketch(json!([])).is_empty());
     assert!(sketch(json!([{ "entityType": "point" }, 5])).len() <= 1);
-    assert!(sketches::read(&json!({ "sketches": 5 })).is_empty());
+    assert!(read_sketches(&json!({ "sketches": 5 })).is_empty());
 }
 
 #[test]
@@ -990,4 +1013,14 @@ fn nonsense_gives_no_parts_and_no_crash() {
         });
         assert!(r.iter().all(|p| p.cuts.is_empty() && p.proposed.is_none()));
     }
+}
+
+#[test]
+fn one_body_nobody_can_read_does_not_take_the_others_along() {
+    let good = Body::plate(TOP, 5.0, 5000.0, &rect(100., 50.), &[]).json("A");
+    let odd = json!({ "id": "B", "type": "SOLID", "faces": 7 });
+    let r = read(vec![odd, good]);
+    assert_eq!((&*r[0].id, r[0].cuts.len()), ("B", 0));
+    assert_eq!(r[0].notes, [Note::Unread]);
+    assert_eq!((&*r[1].id, r[1].kind), ("A", Kind::Flat));
 }

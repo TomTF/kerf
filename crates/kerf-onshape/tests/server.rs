@@ -5,7 +5,7 @@ use axum::extract::{Request, State as Ax};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::{Json, Router};
-use kerf_onshape::{Key, Kind, Onshape, State, Tab};
+use kerf_onshape::{Answer, Key, Kind, Onshape, State, Tab};
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 
@@ -105,6 +105,15 @@ async fn tabs_are_the_part_studios_and_a_link_without_a_state_costs_one_call_mor
     );
 }
 
+fn read(a: &Answer<Vec<u8>>) -> Value {
+    serde_json::from_slice(&a.value).unwrap()
+}
+
+/// Whether an address with this end was asked for; three are at once, so in any order.
+fn asked(seen: &Seen, end: &str) -> bool {
+    seen.lock().unwrap().iter().any(|(at, _)| at.ends_with(end))
+}
+
 fn main_ws() -> State {
     State {
         kind: "w".into(),
@@ -123,18 +132,18 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     };
     let (o, seen) = server(plain).await;
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
-    assert_eq!((a.calls, &a.value["flat"]), (3, &Value::Null));
-    assert_eq!(a.value["mesh"]["bodies"][0]["id"], "JHD");
-    assert_eq!(
-        seen.lock().unwrap()[2].0,
-        format!(
-            "/partstudios/d/{DOC}/w/{WS}/e/{TAB}/tessellatedfaces?chordTolerance=0.00005&angleTolerance=0.35"
+    assert_eq!((a.calls, &read(&a)["flat"]), (3, &Value::Null));
+    assert_eq!(read(&a)["mesh"]["bodies"][0]["id"], "JHD");
+    assert!(asked(
+        &seen,
+        &format!(
+            "/partstudios/d/{DOC}/w/{WS}/e/{TAB}/tessellatedfaces?chordTolerance=0.00005&angleTolerance=0.35&outputIndexTable=true&outputFacetNormals=false"
         )
-    );
-    assert_eq!(
-        seen.lock().unwrap()[1].0,
-        format!("/partstudios/d/{DOC}/w/{WS}/e/{TAB}/bodydetails")
-    );
+    ));
+    assert!(asked(
+        &seen,
+        &format!("/partstudios/d/{DOC}/w/{WS}/e/{TAB}/bodydetails")
+    ));
 
     let bent: Reply = |at| match at {
         a if a.starts_with("/parts/") => (
@@ -147,14 +156,13 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     let (o, seen) = server(bent).await;
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
     assert_eq!(
-        (a.calls, &a.value["flat"]["bodies"][0]["id"]),
+        (a.calls, &read(&a)["flat"]["bodies"][0]["id"]),
         (4, &json!("JH+"))
     );
-    assert!(
-        seen.lock().unwrap()[2]
-            .0
-            .ends_with("bodydetails?partIds=JH%2B&includeSurfaces=true")
-    );
+    assert!(asked(
+        &seen,
+        "bodydetails?partIds=JH%2B&includeSurfaces=true"
+    ));
 
     // Without the pattern and the triangles the rest is still there.
     let refused: Reply = |at| match at {
@@ -168,8 +176,8 @@ async fn flat_patterns_are_asked_for_only_if_there_are_any() {
     };
     let (o, _) = server(refused).await;
     let a = o.studio(DOC, &main_ws(), TAB).await.unwrap();
-    assert_eq!((a.calls, &a.value["flat"]), (2, &Value::Null));
-    assert_eq!(a.value["mesh"], Value::Null);
+    assert_eq!((a.calls, &read(&a)["flat"]), (2, &Value::Null));
+    assert_eq!(read(&a)["mesh"], Value::Null);
 }
 
 #[tokio::test]
@@ -183,6 +191,28 @@ async fn sketches_come_flat_with_the_points_to_check_them_by() {
             "/partstudios/d/{DOC}/w/{WS}/e/{TAB}/sketches?includeGeometry=true&curvePoints=true&output3D=false"
         )
     );
+}
+
+#[tokio::test]
+async fn a_workspace_is_fetched_as_it_is_at_one_moment() {
+    let (o, seen) = server(|_| (200, json!({ "microversion": TAB }))).await;
+    let a = o.fixed(DOC, &main_ws()).await.unwrap();
+    assert_eq!((a.calls, &*a.value.kind, &*a.value.id), (1, "m", TAB));
+    assert!(asked(
+        &seen,
+        &format!("/documents/d/{DOC}/w/{WS}/currentmicroversion")
+    ));
+    // That state is fixed already.
+    assert_eq!(
+        o.fixed(DOC, &a.value).await.unwrap(),
+        Answer {
+            calls: 0,
+            value: a.value
+        }
+    );
+    // Without an answer it goes on as before.
+    let (o, _) = server(|_| (500, json!({}))).await;
+    assert_eq!(o.fixed(DOC, &main_ws()).await.unwrap().value, main_ws());
 }
 
 /// The key goes along, so only to Onshape and only to a picture.

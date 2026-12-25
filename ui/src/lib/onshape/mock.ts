@@ -6,7 +6,7 @@
 import { cam } from '../cam/wasm';
 import type { Doc, Failure, FailureKind, OnshapeBackend, Tab } from './backend';
 import { CLAMP, COVER, DOOR, EMPTY, FRAME, HOLDER, MOTION, MOTOR, ROOF, ROUND, SHELF, type Sample } from './sample';
-import { corner, paint, see } from './solid-picture';
+import { corner, paint, see } from '../models/solid-picture';
 
 const id = (n: number) => n.toString(16).padStart(24, '0');
 const DOCS: Doc[] = [];
@@ -90,8 +90,8 @@ export function createMockOnshape(how: string): OnshapeBackend {
         if (!d) throw refuse('gone');
         return { document: at ? null : d.name, at: at ?? { kind: 'w' as const, id: d.workspace }, tabs: TABS[d.id]!.map((t) => t.tab) };
       }),
-    studio: (document, _at, tab) => answer(3, () => holds(document, tab).studio),
-    sketches: (document, _at, tab) => answer(1, () => holds(document, tab).sketches),
+    studio: (document, _at, tab) => answer(3, () => cam.studio(holds(document, tab).studio)),
+    sketches: (document, _at, tab) => answer(1, () => cam.sketches(holds(document, tab).sketches)),
     picture: (address) => answer(1, () => draw(address)),
   };
 }

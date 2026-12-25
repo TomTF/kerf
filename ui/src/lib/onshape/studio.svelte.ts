@@ -2,12 +2,17 @@
  * The Part Studio that is open: its parts and sketches, what of each is cut, which are ticked and
  * how many of them. Kept when it is fetched again, as far as it is still there.
  */
-import { cam } from '../cam/wasm';
 import type { Cut, StudioPart, StudioSketch } from '../cam/types';
 import { samePlace, type Origin } from './link';
 import { onceEach, sameSheet } from './names';
 
 export type Page = 'parts' | 'sketches';
+
+/** The parts or the sketches of a Part Studio. */
+export interface Fetched {
+  parts?: StudioPart[];
+  sketches?: StudioSketch[];
+}
 
 /** A part or a sketch. */
 export interface Item {
@@ -114,12 +119,11 @@ export class Studio {
   }
 
   /**
-   * Takes what Onshape answered. Ticked are at first the flat parts for the sheet `sheet` mm thick,
+   * Takes what was fetched. Ticked are at first the flat parts for the sheet `sheet` mm thick,
    * or only `wanted`. Of one that was open already all stays that is still there.
    */
-  take(page: Page, from: Origin, answers: unknown, sheet: number, wanted?: Wanted) {
-    const parts = page === 'parts' ? cam.studio(answers) : null;
-    const sketches = page === 'sketches' ? cam.sketches(answers) : null;
+  take(from: Origin, { parts, sketches }: Fetched, sheet: number, wanted?: Wanted) {
+    const page: Page = parts ? 'parts' : 'sketches';
     if (!this.from || !samePlace(from, this.from)) this.close();
     const before = new Map(this.items.map((i) => [i.id, i]));
     this.from = from;

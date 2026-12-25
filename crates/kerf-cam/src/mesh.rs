@@ -1,101 +1,103 @@
-//! The triangles Onshape makes of its bodies ("tessellated faces"): for the pictures, for the
-//! outline of a part that has no flat side, and to measure how thick a part is behind a face.
+//! The triangles of a body: for the pictures, for the outline of a part that has no flat side, and
+//! to measure how thick a part is behind a face.
 
 use crate::Shape;
 use crate::geom::{Contour, Vertex};
-use crate::solid::{P, V3, View, cross, dot, list, point, sub, unit};
+use crate::model::{Body, V3, cross, dot, sub, turn, unit};
+use crate::solid::{P, View};
+use crate::work::each;
+use base64::{Engine, prelude::BASE64_STANDARD};
 use i_overlay::core::fill_rule::FillRule;
 use i_overlay::float::simplify::SimplifyShape;
 use serde::Serialize;
-use serde_json::Value;
+use std::collections::HashMap;
 
 /// A chord this close to a known circle is a piece of it (mm). The triangles are asked for with
 /// half of that (kerf-onshape).
 const ON_CIRCLE: f64 = 0.1;
+/// Corners seen from one side are the same this near (mm).
+const GRID: f64 = 1e-5;
+/// With more edges than this an outline is put together from this many pieces.
+const MANY: usize = 6000;
+const PIECES: usize = 32;
 /// Two thicknesses this close are one (mm).
 const SAME: f64 = 0.02;
 
-struct Tri {
-    p: [V3; 3],
-    /// Away from the material.
-    n: V3,
-    face: usize,
-}
-
-pub(crate) struct Mesh {
-    tris: Vec<Tri>,
-    faces: Vec<String>,
-}
-
-/// For the pictures: nine numbers a triangle (mm), and which of `faces` each belongs to.
+/// For the pictures, as packed numbers: with a large model plain ones would take the UI long to
+/// read.
 #[derive(Debug, Clone, Serialize)]
 pub struct Triangles {
-    pub points: Vec<f64>,
-    pub face: Vec<usize>,
-    /// Onshape's ids, as in the cuts.
+    /// Three `f32` a corner (mm), little-endian, base64. No two faces share one.
+    pub points: String,
+    /// Three `u32` a triangle: its corners. Base64 as well.
+    pub corners: String,
+    /// How many triangles there are up to the end of each face.
+    pub ends: Vec<usize>,
+    /// The ids of the faces, as in the cuts.
     pub faces: Vec<String>,
 }
 
-impl Mesh {
-    /// `shared`: the points of all bodies, for an answer that only numbers them.
-    pub fn of(body: &Value, shared: &[Value]) -> Option<Mesh> {
-        let own = list(&body["facetPoints"]);
-        let pool = if own.is_empty() { shared } else { own };
-        let (mut tris, mut faces) = (vec![], vec![]);
-        for f in list(&body["faces"]) {
-            let face = faces.len();
-            faces.push(f["id"].as_str().unwrap_or_default().to_owned());
-            for t in list(&f["facets"]) {
-                let mut p: Vec<V3> = list(&t["vertices"]).iter().filter_map(point).collect();
-                if p.is_empty() {
-                    p = (list(&t["indices"]).iter())
-                        .filter_map(|i| point(pool.get(usize::try_from(i.as_u64()?).ok()?)?))
-                        .collect();
-                }
-                let Ok(mut p) = <[V3; 3]>::try_from(p) else {
-                    continue;
-                };
-                let Some(turn) = unit(cross(sub(p[1], p[0]), sub(p[2], p[0]))) else {
-                    continue;
-                };
-                // Onshape says which side is out; without that the way round does.
-                let out = point(&t["normal"]).is_none_or(|n| dot(n, turn) >= 0.0);
-                let n = if out { turn } else { turn.map(|c| -c) };
-                // Counter-clockwise from outside, for the pictures.
-                if !out {
-                    p.swap(1, 2);
-                }
-                tris.push(Tri { p, n, face });
-            }
-        }
-        (!tris.is_empty()).then_some(Mesh { tris, faces })
+/// The triangles of a body, ready to look at from many sides.
+pub(crate) struct Solid<'a> {
+    body: &'a Body,
+    tris: Vec<[V3; 3]>,
+    /// Away from the material.
+    out: Vec<V3>,
+    face: &'a [usize],
+    tree: Tree,
+}
+
+impl<'a> Solid<'a> {
+    pub fn of(body: &'a Body) -> Option<Self> {
+        let m = body.mesh.as_ref()?;
+        let tris: Vec<[V3; 3]> = (0..m.tris.len()).map(|t| m.corners(t)).collect();
+        Some(Solid {
+            body,
+            out: (tris.iter())
+                .map(|t| unit(turn(t)).unwrap_or_default())
+                .collect(),
+            tree: Tree::of(&tris),
+            tris,
+            face: &m.face,
+        })
     }
 
     pub fn triangles(&self) -> Triangles {
-        let round = |c: f64| (c * 1000.0).round() / 1000.0;
+        let m = self.body.mesh.as_ref();
+        let pack = |bytes: Vec<u8>| BASE64_STANDARD.encode(bytes);
+        let points = m.map_or(&[][..], |m| &m.points);
+        let tris = m.map_or(&[][..], |m| &m.tris);
         Triangles {
-            points: (self.tris.iter())
-                .flat_map(|t| t.p.into_iter().flatten().map(round))
+            points: pack(
+                (points.iter().flatten())
+                    .flat_map(|c| (*c as f32).to_le_bytes())
+                    .collect(),
+            ),
+            corners: pack(
+                (tris.iter().flatten())
+                    .flat_map(|i| (*i as u32).to_le_bytes())
+                    .collect(),
+            ),
+            ends: (0..self.body.faces.len())
+                .map(|f| self.face.partition_point(|g| *g <= f))
                 .collect(),
-            face: self.tris.iter().map(|t| t.face).collect(),
-            faces: self.faces.clone(),
+            faces: self.body.faces.iter().map(|f| f.id.clone()).collect(),
         }
     }
 
-    pub fn face(&self, id: &str) -> Option<usize> {
-        self.faces.iter().position(|f| f == id)
+    fn of_face(&self, face: usize) -> std::ops::Range<usize> {
+        self.face.partition_point(|f| *f < face)..self.face.partition_point(|f| *f <= face)
     }
 
     /// The side of a face that is out.
     pub fn out(&self, face: usize) -> Option<V3> {
-        self.tris.iter().find(|t| t.face == face).map(|t| t.n)
+        self.of_face(face).next().map(|t| self.out[t])
     }
 
     /// How far the body reaches along the view.
     pub fn depth(&self, view: &View) -> f64 {
-        let (lo, hi) = (self.tris.iter())
-            .flat_map(|t| t.p)
-            .map(|p| view.height(p))
+        let (lo, hi) = (self.tris.iter().flatten())
+            .map(|p| view.height(*p))
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), h| {
                 (lo.min(h), hi.max(h))
             });
@@ -105,27 +107,29 @@ impl Mesh {
     /// The outermost rim seen in the view, of the body or of one face, with the holes one can look
     /// through. Rims on one of the `circles` become arcs again.
     pub fn outline(&self, view: &View, face: Option<usize>, circles: &[(P, f64)]) -> Option<Shape> {
-        let flat: Vec<Vec<[f64; 2]>> = (self.tris.iter())
-            .filter(|t| face.is_none_or(|f| f == t.face))
-            .filter_map(|t| {
-                let [a, b, c] = t.p.map(|p| view.at(p));
-                let twice = (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0);
-                let (b, c) = if twice < 0.0 { (c, b) } else { (b, c) };
-                (twice.abs() > 1e-9).then(|| vec![a.into(), b.into(), c.into()])
+        let which = face.map_or(0..self.tris.len(), |f| self.of_face(f));
+        // On a grid, so a corner two triangles share is the same for both.
+        let seen: Vec<(i128, [Cell; 3])> = (which.into_iter())
+            .map(|t| {
+                let p @ [a, b, c] = self.tris[t].map(|p| {
+                    let (x, y) = view.at(p);
+                    ((x / GRID).round() as i64, (y / GRID).round() as i64)
+                });
+                let way = |a: i64, b: i64| i128::from(a) - i128::from(b);
+                let twice = way(b.0, a.0) * way(c.1, a.1) - way(b.1, a.1) * way(c.0, a.0);
+                (twice, p)
             })
+            .filter(|(twice, _)| *twice != 0)
             .collect();
-        let area = |r: &Vec<[f64; 2]>| {
-            let n = r.len();
-            (0..n)
-                .map(|i| r[i][0] * r[(i + 1) % n][1] - r[(i + 1) % n][0] * r[i][1])
-                .sum::<f64>()
-                / 2.0
-        };
-        let whole = flat
-            .simplify_shape(FillRule::NonZero)
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .max_by(|a, b| area(&a[0]).abs().total_cmp(&area(&b[0]).abs()))?;
+        // Of a closed body the half that looks here covers all of it.
+        let sum: i128 = seen.iter().map(|t| t.0).sum();
+        let all: i128 = seen.iter().map(|t| t.0.abs()).sum();
+        let closed = face.is_none() && sum.abs() < all / 10_000;
+        let covers: Vec<[Cell; 3]> = (seen.into_iter())
+            .filter(|(twice, _)| !closed || *twice > 0)
+            .map(|(twice, [a, b, c])| if twice < 0 { [a, c, b] } else { [a, b, c] })
+            .collect();
+        let whole = together(&covers)?;
         let mut rims = whole
             .iter()
             .map(|r| rounded(r, circles).simplified(0.002).with_ccw(true));
@@ -139,11 +143,10 @@ impl Mesh {
 
     /// Looks into the body from places on the triangles `of`: for each its weight and what lies
     /// on the way, nearest first, with whether it leaves the body there straight.
-    fn look(&self, of: impl Fn(&Tri) -> bool, n: V3) -> Vec<(f64, Vec<(f64, bool)>)> {
-        let mut own: Vec<(&Tri, f64)> = (self.tris.iter())
-            .filter(|t| of(t))
+    fn look(&self, of: impl Iterator<Item = usize>, n: V3) -> Vec<(f64, Vec<(f64, bool)>)> {
+        let mut own: Vec<(usize, f64)> = of
             .map(|t| {
-                let c = cross(sub(t.p[1], t.p[0]), sub(t.p[2], t.p[0]));
+                let c = turn(&self.tris[t]);
                 (t, dot(c, c).sqrt())
             })
             .collect();
@@ -157,12 +160,15 @@ impl Mesh {
             [0.2, 0.1, 0.7],
         ];
         let inward = n.map(|c| -c);
-        let from = |t: &Tri, w: [f64; 3]| {
-            let at: V3 = std::array::from_fn(|i| (0..3).map(|k| t.p[k][i] * w[k]).sum::<f64>());
-            let mut on_the_way: Vec<(f64, bool)> = (self.tris.iter())
-                .filter_map(|o| Some((hit(at, inward, &o.p)?, dot(o.n, n) < -0.9999)))
-                .filter(|(d, _)| *d > 0.01)
-                .collect();
+        let from = |t: usize, w: [f64; 3]| {
+            let p = &self.tris[t];
+            let at: V3 = std::array::from_fn(|i| (0..3).map(|k| p[k][i] * w[k]).sum::<f64>());
+            let mut on_the_way = vec![];
+            self.tree.along(at, inward, &mut |o| {
+                if let Some(d) = hit(at, inward, &self.tris[o]).filter(|d| *d > 0.01) {
+                    on_the_way.push((d, dot(self.out[o], n) < -0.9999));
+                }
+            });
             on_the_way.sort_by(|a, b| a.0.total_cmp(&b.0));
             on_the_way.dedup_by(|b, a| b.0 - a.0 < SAME);
             on_the_way
@@ -176,7 +182,7 @@ impl Mesh {
     /// opposite, at the same distance.
     pub fn thickness(&self, face: usize, n: V3) -> Option<f64> {
         let (mut found, mut all): (Vec<(f64, f64)>, f64) = (vec![], 0.0);
-        for (weight, way) in self.look(|t| t.face == face, n) {
+        for (weight, way) in self.look(self.of_face(face), n) {
             all += weight;
             let Some((d, _)) = way.first().filter(|w| w.1) else {
                 continue;
@@ -192,7 +198,8 @@ impl Mesh {
 
     /// Whether there is room inside, seen along the view: a tube, not a sheet.
     pub fn hollow(&self, view: &View) -> bool {
-        let looked = self.look(|t| dot(t.n, view.n) > 0.9999, view.n);
+        let up = (0..self.tris.len()).filter(|t| dot(self.out[*t], view.n) > 0.9999);
+        let looked = self.look(up, view.n);
         let sum = |many: usize| -> f64 {
             (looked.iter())
                 .filter(|(_, way)| way.len() > many)
@@ -202,6 +209,176 @@ impl Mesh {
         // A hole drilled in from the side is no such room.
         sum(1) > sum(0) / 4.0
     }
+}
+
+/// Boxes round the triangles, halved again and again, so a ray meets few of them.
+struct Tree {
+    /// Lowest and highest corner; a leaf holds the triangles `from..to` of `order`, any other
+    /// box the two after it: the next one and the one at `to`.
+    boxes: Vec<(V3, V3, Node)>,
+    order: Vec<usize>,
+}
+enum Node {
+    Leaf(usize, usize),
+    Two(usize),
+}
+
+impl Tree {
+    fn of(tris: &[[V3; 3]]) -> Tree {
+        let mut t = Tree {
+            boxes: vec![],
+            order: (0..tris.len()).collect(),
+        };
+        if !tris.is_empty() {
+            t.split(tris, 0, tris.len());
+        }
+        t
+    }
+
+    fn split(&mut self, tris: &[[V3; 3]], from: usize, to: usize) {
+        let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+        for p in self.order[from..to].iter().flat_map(|t| &tris[*t]) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let me = self.boxes.len();
+        self.boxes.push((lo, hi, Node::Leaf(from, to)));
+        if to - from <= 8 {
+            return;
+        }
+        let wide = |k: usize| hi[k] - lo[k];
+        let k = (0..3).fold(0, |a, b| if wide(b) > wide(a) { b } else { a });
+        let middle = |t: &usize| tris[*t].iter().map(|p| p[k]).sum::<f64>();
+        let half = (to - from) / 2;
+        self.order[from..to].select_nth_unstable_by(half, |a, b| middle(a).total_cmp(&middle(b)));
+        self.split(tris, from, from + half);
+        self.boxes[me].2 = Node::Two(self.boxes.len());
+        self.split(tris, from + half, to);
+    }
+
+    /// The triangles whose box the ray meets.
+    fn along(&self, at: V3, d: V3, found: &mut impl FnMut(usize)) {
+        let mut open = if self.boxes.is_empty() {
+            vec![]
+        } else {
+            vec![0]
+        };
+        while let Some(i) = open.pop() {
+            let (lo, hi, node) = &self.boxes[i];
+            let (mut near, mut far) = (0.0f64, f64::INFINITY);
+            for k in 0..3 {
+                // A little wider, so nothing on its rim is missed.
+                let (l, h) = (lo[k] - 1e-6 - at[k], hi[k] + 1e-6 - at[k]);
+                if d[k].abs() < 1e-12 {
+                    if l > 0.0 || h < 0.0 {
+                        far = -1.0;
+                    }
+                    continue;
+                }
+                let (a, b) = (l / d[k], h / d[k]);
+                near = near.max(a.min(b));
+                far = far.min(a.max(b));
+            }
+            if near > far {
+                continue;
+            }
+            match node {
+                Node::Leaf(from, to) => self.order[*from..*to].iter().for_each(|t| found(*t)),
+                Node::Two(other) => open.extend([i + 1, *other]),
+            }
+        }
+    }
+}
+
+type Rings = Vec<Vec<[f64; 2]>>;
+
+/// What the triangles cover, all of them counter-clockwise: the outline of the largest piece and
+/// the holes in it.
+fn together(tris: &[[Cell; 3]]) -> Option<Rings> {
+    let area = |r: &Vec<[f64; 2]>| {
+        let n = r.len();
+        let twice = |i: usize| r[i][0] * r[(i + 1) % n][1] - r[(i + 1) % n][0] * r[i][1];
+        (0..n).map(twice).sum::<f64>().abs() / 2.0
+    };
+    // The largest, and how much lies beside it.
+    let largest = |rims: Rings| {
+        let all = rims.simplify_shape(FillRule::NonZero);
+        let sum: f64 = all.iter().filter_map(|s| s.first()).map(area).sum();
+        let whole = (all.into_iter())
+            .filter(|s| !s.is_empty())
+            .max_by(|a, b| area(&a[0]).total_cmp(&area(&b[0])))?;
+        let beside = sum - area(&whole[0]);
+        Some((whole, beside))
+    };
+    let at_once = rims(tris);
+    if at_once.iter().map(Vec::len).sum::<usize>() < MANY {
+        return Some(largest(at_once)?.0);
+    }
+    // Each edge is held against all it crosses, and seen from the side a large body has thousands
+    // behind each other. So a few at a time, and then what they cover.
+    let some: Vec<&[[Cell; 3]]> = tris.chunks(tris.len().div_ceil(PIECES)).collect();
+    let pieces = each(&some, |t| rims(t).simplify_shape(FillRule::NonZero));
+    let on_grid = |p: [f64; 2]| p.map(|c| (c / GRID).round() * GRID);
+    let pieces = (pieces.into_iter().flatten().flatten())
+        .map(|r| r.into_iter().map(on_grid).collect())
+        .collect();
+    let (whole, beside) = largest(pieces)?;
+    // A body hangs together: if this does not, a crack between two pieces is to blame.
+    if beside < 1e-6 * area(&whole[0]) {
+        return Some(whole);
+    }
+    Some(largest(at_once)?.0)
+}
+
+/// A place on a grid of [`GRID`].
+type Cell = (i64, i64);
+
+/// What lies round the triangles, all of them counter-clockwise. Where two meet, one goes along the
+/// edge one way and the other back: that says nothing about what they cover together, and what is
+/// left has as many turns round each place as there are triangles over it. Of a large body that is
+/// a few hundred edges instead of a hundred thousand triangles over each other.
+fn rims(tris: &[[Cell; 3]]) -> Rings {
+    let mut edges: HashMap<(Cell, Cell), i32> = HashMap::new();
+    for &[a, b, c] in tris {
+        for (a, b) in [(a, b), (b, c), (c, a)] {
+            if a < b {
+                *edges.entry((a, b)).or_default() += 1;
+            } else {
+                *edges.entry((b, a)).or_default() -= 1;
+            }
+        }
+    }
+    // Sorted, so the same body gives the same outline each time.
+    let mut left: Vec<(Cell, Cell)> = (edges.into_iter())
+        .flat_map(|((a, b), n)| {
+            let e = if n > 0 { (a, b) } else { (b, a) };
+            std::iter::repeat_n(e, n.unsigned_abs() as usize)
+        })
+        .collect();
+    left.sort_unstable();
+    let mut on: HashMap<Cell, Vec<Cell>> = HashMap::new();
+    for (a, b) in &left {
+        on.entry(*a).or_default().push(*b);
+    }
+    // As many edges end in a corner as begin there, so each way leads back to its start.
+    let mut out = vec![];
+    for (start, _) in left {
+        let mut ring = vec![];
+        let mut at = start;
+        while let Some(next) = on.get_mut(&at).and_then(Vec::pop) {
+            ring.push([at.0 as f64 * GRID, at.1 as f64 * GRID]);
+            at = next;
+            if at == start {
+                break;
+            }
+        }
+        if ring.len() > 2 {
+            out.push(ring);
+        }
+    }
+    out
 }
 
 /// How far along `d` from `at` the triangle is hit.

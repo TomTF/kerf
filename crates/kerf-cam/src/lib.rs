@@ -9,6 +9,7 @@ pub mod gcode;
 pub mod geom;
 pub mod machine;
 pub mod mesh;
+pub mod model;
 pub mod motion;
 pub mod nest;
 mod order;
@@ -20,6 +21,7 @@ pub mod svg;
 pub mod table;
 pub mod templates;
 pub mod text;
+pub mod work;
 
 use geom::Contour;
 pub use kerf_i18n::Lang;

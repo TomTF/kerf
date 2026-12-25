@@ -10,7 +10,7 @@ import { m } from '../i18n/i18n.svelte';
 import { notice } from '../notice.svelte';
 import { called, obj, parseLink, samePlace, validOrigin, type Origin } from './link';
 import { Pictures } from './pictures.svelte';
-import { pageOf, Studio, type Item, type Page as StudioPage, type Wanted } from './studio.svelte';
+import { pageOf, Studio, type Fetched, type Item, type Page as StudioPage, type Wanted } from './studio.svelte';
 
 const KEY = 'kerf.onshape';
 /** Calls a year with a free account (December 2026). */
@@ -318,17 +318,16 @@ export class OnshapeParts {
       this.open = true;
       return false;
     }
-    const answers = await this.#run('studio', (c) => (page === 'parts' ? c.studio : c.sketches)(from.document, from.at, from.tab));
-    if (answers === null) return false;
+    const at = [from.document, from.at, from.tab] as const;
+    const fetched = await this.#run<Fetched>('studio', async (c) => {
+      if (page === 'sketches') return named('sketches', await c.sketches(...at));
+      return named('parts', await c.studio(...at));
+    });
+    if (!fetched) return false;
     const { studio } = this;
     // Another one takes its place: what was ticked there can come back.
     const left = studio.from && studio.touched && studio.pieces && !samePlace(from, studio.from) ? { text: m().onshape.left(studio.pieces, called(studio.from)), back: studio.keep() } : null;
-    try {
-      this.studio.take(page, from, answers, plate.thickness, wanted);
-    } catch (e) {
-      this.failure = { kind: 'server', detail: e instanceof Error ? e.message : '' };
-      return false;
-    }
+    studio.take(from, fetched, plate.thickness, wanted);
     this.view = 'parts';
     if (left) {
       const run = () => {
@@ -355,6 +354,8 @@ export class OnshapeParts {
     this.open = false;
   }
 }
+
+const named = <K extends string, T>(k: K, { calls, value }: Answer<T>) => ({ calls, value: { [k]: value } as Record<K, T> });
 
 /** Without what a list knows besides. */
 const plain = ({ document, at, tab, name, title }: Origin): Origin => ({ document, at: { kind: at.kind, id: at.id }, tab, name, title });

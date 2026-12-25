@@ -3,7 +3,7 @@
   import SolidView from '../../lib/components/SolidView.svelte';
   import { boxOf, linePath, shapePath, shapeView } from '../../lib/cam/layout';
   import type { StudioSketch } from '../../lib/cam/types';
-  import { corner, normalOf } from '../../lib/onshape/solid-picture';
+  import { corner, normalOf } from '../../lib/models/solid-picture';
   import { isFace, type Item } from '../../lib/onshape/studio.svelte';
 
   let { item, ticked = true }: { item: Item; /** Else its faces are pale. */ ticked?: boolean } = $props();

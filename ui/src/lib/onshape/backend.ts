@@ -4,6 +4,7 @@
  * screenshots (mock.ts), on this computer only.
  */
 import { invoke } from '@tauri-apps/api/core';
+import type { StudioPart, StudioSketch } from '../cam/types';
 import { isTauri } from '../backend';
 import { createMockOnshape } from './mock';
 
@@ -67,10 +68,9 @@ export interface OnshapeBackend {
   documents(find: string, from: number): Promise<Answer<Page>>;
   /** The Part Studios; without a state those of the workspace the document opens in. */
   tabs(document: string, at: DocState | null): Promise<Answer<Tabs>>;
-  /** What `cam.studio` reads. */
-  studio(document: string, at: DocState, tab: string): Promise<Answer<unknown>>;
-  /** What `cam.sketches` reads. */
-  sketches(document: string, at: DocState, tab: string): Promise<Answer<unknown>>;
+  /** The parts of a Part Studio; not fetched again as long as nothing changed there. */
+  studio(document: string, at: DocState, tab: string): Promise<Answer<StudioPart[]>>;
+  sketches(document: string, at: DocState, tab: string): Promise<Answer<StudioSketch[]>>;
   /** The picture at an address Onshape gave, as a data URL; null if it is none. */
   picture(address: string): Promise<Answer<string | null>>;
 }

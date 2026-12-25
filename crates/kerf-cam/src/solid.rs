@@ -1,27 +1,26 @@
-//! The parts of an Onshape Part Studio and what can be cut of each, from Onshape's "body details"
-//! (faces, edges, curves) and the triangles of its bodies.
+//! What can be cut of the parts in a model (`model.rs`).
 //!
 //! A part is flat when its two outermost faces are parallel and show the same outline. What is cut
 //! are the edges of those faces; a pocket that does not go through is not, and of a countersink only
-//! the hole. A bent sheet has a flat pattern of its own, asked for beside it. Of any other part a flat
-//! face can be cut, or the outline it has from above, from the front or from the side.
+//! the hole. A bent sheet has a flat pattern of its own beside it. Of any other part a flat face can
+//! be cut, or the outline it has from above, from the front or from the side.
 //!
-//! Onshape says of every edge where it starts, ends and has its middle, and how long it is. Each
+//! Of an edge it can be known where it starts, ends and has its middle, and how long it is. Each
 //! curve built here is held against that. Where one does not match, the triangles take its place:
 //! coarser, but never of a wrong shape.
 
 use crate::Shape;
 use crate::dxf::{ImportedPart, Seg, apart, join, nurbs, sort_into_parts};
-use crate::geom::{Contour, Vertex, point_on, segment_nearest};
-use crate::mesh::{Mesh, Triangles};
+use crate::geom::{Contour, Inside, Vertex, point_on, segment_nearest};
+use crate::mesh::{Solid, Triangles};
+use crate::model::{Body, Curve, Edge, Face, Pattern, Surface, V3, cross, dot, unit};
 use crate::svg::bulge;
+use crate::work::each;
 use kerf_i18n::pick;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
 
 pub(crate) type P = (f64, f64);
-pub(crate) type V3 = [f64; 3];
 
 /// Points nearer than this are one (mm).
 const SAME: f64 = 0.01;
@@ -37,21 +36,6 @@ const FACES: usize = 40;
 const LARGE: f64 = 0.25;
 /// Thicker is no sheet: far beyond what the torch cuts (mm).
 const THICK: f64 = 40.0;
-
-/// The answers of Onshape about one Part Studio, as they came.
-#[derive(Debug, Deserialize)]
-pub struct Studio {
-    /// The list of parts, flat patterns included.
-    pub parts: Value,
-    /// "Body details" of all parts.
-    pub bodies: Value,
-    /// The same of the flat patterns, if there are any.
-    #[serde(default)]
-    pub flat: Value,
-    /// "Tessellated faces" of all parts, if they came.
-    #[serde(default)]
-    pub mesh: Value,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,7 +76,7 @@ pub enum Side {
 /// One thing that can be cut of a part.
 #[derive(Debug, Clone, Serialize)]
 pub struct Cut {
-    /// `flat`, `face:` with Onshape's id, or `view:` with `top`, `front` or `side`.
+    /// `flat`, `face:` with its id, or `view:` with `top`, `front` or `side`.
     pub key: String,
     /// Where a face looks, or where an outline is seen from.
     pub side: Option<Side>,
@@ -105,7 +89,7 @@ pub struct Cut {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StudioPart {
-    /// Onshape's id of the part, the same as long as the part is.
+    /// The same as long as the part is.
     pub id: String,
     pub name: String,
     pub kind: Kind,
@@ -125,53 +109,8 @@ enum Why {
     Unreadable,
 }
 
-pub(crate) fn sub(a: V3, b: V3) -> V3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-pub(crate) fn dot(a: V3, b: V3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-pub(crate) fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-pub(crate) fn unit(a: V3) -> Option<V3> {
-    let l = dot(a, a).sqrt();
-    (l > 1e-12).then(|| a.map(|c| c / l))
-}
-
-pub(crate) fn number(v: &Value) -> Option<f64> {
-    v.as_f64().filter(|c| c.is_finite())
-}
-/// Three numbers by name or in a row; a flat point has two.
-pub(crate) fn vector(v: &Value) -> Option<V3> {
-    if let Some(a) = v.as_array() {
-        let z = a.get(2).map_or(Some(0.0), number)?;
-        return Some([number(a.first()?)?, number(a.get(1)?)?, z]);
-    }
-    Some([number(&v["x"])?, number(&v["y"])?, number(&v["z"])?])
-}
-/// A point: Onshape counts in metres.
-pub(crate) fn point(v: &Value) -> Option<V3> {
-    vector(v).map(|p| p.map(|c| c * 1000.0))
-}
-fn length(v: &Value) -> Option<f64> {
-    v.as_f64()
-        .filter(|l| l.is_finite() && *l >= 0.0)
-        .map(|l| l * 1000.0)
-}
-pub(crate) fn is(v: &Value, name: &str) -> bool {
-    v.as_str().is_some_and(|s| s.eq_ignore_ascii_case(name))
-}
-pub(crate) fn list(v: &Value) -> &[Value] {
-    v.as_array().map_or(&[], Vec::as_slice)
-}
-
-/// The view a face is drawn in: `n` towards the eye, `u` to the right, `v` up. As in Onshape's own
-/// views from above, from the front and from the right.
+/// The view a face is drawn in: `n` towards the eye, `u` to the right, `v` up. As a CAD
+/// shows it from above, from the front and from the right.
 pub(crate) struct View {
     pub(crate) n: V3,
     u: V3,
@@ -211,28 +150,7 @@ impl View {
     }
 }
 
-pub(crate) struct Edge<'a> {
-    curve: &'a Value,
-    start: Option<V3>,
-    end: Option<V3>,
-    mid: Option<V3>,
-    quarter: Option<V3>,
-    length: Option<f64>,
-}
-
-impl<'a> Edge<'a> {
-    pub(crate) fn of(e: &'a Value) -> Self {
-        let g = &e["geometry"];
-        Edge {
-            curve: &e["curve"],
-            start: point(&g["startPoint"]),
-            end: point(&g["endPoint"]),
-            mid: point(&g["midPoint"]),
-            quarter: point(&g["quarterPoint"]),
-            length: length(&g["length"]),
-        }
-    }
-
+impl Edge {
     fn known(&self) -> impl Iterator<Item = V3> {
         [self.start, self.quarter, self.mid, self.end]
             .into_iter()
@@ -250,41 +168,50 @@ impl<'a> Edge<'a> {
 
     /// The circle it lies on, seen face on.
     fn round(&self, view: &View) -> Option<(P, f64)> {
-        let c = self.curve;
-        let face_on = dot(unit(vector(&c["normal"])?)?, view.n).abs() > 1.0 - 1e-9;
-        (is(&c["type"], "CIRCLE") && face_on)
-            .then(|| Some((view.at(point(&c["origin"])?), length(&c["radius"])?)))?
+        match &self.curve {
+            Curve::Circle {
+                origin,
+                normal,
+                radius,
+            } if dot(*normal, view.n).abs() > 1.0 - 1e-9 => Some((view.at(*origin), *radius)),
+            _ => None,
+        }
     }
 
     /// A whole circle seen face on: its middle and radius.
     fn full_circle(&self, view: &View) -> Option<(P, f64)> {
         let (a, z) = self.start.zip(self.end)?;
         self.round(view)
-            .filter(|_| dot(sub(a, z), sub(a, z)) < 1e-12)
+            .filter(|_| (0..3).all(|i| (a[i] - z[i]).abs() < 1e-6))
     }
 
     /// The edge as drawn in the view, checked against what is known of it.
     pub(crate) fn drawn(&self, view: &View) -> Option<Vec<Seg>> {
-        let kind = &self.curve["type"];
         let ends = self
             .start
             .zip(self.end)
             .map(|(a, z)| (view.at(a), view.at(z)));
         let whole = ends.is_none_or(|(a, z)| apart(a, z) < 1e-6);
-        let ways = if is(kind, "LINE") {
-            let (a, z) = ends?;
-            vec![vec![Seg { a, z, b: 0.0 }]]
-        } else if is(kind, "CIRCLE") {
-            vec![self.circle(view, ends.filter(|_| !whole))?]
-        } else if is(kind, "ELLIPSE") {
-            self.ellipse(view, ends.filter(|_| !whole))?
-        } else if is(kind, "BCURVE") {
-            self.spline(view, ends.filter(|_| !whole))?
-        } else {
-            return None;
+        let line = matches!(self.curve, Curve::Line);
+        let open = ends.filter(|_| !whole);
+        let ways = match &self.curve {
+            Curve::Line => {
+                let (a, z) = ends?;
+                vec![vec![Seg { a, z, b: 0.0 }]]
+            }
+            Curve::Circle { origin, radius, .. } => {
+                vec![self.circle(view, view.at(*origin), *radius, open)?]
+            }
+            Curve::Ellipse {
+                origin,
+                axis,
+                major,
+                minor,
+            } => ellipse(view, *origin, *axis, (*major, *minor), open),
+            Curve::Spline { .. } => self.spline(view, open)?,
+            Curve::Unknown => return None,
         };
-        ways.into_iter()
-            .find(|w| self.fits(w, view, is(kind, "LINE")))
+        ways.into_iter().find(|w| self.fits(w, view, line))
     }
 
     fn fits(&self, way: &[Seg], view: &View, line: bool) -> bool {
@@ -303,9 +230,10 @@ impl<'a> Edge<'a> {
             && self.known().all(on_it)
     }
 
-    fn circle(&self, view: &View, ends: Option<(P, P)>) -> Option<Vec<Seg>> {
-        let c = view.at(point(&self.curve["origin"])?);
-        let r = length(&self.curve["radius"]).filter(|r| *r > 1e-6)?;
+    fn circle(&self, view: &View, c: P, r: f64, ends: Option<(P, P)>) -> Option<Vec<Seg>> {
+        if r <= 1e-6 {
+            return None;
+        }
         let Some((a, z)) = ends else {
             let (l, m) = ((c.0 - r, c.1), (c.0 + r, c.1));
             return Some(vec![Seg { a: l, z: m, b: 1.0 }, Seg { a: m, z: l, b: 1.0 }]);
@@ -342,85 +270,41 @@ impl<'a> Edge<'a> {
         }
     }
 
-    fn ellipse(&self, view: &View, ends: Option<(P, P)>) -> Option<Vec<Vec<Seg>>> {
-        let c = view.at(point(&self.curve["origin"])?);
-        let ra = length(&self.curve["majorRadius"]).filter(|r| *r > 1e-6)?;
-        let rb = length(&self.curve["minorRadius"]).filter(|r| *r > 1e-6)?;
-        let ax = unit(vector(&self.curve["majorAxis"])?)?;
-        let ax = (dot(ax, view.u), dot(ax, view.v));
-        let at = |t: f64| {
-            let (x, y) = (ra * t.cos(), rb * t.sin());
-            (c.0 + x * ax.0 - y * ax.1, c.1 + x * ax.1 + y * ax.0)
-        };
-        let turn = std::f64::consts::TAU;
-        let angle = |p: P| {
-            let (dx, dy) = (p.0 - c.0, p.1 - c.1);
-            ((dy * ax.0 - dx * ax.1) / rb).atan2((dx * ax.0 + dy * ax.1) / ra)
-        };
-        let step = 2.0 * (1.0 - CHORD / ra.max(rb)).clamp(0.9, 1.0).acos();
-        let way = |from: f64, sweep: f64| {
-            let n = ((sweep.abs() / step.max(1e-3)).ceil() as usize).clamp(4, 4000);
-            (0..=n)
-                .map(|k| at(from + sweep * k as f64 / n as f64))
-                .collect::<Vec<_>>()
-        };
-        Some(match ends {
-            None => vec![chain(&way(0.0, turn))],
-            Some((a, z)) => {
-                let (s, e) = (angle(a), angle(z));
-                let on = (e - s).rem_euclid(turn);
-                [on, on - turn]
-                    .iter()
-                    .map(|sweep| chain(&pinned(way(s, *sweep), a, z)))
-                    .collect()
-            }
-        })
-    }
-
-    /// The ways the edge can take along its spline: Onshape does not say whether weighted control
+    /// The ways the edge can take along its spline: it is not always said whether weighted
     /// points come multiplied with their weights, nor which part of a closed spline is meant.
     fn spline(&self, view: &View, ends: Option<(P, P)>) -> Option<Vec<Vec<Seg>>> {
-        let c = self.curve;
-        let p = usize::try_from(c["degree"].as_u64()?).ok()?;
-        let numbers = |v: &Value| -> Option<Vec<f64>> {
-            list(v)
-                .iter()
-                .map(|x| x.as_f64().filter(|x| x.is_finite()))
-                .collect()
+        let Curve::Spline {
+            degree: p,
+            knots,
+            points,
+            weights,
+            multiplied,
+        } = &self.curve
+        else {
+            return None;
         };
-        let (knots, flat) = (numbers(&c["knots"])?, numbers(&c["controlPoints"])?);
-        let rational = c["isRational"].as_bool().unwrap_or(false);
-        let size = if rational { 4 } else { 3 };
-        let n = flat.len() / size;
+        let (p, n) = (*p, points.len());
         if !(1..=9).contains(&p)
-            || flat.len() % size != 0
             || n <= p
             || knots.len() != n + p + 1
             || knots.windows(2).any(|k| k[1] < k[0])
+            || !(weights.is_empty() || weights.len() == n)
+            || weights.iter().any(|w| *w <= 0.0)
         {
-            return None;
-        }
-        let weights: Vec<f64> = if rational {
-            flat.chunks(4).map(|c| c[3]).collect()
-        } else {
-            vec![]
-        };
-        if weights.iter().any(|w| *w <= 0.0) {
             return None;
         }
         let mut out = vec![];
         for times_weight in [false, true] {
-            if times_weight && !rational {
+            if times_weight && (weights.is_empty() || !multiplied) {
                 break;
             }
-            let ctrl: Vec<P> = flat
-                .chunks(size)
-                .map(|c| {
-                    let k = if times_weight { 1000.0 / c[3] } else { 1000.0 };
-                    view.at([c[0] * k, c[1] * k, c[2] * k])
+            let ctrl: Vec<P> = (points.iter().enumerate())
+                .map(|(i, c)| {
+                    let k = if times_weight { 1.0 / weights[i] } else { 1.0 };
+                    view.at(c.map(|c| c * k))
                 })
                 .collect();
-            let pts = nurbs(p, &knots, &weights, &ctrl, CHORD);
+            let pts = nurbs(p, knots, weights, &ctrl, CHORD);
             let Some((a, z)) = ends else {
                 out.push(chain(&pts));
                 continue;
@@ -445,6 +329,48 @@ impl<'a> Edge<'a> {
             }
         }
         Some(out)
+    }
+}
+
+/// The ways between two ends along an ellipse, or all round it.
+fn ellipse(
+    view: &View,
+    origin: V3,
+    ax: V3,
+    (ra, rb): (f64, f64),
+    ends: Option<(P, P)>,
+) -> Vec<Vec<Seg>> {
+    if ra.min(rb) <= 1e-6 {
+        return vec![];
+    }
+    let c = view.at(origin);
+    let ax = (dot(ax, view.u), dot(ax, view.v));
+    let at = |t: f64| {
+        let (x, y) = (ra * t.cos(), rb * t.sin());
+        (c.0 + x * ax.0 - y * ax.1, c.1 + x * ax.1 + y * ax.0)
+    };
+    let turn = std::f64::consts::TAU;
+    let angle = |p: P| {
+        let (dx, dy) = (p.0 - c.0, p.1 - c.1);
+        ((dy * ax.0 - dx * ax.1) / rb).atan2((dx * ax.0 + dy * ax.1) / ra)
+    };
+    let step = 2.0 * (1.0 - CHORD / ra.max(rb)).clamp(0.9, 1.0).acos();
+    let way = |from: f64, sweep: f64| {
+        let n = ((sweep.abs() / step.max(1e-3)).ceil() as usize).clamp(4, 4000);
+        (0..=n)
+            .map(|k| at(from + sweep * k as f64 / n as f64))
+            .collect::<Vec<_>>()
+    };
+    match ends {
+        None => vec![chain(&way(0.0, turn))],
+        Some((a, z)) => {
+            let (s, e) = (angle(a), angle(z));
+            let on = (e - s).rem_euclid(turn);
+            [on, on - turn]
+                .iter()
+                .map(|sweep| chain(&pinned(way(s, *sweep), a, z)))
+                .collect()
+        }
     }
 }
 
@@ -509,29 +435,27 @@ fn place(pts: &[P], p: P) -> Option<(usize, f64)> {
 /// Planar faces that lie in one plane.
 struct Level<'a> {
     height: f64,
-    faces: Vec<&'a Value>,
+    faces: Vec<&'a Face>,
 }
 
 impl Level<'_> {
     /// The edges round the faces; one between two of them is none (a bend line, a split face).
-    fn border<'e>(&self, edges: &'e HashMap<&str, Edge<'e>>) -> Option<Vec<&'e Edge<'e>>> {
-        let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    fn border<'e>(&self, body: &'e Body) -> Option<Vec<&'e Edge>> {
+        let mut seen: BTreeMap<usize, usize> = BTreeMap::new();
         for f in &self.faces {
-            for l in list(&f["loops"]) {
-                for c in list(&l["coedges"]) {
-                    *seen.entry(c["edgeId"].as_str()?).or_default() += 1;
-                }
+            for e in f.border.as_ref()? {
+                *seen.entry(*e).or_default() += 1;
             }
         }
         seen.into_iter()
             .filter(|(_, n)| *n == 1)
-            .map(|(id, _)| edges.get(id))
+            .map(|(e, _)| body.edges.get(e))
             .collect()
     }
 
     /// What the faces show in the view.
-    fn regions(&self, edges: &HashMap<&str, Edge>, view: &View) -> Result<Vec<ImportedPart>, Why> {
-        let border = self.border(edges).ok_or(Why::Unreadable)?;
+    fn regions(&self, body: &Body, view: &View) -> Result<Vec<ImportedPart>, Why> {
+        let border = self.border(body).ok_or(Why::Unreadable)?;
         let pieces: Vec<Vec<Seg>> = border
             .iter()
             .map(|e| e.drawn(view).filter(|p| !p.is_empty()))
@@ -545,8 +469,8 @@ impl Level<'_> {
     }
 
     /// An outermost face: its one outline with the holes, where they are in the view.
-    fn outline(&self, edges: &HashMap<&str, Edge>, view: &View) -> Result<Shape, Why> {
-        let mut parts = self.regions(edges, view)?;
+    fn outline(&self, body: &Body, view: &View) -> Result<Shape, Why> {
+        let mut parts = self.regions(body, view)?;
         match (parts.pop(), parts.is_empty()) {
             (Some(p), true) => Ok(in_place(&p)),
             _ => Err(Why::NotFlat),
@@ -595,6 +519,27 @@ fn just_inside(c: &Contour) -> Vec<P> {
         .collect()
 }
 
+/// A floor between the two outermost faces.
+struct Floor {
+    outer: Inside,
+    holes: Vec<Inside>,
+    /// Points just inside its rim.
+    rim: Vec<P>,
+}
+
+impl Floor {
+    fn of(s: &Shape) -> Floor {
+        Floor {
+            outer: Inside::of(&s.outer),
+            holes: s.holes.iter().map(Inside::of).collect(),
+            rim: just_inside(&s.outer),
+        }
+    }
+    fn covers(&self, p: P) -> bool {
+        self.outer.holds(p) && !self.holes.iter().any(|h| h.holds(p))
+    }
+}
+
 /// What a body gives.
 struct Flat {
     shape: Shape,
@@ -603,12 +548,6 @@ struct Flat {
     pockets: bool,
     /// Its rim is slanted or rounded; the cut is straight.
     slanted: bool,
-}
-
-fn edges_of(body: &Value) -> HashMap<&str, Edge<'_>> {
-    (list(&body["edges"]).iter())
-        .filter_map(|e| Some((e["id"].as_str()?, Edge::of(e))))
-        .collect()
 }
 
 fn to_corner(s: &Shape) -> Shape {
@@ -620,39 +559,31 @@ fn to_corner(s: &Shape) -> Shape {
     }
 }
 
-fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
-    let edges = edges_of(body);
-    let planes: Vec<(V3, V3, f64, &Value)> = list(&body["faces"])
-        .iter()
-        .filter(|f| is(&f["surface"]["type"], "PLANE"))
-        .filter_map(|f| {
-            let s = &f["surface"];
-            Some((
-                unit(vector(&s["normal"])?)?,
-                point(&s["origin"])?,
-                f["area"].as_f64().unwrap_or(0.0),
-                f,
-            ))
+fn flatten(body: &Body, mesh: Option<&Solid>) -> Result<Flat, Why> {
+    let planes: Vec<(V3, V3, &Face)> = (body.faces.iter())
+        .filter_map(|f| match f.surface {
+            Surface::Plane { origin, normal } => Some((normal, origin, f)),
+            _ => None,
         })
         .collect();
     let parallel = |a: V3, b: V3| dot(a, b).abs() > 1.0 - 1e-9;
     // The direction with the most flat area is the one the part is cut in; of a cube from above.
-    let area_along = |n: V3| -> f64 {
-        (planes.iter())
-            .filter(|q| parallel(n, q.0))
-            .map(|q| q.2)
-            .sum()
-    };
-    let most = planes.iter().map(|p| area_along(p.0)).fold(0.0, f64::max);
-    let n = planes
-        .iter()
-        .map(|p| p.0)
-        .filter(|n| area_along(*n) >= most * (1.0 - 1e-6))
+    let mut ways: Vec<(V3, f64)> = vec![];
+    for (n, _, f) in &planes {
+        match ways.iter_mut().find(|w| parallel(w.0, *n)) {
+            Some(w) => w.1 += f.area,
+            None => ways.push((*n, f.area)),
+        }
+    }
+    let most = ways.iter().map(|w| w.1).fold(0.0, f64::max);
+    let n = (ways.iter())
+        .filter(|w| w.1 >= most * (1.0 - 1e-6))
+        .map(|w| w.0)
         .max_by(|a, b| a[2].abs().total_cmp(&b[2].abs()))
         .ok_or(Why::NotFlat)?;
     let view = View::onto(n).ok_or(Why::NotFlat)?;
     let mut levels: Vec<Level> = vec![];
-    for (normal, origin, _, face) in &planes {
+    for (normal, origin, face) in &planes {
         if !parallel(*normal, view.n) {
             continue;
         }
@@ -668,7 +599,7 @@ fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
     levels.sort_by(|a, b| a.height.total_cmp(&b.height));
     // Nothing reaches beyond the two outermost faces.
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-    for (a, b) in edges.values().filter_map(|e| e.heights(&view)) {
+    for (a, b) in body.edges.iter().filter_map(|e| e.heights(&view)) {
         (lo, hi) = (lo.min(a), hi.max(b));
     }
     let (Some(bottom), Some(top)) = (levels.first(), levels.last()) else {
@@ -677,7 +608,7 @@ fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
     if lo < bottom.height - OFF || hi > top.height + OFF {
         return Err(Why::NotFlat);
     }
-    let over = top.outline(&edges, &view)?;
+    let over = top.outline(body, &view)?;
     if levels.len() == 1 {
         // A mere surface.
         return Ok(Flat {
@@ -687,7 +618,7 @@ fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
             slanted: false,
         });
     }
-    let under = bottom.outline(&edges, &view)?;
+    let under = bottom.outline(body, &view)?;
     let thickness = top.height - bottom.height;
     // The wider of the two is cut, and nothing may reach beyond it. With one rim slanted the
     // outlines differ by little; more than that is another shape.
@@ -699,9 +630,9 @@ fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
         return Err(Why::NotFlat);
     }
     // The floors between the two faces.
-    let mut floors: Vec<Shape> = vec![];
+    let mut floors: Vec<Floor> = vec![];
     for l in &levels[1..levels.len() - 1] {
-        floors.extend(l.regions(&edges, &view)?.iter().map(in_place));
+        floors.extend((l.regions(body, &view)?.iter()).map(|p| Floor::of(&in_place(p))));
     }
     let (outer, narrow) = if under.outer.area().abs() > over.outer.area().abs() {
         (under.outer, over.outer)
@@ -710,41 +641,41 @@ fn flatten(body: &Value, mesh: Option<&Mesh>) -> Result<Flat, Why> {
     };
     let limit = outer.bbox().grown(2.0 * OFF);
     // A rim with a step in it is no slant: a shaft, a lid with a rebate. Nor is a bar a sheet.
-    let stepped = |f: &Shape| (just_inside(&f.outer).iter()).any(|p| !narrow.contains(p.0, p.1));
+    let narrow = Inside::of(&narrow);
+    let stepped = |f: &Floor| f.rim.iter().any(|p| !narrow.holds(*p));
     if (slanted && floors.iter().any(stepped))
         || thickness > limit.width().max(limit.height()).min(THICK)
         || mesh.is_some_and(|m| m.hollow(&view))
     {
         return Err(Why::NotFlat);
     }
-    if (edges.values()).any(|e| e.known().any(|p| !limit.holds(view.at(p)))) {
+    if (body.edges.iter()).any(|e| e.known().any(|p| !limit.holds(view.at(p)))) {
         return Err(Why::NotFlat);
     }
     // Round edges a hole narrows to on its way.
-    let rounds: Vec<(P, f64)> = (edges.values())
+    let rounds: Vec<(P, f64)> = (body.edges.iter())
         .filter_map(|e| e.full_circle(&view))
         .collect();
-    let mut below = under.holes;
+    let mut below: Vec<(P, Contour)> = (under.holes.into_iter())
+        .map(|h| (box_of(&h).0, h))
+        .collect();
     let mut pockets = false;
     let mut holes = vec![];
     for h in over.holes {
         let m = box_of(&h).0;
-        let Some(k) = (0..below.len()).find(|&k| apart(m, box_of(&below[k]).0) < 2.0 * OFF) else {
+        let Some(k) = (0..below.len()).find(|&k| apart(m, below[k].0) < 2.0 * OFF) else {
             pockets = true;
             continue;
         };
-        let other = below.swap_remove(k);
+        let (_, other) = below.swap_remove(k);
         // Of a countersink the narrow end goes through.
         let mut through = if other.area().abs() < h.area().abs() {
             other
         } else {
             h
         };
-        let covers = |f: &Shape, p: P| {
-            f.outer.contains(p.0, p.1) && !f.holes.iter().any(|h| h.contains(p.0, p.1))
-        };
         // Pockets from both sides at one place are no hole.
-        if (just_inside(&through).iter()).any(|p| floors.iter().any(|f| covers(f, *p))) {
+        if (just_inside(&through).iter()).any(|p| floors.iter().any(|f| f.covers(*p))) {
             pockets = true;
             continue;
         }
@@ -787,61 +718,44 @@ fn side_of(n: V3) -> Side {
 }
 
 /// The flat faces of a body that are large enough to cut, each seen from outside.
-fn faces(body: &Value, mesh: Option<&Mesh>) -> Vec<Cut> {
-    let edges = edges_of(body);
-    let mut out: Vec<(f64, Cut)> = vec![];
-    let mut planes: Vec<&Value> = (list(&body["faces"]).iter())
-        .filter(|f| is(&f["surface"]["type"], "PLANE"))
+fn faces(body: &Body, mesh: Option<&Solid>) -> Vec<Cut> {
+    let mut planes: Vec<(usize, &Face, V3)> = (body.faces.iter().enumerate())
+        .filter_map(|(k, f)| match f.surface {
+            Surface::Plane { normal, .. } => Some((k, f, normal)),
+            _ => None,
+        })
         .collect();
-    let area = |f: &Value| number(&f["area"]).unwrap_or(0.0);
-    planes.sort_by(|a, b| area(b).total_cmp(&area(a)));
-    for f in planes.into_iter().take(FACES) {
-        let Some(id) = f["id"].as_str() else { continue };
-        let at = mesh.and_then(|m| Some((m, m.face(id)?)));
-        let said = vector(&f["surface"]["normal"]).and_then(unit).map(|n| {
-            if f["orientation"] == false {
-                n.map(|c| -c)
-            } else {
-                n
-            }
-        });
+    planes.sort_by(|a, b| b.1.area.total_cmp(&a.1.area));
+    planes.truncate(FACES);
+    let cut = |(k, f, n): &(usize, &Face, V3)| {
         // The triangles say for sure which side is out; the surface says exactly how it lies.
-        let out_side = at.and_then(|(m, k)| m.out(k));
-        let n = match (said, out_side) {
-            (Some(n), Some(o)) if dot(n, o) < 0.0 => n.map(|c| -c),
-            (Some(n), _) => n,
-            (None, Some(o)) => o,
-            (None, None) => continue,
-        };
-        let Some(view) = View::facing(n) else {
-            continue;
-        };
+        let away = mesh
+            .and_then(|m| m.out(*k))
+            .is_some_and(|o| dot(*n, o) < 0.0);
+        let view = View::facing(if away { n.map(|c| -c) } else { *n })?;
         let level = Level {
             height: 0.0,
             faces: vec![f],
         };
-        let shape = level.outline(&edges, &view).ok().or_else(|| {
-            let (m, k) = at?;
-            m.outline(&view, Some(k), &rounds(&edges, &view))
-        });
-        let Some(shape) = shape.map(|s| to_corner(&s)) else {
-            continue;
-        };
+        let shape = (level.outline(body, &view).ok())
+            .or_else(|| mesh?.outline(&view, Some(*k), &rounds(body, &view)))?;
+        let shape = to_corner(&shape);
         let b = shape.outer.bbox();
         if b.width().min(b.height()) < NARROW {
-            continue;
+            return None;
         }
-        out.push((
+        Some((
             shape.outer.area().abs(),
             Cut {
-                key: format!("face:{id}"),
+                key: format!("face:{}", f.id),
                 side: Some(side_of(view.n)),
                 shape,
-                thickness: at.and_then(|(m, k)| m.thickness(k, view.n)).map(thousandth),
+                thickness: mesh.and_then(|m| m.thickness(*k, view.n)).map(thousandth),
                 depth: None,
             },
-        ));
-    }
+        ))
+    };
+    let mut out: Vec<(f64, Cut)> = each(&planes, cut).into_iter().flatten().collect();
     // Of two alike the one that lies on top.
     let rank = |c: &Cut| u8::from(c.side != Some(Side::Top));
     out.sort_by(|a, b| {
@@ -855,36 +769,32 @@ fn faces(body: &Value, mesh: Option<&Mesh>) -> Vec<Cut> {
     out.into_iter().map(|o| o.1).collect()
 }
 
-fn rounds(edges: &HashMap<&str, Edge>, view: &View) -> Vec<(P, f64)> {
-    let mut out: Vec<(P, f64)> = vec![];
-    for (c, r) in edges.values().filter_map(|e| e.round(view)) {
-        if !(out.iter()).any(|(d, s)| apart(c, *d) < 1e-4 && (r - s).abs() < 1e-4) {
-            out.push((c, r));
-        }
-    }
-    out
+fn rounds(body: &Body, view: &View) -> Vec<(P, f64)> {
+    let mut seen = HashSet::new();
+    (body.edges.iter())
+        .filter_map(|e| e.round(view))
+        .filter(|(c, r)| seen.insert([c.0, c.1, *r].map(|n| (n * 1e4).round() as i64)))
+        .collect()
 }
 
 /// The outline of the whole body from three sides.
-fn views(body: &Value, mesh: &Mesh) -> Vec<Cut> {
-    let edges = edges_of(body);
+fn views(body: &Body, mesh: &Solid) -> Vec<Cut> {
     let from = [
         ("top", Side::Top, [0.0, 0.0, 1.0]),
         ("front", Side::Front, [0.0, -1.0, 0.0]),
         ("side", Side::Right, [1.0, 0.0, 0.0]),
     ];
-    (from.into_iter())
-        .filter_map(|(key, side, n)| {
-            let view = View::facing(n)?;
-            Some(Cut {
-                key: format!("view:{key}"),
-                side: Some(side),
-                shape: to_corner(&mesh.outline(&view, None, &rounds(&edges, &view))?),
-                thickness: None,
-                depth: Some(thousandth(mesh.depth(&view))),
-            })
+    let cuts = each(&from, |(key, side, n)| {
+        let view = View::facing(*n)?;
+        Some(Cut {
+            key: format!("view:{key}"),
+            side: Some(*side),
+            shape: to_corner(&mesh.outline(&view, None, &rounds(body, &view))?),
+            thickness: None,
+            depth: Some(thousandth(mesh.depth(&view))),
         })
-        .collect()
+    });
+    cuts.into_iter().flatten().collect()
 }
 
 fn area(c: &Cut) -> f64 {
@@ -902,111 +812,63 @@ fn proposal(faces: &[Cut], views: &[Cut]) -> Option<String> {
     .map(|c| c.key.clone())
 }
 
-/// The parts of a Part Studio in the order Onshape lists them.
-pub fn import(studio: &Studio) -> Vec<StudioPart> {
-    let of_part: HashMap<&str, &Value> = list(&studio.parts)
-        .iter()
-        .filter_map(|p| Some((p["partId"].as_str()?, p)))
-        .collect();
-    let name_of = |id: &str, body: &Value| {
-        of_part
-            .get(id)
-            .and_then(|p| p["name"].as_str())
-            .or(body["properties"]["name"].as_str())
-            .filter(|n| !n.trim().is_empty())
-            .unwrap_or(pick("Teil", "Part"))
-            .trim()
-            .to_owned()
+/// What can be cut of one body.
+pub fn part(body: &Body) -> StudioPart {
+    let mesh = Solid::of(body);
+    let mut notes = vec![];
+    let flat = match &body.pattern {
+        Pattern::Flat(b) => flatten(b, None),
+        Pattern::Missing => Err(Why::NotFlat),
+        Pattern::None => flatten(body, mesh.as_ref()),
     };
-    let patterns: HashMap<&str, &Value> = list(&studio.flat["bodies"])
-        .iter()
-        .chain(list(&studio.bodies["bodies"]))
-        .filter_map(|b| {
-            let p = of_part.get(b["id"].as_str()?)?;
-            if p["isFlattenedBody"] != true {
-                return None;
+    let (kind, cuts, proposed) = match flat {
+        Ok(f) => {
+            if f.pockets {
+                notes.push(Note::Pockets);
             }
-            Some((p["unflattenedPartId"].as_str()?, b))
-        })
-        .collect();
-    let sheets: HashSet<&str> = (of_part.values())
-        .filter(|p| p["isFlattenedBody"] == true)
-        .filter_map(|p| p["unflattenedPartId"].as_str())
-        .collect();
-    // The list alone, or with the parts beside it.
-    let bodies = match &studio.mesh {
-        Value::Array(a) => a.as_slice(),
-        m => list(&m["bodies"]),
-    };
-    let shared = list(&studio.mesh["facetPoints"]);
-    let meshes: HashMap<&str, &Value> = (bodies.iter())
-        .filter_map(|b| Some((b["id"].as_str()?, b)))
-        .collect();
-    let mut parts = vec![];
-    for body in list(&studio.bodies["bodies"]) {
-        let Some(id) = body["id"].as_str() else {
-            continue;
-        };
-        if !is(&body["type"], "SOLID")
-            || of_part
-                .get(id)
-                .is_some_and(|p| p["isFlattenedBody"] == true)
-        {
-            continue;
+            if f.slanted {
+                notes.push(Note::Slanted);
+            }
+            let cut = Cut {
+                key: "flat".into(),
+                side: None,
+                shape: f.shape,
+                thickness: f.thickness.map(thousandth),
+                depth: None,
+            };
+            let kind = match body.pattern {
+                Pattern::Flat(_) => Kind::Bent,
+                _ => Kind::Flat,
+            };
+            (kind, vec![cut], Some("flat".into()))
         }
-        let mesh = meshes.get(id).and_then(|b| Mesh::of(b, shared));
-        let pattern = patterns.get(id);
-        let lacks = pattern.is_none() && sheets.contains(id);
-        let mut notes = vec![];
-        let flat = match pattern {
-            Some(b) => flatten(b, None),
-            None if lacks => Err(Why::NotFlat),
-            None => flatten(body, mesh.as_ref()),
-        };
-        let (kind, cuts, proposed) = match flat {
-            Ok(f) => {
-                if f.pockets {
-                    notes.push(Note::Pockets);
-                }
-                if f.slanted {
-                    notes.push(Note::Slanted);
-                }
-                let cut = Cut {
-                    key: "flat".into(),
-                    side: None,
-                    shape: f.shape,
-                    thickness: f.thickness.map(thousandth),
-                    depth: None,
-                };
-                let kind = if pattern.is_some() {
-                    Kind::Bent
-                } else {
-                    Kind::Flat
-                };
-                (kind, vec![cut], Some("flat".into()))
+        Err(why) => {
+            let unread = why == Why::Unreadable;
+            match body.pattern {
+                Pattern::Missing => notes.push(Note::NoPattern),
+                Pattern::Flat(_) if unread => notes.push(Note::NoPattern),
+                _ if unread || body.unread => notes.push(Note::Unread),
+                _ => {}
             }
-            Err(why) => {
-                if lacks || (pattern.is_some() && why == Why::Unreadable) {
-                    notes.push(Note::NoPattern);
-                } else if why == Why::Unreadable {
-                    notes.push(Note::Unread);
-                }
-                let mut cuts = faces(body, mesh.as_ref());
-                let seen = mesh.as_ref().map(|m| views(body, m)).unwrap_or_default();
-                let first = proposal(&cuts, &seen);
-                cuts.extend(seen);
-                (Kind::Solid, cuts, first)
-            }
-        };
-        parts.push(StudioPart {
-            id: id.to_owned(),
-            name: name_of(id, body),
-            kind,
-            cuts,
-            proposed,
-            notes,
-            mesh: mesh.map(|m| m.triangles()),
-        });
+            let mut cuts = faces(body, mesh.as_ref());
+            let seen = mesh.as_ref().map(|m| views(body, m)).unwrap_or_default();
+            let first = proposal(&cuts, &seen);
+            cuts.extend(seen);
+            (Kind::Solid, cuts, first)
+        }
+    };
+    let name = body.name.trim();
+    StudioPart {
+        id: body.id.clone(),
+        name: if name.is_empty() {
+            pick("Teil", "Part").into()
+        } else {
+            name.to_owned()
+        },
+        kind,
+        cuts,
+        proposed,
+        notes,
+        mesh: mesh.map(|m| m.triangles()),
     }
-    parts
 }

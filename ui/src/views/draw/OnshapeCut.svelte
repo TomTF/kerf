@@ -10,7 +10,7 @@
   import type { Cut } from '../../lib/cam/types';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { onshape } from '../../lib/onshape/onshape.svelte';
-  import { axes, corner, normalOf, samePlate, STRAIGHT, type Eye } from '../../lib/onshape/solid-picture';
+  import { axes, corner, normalOf, samePlate, STRAIGHT, type Eye } from '../../lib/models/solid-picture';
   import { isFace, isView, type Item } from '../../lib/onshape/studio.svelte';
   import { cutFacts, sizeOf } from '../../lib/onshape/words';
 

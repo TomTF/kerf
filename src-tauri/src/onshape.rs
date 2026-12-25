@@ -1,12 +1,16 @@
 //! Parts from Onshape: the key in the credential store of Windows, and what the UI asks for.
 //! Nothing runs here by itself. Once stored, the UI sees only the last characters of the key.
-//! Pictures are kept as files, so each is fetched once until it changes.
+//! Pictures and Part Studios are kept as files, so each is fetched once until it changes.
 
+use crate::kept::{self, plain};
 use base64::{Engine, prelude::BASE64_STANDARD};
-use kerf_onshape::{Answer, Error, Key, Onshape, Page, State, Tabs};
+use kerf_cam::sketches::{self, StudioSketch};
+use kerf_cam::solid::StudioPart;
+use kerf_onshape::{Answer, Error, Key, Onshape, Page, State, Tabs, read};
 use serde::Serialize;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::time::Instant;
 use tauri::Manager;
 
 /// Name of Kerf's entry in the credential store.
@@ -38,7 +42,7 @@ impl From<keyring::Error> for Failure {
     }
 }
 
-fn read() -> Result<Option<Key>, Failure> {
+fn stored() -> Result<Option<Key>, Failure> {
     match keyring::Entry::new(STORE, USER)?.get_password() {
         Ok(line) => Ok(Some(Key::parse(&line)?)),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -47,7 +51,7 @@ fn read() -> Result<Option<Key>, Failure> {
 }
 
 fn client() -> Result<Onshape, Failure> {
-    let key = read()?.ok_or(Error {
+    let key = stored()?.ok_or(Error {
         kind: kerf_onshape::Kind::Key,
         detail: String::new(),
     })?;
@@ -63,7 +67,7 @@ fn hint(key: &Key) -> String {
 /// The end of the stored key, or null without one.
 #[tauri::command]
 pub fn onshape_key() -> Result<Option<String>, Failure> {
-    Ok(read()?.as_ref().map(hint))
+    Ok(stored()?.as_ref().map(hint))
 }
 
 /// Tests a new key by asking for the documents, and stores it once Onshape takes it; until then the
@@ -77,15 +81,15 @@ pub async fn onshape_connect(access: String, secret: String) -> Result<Answer<Pa
     Ok(page)
 }
 
-/// Where the pictures are kept.
-fn pictures(app: &tauri::AppHandle) -> Option<PathBuf> {
+/// Where pictures and Part Studios are kept.
+fn folder(app: &tauri::AppHandle) -> Option<PathBuf> {
     Some(app.path().app_cache_dir().ok()?.join("onshape"))
 }
 
-/// Forgets the key and the pictures fetched with it.
+/// Forgets the key and what was fetched with it.
 #[tauri::command]
 pub fn onshape_forget(app: tauri::AppHandle) -> Result<(), Failure> {
-    if let Some(dir) = pictures(&app) {
+    if let Some(dir) = folder(&app) {
         let _ = fs::remove_dir_all(dir);
     }
     match keyring::Entry::new(STORE, USER)?.delete_credential() {
@@ -106,11 +110,65 @@ pub async fn onshape_tabs(document: String, at: Option<State>) -> Result<Answer<
 
 #[tauri::command]
 pub async fn onshape_studio(
+    app: tauri::AppHandle,
     document: String,
     at: State,
     tab: String,
-) -> Result<Answer<serde_json::Value>, Failure> {
-    Ok(client()?.studio(&document, &at, &tab).await?)
+) -> Result<Answer<Vec<StudioPart>>, Failure> {
+    let o = client()?;
+    // Fetched as it is at this moment, so all answers fit together, and only if that is not here.
+    let now = o.fixed(&document, &at).await?;
+    let mut calls = now.calls;
+    let (what, state) = (plain(&format!("studio-{document}-{tab}")), now.value);
+    let dir = folder(&app);
+    let name = plain(&format!("{}-{}", state.kind, state.id));
+    let here = (dir.clone().filter(|_| state.kind != "w")).map(|d| (d, what, name));
+    let from = here.clone();
+    let known = off(move || from.and_then(|(d, w, s)| kept::model(&d, &w, &s))).await?;
+    let text = match known {
+        Some(t) => t,
+        None => {
+            let a = o.studio(&document, &state, &tab).await?;
+            calls += a.calls;
+            a.value
+        }
+    };
+    let parts = off(move || {
+        // First of all: working it out can take long.
+        if let Some((d, w, s)) = here
+            && kept::get(&d, &w, &format!("{s}.gz")).is_none()
+            && let Err(e) = kept::keep_model(&d, &w, &s, &text)
+        {
+            tracing::info!(%e, "Part Studio not kept");
+        }
+        let from = Instant::now();
+        let odd = |detail| Error {
+            kind: kerf_onshape::Kind::Server,
+            detail,
+        };
+        let text = std::str::from_utf8(&text).map_err(|e| odd(e.to_string()))?;
+        let model = read::model(text).map_err(odd)?;
+        let known = from.elapsed().as_millis();
+        let parts = model.parts();
+        let ms = from.elapsed().as_millis();
+        tracing::info!(parts = parts.len(), read = known, ms, "Part Studio read");
+        Ok::<_, Failure>(parts)
+    })
+    .await??;
+    Ok(Answer {
+        calls,
+        value: parts,
+    })
+}
+
+/// Away from the threads that answer the UI: it takes a while.
+async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, Failure> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| Failure {
+            kind: "server".into(),
+            detail: e.to_string(),
+        })
 }
 
 #[tauri::command]
@@ -118,8 +176,16 @@ pub async fn onshape_sketches(
     document: String,
     at: State,
     tab: String,
-) -> Result<Answer<serde_json::Value>, Failure> {
-    Ok(client()?.sketches(&document, &at, &tab).await?)
+) -> Result<Answer<Vec<StudioSketch>>, Failure> {
+    let a = client()?.sketches(&document, &at, &tab).await?;
+    Ok(Answer {
+        calls: a.calls,
+        value: off(move || {
+            let all = read::sketches(&a.value);
+            all.iter().filter_map(sketches::read).collect()
+        })
+        .await?,
+    })
 }
 
 /// The picture at an address Onshape gave, as a data URL; null if it is none.
@@ -128,9 +194,9 @@ pub async fn onshape_picture(
     app: tauri::AppHandle,
     address: String,
 ) -> Result<Answer<Option<String>>, Failure> {
-    let place = pictures(&app).zip(file_name(&address));
+    let place = folder(&app).zip(file_name(&address));
     if let Some((dir, (what, state))) = &place
-        && let Ok(bytes) = fs::read(dir.join(format!("{what}@{state}")))
+        && let Some(bytes) = kept::get(dir, what, state)
         && let Some(url) = data_url(&bytes)
     {
         return Ok(Answer {
@@ -141,7 +207,7 @@ pub async fn onshape_picture(
     let a = client()?.picture(&address).await?;
     let url = data_url(&a.value);
     if let (Some((dir, (what, state))), Some(_)) = (&place, &url)
-        && let Err(e) = keep(dir, what, state, &a.value)
+        && let Err(e) = kept::keep(dir, what, state, &a.value)
     {
         tracing::info!(%e, "picture not kept");
     }
@@ -155,27 +221,10 @@ pub async fn onshape_picture(
 fn file_name(address: &str) -> Option<(String, String)> {
     let (path, query) = address.split_once('?')?;
     let state = query.split('&').find_map(|q| q.strip_prefix("t="))?;
-    let plain = |s: &str| -> String {
-        (s.chars())
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-            .collect()
-    };
     let what = plain(path.split_once("/thumbnails/")?.1);
     let state = plain(state);
     let ok = !what.is_empty() && !state.is_empty() && what.len() + state.len() < 180;
     ok.then_some((what, state))
-}
-
-/// Keeps a picture in place of the older ones of the same thing.
-fn keep(dir: &Path, what: &str, state: &str, bytes: &[u8]) -> std::io::Result<()> {
-    fs::create_dir_all(dir)?;
-    let same = format!("{what}@");
-    for f in fs::read_dir(dir)?.flatten() {
-        if f.file_name().to_string_lossy().starts_with(&same) {
-            let _ = fs::remove_file(f.path());
-        }
-    }
-    fs::write(dir.join(format!("{what}@{state}")), bytes)
 }
 
 fn data_url(bytes: &[u8]) -> Option<String> {
@@ -201,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_picture_takes_the_place_of_the_old_one() {
+    fn the_address_of_a_picture_says_what_it_shows_and_when() {
         let at = |t: &str| {
             format!("https://cad.onshape.com/api/thumbnails/d/ab/w/cd/s/300x170?t={t}&x=1")
         };
@@ -213,16 +262,6 @@ mod tests {
         // Without a state it could never be told from a newer one.
         assert!(file_name("https://cad.onshape.com/api/thumbnails/d/ab").is_none());
         assert!(file_name(&at("")).is_none());
-        let dir = std::env::temp_dir().join(format!("kerf-pictures-{}", std::process::id()));
-        for (w, s) in [(&*what, "1"), ("d-other", "1"), (&*what, "2")] {
-            keep(&dir, w, s, b"x").unwrap();
-        }
-        let mut names: Vec<_> = (fs::read_dir(&dir).unwrap().flatten())
-            .map(|f| f.file_name().into_string().unwrap())
-            .collect();
-        names.sort();
-        fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(names, [format!("{what}@2"), "d-other@1".into()]);
     }
 
     #[test]

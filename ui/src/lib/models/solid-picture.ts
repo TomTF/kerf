@@ -41,69 +41,84 @@ export function corner(n?: V3 | null): Eye {
 }
 
 interface Solid {
-  points: Float64Array;
-  /** At each corner of a triangle, smooth within its face. */
+  /** Three numbers a corner; triangles of one face share theirs, two faces never do. */
+  points: Float32Array;
+  /** At each corner, smooth within its face. */
   normals: Float32Array;
-  face: number[];
+  /** Three corners a triangle. */
+  corners: Uint32Array;
+  /** Of each triangle. */
+  face: Int32Array;
   /** From its middle to the farthest point. */
   reach: number;
 }
 const solids = new WeakMap<PartMesh, Solid>();
 
+function unpack(text: string): ArrayBuffer {
+  const s = atob(text);
+  const bytes = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i);
+  return bytes.buffer;
+}
+
+// Large parts have a hundred thousand triangles: here and in `see` plain numbers, no small arrays.
 function solidOf(mesh: PartMesh): Solid {
   const known = solids.get(mesh);
   if (known) return known;
-  const points = Float64Array.from(mesh.points);
-  const at = (i: number): V3 => [points[i]!, points[i + 1]!, points[i + 2]!];
+  const p = new Float32Array(unpack(mesh.points));
+  const corners = new Uint32Array(unpack(mesh.corners));
+  const face = new Int32Array(corners.length / 3);
+  mesh.ends.forEach((end, f) => face.fill(f, f ? mesh.ends[f - 1] : 0, end));
   const lo: V3 = [Infinity, Infinity, Infinity];
   const hi: V3 = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < points.length; i++) {
-    lo[i % 3] = Math.min(lo[i % 3]!, points[i]!);
-    hi[i % 3] = Math.max(hi[i % 3]!, points[i]!);
+  for (let i = 0; i < p.length; i++) {
+    lo[i % 3] = Math.min(lo[i % 3]!, p[i]!);
+    hi[i % 3] = Math.max(hi[i % 3]!, p[i]!);
   }
-  const middle: V3 = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
-  const sums = new Map<string, V3>();
-  const key = (t: number, i: number) => `${mesh.face[t]}|${Math.round(points[i]! * 100)}|${Math.round(points[i + 1]! * 100)}|${Math.round(points[i + 2]! * 100)}`;
-  const turns = mesh.face.map((_, t) => {
-    const [a, b, c] = [at(t * 9), at(t * 9 + 3), at(t * 9 + 6)];
+  const normals = new Float32Array(p.length);
+  for (let t = 0; t < corners.length; t += 3) {
+    const [a, b, c] = [corners[t]! * 3, corners[t + 1]! * 3, corners[t + 2]! * 3];
+    const [ux, uy, uz] = [p[b]! - p[a]!, p[b + 1]! - p[a + 1]!, p[b + 2]! - p[a + 2]!];
+    const [vx, vy, vz] = [p[c]! - p[a]!, p[c + 1]! - p[a + 1]!, p[c + 2]! - p[a + 2]!];
     // As long as the triangle is large, so slivers count little.
-    return cross([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
-  });
-  turns.forEach((n, t) => {
+    const [nx, ny, nz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
     for (let k = 0; k < 3; k++) {
-      const id = key(t, t * 9 + k * 3);
-      const s = sums.get(id);
-      if (s) for (let c = 0; c < 3; c++) s[c]! += n[c]!;
-      else sums.set(id, [...n]);
+      const i = corners[t + k]! * 3;
+      normals[i]! += nx;
+      normals[i + 1]! += ny;
+      normals[i + 2]! += nz;
     }
-  });
-  const normals = new Float32Array(points.length);
-  turns.forEach((_, t) => {
-    for (let k = 0; k < 3; k++) normals.set(unit(sums.get(key(t, t * 9 + k * 3))!), t * 9 + k * 3);
-  });
+  }
   let reach = 0;
-  for (let i = 0; i < points.length; i += 3) reach = Math.max(reach, Math.hypot(points[i]! - middle[0], points[i + 1]! - middle[1], points[i + 2]! - middle[2]));
-  const s = { points, normals, face: mesh.face, reach };
+  for (let i = 0; i < p.length; i += 3) {
+    const l = Math.hypot(normals[i]!, normals[i + 1]!, normals[i + 2]!) || 1;
+    for (let k = 0; k < 3; k++) normals[i + k]! /= l;
+    reach = Math.max(reach, Math.hypot(p[i]! - (lo[0] + hi[0]) / 2, p[i + 1]! - (lo[1] + hi[1]) / 2, p[i + 2]! - (lo[2] + hi[2]) / 2));
+  }
+  const s = { points: p, normals, corners, face, reach };
   solids.set(mesh, s);
   return s;
 }
 
+/** The first corner of a face in the tables of its solid; null if it has no triangles. */
+function cornerOf(mesh: PartMesh, id: string): number | null {
+  const f = mesh.faces.indexOf(id);
+  const from = f > 0 ? mesh.ends[f - 1]! : 0;
+  return f < 0 || from === mesh.ends[f] ? null : solidOf(mesh).corners[from * 3]! * 3;
+}
+const three = (a: Float32Array, i: number): V3 => [a[i]!, a[i + 1]!, a[i + 2]!];
+
 /** Where a face looks: outward, from its first triangle. */
 export function normalOf(mesh: PartMesh, id: string): V3 | null {
-  const t = mesh.face.indexOf(mesh.faces.indexOf(id));
-  if (t < 0) return null;
-  const { normals } = solidOf(mesh);
-  return [normals[t * 9]!, normals[t * 9 + 1]!, normals[t * 9 + 2]!];
+  const i = cornerOf(mesh, id);
+  return i === null ? null : three(solidOf(mesh).normals, i);
 }
 
 /** Whether two faces are the two sides of one plate as thick as `thickness`: cut both, and it is there twice. */
 export function samePlate(mesh: PartMesh, a: string, b: string, thickness: number | null): boolean {
   const [n, o] = [normalOf(mesh, a), normalOf(mesh, b)];
   if (thickness === null || !n || !o || dot(n, o) > -0.999) return false;
-  const height = (id: string) => {
-    const t = mesh.face.indexOf(mesh.faces.indexOf(id)) * 9;
-    return dot(n, [mesh.points[t]!, mesh.points[t + 1]!, mesh.points[t + 2]!]);
-  };
+  const height = (id: string) => dot(n, three(solidOf(mesh).points, cornerOf(mesh, id)!));
   return Math.abs(height(a) - height(b) - thickness) < 0.05;
 }
 
@@ -123,21 +138,22 @@ export interface Seen {
 
 /** `steady`: about the same size however it is turned; else as large as it fits now. */
 export function see(mesh: PartMesh, eye: Eye, w: number, h: number, pad: number, steady = false): Seen {
-  const { points, normals, face, reach } = solidOf(mesh);
+  const { points, normals, corners, face, reach } = solidOf(mesh);
   const { n, u, v } = axes(eye);
-  const count = points.length / 3;
-  const flat = new Float64Array(points.length);
+  const count = points.length;
+  const flat = new Float32Array(count);
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < count; i++) {
-    const p: V3 = [points[i * 3]!, points[i * 3 + 1]!, points[i * 3 + 2]!];
-    const [x, y] = [dot(p, u), dot(p, v)];
-    flat[i * 3] = x;
-    flat[i * 3 + 1] = y;
-    flat[i * 3 + 2] = dot(p, n);
-    x0 = Math.min(x0, x);
-    x1 = Math.max(x1, x);
-    y0 = Math.min(y0, y);
-    y1 = Math.max(y1, y);
+  for (let i = 0; i < count; i += 3) {
+    const [px, py, pz] = [points[i]!, points[i + 1]!, points[i + 2]!];
+    const x = px * u[0] + py * u[1] + pz * u[2];
+    const y = px * v[0] + py * v[1] + pz * v[2];
+    flat[i] = x;
+    flat[i + 1] = y;
+    flat[i + 2] = px * n[0] + py * n[1] + pz * n[2];
+    if (x < x0) x0 = x;
+    if (x > x1) x1 = x;
+    if (y < y0) y0 = y;
+    if (y > y1) y1 = y;
   }
   const out: Seen = { w, h, face: new Int32Array(w * h).fill(-1), depth: new Float32Array(w * h).fill(-Infinity), normal: new Float32Array(w * h * 3), scale: 1, left: 0, bottom: 0 };
   if (!count) return out;
@@ -148,33 +164,44 @@ export function see(mesh: PartMesh, eye: Eye, w: number, h: number, pad: number,
   out.scale = k;
   out.left = w / 2 + (x0 - mx) * k;
   out.bottom = h / 2 - (y0 - my) * k;
-  for (let i = 0; i < count; i++) {
-    flat[i * 3] = w / 2 + (flat[i * 3]! - mx) * k;
-    flat[i * 3 + 1] = h / 2 - (flat[i * 3 + 1]! - my) * k;
+  for (let i = 0; i < count; i += 3) {
+    flat[i] = w / 2 + (flat[i]! - mx) * k;
+    flat[i + 1] = h / 2 - (flat[i + 1]! - my) * k;
   }
+  const { depth, normal } = out;
   for (let t = 0; t < face.length; t++) {
-    const i = t * 9;
-    const [ax, ay, az, bx, by, bz, cx, cy, cz] = flat.subarray(i, i + 9) as unknown as number[] & { length: 9 };
-    const area = (bx! - ax!) * (cy! - ay!) - (by! - ay!) * (cx! - ax!);
+    const a = corners[t * 3]! * 3;
+    const b = corners[t * 3 + 1]! * 3;
+    const c = corners[t * 3 + 2]! * 3;
+    const ax = flat[a]!;
+    const ay = flat[a + 1]!;
+    const bx = flat[b]! - ax;
+    const by = flat[b + 1]! - ay;
+    const cx = flat[c]! - ax;
+    const cy = flat[c + 1]! - ay;
+    const area = bx * cy - by * cx;
     if (Math.abs(area) < 1e-9) continue;
-    const xa = Math.max(0, Math.ceil(Math.min(ax!, bx!, cx!) - 0.5));
-    const xz = Math.min(w - 1, Math.floor(Math.max(ax!, bx!, cx!) - 0.5));
-    const ya = Math.max(0, Math.ceil(Math.min(ay!, by!, cy!) - 0.5));
-    const yz = Math.min(h - 1, Math.floor(Math.max(ay!, by!, cy!) - 0.5));
+    const xa = Math.max(0, Math.ceil(ax + Math.min(0, bx, cx) - 0.5));
+    const xz = Math.min(w - 1, Math.floor(ax + Math.max(0, bx, cx) - 0.5));
+    const ya = Math.max(0, Math.ceil(ay + Math.min(0, by, cy) - 0.5));
+    const yz = Math.min(h - 1, Math.floor(ay + Math.max(0, by, cy) - 0.5));
+    const az = flat[a + 2]!;
+    const bz = flat[b + 2]! - az;
+    const cz = flat[c + 2]! - az;
     for (let y = ya; y <= yz; y++) {
-      const py = y + 0.5;
+      const py = y + 0.5 - ay;
       for (let x = xa; x <= xz; x++) {
-        const px = x + 0.5;
-        const q = ((px - ax!) * (cy! - ay!) - (py - ay!) * (cx! - ax!)) / area;
-        const r = ((bx! - ax!) * (py - ay!) - (by! - ay!) * (px - ax!)) / area;
+        const px = x + 0.5 - ax;
+        const q = (px * cy - py * cx) / area;
+        const r = (bx * py - by * px) / area;
         if (q < 0 || r < 0 || q + r > 1) continue;
-        const p = 1 - q - r;
-        const z = p * az! + q * bz! + r * cz!;
+        const z = az + q * bz + r * cz;
         const at = y * w + x;
-        if (z <= out.depth[at]!) continue;
-        out.depth[at] = z;
+        if (z <= depth[at]!) continue;
+        depth[at] = z;
         out.face[at] = face[t]!;
-        for (let c = 0; c < 3; c++) out.normal[at * 3 + c] = p * normals[i + c]! + q * normals[i + 3 + c]! + r * normals[i + 6 + c]!;
+        const p = 1 - q - r;
+        for (let i = 0; i < 3; i++) normal[at * 3 + i] = p * normals[a + i]! + q * normals[b + i]! + r * normals[c + i]!;
       }
     }
   }

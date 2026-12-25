@@ -219,9 +219,9 @@ export interface SvgImport extends Import, DrawingRest {
 /** Where a face of a part looks. */
 export type Side = 'top' | 'bottom' | 'front' | 'back' | 'left' | 'right' | 'slanted';
 
-/** One thing that can be cut of a part of an Onshape Part Studio (kerf-cam, solid.rs). */
+/** One thing that can be cut of a part of a model, wherever it comes from (kerf-cam, solid.rs). */
 export interface Cut {
-  /** `flat`, `face:` with Onshape's id, `view:` with `top`, `front` or `side`; of a sketch `sketch:` with its number. */
+  /** `flat`, `face:` with its id, `view:` with `top`, `front` or `side`; of a sketch `sketch:` with its number. */
   key: string;
   side: Side | null;
   shape: Shape;
@@ -231,10 +231,14 @@ export interface Cut {
   depth: number | null;
 }
 
-/** The triangles of a part: nine numbers each (mm, counter-clockwise from outside), and to which of `faces` it belongs. */
+/** The triangles of a part (kerf-cam, mesh.rs), counter-clockwise from outside; read by models/solid-picture.ts. */
 export interface PartMesh {
-  points: number[];
-  face: number[];
+  /** Three 32-bit floats a corner (mm), base64. */
+  points: string;
+  /** Three 32-bit numbers of corners a triangle, base64. */
+  corners: string;
+  /** How many triangles there are up to the end of each face. */
+  ends: number[];
   faces: string[];
 }
 

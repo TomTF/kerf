@@ -5,7 +5,7 @@
    */
   import type { PartMesh, Shape } from '../cam/types';
   import { contourPoints } from '../cam/layout';
-  import { mix, paint, rgb, see, type Eye, type Seen } from '../onshape/solid-picture';
+  import { mix, paint, rgb, see, type Eye, type Seen } from '../models/solid-picture';
   import { theme } from '../theme/theme.svelte';
   import { whenSeen } from '../when-seen';
 
@@ -22,7 +22,7 @@
   }: {
     mesh: PartMesh;
     eye: Eye;
-    /** Onshape's ids of faces. */
+    /** Ids of faces. */
     chosen?: string[];
     /** They are only a proposal so far. */
     pale?: boolean;

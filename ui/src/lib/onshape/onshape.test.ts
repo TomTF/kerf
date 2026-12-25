@@ -10,7 +10,7 @@ import { onceEach } from './names';
 import { OnshapeParts, readSaved } from './onshape.svelte';
 import { Pictures } from './pictures.svelte';
 import { HOLDER } from './sample';
-import { axes, corner, normalOf, samePlate, see, STRAIGHT } from './solid-picture';
+import { axes, corner, normalOf, samePlate, see, STRAIGHT } from '../models/solid-picture';
 import { Studio, type Item } from './studio.svelte';
 
 const D = 'e60c4803eaf2ac8be492c18e';
@@ -63,7 +63,7 @@ const names = (list: Item[]) => list.map((i) => i.name);
 describe('an open Part Studio', () => {
   const open = (sheet = 3) => {
     const s = new Studio();
-    s.take('parts', AT, HOLDER.studio, sheet);
+    s.take(AT, { parts: cam.studio(HOLDER.studio) }, sheet);
     return s;
   };
   it('shows every part, and ticks the flat ones for this sheet', () => {
@@ -87,14 +87,14 @@ describe('an open Part Studio', () => {
     s.count(c.id, 3);
     expect(s.pieces).toBe(9);
     // Fetched again all of it stays.
-    s.take('parts', AT, HOLDER.studio, 3);
+    s.take(AT, { parts: cam.studio(HOLDER.studio) }, 3);
     expect(s.pieces).toBe(9);
     expect(s.solid[0]!.cuts.map((x) => x.key)).toEqual(two);
     expect(s.lost).toBeNull();
     s.count(c.id, 0);
     expect(s.pieces).toBe(3);
     // Another Part Studio starts anew.
-    s.take('parts', { ...AT, tab: D }, HOLDER.studio, 5);
+    s.take({ ...AT, tab: D }, { parts: cam.studio(HOLDER.studio) }, 5);
     expect(s.pieces).toBe(1);
   });
   it('what is not there any more is said and not ticked', () => {
@@ -105,17 +105,17 @@ describe('an open Part Studio', () => {
     const after = structuredClone(HOLDER.studio) as { bodies: { bodies: { id: string; faces: { id: string }[] }[] }; mesh: { id: string; faces: { id: string }[] }[] };
     const gone = c.part!.cuts[1]!.key.slice(5);
     for (const b of [...after.bodies.bodies, ...after.mesh]) if (b.id === c.id) for (const f of b.faces) if (f.id === gone) f.id = 'NEU';
-    s.take('parts', AT, after, 3);
+    s.take(AT, { parts: cam.studio(after) }, 3);
     expect(s.lost).toEqual({ name: 'Konsole', what: 'cut' });
     expect(names(s.ticked)).toEqual(['Grundplatte', 'Lasche', 'Winkel']);
     expect(s.solid[0]!.cuts[0]!.key).toBe(c.part!.proposed);
     after.bodies.bodies.shift();
-    s.take('parts', AT, after, 3);
+    s.take(AT, { parts: cam.studio(after) }, 3);
     expect(s.lost).toEqual({ name: 'Grundplatte', what: 'part' });
   });
   it('sketches stand beside the parts, an open one cannot be ticked', () => {
     const s = open();
-    s.take('sketches', AT, HOLDER.sketches, 3);
+    s.take(AT, { sketches: cam.sketches(HOLDER.sketches) }, 3);
     expect(names(s.drawn)).toEqual(['Dichtung', 'Langloch-Lasche', 'Schablone']);
     expect(s.drawn.map((i) => i.cuts.length)).toEqual([1, 1, 0]);
     expect(s.drawn[2]!.sketch!.dxf).toContain('LWPOLYLINE');

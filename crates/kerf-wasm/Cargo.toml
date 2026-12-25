@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 kerf-cam = { path = "../kerf-cam" }
+kerf-onshape = { path = "../kerf-onshape", default-features = false }
 kerf-fluidnc = { path = "../kerf-fluidnc", default-features = false }
 kerf-sim = { path = "../kerf-sim", default-features = false }
 kerf-i18n.workspace = true
