@@ -579,7 +579,7 @@ impl Reader<'_> {
             _ => {
                 let net = self.net(&e)?;
                 // Some programs write everything as splines, the flat faces too.
-                net.plane().map_or_else(|| Area::Spline(net), Area::Plane)
+                net.plane().map_or(Area::Spline(net), Area::Plane)
             }
         })
     }
