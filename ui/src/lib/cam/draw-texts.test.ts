@@ -94,8 +94,8 @@ describe('draw view', () => {
     for (const text of ['Text and font', 'Letters', 'Sign', 'Height and spacing', 'Cap height', 'Letter spacing']) expect(tx).toContain(text);
     expect(tx).not.toMatch(/Schrift|Buchstaben|Höhe/);
     const dx = html('file');
-    expect(dx).toContain('Open drawing');
-    expect(dx).toContain('Closed outlines become parts, ');
+    expect(dx).toContain('Open file');
+    expect(dx).toContain('3D models as STEP from any CAD program');
     expect(dx).not.toMatch(/Zeichnung|öffnen/);
   });
 

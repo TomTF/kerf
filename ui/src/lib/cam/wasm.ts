@@ -6,6 +6,7 @@ import init, {
   fontName,
   importDxf,
   importSketches,
+  importStep,
   importStudio,
   importSvg,
   initSync,
@@ -51,12 +52,20 @@ function speak() {
   setLanguage(locale.lang);
 }
 
-function call<T>(fn: (input: string) => string, input: unknown): T {
-  speak();
-  const out = JSON.parse(fn(JSON.stringify(input))) as T | { error: string };
+/** The answer of the core, or its reason thrown. */
+function answer<T>(text: string): T {
+  const out = JSON.parse(text) as T | { error: string };
   if (out && typeof out === 'object' && 'error' in out && typeof out.error === 'string') throw new CamError(out.error);
   return out as T;
 }
+
+function call<T>(fn: (input: string) => string, input: unknown): T {
+  speak();
+  return answer<T>(fn(JSON.stringify(input)));
+}
+
+/** What `importStep` answered, here or in models/step.worker.ts. */
+export const readStep = (text: string): StudioPart[] => answer<{ parts: StudioPart[] }>(text).parts;
 
 export const cam = {
   shape: (t: Template): Shape => call<Shape>(templateShape, t),
@@ -76,6 +85,11 @@ export const cam = {
   },
   /** The parts of an Onshape Part Studio and what can be cut of each; `answers`: what onshape/backend.ts got. */
   studio: (answers: unknown): StudioPart[] => call<{ parts: StudioPart[] }>(importStudio, answers).parts,
+  /** The parts in a STEP file (its text). For tests: the UI has it read beside the window (models/file.svelte.ts). */
+  step: (text: string, name = ''): StudioPart[] => {
+    speak();
+    return readStep(importStep(text, name));
+  },
   /** The sketches of an Onshape Part Studio. */
   sketches: (answers: unknown): StudioSketch[] => call<{ sketches: StudioSketch[] }>(importSketches, answers).sketches,
   /** Parts formed by sketch segments. */

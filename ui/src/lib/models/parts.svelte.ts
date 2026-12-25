@@ -1,14 +1,16 @@
 /**
- * The Part Studio that is open: its parts and sketches, what of each is cut, which are ticked and
+ * The 3D model that is open, wherever it came from (from.ts): its parts and sketches, what of each is cut, which are ticked and
  * how many of them. Kept when it is fetched again, as far as it is still there.
  */
 import type { Cut, StudioPart, StudioSketch } from '../cam/types';
-import { samePlace, type Origin } from './link';
+import { m } from '../i18n/i18n.svelte';
+import { notice } from '../notice.svelte';
+import { nameOf, sameModel, type From } from './from';
 import { onceEach, sameSheet } from './names';
 
 export type Page = 'parts' | 'sketches';
 
-/** The parts or the sketches of a Part Studio. */
+/** The parts or the sketches of a model. A STEP file has no sketches. */
 export interface Fetched {
   parts?: StudioPart[];
   sketches?: StudioSketch[];
@@ -16,7 +18,7 @@ export interface Fetched {
 
 /** A part or a sketch. */
 export interface Item {
-  /** Onshape's id; `sketch:` before that of a sketch, so it is never the one of a part. */
+  /** The one its source gave it; `sketch:` before that of a sketch, so it is never the one of a part. */
   id: string;
   name: string;
   part: StudioPart | null;
@@ -45,8 +47,12 @@ export const isView = (c: Cut) => c.key.startsWith('view:');
 
 const shapesOf = (s: StudioSketch): Cut[] => (s.unread ? [] : s.parts.map((p, i) => ({ key: `${SKETCH}${i}`, side: null, shape: p.shape, thickness: null, depth: null })));
 
-export class Studio {
-  from = $state.raw<Origin | null>(null);
+export class ModelParts {
+  from = $state.raw<From | null>(null);
+  /** Zeichnen › Datei shows it. */
+  open = $state(false);
+  /** Whoever is still fetching something else stops when an earlier model comes back. */
+  readonly interrupts: (() => void)[] = [];
   /** Null as long as they were not asked for. */
   parts = $state.raw<StudioPart[] | null>(null);
   sketches = $state.raw<StudioSketch[] | null>(null);
@@ -101,7 +107,7 @@ export class Studio {
   }
 
   /** All of it as it is now; calling the answer brings it back. */
-  keep(): () => void {
+  #keep(): () => void {
     const { from, parts, sketches, page } = this;
     const [counts, chosen, shown] = [$state.snapshot(this.counts), $state.snapshot(this.#chosen), $state.snapshot(this.#shown)];
     return () => {
@@ -109,7 +115,39 @@ export class Studio {
     };
   }
 
+  /**
+   * Takes what was fetched and shows it. Another model that was open is gone then, but what was
+   * ticked in it can come back.
+   */
+  present(from: From, fetched: Fetched, sheet: number, wanted?: Wanted) {
+    const left = this.from && !sameModel(from, this.from) ? this.#leave() : null;
+    this.take(from, fetched, sheet, wanted);
+    this.open = true;
+    left?.();
+  }
+
+  /** A drawing takes the place of a model from a file. */
+  leave() {
+    const left = this.#leave();
+    this.close();
+    left?.();
+  }
+
+  /** Says, once it is called, what is not ticked any more; null if nothing the operator ticked. */
+  #leave(): (() => void) | null {
+    if (!this.from || !this.touched || !this.pieces) return null;
+    const text = m().models.left(this.pieces, nameOf(this.from));
+    const back = this.#keep();
+    const run = () => {
+      for (const stop of this.interrupts) stop();
+      back();
+      this.open = true;
+    };
+    return () => notice.show(text, { label: m().models.getBack, run });
+  }
+
   close() {
+    this.open = false;
     this.from = this.parts = this.sketches = this.lost = null;
     this.counts = {};
     this.#chosen = {};
@@ -122,9 +160,9 @@ export class Studio {
    * Takes what was fetched. Ticked are at first the flat parts for the sheet `sheet` mm thick,
    * or only `wanted`. Of one that was open already all stays that is still there.
    */
-  take(from: Origin, { parts, sketches }: Fetched, sheet: number, wanted?: Wanted) {
+  take(from: From, { parts, sketches }: Fetched, sheet: number, wanted?: Wanted) {
     const page: Page = parts ? 'parts' : 'sketches';
-    if (!this.from || !samePlace(from, this.from)) this.close();
+    if (!this.from || !sameModel(from, this.from)) this.close();
     const before = new Map(this.items.map((i) => [i.id, i]));
     this.from = from;
     this.page = page;
@@ -157,3 +195,5 @@ export class Studio {
     else this.lost = { name, what: item ? 'cut' : 'part' };
   }
 }
+
+export const model = new ModelParts();

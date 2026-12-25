@@ -9,13 +9,12 @@
   import { contourBox, shapeView } from '../../lib/cam/layout';
   import type { Cut } from '../../lib/cam/types';
   import { m } from '../../lib/i18n/i18n.svelte';
-  import { onshape } from '../../lib/onshape/onshape.svelte';
   import { axes, corner, normalOf, samePlate, STRAIGHT, type Eye } from '../../lib/models/solid-picture';
-  import { isFace, isView, type Item } from '../../lib/onshape/studio.svelte';
-  import { cutFacts, sizeOf } from '../../lib/onshape/words';
+  import { isFace, isView, model, type Item } from '../../lib/models/parts.svelte';
+  import { cutFacts, sizeOf } from '../../lib/models/words';
 
   let { item, onclose }: { item: Item; onclose: () => void } = $props();
-  const t = $derived(m().onshape);
+  const t = $derived(m().models);
   /** That many faces in the list, no edges of plates; those chosen besides. All can be tapped on the part. */
   const LISTED = 6;
   const EDGE = 0.15;
@@ -73,8 +72,8 @@
     if (!missed) toggle(key);
   }
   function take() {
-    onshape.studio.choose(item.id, part.cuts.filter((c) => chosen.includes(c.key)).map((c) => c.key));
-    if (!onshape.studio.counts[item.id]) onshape.studio.count(item.id, 1);
+    model.choose(item.id, part.cuts.filter((c) => chosen.includes(c.key)).map((c) => c.key));
+    if (!model.counts[item.id]) model.count(item.id, 1);
     onclose();
   }
   const hint = $derived(!byFace && view ? t.outlineHint(t.views[idOf(view) as 'top'], !!shown?.shape.holes.length) : missed ? t.notThis : behind ? `${t.turnHint} ${t.behind}` : t.turnHint);

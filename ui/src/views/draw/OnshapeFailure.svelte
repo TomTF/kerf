@@ -4,8 +4,7 @@
   import LinkState from '../../lib/components/LinkState.svelte';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { nav } from '../../lib/nav.svelte';
-  import { onshape } from '../../lib/onshape/onshape.svelte';
-  import { failureText } from '../../lib/onshape/words';
+  import { failureText, onshape } from '../../lib/onshape/onshape.svelte';
 
   let { onfile }: { /** Where no other button opens a file. */ onfile?: () => void } = $props();
   const t = $derived(m().onshape);

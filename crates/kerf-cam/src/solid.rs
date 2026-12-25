@@ -59,6 +59,8 @@ pub enum Note {
     Unread,
     /// A bent sheet whose flat pattern did not come.
     NoPattern,
+    /// It looks like bent sheet, and only one side of it is proposed.
+    Bent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -284,7 +286,7 @@ impl Edge {
             return None;
         };
         let (p, n) = (*p, points.len());
-        if !(1..=9).contains(&p)
+        if !(1..=25).contains(&p)
             || n <= p
             || knots.len() != n + p + 1
             || knots.windows(2).any(|k| k[1] < k[0])
@@ -812,6 +814,39 @@ fn proposal(faces: &[Cut], views: &[Cut]) -> Option<String> {
     .map(|c| c.key.clone())
 }
 
+/// Bends beside the face `cut`: rounded inside and outside about one axis, as far apart as the sheet
+/// is thick.
+fn bent(body: &Body, cut: &Cut) -> bool {
+    let Some(thick) = cut.thickness else {
+        return false;
+    };
+    let normal = body.faces.iter().find_map(|f| match f.surface {
+        Surface::Plane { normal, .. } if cut.key.strip_prefix("face:") == Some(&f.id) => {
+            Some(normal)
+        }
+        _ => None,
+    });
+    let Some(normal) = normal else { return false };
+    let round: Vec<_> = (body.faces.iter())
+        .filter_map(|f| match f.surface {
+            Surface::Cylinder {
+                origin,
+                axis,
+                radius,
+            } if dot(axis, normal).abs() < 1e-3 => Some((origin, axis, radius)),
+            _ => None,
+        })
+        .collect();
+    round.iter().enumerate().any(|(i, (o, a, r))| {
+        round[i + 1..].iter().any(|(p, b, s)| {
+            let off = cross([p[0] - o[0], p[1] - o[1], p[2] - o[2]], *a);
+            dot(*a, *b).abs() > 0.9999
+                && dot(off, off).sqrt() < OFF
+                && ((r - s).abs() - thick).abs() < OFF
+        })
+    })
+}
+
 /// What can be cut of one body.
 pub fn part(body: &Body) -> StudioPart {
     let mesh = Solid::of(body);
@@ -854,6 +889,10 @@ pub fn part(body: &Body) -> StudioPart {
             let seen = mesh.as_ref().map(|m| views(body, m)).unwrap_or_default();
             let first = proposal(&cuts, &seen);
             cuts.extend(seen);
+            let thick = cuts.iter().find(|c| Some(&c.key) == first.as_ref());
+            if notes.is_empty() && thick.is_some_and(|c| bent(body, c)) {
+                notes.push(Note::Bent);
+            }
             (Kind::Solid, cuts, first)
         }
     };

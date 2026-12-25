@@ -251,7 +251,7 @@ export interface StudioPart {
   cuts: Cut[];
   /** The key of the one to begin with. */
   proposed: string | null;
-  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern')[];
+  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern' | 'bent')[];
   mesh: PartMesh | null;
 }
 

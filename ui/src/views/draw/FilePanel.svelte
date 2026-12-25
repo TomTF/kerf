@@ -3,7 +3,9 @@
   import Icon from '../../lib/components/Icon.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
-  import OnshapeParts from './OnshapeParts.svelte';
+  import LinkState from '../../lib/components/LinkState.svelte';
+  import ModelPanel from './ModelPanel.svelte';
+  import OnshapeFailure from './OnshapeFailure.svelte';
   import OnshapePicker from './OnshapePicker.svelte';
   import DrawingView from '../../lib/components/DrawingView.svelte';
   import SpotList from '../../lib/components/SpotList.svelte';
@@ -13,7 +15,9 @@
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { plate } from '../../lib/cam/plate.svelte';
-  import { called } from '../../lib/onshape/link';
+  import { isStep, modelFile, refuse } from '../../lib/models/file.svelte';
+  import { nameOf } from '../../lib/models/from';
+  import { model } from '../../lib/models/parts.svelte';
   import { onshape } from '../../lib/onshape/onshape.svelte';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -21,7 +25,7 @@
   let { onopensheet }: { onopensheet: () => void } = $props();
 
   let fileInput: HTMLInputElement | undefined = $state();
-  let error = $state<string | null>(null);
+  const error = $derived(modelFile.trouble);
   const t = $derived(m().draw.file);
   const to = $derived(m().onshape);
   void onshape.look();
@@ -31,19 +35,43 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    attempt(openDrawing, file.name, await file.text());
-    // Read: it shows. If not, the reason does, beside what was open.
     onshape.stop();
-    if (!error) onshape.open = false;
+    modelFile.stop();
+    modelFile.trouble = null;
+    // Read: it shows. If not, the reason does, beside what was open.
+    try {
+      refuse(file.name);
+      if (await isStep(file)) {
+        if (await modelFile.open(file)) onshape.open = false;
+        return;
+      }
+      openDrawing(file.name, await file.text());
+      if (model.from?.kind === 'file') model.leave();
+      onshape.open = model.open = false;
+    } catch (err) {
+      modelFile.trouble = err instanceof Error ? err.message : String(err);
+    }
+  }
+  const choose = () => fileInput?.click();
+  function toOnshape() {
+    modelFile.trouble = null;
+    onshape.show();
+  }
+  /** To the lists of Onshape from its parts. */
+  function toLists() {
+    onshape.stop();
+    onshape.clear();
+    onshape.choose();
+    if (!onshape.found && !onshape.document) void onshape.documents('');
   }
 
   /** Runs a change of the drawing; if it cannot be read, the reason shows and all stays. */
   function attempt<A extends unknown[]>(f: (...a: A) => void, ...a: A) {
-    error = null;
+    modelFile.trouble = null;
     try {
       f(...a);
     } catch (err) {
-      error = err instanceof Error ? err.message : String(err);
+      modelFile.trouble = err instanceof Error ? err.message : String(err);
     }
   }
 
@@ -155,12 +183,44 @@
   }
 </script>
 
-<input bind:this={fileInput} type="file" accept=".dxf,.svg" hidden onchange={open} />
+<input bind:this={fileInput} type="file" accept=".dxf,.svg,.step,.stp" hidden onchange={open} />
 
-{#if onshape.open && onshape.view === 'parts'}
-  <OnshapeParts onfile={() => fileInput?.click()} {error} {onopensheet} />
+{#if modelFile.reading !== null}
+  <div class="empty" role="status">
+    <LinkState text={m().models.reading(modelFile.reading)} tone="busy" />
+    <p class="aside slow">{m().models.slow}</p>
+    <Button variant="text" onclick={() => modelFile.stop()}>{m().common.cancel}</Button>
+  </div>
+{:else if model.open && onshape.origin}
+  {@const from = onshape.origin}
+  <ModelPanel
+    onback={toLists}
+    onturn={(page) => onshape.turn(page)}
+    onrepair={(item) => onshape.repair(item)}
+    waiting={onshape.busy === 'studio' ? { text: to.loading, stop: () => onshape.stop() } : null}
+    {onopensheet}
+  >
+    {#snippet ways()}
+      <!-- A version never changes. -->
+      {#if from.at.kind === 'w'}<Button variant="text" disabled={onshape.busy !== null} onclick={() => onshape.refresh()}>{to.again} ›</Button>{/if}
+    {/snippet}
+    {#snippet trouble()}
+      {#if error}<p class="draw-why">{error}</p>{/if}
+      <OnshapeFailure onfile={choose} />
+    {/snippet}
+  </ModelPanel>
+{:else if model.open}
+  <ModelPanel {onopensheet}>
+    {#snippet ways()}
+      <Button variant="text" onclick={choose}>{t.openOther} ›</Button>
+      {#if onshape.hint}<Button variant="text" onclick={toOnshape}>{to.open} ›</Button>{/if}
+    {/snippet}
+    {#snippet trouble()}
+      {#if error}<p class="draw-why">{error}</p>{/if}
+    {/snippet}
+  </ModelPanel>
 {:else if onshape.open}
-  <OnshapePicker onfile={() => fileInput?.click()} {error} />
+  <OnshapePicker onfile={choose} {error} />
 {:else if drawing.result && facts}
   <div class="draw-grid side-foot two">
     <section class="draw-preview pic" aria-label={t.drawing(drawing.file ?? '')}>
@@ -170,17 +230,17 @@
     <div class="side">
       <div class="head">
         <h2 title={drawing.file}>{drawing.file}</h2>
-        {#if !onshape.hint}<Button variant="text" onclick={() => fileInput?.click()}>{t.openOther} ›</Button>{/if}
+        {#if !onshape.hint}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>{/if}
       </div>
       {#if onshape.hint}
         <!-- Both ways to other parts. -->
         <div class="ways">
-          {#if onshape.studio.from && onshape.mending === drawing.source}
-            <Button variant="text" onclick={() => onshape.show()}>‹ {called(onshape.studio.from)}</Button>
-            <Button variant="text" onclick={() => fileInput?.click()}>{to.otherFile} ›</Button>
+          {#if onshape.origin && onshape.mending === drawing.source}
+            <Button variant="text" onclick={toOnshape}>‹ {nameOf(model.from!)}</Button>
+            <Button variant="text" onclick={choose}>{to.otherFile} ›</Button>
           {:else}
-            <Button variant="text" onclick={() => fileInput?.click()}>{to.otherFile} ›</Button>
-            <Button variant="text" onclick={() => onshape.show()}>{to.open} ›</Button>
+            <Button variant="text" onclick={choose}>{to.otherFile} ›</Button>
+            <Button variant="text" onclick={toOnshape}>{to.open} ›</Button>
           {/if}
         </div>
       {/if}
@@ -287,8 +347,8 @@
     <p class="draw-size">{t.about}</p>
     <span class="gap" aria-hidden="true"></span>
     <div class="start" class:both={onshape.available}>
-      <Button variant="primary" size="l" disabled={!plate.ready} onclick={() => fileInput?.click()}>{t.open}</Button>
-      {#if onshape.available}<Button size="l" disabled={!plate.ready} onclick={() => onshape.show()}>{to.open}</Button>{/if}
+      <Button variant="primary" size="l" disabled={!plate.ready} onclick={choose}>{t.open}</Button>
+      {#if onshape.available}<Button size="l" disabled={!plate.ready} onclick={toOnshape}>{to.open}</Button>{/if}
     </div>
     {#if error}<p class="draw-why">{error}</p>{/if}
     {#if !error}<p class="aside">{t.program}{#if !onshape.available}<br />{to.inApp}{/if}</p>{/if}
@@ -347,6 +407,16 @@
     margin: var(--space-3) 0 0;
     font-size: 14px;
     color: var(--text-muted);
+  }
+  /* Only when it takes a while; its place is kept. */
+  .slow {
+    margin: 0;
+    animation: later 0.3s 4s both;
+  }
+  @keyframes later {
+    from {
+      opacity: 0;
+    }
   }
   .side {
     min-height: 0;

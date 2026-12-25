@@ -4,8 +4,7 @@
   import { m } from '../../i18n/i18n.svelte';
   import { draw } from '../../cam/draw.svelte';
   import { nav } from '../../nav.svelte';
-  import { FREE_CALLS, onshape } from '../../onshape/onshape.svelte';
-  import { failureText } from '../../onshape/words';
+  import { failureText, FREE_CALLS, onshape } from '../../onshape/onshape.svelte';
   import Button from '../Button.svelte';
   import LinkState from '../LinkState.svelte';
   import SwitchRow from '../SwitchRow.svelte';

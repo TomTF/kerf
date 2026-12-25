@@ -1,16 +1,17 @@
 <script lang="ts">
   /**
-   * The parts and sketches of an Onshape Part Studio as tiles, at the right what is cut of the one
-   * tapped. A tap shows, the box ticks.
+   * The parts and sketches of the open 3D model as tiles, at the right what is cut of the one tapped.
+   * A tap shows, the box ticks. Where it came from says FilePanel.svelte, with what only that can do.
    */
+  import type { Snippet } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
   import Icon from '../../lib/components/Icon.svelte';
   import LinkState from '../../lib/components/LinkState.svelte';
+  import LongName from '../../lib/components/LongName.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
-  import OnshapeCut from './OnshapeCut.svelte';
-  import OnshapeFailure from './OnshapeFailure.svelte';
-  import StudioPicture from './StudioPicture.svelte';
+  import ModelCut from './ModelCut.svelte';
+  import ModelPicture from './ModelPicture.svelte';
   import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { shapeView } from '../../lib/cam/layout';
@@ -18,27 +19,42 @@
   import { m } from '../../lib/i18n/i18n.svelte';
   import type { NextButton } from '../../lib/next-state';
   import { notice } from '../../lib/notice.svelte';
-  import { called } from '../../lib/onshape/link';
-  import { onshape } from '../../lib/onshape/onshape.svelte';
   import { inView } from '../../lib/when-seen';
-  import { isFace, isView, type Item } from '../../lib/onshape/studio.svelte';
-  import { facts, thickness, tileNote } from '../../lib/onshape/words';
+  import { nameOf, sourceOf } from '../../lib/models/from';
+  import { isFace, isView, model, type Item, type Page } from '../../lib/models/parts.svelte';
+  import { facts, thickness, tileNote } from '../../lib/models/words';
 
-  let { onfile, error, onopensheet }: { onfile: () => void; error: string | null; onopensheet: () => void } = $props();
+  interface Props {
+    /** The way back to where it was chosen from. */
+    onback?: () => void;
+    /** At the right of the name: other ways on. */
+    ways: Snippet;
+    /** What went wrong. */
+    trouble: Snippet;
+    /** Shows the sketches; without it the model has none. */
+    onturn?: (page: Page) => void;
+    /** What is being waited for, and how to call it off. */
+    waiting?: { text: string; stop: () => void } | null;
+    /** An open sketch goes on as a drawing with gaps. */
+    onrepair?: (item: Item) => void;
+    onopensheet: () => void;
+  }
+  let { onback, ways, trouble, onturn, waiting = null, onrepair, onopensheet }: Props = $props();
 
-  const t = $derived(m().onshape);
-  const studio = onshape.studio;
+  const t = $derived(m().models);
+  const studio = model;
   const from = $derived(studio.from!);
+  const name = $derived(nameOf(from));
   const sel = $derived(studio.shown);
   const sheet = $derived(plate.thickness);
   let changing = $state(false);
 
   const groups = $derived(
     studio.page === 'sketches'
-      ? [{ name: null, items: studio.drawn }]
+      ? [{ name: null, all: false, items: studio.drawn }]
       : [
-          { name: t.flat, items: studio.flat },
-          { name: t.solid, items: studio.solid },
+          { name: t.flat, all: true, items: studio.flat },
+          { name: t.solid, all: false, items: studio.solid },
         ].filter((g) => g.items.length),
   );
   const loaded = $derived(studio[studio.page] !== null);
@@ -48,11 +64,10 @@
     { page: 'sketches' as const, name: t.sketches, n: piecesOf(studio.drawn) },
   ]);
 
-  function back() {
-    onshape.stop();
-    onshape.clear();
-    onshape.view = 'choose';
-    if (!onshape.found && !onshape.document) void onshape.documents('');
+  /** From this many parts on they can be ticked and cleared at once; what is cut of a 3D part is to be looked at first. */
+  const MANY = 5;
+  function tickAll(items: Item[], n: number) {
+    for (const i of items) if (i.cuts.length && !studio.counts[i.id] === n > 0) studio.count(i.id, n);
   }
   function tap(i: Item) {
     studio.show(i.id);
@@ -95,7 +110,7 @@
 
   let asking = $state<Question | null>(null);
   const pieces = (): Piece[] =>
-    studio.ticked.flatMap((i) => cutsOf(i).map(({ cut, name }) => ({ name, template: { kind: 'custom', shape: structuredClone(cut.shape) }, source: { kind: 'onshape', from: structuredClone(from), part: i.id, cut: cut.key, thickness: cut.thickness } })));
+    studio.ticked.flatMap((i) => cutsOf(i).map(({ cut, name }) => ({ name, template: { kind: 'custom', shape: structuredClone(cut.shape) }, source: sourceOf(structuredClone(from), i.id, cut) })));
   $effect(() => {
     void studio.ticked;
     asking = null;
@@ -113,44 +128,52 @@
 </script>
 
 {#if changing && sel?.part}
-  <OnshapeCut item={sel} onclose={() => (changing = false)} />
+  <ModelCut item={sel} onclose={() => (changing = false)} />
 {:else}
-  <section class="studio" aria-label={called(from)}>
+  <section class="studio" aria-label={name}>
     <div class="head">
-      <Button variant="text" onclick={back}>‹ {t.back}</Button>
-      <h2>{called(from)}</h2>
-      <!-- A version never changes. -->
-      {#if from.at.kind === 'w'}<Button variant="text" disabled={onshape.busy !== null} onclick={() => onshape.refresh()}>{t.again} ›</Button>{/if}
+      {#if onback}<Button variant="text" onclick={onback}>‹ {t.back}</Button>{/if}
+      <h2 title={name}>{name}{#if !onturn && studio.pieces}<span class="sum beside">{t.ticked(studio.pieces)}</span>{/if}</h2>
+      {@render ways()}
     </div>
     <div class="two">
       <div class="left">
-        <div class="bar">
-          <div class="seg" role="group" aria-label={called(from)}>
-            {#each tabs as x (x.page)}
-              <button type="button" class:sel={studio.page === x.page} aria-pressed={studio.page === x.page} onclick={() => onshape.turn(x.page)}>{x.name}{x.n ? ` · ${x.n}` : ''}</button>
-            {/each}
+        {#if onturn}
+          <div class="bar">
+            <div class="seg" role="group" aria-label={name}>
+              {#each tabs as x (x.page)}
+                <button type="button" class:sel={studio.page === x.page} aria-pressed={studio.page === x.page} onclick={() => onturn(x.page)}>{x.name}{x.n ? ` · ${x.n}` : ''}</button>
+              {/each}
+            </div>
+            {#if waiting}
+              <span class="wait" role="status"><LinkState text={waiting.text} tone="busy" /><Button variant="text" onclick={waiting.stop}>{m().common.cancel}</Button></span>
+            {:else if studio.pieces}
+              <span class="sum">{t.ticked(studio.pieces)}</span>
+            {/if}
           </div>
-          {#if onshape.busy === 'studio'}
-            <span class="wait" role="status"><LinkState text={t.loading} tone="busy" /><Button variant="text" onclick={() => onshape.stop()}>{m().common.cancel}</Button></span>
-          {:else if studio.items.length}
-            <span class="sum">{t.ticked(studio.pieces)}</span>
-          {/if}
-        </div>
-        {#if error}<p class="draw-why">{error}</p>{/if}
-        <OnshapeFailure {onfile} />
-        {#if studio.lost}<p class="draw-why" role="status">{studio.lost.what === 'part' ? t.lostPart(studio.lost.name, called(from)) : t.lostCut(studio.lost.name)}</p>{/if}
+        {/if}
+        {@render trouble()}
+        {#if studio.lost}<p class="draw-why" role="status">{studio.lost.what === 'part' ? t.lostPart(studio.lost.name, name) : t.lostCut(studio.lost.name)}</p>{/if}
         <div class="tiles">
           {#each groups as g (g.name)}
-            {#if g.name}<h3>{g.name}</h3>{/if}
+            {#if g.name}
+              <div class="group">
+                <h3>{g.name}</h3>
+                {#if g.items.length >= MANY}
+                  {#if g.all && g.items.some((i) => i.cuts.length && !studio.counts[i.id])}<Button variant="text" onclick={() => tickAll(g.items, 1)}>{t.all}</Button>{/if}
+                  {#if g.items.some((i) => studio.counts[i.id])}<Button variant="text" onclick={() => tickAll(g.items, 0)}>{t.none}</Button>{/if}
+                {/if}
+              </div>
+            {/if}
             <ul>
               {#each g.items as i (i.id)}
                 {@const on = studio.ticked.includes(i)}
                 {@const note = tileNote(i, on, sheet)}
                 <li class:sel={sel?.id === i.id} use:inView={sel?.id === i.id}>
                   <button type="button" class="show" class:box={i.cuts.length > 0} aria-pressed={sel?.id === i.id} onclick={() => tap(i)}>
-                    <span class="pic"><StudioPicture item={i} ticked={on} /></span>
+                    <span class="pic"><ModelPicture item={i} ticked={on} /></span>
                     <span class="line">
-                      <span class="words"><span class="name">{i.name}</span><span class="note" class:warns={note.warns}>{note.text}</span></span>
+                      <span class="words"><span class="name"><LongName name={i.name} /></span><span class="note" class:warns={note.warns}>{note.text}</span></span>
                       {#if on && studio.counts[i.id]! > 1}<span class="times">{studio.counts[i.id]}×</span>{/if}
                     </span>
                   </button>
@@ -170,7 +193,7 @@
           {#if sel && loaded}
             {@const on = studio.ticked.includes(sel)}
             {@const thick = thickness(sel.cuts, sheet)}
-            <h2 title={sel.name}>{sel.name}</h2>
+            <h2 title={sel.name}><LongName name={sel.name} /></h2>
             {#if sel.cuts.length}
               <div class="contours" class:many={sel.cuts.length > 1} class:small={sel.part?.kind === 'solid'}>
                 {#each sel.cuts as c (c.key)}
@@ -180,19 +203,19 @@
               </div>
               <p class="facts">{facts(sel)}{#if thick}<br /><span class:warns={thick.wrong && on}>{thick.text}</span>{/if}</p>
             {:else if sel.sketch}
-              <div class="contours"><StudioPicture item={sel} /></div>
+              <div class="contours"><ModelPicture item={sel} /></div>
             {/if}
             {#if sel.part}
               {#if !sel.cuts.length}<p class="say">{t.nothingToCut}</p>
-              {:else if sel.cuts.some(isFace)}<p class="say">{t.onlyFaces(sel.cuts.length)}</p>
+              {:else if sel.cuts.some(isFace)}<p class="say">{sel.part.notes.includes('bent') ? t.notes.bent : t.onlyFaces(sel.cuts.length)}</p>
               {:else if sel.part.kind === 'solid'}<p class="say">{sel.part.proposed?.startsWith('view:') ? t.noFace : t.outlineLead} {t.sheetThick}</p>{/if}
               {#if sel.part.kind === 'solid' && sel.part.cuts.length > 1}
                 <Button onclick={() => (changing = true)}>{isView(sel.cuts[0]!) ? t.changeOutline : t.changeFaces}</Button>
               {/if}
-              {#each sel.part.notes as n (n)}<p class="say">{t.notes[n]}</p>{/each}
-            {:else if sel.sketch?.dxf}
+              {#each sel.part.notes.filter((n) => n !== 'bent') as n (n)}<p class="say">{t.notes[n]}</p>{/each}
+            {:else if sel.sketch?.dxf && onrepair}
               <p class="say">{t.sketchOpen}</p>
-              <Button onclick={() => onshape.repair(sel)}>{t.showGaps} ›</Button>
+              <Button onclick={() => onrepair(sel)}>{t.showGaps} ›</Button>
             {:else}
               <p class="say">{sel.cuts.length ? t.sketchThick : t.sketchUnread}</p>
             {/if}
@@ -279,6 +302,10 @@
     padding: 0 var(--space-4);
     white-space: nowrap;
   }
+  .sum.beside {
+    margin-left: var(--space-4);
+    font-weight: 400;
+  }
   .sum {
     font-size: 14px;
     color: var(--text-muted);
@@ -297,8 +324,19 @@
     scrollbar-color: var(--rim) transparent;
     padding-bottom: var(--space-4);
   }
+  .group {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    margin-bottom: var(--space-2);
+  }
+  .group > :global(.btn) {
+    margin: calc(-1 * var(--space-3)) 0;
+    padding: 0;
+  }
   h3 {
-    margin: 0 0 var(--space-2);
+    flex: 1;
+    margin: 0;
     font-size: 14px;
     font-weight: 600;
     color: var(--text-muted);

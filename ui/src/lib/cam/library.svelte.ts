@@ -14,8 +14,8 @@ export type TextSource = TextOptions & { font: string | null; fontName?: string 
  * Where a drawn part came from, so it can be opened again in "Zeichnen". Entries saved before
  * this existed have none and stay as they are.
  */
-/** `dxf`: from a file, DXF or SVG (the name is from when there was only the one). */
-export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string } | OnshapeSource;
+/** `dxf`: from a file, DXF, SVG or STEP (the name is from when there was only the one); `thickness` (mm, null: unknown) says the last only. */
+export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string; thickness?: number | null } | OnshapeSource;
 
 /** `cut`: which face or outline of the part, or which shape of the sketch (Cut in types.ts). */
 export interface OnshapeSource {
@@ -62,7 +62,7 @@ function validSource(s: unknown): PartSource | undefined {
   if (p.kind === 'sketch') return validSketch(p.sketch) ? p : undefined;
   if (p.kind === 'text') return validText(p.text) ? p : undefined;
   if (p.kind === 'onshape') return validOrigin(p.from) && typeof p.part === 'string' && typeof p.cut === 'string' && (p.thickness === null || num(p.thickness)) ? p : undefined;
-  return p.kind === 'dxf' ? p : undefined;
+  return p.kind === 'dxf' && (p.thickness == null || num(p.thickness)) ? p : undefined;
 }
 
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);

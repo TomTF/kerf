@@ -4,7 +4,7 @@
   import { boxOf, linePath, shapePath, shapeView } from '../../lib/cam/layout';
   import type { StudioSketch } from '../../lib/cam/types';
   import { corner, normalOf } from '../../lib/models/solid-picture';
-  import { isFace, type Item } from '../../lib/onshape/studio.svelte';
+  import { isFace, type Item } from '../../lib/models/parts.svelte';
 
   let { item, ticked = true }: { item: Item; /** Else its faces are pale. */ ticked?: boolean } = $props();
   const mesh = $derived(item.part?.mesh ?? null);

@@ -7,10 +7,9 @@ import { openDrawing } from '../cam/file.svelte';
 import { plate } from '../cam/plate.svelte';
 import { failureOf, onshapeBackend, type Answer, type Doc, type DocState, type Failure, type OnshapeBackend, type Tab } from './backend';
 import { m } from '../i18n/i18n.svelte';
-import { notice } from '../notice.svelte';
-import { called, obj, parseLink, samePlace, validOrigin, type Origin } from './link';
+import { model, ModelParts, pageOf, type Fetched, type Item, type Page, type Wanted } from '../models/parts.svelte';
+import { obj, parseLink, samePlace, validOrigin, type Origin } from './link';
 import { Pictures } from './pictures.svelte';
-import { pageOf, Studio, type Fetched, type Item, type Page as StudioPage, type Wanted } from './studio.svelte';
 
 const KEY = 'kerf.onshape';
 /** Calls a year with a free account (December 2026). */
@@ -52,6 +51,9 @@ function storage(): string | null {
   }
 }
 
+/** Why it did not work, in the UI language. */
+export const failureText = (f: Failure): string => m().onshape.failure[f.kind];
+
 /** What is being waited for. */
 export type Busy = 'connect' | 'documents' | 'more' | 'tabs' | 'studio';
 
@@ -61,11 +63,9 @@ export class OnshapeParts {
   #s = $state<Saved>(readSaved(null));
   /** Last characters of the stored key; null without one, undefined until the credential store answered. */
   hint = $state<string | null | undefined>(undefined);
-  /** Zeichnen › Datei shows Onshape instead of the open drawing. */
+  /** Zeichnen › Datei shows the lists to choose from, or before them the parts of the model that is open. */
   open = $state(false);
-  /** There the lists to choose from, or the parts of the open Part Studio. */
-  view = $state<'choose' | 'parts'>('choose');
-  readonly studio = new Studio();
+  readonly studio: ModelParts;
   /** The sketch of it that was opened as a drawing. */
   mending = $state.raw<string | null>(null);
   readonly pictures: Pictures;
@@ -85,8 +85,13 @@ export class OnshapeParts {
   /** Counts the questions: the answer to one called off is not shown. */
   #asked = 0;
 
-  constructor(core: OnshapeBackend | null = onshapeBackend) {
+  constructor(core: OnshapeBackend | null = onshapeBackend, studio = new ModelParts()) {
     this.#core = core;
+    this.studio = studio;
+    studio.interrupts.push(() => {
+      this.stop();
+      this.clear();
+    });
     this.available = core !== null;
     if (core) this.#s = readSaved(storage());
     this.pictures = new Pictures(
@@ -95,6 +100,10 @@ export class OnshapeParts {
     );
   }
 
+  /** The Part Studio that is open; null also while a model from a file is. */
+  get origin(): Origin | null {
+    return this.studio.from?.kind === 'onshape' ? this.studio.from.origin : null;
+  }
   get recent(): Recent[] {
     return this.#s.recent;
   }
@@ -172,8 +181,8 @@ export class OnshapeParts {
     this.clear();
     this.#last = null;
     this.open = true;
-    if (this.studio.from) return;
-    this.view = 'choose';
+    this.studio.open = this.origin !== null;
+    if (this.studio.open) return;
     void this.look().then(() => {
       if (this.hint && !this.found && !this.document && !this.busy) void this.documents('');
     });
@@ -214,9 +223,8 @@ export class OnshapeParts {
       await this.#core?.forget();
       this.hint = this.refused = this.#last = null;
       this.found = this.document = null;
-      this.studio.close();
+      if (this.origin) this.studio.close();
       this.mending = null;
-      this.view = 'choose';
       this.pictures.clear();
       this.#s.recent = [];
       this.#save();
@@ -277,24 +285,30 @@ export class OnshapeParts {
     return d ? this.get({ document: d.id, at: d.at, tab: t.id, name: t.name, title: d.name }) : Promise.resolve();
   }
 
+  /** The lists, not the parts. */
+  choose() {
+    this.open = true;
+    this.studio.open = false;
+  }
+
   /** From the lists: fetches the parts of a Part Studio and shows them. */
   async get(from: Origin) {
-    this.view = 'choose';
+    this.choose();
     await this.#fetch('parts', plain(from));
   }
 
   /** From the library: only that part, as it is now. */
   async getAgain(from: Origin, wanted: Wanted) {
-    this.open = true;
-    this.view = 'choose';
+    this.choose();
     await this.#fetch(pageOf(wanted.id), plain(from), wanted);
   }
 
   /** The open Part Studio as it is now, as far as it was fetched. */
   async refresh() {
-    const { from, parts, sketches, page } = this.studio;
+    const { parts, sketches, page } = this.studio;
+    const from = this.origin;
     if (!from) return;
-    const other: StudioPage = page === 'parts' ? 'sketches' : 'parts';
+    const other: Page = page === 'parts' ? 'sketches' : 'parts';
     if (!(await this.#fetch(page, from))) return;
     const lost = this.studio.lost;
     if ((other === 'parts' ? parts : sketches) && (await this.#fetch(other, from))) {
@@ -304,18 +318,18 @@ export class OnshapeParts {
   }
 
   /** Parts or sketches of the open Part Studio; asked for when they are wanted first. */
-  async turn(page: StudioPage) {
+  async turn(page: Page) {
     this.stop();
     this.clear();
     this.studio.page = page;
-    if (this.studio.from && this.studio[page] === null) await this.#fetch(page, this.studio.from);
+    if (this.origin && this.studio[page] === null) await this.#fetch(page, this.origin);
   }
 
-  async #fetch(page: StudioPage, from: Origin, wanted?: Wanted): Promise<boolean> {
+  async #fetch(page: Page, from: Origin, wanted?: Wanted): Promise<boolean> {
     this.#last = async () => void (await this.#fetch(page, from, wanted));
     await this.look();
     if (!this.hint) {
-      this.open = true;
+      this.choose();
       return false;
     }
     const at = [from.document, from.at, from.tab] as const;
@@ -324,21 +338,7 @@ export class OnshapeParts {
       return named('parts', await c.studio(...at));
     });
     if (!fetched) return false;
-    const { studio } = this;
-    // Another one takes its place: what was ticked there can come back.
-    const left = studio.from && studio.touched && studio.pieces && !samePlace(from, studio.from) ? { text: m().onshape.left(studio.pieces, called(studio.from)), back: studio.keep() } : null;
-    studio.take(from, fetched, plate.thickness, wanted);
-    this.view = 'parts';
-    if (left) {
-      const run = () => {
-        this.stop();
-        this.clear();
-        left.back();
-        this.open = true;
-        this.view = 'parts';
-      };
-      notice.show(left.text, { label: m().onshape.getBack, run });
-    }
+    this.studio.present({ kind: 'onshape', origin: from }, fetched, plate.thickness, wanted);
     const known = this.recent.find((r) => samePlace(r, from));
     const picture = this.#tabPictures.get(`${from.document}/${from.tab}`) ?? known?.picture ?? null;
     this.#s.recent = [{ ...from, picture }, ...this.recent.filter((r) => !samePlace(r, from))].slice(0, RECENT);
@@ -351,7 +351,7 @@ export class OnshapeParts {
     if (!item.sketch?.dxf) return;
     this.mending = item.sketch.dxf;
     openDrawing(`${item.name}.dxf`, item.sketch.dxf);
-    this.open = false;
+    this.open = this.studio.open = false;
   }
 }
 
@@ -360,4 +360,4 @@ const named = <K extends string, T>(k: K, { calls, value }: Answer<T>) => ({ cal
 /** Without what a list knows besides. */
 const plain = ({ document, at, tab, name, title }: Origin): Origin => ({ document, at: { kind: at.kind, id: at.id }, tab, name, title });
 
-export const onshape = new OnshapeParts();
+export const onshape = new OnshapeParts(onshapeBackend, model);

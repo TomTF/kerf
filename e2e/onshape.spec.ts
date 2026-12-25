@@ -15,7 +15,7 @@ test('the web demo has no field for a key and no way there', async ({ page }) =>
   await page.route('https://demo.test/**', async (r) => r.fulfill({ response: await r.fetch({ url: r.request().url().replace('https://demo.test', 'http://localhost:4173') }) }));
   await page.goto('https://demo.test/?onshape=ready');
   await files(page);
-  await expect(button(page, 'Zeichnung öffnen')).toBeVisible();
+  await expect(button(page, 'Datei öffnen')).toBeVisible();
   await expect(button(page, /Onshape/)).toHaveCount(0);
   await view(page, 'Optionen');
   await button(page, /^Schnittstellen/).click();

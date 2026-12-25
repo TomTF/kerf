@@ -146,17 +146,17 @@ impl Mesh {
 }
 
 /// Along the normal of a triangle, twice as long as its area.
-pub(crate) fn turn(p: &[V3; 3]) -> V3 {
+pub fn turn(p: &[V3; 3]) -> V3 {
     cross(sub(p[1], p[0]), sub(p[2], p[0]))
 }
 
-pub(crate) fn sub(a: V3, b: V3) -> V3 {
+pub fn sub(a: V3, b: V3) -> V3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-pub(crate) fn dot(a: V3, b: V3) -> f64 {
+pub fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-pub(crate) fn cross(a: V3, b: V3) -> V3 {
+pub fn cross(a: V3, b: V3) -> V3 {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],

@@ -1,4 +1,4 @@
-/** Names each only once: Onshape allows the same one twice. */
+/** Names each only once: Onshape and STEP files allow the same one twice. */
 export function onceEach(names: string[]): string[] {
   const used = new Set<string>();
   return names.map((name) => {

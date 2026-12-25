@@ -172,6 +172,33 @@ pub fn import_studio(input: &str) -> String {
     answer(kerf_onshape::read::model(input).map(|m| json!({ "parts": m.parts() })))
 }
 
+/// The parts in a STEP file and what can be cut of each: `{ parts }`. One without a name in it goes
+/// by `name`.
+#[wasm_bindgen(js_name = importStep)]
+pub fn import_step(text: &str, name: &str) -> String {
+    use kerf_step::Trouble;
+    let why = |t| match t {
+        Trouble::Other => kerf_i18n::pick(
+            "Das ist keine STEP-Datei, oder sie ist beschädigt.",
+            "This is not a STEP file, or it is damaged.",
+        ),
+        Trouble::Empty => kerf_i18n::pick(
+            "In der Datei ist kein 3D-Teil.",
+            "There is no 3D part in the file.",
+        ),
+    };
+    answer(
+        kerf_step::model(text)
+            .map(|mut m| {
+                for b in m.bodies.iter_mut().filter(|b| b.name.is_empty()) {
+                    b.name = name.into();
+                }
+                json!({ "parts": m.parts() })
+            })
+            .map_err(|t| why(t).to_string()),
+    )
+}
+
 /// The sketches of a Part Studio, from Onshape's answer: `{ sketches }`.
 #[wasm_bindgen(js_name = importSketches)]
 pub fn import_sketches(input: &str) -> String {

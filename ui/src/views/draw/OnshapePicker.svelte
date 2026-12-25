@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * Zeichnen › Datei, from Onshape: the documents (or a link), then the Part Studios of one, each
-   * with Onshape's picture. A tap on a Part Studio fetches its parts (OnshapeParts.svelte).
+   * with Onshape's picture. A tap on a Part Studio fetches its parts (ModelPanel.svelte).
    */
   import Button from '../../lib/components/Button.svelte';
   import OnshapeFailure from './OnshapeFailure.svelte';
@@ -9,6 +9,7 @@
   import LinkState from '../../lib/components/LinkState.svelte';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { nav } from '../../lib/nav.svelte';
+  import { model } from '../../lib/models/parts.svelte';
   import { called } from '../../lib/onshape/link';
   import { onshape, type Recent } from '../../lib/onshape/onshape.svelte';
 
@@ -34,6 +35,8 @@
     onshape.stop();
     onshape.clear();
     onshape.open = false;
+    // A model from a file shows again.
+    model.open = model.from?.kind === 'file';
   }
   function all() {
     text = '';

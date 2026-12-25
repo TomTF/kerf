@@ -226,12 +226,13 @@ export function paint(s: Seen, eye: Eye, c: Colours, chosen: ReadonlySet<number>
   // The light goes along with the eye, from above left.
   const light = unit([0, 1, 2].map((i) => 0.8 * v[i]! + 0.55 * n[i]! - 0.3 * u[i]!) as V3);
   const out = new Uint8ClampedArray(s.w * s.h * 4);
-  /** Two faces that go over into each other show no edge. */
+  /** Two faces that go over into each other show no edge. In a small picture a bend is only a few pixels wide. */
+  const smooth = s.w < 260 ? 0.8 : 0.97;
   const edge = (a: number, b: number) => {
     if (s.face[a] === s.face[b]) return false;
     if (s.face[a]! < 0 || s.face[b]! < 0) return true;
     const same = s.normal[a * 3]! * s.normal[b * 3]! + s.normal[a * 3 + 1]! * s.normal[b * 3 + 1]! + s.normal[a * 3 + 2]! * s.normal[b * 3 + 2]!;
-    return same < 0.97 || Math.abs(s.depth[a]! - s.depth[b]!) * s.scale > 4;
+    return same < smooth || Math.abs(s.depth[a]! - s.depth[b]!) * s.scale > 4;
   };
   for (let y = 0; y < s.h; y++) {
     for (let x = 0; x < s.w; x++) {

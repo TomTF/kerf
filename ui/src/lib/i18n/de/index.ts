@@ -3,6 +3,7 @@ import { machine } from './machine';
 import { cut } from './cut';
 import { draw } from './draw';
 import { assist } from './assist';
+import { models } from './models';
 import { onshape } from './onshape';
 
 /**
@@ -16,6 +17,7 @@ export const de = {
   ...cut,
   ...draw,
   ...assist,
+  ...models,
   ...onshape,
   common: {
     cancel: 'Abbrechen',

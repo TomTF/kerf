@@ -2,12 +2,8 @@ import { contourBox } from '../cam/layout';
 import type { Cut } from '../cam/types';
 import { fmt } from '../cam/draw.svelte';
 import { m } from '../i18n/i18n.svelte';
-import type { Failure } from './backend';
 import { sameSheet } from './names';
-import { isFace, isView, type Item } from './studio.svelte';
-
-/** Why it did not work, in the UI language. */
-export const failureText = (f: Failure): string => m().onshape.failure[f.kind];
+import { isFace, isView, type Item } from './parts.svelte';
 
 export function sizeOf(c: Cut): string {
   const b = contourBox(c.shape.outer);
@@ -23,7 +19,7 @@ export function thickness(cuts: Cut[], sheet: number): { text: string; wrong: bo
   const all = cuts.filter(saysThickness);
   if (!all.length) return null;
   const c = all.find((x) => x.thickness === null || !sameSheet(x.thickness, sheet)) ?? all[0]!;
-  const t = m().onshape;
+  const t = m().models;
   if (c.thickness === null) return { text: t.unknown, wrong: true, mm: null };
   const wrong = !sameSheet(c.thickness, sheet);
   return { text: wrong ? t.wrongSheet(fmt(c.thickness), fmt(sheet)) : t.thick(fmt(c.thickness)), wrong, mm: c.thickness };
@@ -31,7 +27,7 @@ export function thickness(cuts: Cut[], sheet: number): { text: string; wrong: bo
 
 /** Under its tile; `warns` only where it is ticked. */
 export function tileNote(i: Item, ticked: boolean, sheet: number): { text: string; warns: boolean } {
-  const t = m().onshape;
+  const t = m().models;
   const first = i.cuts[0];
   if (i.sketch?.dxf) return { text: t.notClosed, warns: false };
   if (!first) return { text: t.unread, warns: false };
@@ -50,7 +46,7 @@ export function tileNote(i: Item, ticked: boolean, sheet: number): { text: strin
 
 /** What is cut of it, without how thick. */
 export function facts(i: Item): string {
-  const t = m().onshape;
+  const t = m().models;
   const c = i.cuts[0];
   if (!c) return '';
   if (i.cuts.length > 1) return i.part ? t.becomes(i.cuts.length) : [t.shapes(i.cuts.length), i.cuts.map(sizeOf).join(', ')].join(' · ');
@@ -60,7 +56,7 @@ export function facts(i: Item): string {
 
 /** Of one face or outline in the large view. */
 export function cutFacts(c: Cut): string {
-  const t = m().onshape;
+  const t = m().models;
   const thick = saysThickness(c) ? [c.thickness === null ? t.unknown : t.thick(fmt(c.thickness))] : [];
   const deep = c.depth === null ? [] : [(c.key === 'view:top' ? t.height : t.depth)(fmt(c.depth))];
   return [...(isFace(c) && c.side ? [t.sides[c.side]] : []), sizeOf(c), ...holes(c), ...thick, ...deep].join(' · ');

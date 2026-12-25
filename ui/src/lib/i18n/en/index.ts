@@ -29,6 +29,7 @@ import { machine } from './machine';
 import { cut } from './cut';
 import { draw } from './draw';
 import { assist } from './assist';
+import { models } from './models';
 import { onshape } from './onshape';
 
 export const en: Messages = {
@@ -37,6 +38,7 @@ export const en: Messages = {
   ...cut,
   ...draw,
   ...assist,
+  ...models,
   ...onshape,
   common: {
     cancel: 'Cancel',
