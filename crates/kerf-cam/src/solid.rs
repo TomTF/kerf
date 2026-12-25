@@ -256,7 +256,7 @@ impl<'a> Edge<'a> {
             // the arc is; for a sweep of up to a half circle that is away from the centre.
             let m = (a.0 + dx / 2.0 - c.0, a.1 + dy / 2.0 - c.1);
             let l = m.0.hypot(m.1);
-            (l > 1e-9).then(|| (c.0 + m.0 / l * r, c.1 + m.1 / l * r))
+            (l > 1e-9).then_some((c.0 + m.0 / l * r, c.1 + m.1 / l * r))
         };
         match (half(a, mid), half(mid, z)) {
             (Some(p), Some(q)) => Some(vec![
