@@ -10,6 +10,8 @@
   const list = $derived(groups(info));
   /** The two kinds of lines are only told apart where both are there. */
   const both = $derived(list.some((g) => g.up) && list.some((g) => !g.up));
+  /** Bends whose radius is not from the model. */
+  const sharp = $derived(info.bends.flatMap((b, i) => (b.sharp ? [i + 1] : [])));
   /** As the drawing is read: from the left, and from the top. */
   const legs = $derived([info.across.legs, [...info.up.legs].reverse()].filter((l) => l.length).map((l) => l.map(fmt).join(' · ')));
   const right = (deg: number) => Math.abs(deg - 90) < 0.05;
@@ -25,6 +27,7 @@
     </li>
   {/each}
 </ul>
+{#if sharp.length}<p class="say">{t.sharp(sharp.length < info.bends.length ? ranges(sharp) : '')}</p>{/if}
 
 <style>
   p {
@@ -32,6 +35,9 @@
     font-size: 14px;
     line-height: 1.45;
     color: var(--text-2);
+  }
+  p.say {
+    color: var(--text-muted);
   }
   ul {
     list-style: none;

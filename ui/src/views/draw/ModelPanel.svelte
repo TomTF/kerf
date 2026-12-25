@@ -199,7 +199,7 @@
             {@const thick = thickness(sel.cuts, sheet)}
             <h2 title={sel.name}><LongName name={sel.name} /></h2>
             {#if sel.cuts.length}
-              <div class="contours" class:many={sel.cuts.length > 1} class:small={sel.part?.kind === 'solid'}>
+              <div class="contours" class:many={sel.cuts.length > 1} class:small={sel.part?.kind === 'solid' || !!sel.part?.notes.length}>
                 {#each sel.cuts as c (c.key)}
                   {#if c.bent}
                     <div class="flat"><BendDrawing shape={c.shape} info={c.bent} /></div>

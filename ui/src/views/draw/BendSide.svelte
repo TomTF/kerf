@@ -16,6 +16,8 @@
   const t = $derived(m().models.bend);
   const marks = $derived<BendMark[]>(bending.canDot ? ['none', 'notches', 'dots'] : ['none', 'notches']);
   const thick = $derived(thickness([cut], plate.thickness));
+  /** A press brake makes about the thickness. */
+  const tight = $derived(sheet.radii.some((r) => r.sharp && r.r < 0.9 * sheet.thickness));
   const bare = $derived(bending.mark === 'none' ? [] : (cut.bent?.bends ?? []).flatMap((b, i) => (b.marked ? [] : [i + 1])));
 </script>
 
@@ -23,6 +25,7 @@
   <p>{t.blank(sizeOf(cut))}{#if thick && !thick.wrong}, {thick.text}{/if}</p>
   {#if thick?.wrong}<p class="warns">{thick.text}</p>{/if}
   {#if cut.bent}<BendList info={cut.bent} />{:else}<p class="warns">{t.overlap}</p>{/if}
+  {#if tight}<p class="warns">{t.tight}</p>{/if}
 </div>
 <div class="factors">
   {#each sheet.radii as r (r.r)}

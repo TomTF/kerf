@@ -259,6 +259,8 @@ export interface BendLine {
   angle: number;
   /** Inside (mm). */
   radius: number;
+  /** The model has a sharp edge there, the radius is only taken for it; missing in parts kept earlier. */
+  sharp?: boolean;
   /** Towards the eye, as the sheet lies on the table. */
   up: boolean;
   /** It has the notch or dot that was asked for. */
@@ -295,8 +297,8 @@ export interface BentInfo extends Omit<FlatSheet, 'shape'> {
 /** A bent sheet taken apart by the core, to lay it flat with any K. */
 export interface BentSheet {
   thickness: number;
-  /** Its inner radii (mm) with an estimated K each. */
-  radii: { r: number; k: number }[];
+  /** Its inner radii (mm) with an estimated K each. `sharp`: drawn as a sharp edge, the radius is only taken for it. */
+  radii: { r: number; k: number; sharp: boolean }[];
   /** Only for the core. */
   sides: unknown;
 }
@@ -310,7 +312,7 @@ export interface StudioPart {
   cuts: Cut[];
   /** The key of the one to begin with. */
   proposed: string | null;
-  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern' | 'bentUneven' | 'bentClosed' | 'bentOverlap' | 'bentCurved')[];
+  notes: ('pockets' | 'slanted' | 'unread' | 'noPattern' | 'bentUneven' | 'bentClosed' | 'bentOverlap' | 'bentRelief' | 'bentCurved')[];
   /** With a cut `unfold`. */
   bent: BentSheet | null;
   mesh: PartMesh | null;

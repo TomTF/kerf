@@ -98,7 +98,7 @@ describe('a bent sheet', () => {
     plate.ready = false;
   });
   it('that cannot be laid flat says why', async () => {
-    for (const [file, note] of [['bent_tube', 'bentClosed'], ['bent_uneven', 'bentUneven'], ['bent_laps', 'bentOverlap']] as const) {
+    for (const [file, note] of [['bent_tube', 'bentClosed'], ['bent_uneven', 'bentUneven'], ['bent_laps', 'bentOverlap'], ['bent_lips', 'bentRelief']] as const) {
       const part = await open(file);
       expect([part.cuts.some(isUnfold), part.notes]).toEqual([false, expect.arrayContaining([note])]);
     }

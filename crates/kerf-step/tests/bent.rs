@@ -104,12 +104,55 @@ fn a_cut_out_in_the_bend_breaks_its_line() {
     assert!((f.dots.iter()).all(|p| f.shape.outer.contains(p.0, p.1)));
 }
 
+/// Two plates that meet in an edge, 50 and 30 mm outside: laid flat as the bend a press makes,
+/// with the outer sizes it was drawn with.
+#[test]
+fn a_corner_drawn_sharp_is_laid_flat_as_a_bend() {
+    let b = read("bent_sharp").bent.unwrap();
+    assert_eq!(
+        (b.radii.len(), b.radii[0].r, b.radii[0].sharp),
+        (1, 2.0, true)
+    );
+    let f = flat(&b, Mark::Notches);
+    near(&size(&f), &[40.0, 46.0 + 26.0 + quarter(2.0, 2.0, 0.33)]);
+    near(&f.up.legs, &[50.0, 30.0]);
+    assert_eq!((f.bends.len(), f.shape.holes.len()), (1, 2));
+    assert!(f.bends[0].marked && f.bends[0].sharp && (f.bends[0].angle - 90.0).abs() < 1e-6);
+    // The holes keep their distance from the outer ends: 25 of 50 and 18 of 30.
+    let b = |i: usize| f.shape.holes[i].bbox();
+    let mut at: Vec<f64> = (0..2).map(|i| (b(i).min_y + b(i).max_y) / 2.0).collect();
+    at.sort_by(f64::total_cmp);
+    let from_the_end = [at[0], size(&f)[1] - at[1]];
+    near(&from_the_end, &[25.0, 12.0]);
+}
+
+/// Sharp inside, round outside, and the rims rounded on one side only: the cut is the larger one.
+#[test]
+fn a_mount_with_rounded_rims() {
+    let p = read("bent_mount");
+    assert_eq!(&p.notes[..], &[Note::Slanted]);
+    let b = p.bent.unwrap();
+    let f = flat(&b, Mark::None);
+    near(&size(&f), &[64.0, 121.0 + quarter(3.0, 3.0, 0.33)]);
+    near(&f.up.legs, &[68.0, 65.0]);
+    // Of the countersunk holes the narrow end.
+    let mut wide: Vec<f64> = f.shape.holes.iter().map(|h| h.bbox().width()).collect();
+    wide.sort_by(f64::total_cmp);
+    assert_eq!(wide.len(), 9);
+    assert!(
+        wide[4..8].iter().all(|w| (w - 6.0).abs() < 0.02),
+        "{wide:?}"
+    );
+    assert!((wide[8] - 38.0).abs() < 0.02);
+}
+
 #[test]
 fn what_cannot_be_laid_flat_says_why() {
     for (name, why) in [
         ("bent_tube", Note::BentClosed),
         ("bent_uneven", Note::BentUneven),
         ("bent_laps", Note::BentOverlap),
+        ("bent_lips", Note::BentRelief),
     ] {
         let p = read(name);
         assert_eq!((p.kind, &p.notes[..]), (Kind::Solid, &[why][..]), "{name}");

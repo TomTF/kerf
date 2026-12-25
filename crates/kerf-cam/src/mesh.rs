@@ -103,6 +103,18 @@ impl<'a> Solid<'a> {
         Some(dot(self.out[t], from_axis) > 0.0)
     }
 
+    /// From a point on the rim of a face into it.
+    pub fn way_into(&self, face: usize, from: V3) -> Option<V3> {
+        self.of_face(face)
+            .map(|t| {
+                let p = &self.tris[t];
+                let at: V3 = std::array::from_fn(|i| (p[0][i] + p[1][i] + p[2][i]) / 3.0);
+                (beside(from, p), sub(at, from))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|n| n.1)
+    }
+
     pub fn volume(&self) -> f64 {
         // From a corner of the body, not from far away.
         let o = self.tris.first().map_or([0.0; 3], |t| t[0]);
@@ -229,6 +241,18 @@ impl<'a> Solid<'a> {
         // A hole drilled in from the side is no such room.
         sum(1) > sum(0) / 4.0
     }
+}
+
+/// How far a point is from the rim of a triangle.
+fn beside(p: V3, tri: &[V3; 3]) -> f64 {
+    (0..3)
+        .map(|i| {
+            let (a, d) = (tri[i], sub(tri[(i + 1) % 3], tri[i]));
+            let t = (dot(sub(p, a), d) / dot(d, d).max(1e-12)).clamp(0.0, 1.0);
+            let off: V3 = std::array::from_fn(|k| p[k] - a[k] - d[k] * t);
+            dot(off, off).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
 }
 
 /// Boxes round the triangles, halved again and again, so a ray meets few of them.

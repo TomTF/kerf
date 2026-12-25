@@ -4,11 +4,14 @@
 //! The faces of one side of the sheet are laid into a plane one after the other, from the largest
 //! on over every smooth edge. A bend becomes a strip as long as the fibre that keeps its length:
 //! angle × (inner radius + K × thickness). Both sides are laid out and must show the same, and the
-//! flat form must hold as much material as the model: a sheet of uneven thickness, a flange at a
-//! sharp edge or anything welded on would be left out unseen otherwise.
+//! flat form must hold as much material as the model: a sheet of uneven thickness or anything
+//! welded on would be left out unseen otherwise.
+//!
+//! Many draw a bracket without bends: two plates that meet in a sharp edge inside, outside, or
+//! both. Such a corner is laid flat as the bend it becomes, its outside where it was drawn.
 
 use crate::Shape;
-use crate::dxf::{Seg, apart, join, nurbs_at, sort_into_parts};
+use crate::dxf::{Seg, apart, join, nurbs_at, sort_into_parts, turned};
 use crate::geom::{Contour, Vertex};
 use crate::mesh::Solid;
 use crate::model::{Body, Curve, Edge, Surface, V3, cross, dot, sub, unit};
@@ -29,6 +32,9 @@ const TRIES: usize = 6;
 /// A notch at the end of a bend line: how deep, and half as wide as it is at the rim (mm). At a
 /// right angle a torch still reaches nearly to its tip.
 const NOTCH: f64 = 2.0;
+/// What is taken for the inner radius of a sharp edge, in parts of the thickness: about what a
+/// press brake makes; less where the sides are too short for that.
+const SHARP: [f64; 3] = [1.0, 0.5, 0.2];
 /// Smaller ones do not show after the cut.
 const NOTCH_LEAST: f64 = 1.2;
 /// How far from the rim the dots on a bend line are (mm).
@@ -45,6 +51,8 @@ pub enum Why {
     Closed,
     /// Two places of the flat form lie on each other.
     Overlap,
+    /// Beside a flange the sheet goes on past its bend: it would tear there.
+    Relief,
     /// Curved in two directions, a cone, or a curve that could not be read.
     Curved,
 }
@@ -63,6 +71,9 @@ pub struct Bent {
 pub struct Radius {
     pub r: f64,
     pub k: f64,
+    /// The model has a sharp edge there; this is what is taken for it.
+    #[serde(default)]
+    pub sharp: bool,
 }
 
 /// A face of one side. A flat one lies as it is; of a bend the points are mm along its axis and
@@ -81,6 +92,9 @@ struct Piece {
 struct Bend {
     /// Which of [`Bent::radii`].
     radius: usize,
+    /// That radius is only taken for a sharp edge.
+    #[serde(default)]
+    sharp: bool,
     /// Bends of one line have one number.
     axis: usize,
     /// Towards the eye.
@@ -129,6 +143,8 @@ pub struct Line {
     pub angle: f64,
     /// Inside.
     pub radius: f64,
+    /// The model has a sharp edge there, the radius is only taken for it.
+    pub sharp: bool,
     pub up: bool,
     /// It has a notch or a dot, if that was asked for.
     pub marked: bool,
@@ -161,12 +177,64 @@ struct Round {
     inner: f64,
 }
 
+/// Where two flat faces meet: in a sharp edge, or over a round face without a partner.
+struct Corner {
+    planes: [usize; 2],
+    /// The edge of each of them there; of a sharp one twice the same.
+    edges: [usize; 2],
+    round: Option<usize>,
+    /// Its radius, 0 if it is sharp.
+    own: f64,
+    normals: [V3; 2],
+    way: V3,
+    /// Where the two planes cut each other.
+    at: V3,
+    /// The place of that line seen along it.
+    key: V3,
+    span: (f64, f64),
+}
+
+/// One side of a corner of the sheet that was not drawn as a bend. It is laid flat as one: its
+/// strip begins where the bend would.
+struct Fold {
+    planes: [usize; 2],
+    edges: [usize; 2],
+    face: Option<usize>,
+    /// Outwards, seen from the material.
+    out: bool,
+    /// The axis of the bend, its inner radius, and whether that is only taken for it.
+    origin: V3,
+    axis: V3,
+    inner: f64,
+    sharp: bool,
+    /// Half of what it is bent (radians).
+    half: f64,
+    /// From the axis to the middle of the bend, and to where it ends on each plane.
+    middle: V3,
+    ends: [V3; 2],
+    /// How far from the edge of the plane the bend begins, negative beyond it, and how much of the
+    /// way round the edge itself lies.
+    from: f64,
+    edge: f64,
+    /// What the corner holds more than the bend (mm³).
+    more: f64,
+}
+
+/// What of a flat piece belongs to a bend beside it: the ends of the line where that begins, and
+/// the rim beyond it from there to the old edge, each as (along the edge, how far from it).
+struct Taken {
+    ends: [P; 2],
+    rims: [Vec<P>; 2],
+}
+
 struct Sheet<'a> {
     body: &'a Body,
     mesh: &'a Solid<'a>,
     /// The faces at each edge.
     beside: Vec<Vec<usize>>,
     rounds: HashMap<usize, Round>,
+    /// Counted on after the faces.
+    folds: Vec<Fold>,
 }
 
 fn off_axis(p: V3, origin: V3, axis: V3) -> V3 {
@@ -179,8 +247,9 @@ fn flip(n: V3, on: bool) -> V3 {
 }
 
 impl<'a> Sheet<'a> {
-    /// The round faces that have a partner `thick` away.
-    fn of(body: &'a Body, mesh: &'a Solid<'a>, thick: f64) -> Option<Sheet<'a>> {
+    /// The round faces that have a partner `thick` away, and the corners that have one. `sharp`: the
+    /// inner radius to take for an edge.
+    fn of(body: &'a Body, mesh: &'a Solid<'a>, thick: f64, sharp: f64) -> Option<Sheet<'a>> {
         let mut beside = vec![vec![]; body.edges.len()];
         for (k, f) in body.faces.iter().enumerate() {
             for e in f.border.as_ref()? {
@@ -225,12 +294,261 @@ impl<'a> Sheet<'a> {
                 ))
             })
             .collect();
-        Some(Sheet {
+        let mut sheet = Sheet {
             body,
             mesh,
             beside,
             rounds,
-        })
+            folds: vec![],
+        };
+        sheet.folds = sheet.find_folds(thick, sharp);
+        Some(sheet)
+    }
+
+    fn corners(&self) -> Vec<Corner> {
+        let flat = |f: usize| matches!(self.body.faces[f].surface, Surface::Plane { .. });
+        let ends = |e: usize| {
+            let e = &self.body.edges[e];
+            let (a, z) = e.start.zip(e.end)?;
+            let way = unit(sub(z, a))?;
+            let straight = e.mid.is_none_or(|m| {
+                let d = off_axis(m, a, way);
+                dot(d, d).sqrt() < OFF
+            });
+            straight.then_some((a, z, way))
+        };
+        let corner = |planes: [usize; 2], edges: [usize; 2], round, own: f64, from: V3| {
+            let normals = [self.out(planes[0], from)?, self.out(planes[1], from)?];
+            let c = dot(normals[0], normals[1]);
+            // From a slight angle up to nearly turned back.
+            if !(-0.94..0.9995).contains(&c) {
+                return None;
+            }
+            let (a, z, way) = ends(edges[0])?;
+            // `from` lies on the edge, or on the axis of the round face.
+            let at: V3 = std::array::from_fn(|i| {
+                from[i] + (normals[0][i] + normals[1][i]) * own / (1.0 + c)
+            });
+            let (s, t) = (dot(a, way), dot(z, way));
+            Some(Corner {
+                planes,
+                edges,
+                round,
+                own: own.abs(),
+                normals,
+                way,
+                at,
+                key: off_axis(at, [0.0; 3], way),
+                span: (s.min(t), s.max(t)),
+            })
+        };
+        let sharp = (0..self.beside.len()).filter_map(|e| match self.beside[e][..] {
+            [p, q] if p != q && flat(p) && flat(q) => corner([p, q], [e, e], None, 0.0, ends(e)?.0),
+            _ => None,
+        });
+        let round = (0..self.body.faces.len()).filter_map(|f| {
+            let Surface::Cylinder {
+                origin,
+                axis,
+                radius,
+            } = self.body.faces[f].surface
+            else {
+                return None;
+            };
+            let axis = unit(axis).filter(|_| !self.rounds.contains_key(&f))?;
+            let turned = if self.mesh.round_out(f, origin, axis)? {
+                1.0
+            } else {
+                -1.0
+            };
+            // The flat faces it goes over into along its axis: two, each once.
+            let beside: Vec<(usize, usize)> = (self.body.faces[f].border.iter().flatten())
+                .filter_map(|e| {
+                    let (a, _, way) = ends(*e)?;
+                    let g = *self.beside[*e].iter().find(|g| **g != f && flat(**g))?;
+                    let n = unit(off_axis(a, origin, axis))?.map(|c| c * turned);
+                    let smooth = dot(self.out(g, a)?, n) > SMOOTH;
+                    (smooth && dot(way, axis).abs() > SMOOTH).then_some((g, *e))
+                })
+                .collect();
+            match beside[..] {
+                [(p, d), (q, e)] if p != q => {
+                    corner([p, q], [d, e], Some(f), radius * turned, origin)
+                }
+                _ => None,
+            }
+        });
+        sharp.chain(round).collect()
+    }
+
+    /// Whether the corner is one outwards: the material lies within it.
+    fn turned_out(&self, c: &Corner) -> Option<bool> {
+        if let Some(f) = c.round {
+            let Surface::Cylinder { origin, axis, .. } = self.body.faces[f].surface else {
+                return None;
+            };
+            return self.mesh.round_out(f, origin, unit(axis)?);
+        }
+        let e = &self.body.edges[c.edges[0]];
+        let (a, z) = e.start.zip(e.end)?;
+        let middle = std::array::from_fn(|i| (a[i] + z[i]) / 2.0);
+        let into = self.mesh.way_into(c.planes[0], middle)?;
+        Some(dot(into, c.normals[1]) < 0.0)
+    }
+
+    /// The corners with another one `thick` below: both sides of a sheet that was not drawn bent.
+    fn find_folds(&self, thick: f64, sharp: f64) -> Vec<Fold> {
+        let mut all = self.corners();
+        all.sort_by(|a, b| a.key[0].total_cmp(&b.key[0]));
+        let mut out = vec![];
+        for c in &all {
+            let m: V3 = std::array::from_fn(|i| c.normals[0][i] + c.normals[1][i]);
+            let cos = dot(c.normals[0], c.normals[1]);
+            let below =
+                |by: f64| -> V3 { std::array::from_fn(|i| c.at[i] - m[i] * by / (1.0 + cos)) };
+            let there = off_axis(below(thick), [0.0; 3], c.way);
+            let first = all.partition_point(|d| d.key[0] < there[0] - OFF);
+            let overlap = |d: &Corner| {
+                let span = if dot(c.way, d.way) > 0.0 {
+                    d.span
+                } else {
+                    (-d.span.1, -d.span.0)
+                };
+                c.span.1.min(span.1) - c.span.0.max(span.0)
+            };
+            let faces = |i: usize, d: &Corner, k: usize| dot(c.normals[i], d.normals[k]) < -SMOOTH;
+            let other = (all[first..].iter())
+                .take_while(|d| d.key[0] < there[0] + OFF)
+                .filter(|d| {
+                    let off = sub(d.key, there);
+                    dot(off, off).sqrt() < OFF
+                        && dot(c.way, d.way).abs() > 1.0 - 1e-6
+                        && ((faces(0, d, 0) && faces(1, d, 1))
+                            || (faces(0, d, 1) && faces(1, d, 0)))
+                        && overlap(d) > OFF
+                })
+                .max_by(|a, b| overlap(a).total_cmp(&overlap(b)));
+            let Some(d) = other else { continue };
+            let (Some(is_out), Some(other_out)) = (self.turned_out(c), self.turned_out(d)) else {
+                continue;
+            };
+            if is_out == other_out {
+                continue;
+            }
+            let (within, beyond) = if is_out { (d, c) } else { (c, d) };
+            let edged = within.own < SAME;
+            let inner = if edged { sharp } else { within.own };
+            // Outwards the axis lies below, inwards above.
+            let origin = below(if is_out { inner + thick } else { -inner });
+            let half = cos.clamp(-1.0, 1.0).acos() / 2.0;
+            let turned = if is_out { 1.0 } else { -1.0 };
+            let radius = if is_out { inner + thick } else { inner };
+            let square = |r: f64| r * r;
+            out.push(Fold {
+                planes: c.planes,
+                edges: c.edges,
+                face: c.round,
+                out: is_out,
+                origin,
+                axis: c.way,
+                inner,
+                sharp: edged,
+                half,
+                middle: unit(m).unwrap_or(m).map(|x| x * turned),
+                ends: c.normals.map(|n| n.map(|x| x * turned)),
+                from: (radius - c.own) * half.tan(),
+                edge: (c.own / radius).min(1.0),
+                more: (c.span.1 - c.span.0)
+                    * (half.tan() - half)
+                    * (square(inner + thick) - square(beyond.own) - square(inner)
+                        + square(within.own)),
+            });
+        }
+        out
+    }
+
+    /// What the bend takes of a flat piece whose edge from `a` to `z` lies in the corner, `inward`
+    /// from there; the rim of the piece ends where the bend begins.
+    fn take(rim: &mut [Vec<Seg>], a: P, z: P, inward: P, from: f64) -> Result<Taken, Why> {
+        let long = apart(a, z);
+        let w = ((z.0 - a.0) / long, (z.1 - a.1) / long);
+        let local = |p: P| {
+            let d = (p.0 - a.0, p.1 - a.1);
+            (d.0 * w.0 + d.1 * w.1, d.0 * inward.0 + d.1 * inward.1)
+        };
+        let mut taken = Taken {
+            ends: [a, z],
+            rims: [vec![(0.0, 0.0)], vec![(long, 0.0)]],
+        };
+        if from.abs() < 1e-6 {
+            return Ok(taken);
+        }
+        for (which, corner) in [a, z].into_iter().enumerate() {
+            let mut at = corner;
+            let way = &mut taken.rims[which];
+            loop {
+                let next = (rim.iter().enumerate())
+                    .filter(|(_, r)| !r.is_empty())
+                    .flat_map(|(i, r)| {
+                        [
+                            (i, false, apart(at, r[0].a)),
+                            (i, true, apart(at, r[r.len() - 1].z)),
+                        ]
+                    })
+                    .min_by(|a, b| a.2.total_cmp(&b.2))
+                    .filter(|n| n.2 < SAME);
+                // None where two bends meet in a point: a closed corner.
+                let (i, from_its_end, _) = next.ok_or(Why::Closed)?;
+                let piece = &mut rim[i];
+                if from_its_end {
+                    *piece = turned(piece);
+                }
+                let s = piece[0];
+                let (p, q) = (local(s.a), local(s.z));
+                if at == corner && q.1 < p.1 - 0.2 * apart(p, q) {
+                    return Err(Why::Relief);
+                }
+                if from < 0.0 || q.1 >= from {
+                    let t = if s.b == 0.0 {
+                        (from - p.1) / (q.1 - p.1)
+                    } else {
+                        // Along an arc: halved until it is found.
+                        let (mut lo, mut hi) = (0.0, 1.0);
+                        for _ in 0..50 {
+                            let m = (lo + hi) / 2.0;
+                            if local(on_seg(&s, m)).1 < from {
+                                lo = m;
+                            } else {
+                                hi = m;
+                            }
+                        }
+                        hi
+                    };
+                    let steep = (q.1 - p.1) > 0.2 * apart(p, q);
+                    if (from < 0.0 && s.b != 0.0) || (s.b == 0.0 && !steep) {
+                        return Err(Why::Uneven);
+                    }
+                    let cut = on_seg(&s, t);
+                    if from > 0.0 {
+                        way.extend(along_seg(&s, t).into_iter().map(local));
+                    }
+                    piece[0] = Seg {
+                        a: cut,
+                        z: s.z,
+                        b: ((1.0 - t) * s.b.atan()).tan(),
+                    };
+                    if apart(cut, s.z) < 1e-9 {
+                        piece.remove(0);
+                    }
+                    taken.ends[which] = cut;
+                    break;
+                }
+                way.extend(along_seg(&s, 1.0).into_iter().map(local));
+                piece.remove(0);
+                at = s.z;
+            }
+        }
+        Ok(taken)
     }
 
     /// Away from the material, at a point of the face.
@@ -267,11 +585,27 @@ impl<'a> Sheet<'a> {
         straight && along(from) && along(to) && smooth
     }
 
-    /// All faces of the side `first` is on, each after one it hangs on.
+    /// All faces and folds of the side `first` is on, each after one it hangs on.
     fn side(&self, first: usize) -> Vec<usize> {
         let mut found = vec![first];
         let mut open = VecDeque::from([first]);
         while let Some(f) = open.pop_front() {
+            if let Some(fold) = f.checked_sub(self.body.faces.len()) {
+                for g in self.folds[fold].planes {
+                    if !found.contains(&g) {
+                        found.push(g);
+                        open.push_back(g);
+                    }
+                }
+                continue;
+            }
+            for (i, fold) in self.folds.iter().enumerate() {
+                let i = i + self.body.faces.len();
+                if fold.planes.contains(&f) && !found.contains(&i) {
+                    found.push(i);
+                    open.push_back(i);
+                }
+            }
             for e in self.body.faces[f].border.iter().flatten() {
                 for g in &self.beside[*e] {
                     if !found.contains(g) && self.goes_on(&self.body.edges[*e], f, *g) {
@@ -326,7 +660,9 @@ impl<'a> Sheet<'a> {
         let place: HashMap<usize, usize> = faces.iter().enumerate().map(|(i, f)| (*f, i)).collect();
         // An edge of two faces of this side is no rim.
         let mut seen: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for f in faces {
+        let many = self.body.faces.len();
+        let fold = |f: usize| f.checked_sub(many).map(|i| &self.folds[i]);
+        for f in faces.iter().filter(|f| **f < many) {
             for e in self.body.faces[*f].border.iter().flatten() {
                 seen.entry(*e).or_default().push(*f);
             }
@@ -334,6 +670,19 @@ impl<'a> Sheet<'a> {
         // Each face as a map of its own.
         let mut maps = vec![];
         for (i, f) in faces.iter().enumerate() {
+            if let Some(b) = fold(*f) {
+                maps.push(Map::Round(RoundMap {
+                    origin: b.origin,
+                    axis: b.axis,
+                    x: b.middle,
+                    y: cross(b.axis, b.middle),
+                    middle: 0.0,
+                    along: (f64::INFINITY, f64::NEG_INFINITY),
+                    round: (-b.half, b.half),
+                    up: b.out == away,
+                }));
+                continue;
+            }
             maps.push(match self.rounds.get(f) {
                 None if i == 0 => Map::Flat(View { ..*view }),
                 None => {
@@ -343,9 +692,22 @@ impl<'a> Sheet<'a> {
                 Some(r) => Map::Round(self.round_map(*f, r, r.out == away)?),
             });
         }
-        let mut out = vec![];
+        let mut out: Vec<Piece> = vec![];
         for (i, f) in faces.iter().enumerate() {
             let map = &maps[i];
+            if fold(*f).is_some() {
+                // Drawn once the flat pieces beside it are.
+                out.push(Piece {
+                    bend: None,
+                    rim: vec![],
+                    joints: vec![],
+                });
+                continue;
+            }
+            let folded = |e: usize| {
+                (faces.iter().filter_map(|g| fold(*g)))
+                    .any(|b| (0..2).any(|k| b.planes[k] == *f && b.edges[k] == e))
+            };
             let mut piece = Piece {
                 bend: None,
                 rim: vec![],
@@ -354,6 +716,9 @@ impl<'a> Sheet<'a> {
             for e in self.body.faces[*f].border.iter().flatten() {
                 let edge = &self.body.edges[*e];
                 let there = &seen[e];
+                if folded(*e) {
+                    continue;
+                }
                 if there.len() == 1 {
                     piece.rim.push(map.drawn(edge)?);
                 } else if let Some(g) = there.iter().find(|g| *g != f) {
@@ -366,21 +731,13 @@ impl<'a> Sheet<'a> {
                     return Err(Why::Closed);
                 }
             }
-            // It is laid against one that lies already.
-            piece.joints.sort_by_key(|j| j.0);
             if let (Map::Round(m), Some(r)) = (map, self.rounds.get(f)) {
-                let same = |(o, a): &(V3, V3)| {
-                    let d = off_axis(*o, r.origin, r.axis);
-                    dot(*a, r.axis).abs() > 1.0 - 1e-6 && dot(d, d).sqrt() < OFF
-                };
-                let axis = axes.iter().position(same).unwrap_or_else(|| {
-                    axes.push((r.origin, r.axis));
-                    axes.len() - 1
-                });
+                let axis = number(axes, r.origin, r.axis);
                 piece.bend = Some(Bend {
                     radius: (radii.iter())
                         .position(|k| (k - r.inner).abs() < OFF)
                         .ok_or(Why::Uneven)?,
+                    sharp: false,
                     axis,
                     up: m.up,
                     along: m.along,
@@ -388,6 +745,80 @@ impl<'a> Sheet<'a> {
                 });
             }
             out.push(piece);
+        }
+        for (i, f) in faces.iter().enumerate() {
+            let (Some(b), Map::Round(m)) = (fold(*f), &maps[i]) else {
+                continue;
+            };
+            let mut along = (f64::INFINITY, f64::NEG_INFINITY);
+            let mut tips: Vec<[P; 2]> = vec![];
+            for k in 0..2 {
+                let on = place[&b.planes[k]];
+                let edge = &self.body.edges[b.edges[k]];
+                let (a, z) = edge.start.zip(edge.end).ok_or(Why::Curved)?;
+                // Both edges run the same way.
+                let (a, z) = if dot(sub(z, a), b.axis) < 0.0 {
+                    (z, a)
+                } else {
+                    (a, z)
+                };
+                let there = &maps[on];
+                let into: V3 = {
+                    let [n, o] = [b.ends[k], b.ends[1 - k]];
+                    let c = dot(n, o);
+                    std::array::from_fn(|x| n[x] * c - o[x])
+                };
+                let (p, q) = (there.at(a), there.at(z));
+                let far = there.at(std::array::from_fn(|x| a[x] + into[x]));
+                let long = apart(p, far);
+                let inward = ((far.0 - p.0) / long, (far.1 - p.1) / long);
+                let taken = Sheet::take(&mut out[on].rim, p, q, inward, b.from)?;
+                let start = dot(sub(a, b.origin), b.axis);
+                let end = m.at(std::array::from_fn(|x| b.origin[x] + b.ends[k][x])).1;
+                // Towards the edge it goes on round the bend.
+                let bent = |(s, d): P| {
+                    let part = if b.from > 1e-6 { d / b.from } else { 1.0 };
+                    (start + s, end * (b.edge + (1.0 - b.edge) * part.min(1.0)))
+                };
+                let reach = |c: P| {
+                    let d = (c.0 - p.0, c.1 - p.1);
+                    let l = apart(p, q);
+                    start + (d.0 * (q.0 - p.0) + d.1 * (q.1 - p.1)) / l
+                };
+                let here = taken.ends.map(|c| (reach(c), end));
+                for way in &taken.rims {
+                    let way: Vec<P> = way.iter().map(|p| bent(*p)).collect();
+                    for p in &way {
+                        along = (along.0.min(p.0), along.1.max(p.0));
+                    }
+                    out[i].rim.push(lines(&way));
+                }
+                along = (along.0.min(here[0].0), along.1.max(here[1].0));
+                tips.push(if b.from < 0.0 {
+                    here
+                } else {
+                    [0, 1].map(|w| bent(taken.rims[w][0]))
+                });
+                out[i].joints.push((on, here, taken.ends));
+                out[on].joints.push((i, taken.ends, here));
+            }
+            for w in 0..2 {
+                out[i].rim.push(lines(&[tips[0][w], tips[1][w]]));
+            }
+            out[i].bend = Some(Bend {
+                radius: (radii.iter())
+                    .position(|k| (k - b.inner).abs() < OFF)
+                    .ok_or(Why::Uneven)?,
+                sharp: b.sharp,
+                axis: number(axes, b.origin, b.axis),
+                up: m.up,
+                along,
+                round: m.round,
+            });
+        }
+        // Each is laid against one that lies already.
+        for piece in &mut out {
+            piece.joints.sort_by_key(|j| j.0);
         }
         Ok(out)
     }
@@ -431,6 +862,58 @@ impl<'a> Sheet<'a> {
         }
         Ok(m)
     }
+}
+
+/// Which of the axes this one is.
+fn number(axes: &mut Vec<(V3, V3)>, origin: V3, axis: V3) -> usize {
+    let same = |(o, a): &(V3, V3)| {
+        let d = off_axis(*o, origin, axis);
+        dot(*a, axis).abs() > 1.0 - 1e-6 && dot(d, d).sqrt() < OFF
+    };
+    axes.iter().position(same).unwrap_or_else(|| {
+        axes.push((origin, axis));
+        axes.len() - 1
+    })
+}
+
+/// Straight pieces from point to point.
+fn lines(way: &[P]) -> Vec<Seg> {
+    (way.windows(2))
+        .filter(|w| apart(w[0], w[1]) > 1e-9)
+        .map(|w| Seg {
+            a: w[0],
+            z: w[1],
+            b: 0.0,
+        })
+        .collect()
+}
+
+/// A part of the way along a line or an arc, as a point.
+fn on_seg(s: &Seg, t: f64) -> P {
+    let (dx, dy) = (s.z.0 - s.a.0, s.z.1 - s.a.1);
+    if s.b == 0.0 {
+        return (s.a.0 + dx * t, s.a.1 + dy * t);
+    }
+    // The chord of the first part, turned from the whole one.
+    let half = 2.0 * s.b.atan();
+    let long = (half * t).sin() / half.sin();
+    let (sin, cos) = (half * (t - 1.0)).sin_cos();
+    (
+        s.a.0 + (dx * cos - dy * sin) * long,
+        s.a.1 + (dx * sin + dy * cos) * long,
+    )
+}
+
+/// Points along the first part of a piece, without its beginning.
+fn along_seg(s: &Seg, t: f64) -> Vec<P> {
+    let n = if s.b == 0.0 {
+        1
+    } else {
+        ((s.b.abs().atan() * 4.0 * t / 0.05).ceil() as usize).max(1)
+    };
+    (1..=n)
+        .map(|i| on_seg(s, t * i as f64 / n as f64))
+        .collect()
 }
 
 struct RoundMap {
@@ -663,24 +1146,50 @@ pub(crate) fn take_apart(body: &Body, mesh: &Solid) -> Result<Bent, Why> {
     flat.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut why = Why::None;
     for (first, _) in flat.into_iter().take(TRIES) {
-        match from_face(body, mesh, first) {
-            Ok(b) => return Ok(b),
-            Err(w) if why == Why::None => why = w,
-            Err(_) => {}
+        for sharp in SHARP {
+            match from_face(body, mesh, first, sharp) {
+                Ok(b) => return Ok(b),
+                Err((w, folded)) => {
+                    if why == Why::None {
+                        why = w;
+                    }
+                    if !folded {
+                        break;
+                    }
+                }
+            }
         }
     }
     Err(why)
 }
 
-fn from_face(body: &Body, mesh: &Solid, first: usize) -> Result<Bent, Why> {
-    let n = mesh.out(first).ok_or(Why::None)?;
+/// Without a flat form also whether there are sharp edges in it: another radius for them may do.
+fn from_face(body: &Body, mesh: &Solid, first: usize, sharp: f64) -> Result<Bent, (Why, bool)> {
+    let not = |w: Why| (w, false);
+    let n = mesh.out(first).ok_or(not(Why::None))?;
     let thickness = (mesh.thickness(first, n))
         .filter(|t| *t < THICK)
         .map(thousandth)
-        .ok_or(Why::None)?;
-    let sheet = Sheet::of(body, mesh, thickness).ok_or(Why::None)?;
+        .ok_or(not(Why::None))?;
+    let sheet = Sheet::of(body, mesh, thickness, sharp * thickness).ok_or(not(Why::None))?;
+    let edged = sheet.folds.iter().any(|f| f.sharp);
+    laid_from(&sheet, first, thickness).map_err(|w| (w, edged))
+}
+
+fn laid_from(sheet: &Sheet, first: usize, thickness: f64) -> Result<Bent, Why> {
+    let (body, mesh) = (sheet.body, sheet.mesh);
+    let many = body.faces.len();
     let front = sheet.side(first);
-    if !front.iter().any(|f| sheet.rounds.contains_key(f)) {
+    // Of each bend of a side: outwards, its inner radius, and whether that is only taken for it.
+    let bends = |side: &[usize]| -> Vec<(bool, f64, bool)> {
+        (side.iter())
+            .filter_map(|f| match f.checked_sub(many) {
+                Some(i) => Some(&sheet.folds[i]).map(|b| (b.out, b.inner, b.sharp)),
+                None => sheet.rounds.get(f).map(|r| (r.out, r.inner, false)),
+            })
+            .collect()
+    };
+    if bends(&front).is_empty() {
         return Err(Why::None);
     }
     let n = sheet.out(first, [0.0; 3]).ok_or(Why::None)?;
@@ -688,11 +1197,7 @@ fn from_face(body: &Body, mesh: &Solid, first: usize) -> Result<Bent, Why> {
     let other = sheet.opposite(first, &view, thickness).ok_or(Why::Uneven)?;
     let back = sheet.side(other);
     // Seen from the side most of it is bent towards.
-    let up = |side: &[usize]| {
-        (side.iter().filter_map(|f| sheet.rounds.get(f)))
-            .filter(|r| !r.out)
-            .count()
-    };
+    let up = |side: &[usize]| bends(side).iter().filter(|b| !b.0).count();
     let (front, back) = if up(&back) > up(&front) {
         (back, front)
     } else {
@@ -700,13 +1205,15 @@ fn from_face(body: &Body, mesh: &Solid, first: usize) -> Result<Bent, Why> {
     };
     let n = sheet.out(front[0], [0.0; 3]).ok_or(Why::None)?;
     let view = View::facing(n).ok_or(Why::None)?;
-    let mut radii: Vec<f64> = vec![];
-    for r in front.iter().filter_map(|f| sheet.rounds.get(f)) {
-        if !radii.iter().any(|k| (k - r.inner).abs() < OFF) {
-            radii.push(r.inner);
+    let mut known: Vec<(f64, bool)> = vec![];
+    for (_, r, sharp) in bends(&front) {
+        match known.iter_mut().find(|k| (k.0 - r).abs() < OFF) {
+            Some(k) => k.1 |= sharp,
+            None => known.push((r, sharp)),
         }
     }
-    radii.sort_by(f64::total_cmp);
+    known.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let radii: Vec<f64> = known.iter().map(|k| k.0).collect();
     let mut axes = vec![];
     let bent = Bent {
         thickness,
@@ -714,10 +1221,11 @@ fn from_face(body: &Body, mesh: &Solid, first: usize) -> Result<Bent, Why> {
             sheet.pieces(&front, &view, false, &radii, &mut axes)?,
             sheet.pieces(&back, &view, true, &radii, &mut axes)?,
         ],
-        radii: (radii.iter())
-            .map(|r| Radius {
+        radii: (known.iter())
+            .map(|(r, sharp)| Radius {
                 r: thousandth(*r),
                 k: k_factor(*r, thickness),
+                sharp: *sharp,
             })
             .collect(),
     };
@@ -726,17 +1234,29 @@ fn from_face(body: &Body, mesh: &Solid, first: usize) -> Result<Bent, Why> {
     let area =
         |s: &Shape| s.outer.area().abs() - s.holes.iter().map(|h| h.area().abs()).sum::<f64>();
     let [a, b] = [bent.side(0, &half)?.0, bent.side(1, &half)?.0];
-    let held = (area(&a) + area(&b)) / 2.0 * thickness;
-    let off = (held / mesh.volume() - 1.0).abs();
+    // Where the rim is rounded or slanted the two sides differ, and the model lies between them.
+    let (lo, hi) = (area(&a).min(area(&b)), area(&a).max(area(&b)));
+    let more: f64 = (front.iter().chain(&back))
+        .filter_map(|f| f.checked_sub(many))
+        .map(|i| sheet.folds[i].more)
+        .sum::<f64>()
+        / 2.0;
+    let whole = (mesh.volume() - more) / thickness;
+    let off = (whole - whole.clamp(lo, hi)).abs() / whole;
     let flat = bent.flat(&half, Mark::None)?;
     // Faces that touch neither side: pockets have some, and what was left out.
     let beyond = || {
-        (0..body.faces.len()).any(|f| {
-            !front.contains(&f)
-                && !back.contains(&f)
+        let on: Vec<usize> = (front.iter().chain(&back))
+            .filter_map(|f| match f.checked_sub(many) {
+                Some(i) => sheet.folds[i].face,
+                None => Some(*f),
+            })
+            .collect();
+        (0..many).any(|f| {
+            !on.contains(&f)
                 && !(body.faces[f].border.iter().flatten())
                     .flat_map(|e| &sheet.beside[*e])
-                    .any(|g| front.contains(g) || back.contains(g))
+                    .any(|g| on.contains(g))
         })
     };
     let odd = off > 0.03 || (off > 0.004 && !flat.pockets && !flat.slanted && beyond());
@@ -797,6 +1317,7 @@ impl Place {
 struct Strip {
     axis: usize,
     radius: usize,
+    sharp: bool,
     up: bool,
     /// Along the line.
     way: P,
@@ -860,8 +1381,9 @@ impl Bent {
                         z: at(s.z),
                         b: s.b,
                     })
-                    .collect()
+                    .collect::<Vec<Seg>>()
             })
+            .filter(|r| !r.is_empty())
             .collect();
         let (contours, open) = join(rims, SAME);
         if !open.is_empty() || contours.is_empty() {
@@ -1008,6 +1530,7 @@ impl Bent {
                 out.push(Strip {
                     axis: b.axis,
                     radius: b.radius,
+                    sharp: b.sharp,
                     up: b.up,
                     way: straightened((places[i].c, places[i].s)),
                     along: vec![],
@@ -1065,6 +1588,7 @@ impl Bent {
             width,
             angle: (width / self.fibre(s.radius, k)).to_degrees(),
             radius: self.radii[s.radius].r,
+            sharp: s.sharp,
             up: s.up,
             marked: false,
         }

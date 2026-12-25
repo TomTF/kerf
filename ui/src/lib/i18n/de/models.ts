@@ -57,9 +57,10 @@ export const models = {
       slanted: 'Schräge oder runde Kanten werden gerade geschnitten.',
       unread: 'Eine Kurve war nicht lesbar. Der Rand ist aus geraden Stücken angenähert.',
       noPattern: 'Die Abwicklung dieses Blechteils fehlt. Hier geht nur eine Seite, so wie sie steht.',
-      bentUneven: 'Nicht abwickelbar: ungleich dick, runde Kanten, oder es hängt etwas daran.',
+      bentUneven: 'Nicht abwickelbar: ungleich dick, beidseitig runde Kanten, oder es hängt etwas daran.',
       bentClosed: 'Nicht abwickelbar: rundum geschlossen. Ein Spalt im CAD-Modell hilft.',
       bentOverlap: 'Nicht abwickelbar: Flach läge es doppelt übereinander.',
+      bentRelief: 'Nicht abwickelbar: Neben der Biegung fehlt im CAD-Modell ein Einschnitt.',
       bentCurved: 'Nicht abwickelbar: in zwei Richtungen gewölbt.',
     },
     bends: (n: number) => (n === 1 ? '1 Biegung' : `${n} Biegungen`),
@@ -75,6 +76,9 @@ export const models = {
       /** What a protractor shows at the finished part. */
       between: (deg: string) => `Winkel am fertigen Teil ${deg}°`,
       inner: (r: string) => `innen R\u00a0${r}`,
+      /** The model has no bend there, only an edge. */
+      sharp: (bends: string) => (bends ? `Biegung ${bends}: im Modell scharf, R angenommen.` : 'Radius angenommen, im Modell ist es scharf.'),
+      tight: 'Ein Schenkel ist sehr kurz, darum ist der Radius eng angenommen.',
       k: 'Biegefaktor K',
       kFor: (r: string) => `Biegefaktor K, R\u00a0${r}`,
       from: {

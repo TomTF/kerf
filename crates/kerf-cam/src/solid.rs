@@ -66,6 +66,8 @@ pub enum Note {
     BentClosed,
     /// ... it would overlap itself flat, ...
     BentOverlap,
+    /// ... without a relief cut beside a flange, ...
+    BentRelief,
     /// ... or curved in two directions.
     BentCurved,
 }
@@ -895,6 +897,7 @@ pub fn part(body: &Body) -> StudioPart {
                         unfold::Why::Uneven => Some(Note::BentUneven),
                         unfold::Why::Closed => Some(Note::BentClosed),
                         unfold::Why::Overlap => Some(Note::BentOverlap),
+                        unfold::Why::Relief => Some(Note::BentRelief),
                         unfold::Why::Curved => Some(Note::BentCurved),
                         unfold::Why::None if missing => Some(Note::NoPattern),
                         unfold::Why::None => None,
