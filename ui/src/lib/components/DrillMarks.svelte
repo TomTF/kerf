@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from './Button.svelte';
-  import { drillMarks } from '../drill-marks.svelte';
+  import { drillMarks, drillText } from '../drill-marks.svelte';
   import { dotSeconds } from '../drill-marks';
   import { dataName, m } from '../i18n/i18n.svelte';
   import { hasLaser } from '../machine-limits';
@@ -15,7 +15,7 @@
    * there is a choice (a laser offset). Hints stand where they apply: cartridge and current back
    * in the done state. Hangs under the row, indented with a line at the left, no box (rule 1).
    */
-  const t = $derived(m().machine.drills);
+  const t = $derived(drillText());
   const n = $derived(drillMarks.points.length);
   /** Under a minute in seconds ("etwa 10 s"), else minutes. */
   const clock = (s: number) => (s < 60 ? `${Math.round(s)}\u00a0s` : `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}\u00a0min`);

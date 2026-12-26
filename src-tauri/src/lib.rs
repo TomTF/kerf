@@ -3,6 +3,7 @@
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
+//! Parts from Onshape are fetched in `onshape.rs`, each time the operator asks for some.
 //! A page for the phone is served in the own network by `phone.rs`, for photos and words only.
 //! `dictate.rs` opens the voice typing of Windows for a text field.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
@@ -11,7 +12,9 @@
 mod ai;
 mod dictate;
 mod fonts;
+mod kept;
 mod machine;
+mod onshape;
 mod phone;
 mod thc;
 
@@ -52,6 +55,14 @@ pub fn run() {
             ai::ai_remove_key,
             ai::ai_ask,
             ai::ai_cancel,
+            onshape::onshape_key,
+            onshape::onshape_connect,
+            onshape::onshape_forget,
+            onshape::onshape_documents,
+            onshape::onshape_tabs,
+            onshape::onshape_studio,
+            onshape::onshape_sketches,
+            onshape::onshape_picture,
             phone::phone_link,
             phone::phone_resume,
             phone::phone_hide,

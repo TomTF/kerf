@@ -755,6 +755,18 @@ export const machine = {
       keyDone: 'gekörnt',
       keyMarked: 'markiert',
       keyNext: 'nächster',
+      /** The same for the dots on the bend lines of a sheet laid flat. */
+      bends: {
+        name: 'Biegepunkte markieren',
+        closedAsk: 'Biegepunkte?',
+        closedGo: 'Biegepunkte markieren ›',
+        closedDone: 'Biegepunkte mit Plasma markiert ›',
+        needLaser: 'Zum Zeigen der Biegepunkte erst den Laserversatz eintragen,',
+        moved: 'Das Blech danach nicht mehr verschieben.',
+        marking: 'Biegepunkte werden markiert …',
+        allShown: (n: number) => `Alle ${n} Biegepunkte gezeigt.`,
+        keyDrill: (_dia: string): string => 'Biegepunkt',
+      },
     },
     /** machine.error when the backend reports the link closed. */
     lost: (why: string) => `Verbindung getrennt: ${why}`,

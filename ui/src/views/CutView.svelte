@@ -387,6 +387,7 @@
         selected={plate.selected}
         clashes={plate.clashes}
         paths={showPaths ? (planned?.toolpaths ?? null) : null}
+        dots={plate.holes ? [] : plate.bendPoints}
         {focus}
         disabled={job.busy}
         used={plate.used}
@@ -587,6 +588,7 @@
           {/if}
         {/if}
       {/if}
+      {#if !plate.holes && plate.bendPoints.length}<p class="muted">{t.material.bendHint(plate.bendPoints.length)}</p>{/if}
     </Card>
 
     {#if holes}

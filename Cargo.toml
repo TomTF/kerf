@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kerf-ai", "crates/kerf-phone", "crates/kerf-i18n", "crates/kerf-fluidnc", "crates/kerf-sim", "crates/kerf-thc", "crates/kerf-cam", "crates/kerf-wasm", "src-tauri"]
+members = ["crates/kerf-ai", "crates/kerf-onshape", "crates/kerf-step", "crates/kerf-phone", "crates/kerf-i18n", "crates/kerf-fluidnc", "crates/kerf-sim", "crates/kerf-thc", "crates/kerf-cam", "crates/kerf-wasm", "src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -23,6 +23,8 @@ kerf-fluidnc = { path = "crates/kerf-fluidnc" }
 kerf-sim = { path = "crates/kerf-sim" }
 kerf-thc = { path = "crates/kerf-thc" }
 kerf-ai = { path = "crates/kerf-ai" }
+kerf-onshape = { path = "crates/kerf-onshape" }
+kerf-step = { path = "crates/kerf-step" }
 kerf-phone = { path = "crates/kerf-phone" }
 kerf-cam = { path = "crates/kerf-cam" }
 

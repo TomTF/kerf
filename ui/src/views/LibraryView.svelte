@@ -1,4 +1,6 @@
 <script lang="ts">
+  import BendDrawing from '../lib/components/BendDrawing.svelte';
+  import BendList from '../lib/components/BendList.svelte';
   import Button from '../lib/components/Button.svelte';
   import Card from '../lib/components/Card.svelte';
   import ConfirmBox from '../lib/components/ConfirmBox.svelte';
@@ -9,10 +11,12 @@
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
+  import { sameSheet } from '../lib/models/names';
   import { cam } from '../lib/cam/wasm';
-  import { editItem, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
+  import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { m } from '../lib/i18n/i18n.svelte';
+  import { num } from '../lib/i18n/format';
 
   let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
 
@@ -35,6 +39,25 @@
     const s = i.source?.kind === 'sketch' ? i.source.sketch : null;
     return s?.holes && i.template.kind === 'custom' ? storedPattern(i.name, i.template.shape, s) : null;
   }
+
+  /** A bent sheet laid flat keeps its bends. */
+  const bentOf = (i: LibraryItem) => (i.template.kind === 'custom' ? (i.template.bent ?? null) : null);
+
+  /** An outline and a sketch say nothing about the sheet they are for. */
+  const hasThickness = (cut: string) => cut === 'flat' || cut === 'unfold' || cut.startsWith('face:');
+
+  /** Of a part of a 3D model (mm); null if it is not known, undefined of everything else. */
+  const thick = $derived.by(() => {
+    const s = sel?.source;
+    if (s?.kind === 'dxf') return s.thickness;
+    return s?.kind === 'onshape' && hasThickness(s.cut) ? s.thickness : undefined;
+  });
+  /** Made for another sheet than the one set in Schneiden, as in Zeichnen. */
+  const wrongSheet = $derived.by(() => {
+    if (thick === undefined) return null;
+    if (thick === null) return m().models.unknown;
+    return sameSheet(thick, plate.thickness) ? null : m().models.wrongSheet(fmt(thick), fmt(plate.thickness));
+  });
 
   function kindName(i: LibraryItem): string {
     if (holesOf(i)) return t.kind.holes;
@@ -114,11 +137,14 @@
         {#each library.items as i (i.id)}
           {@const v = view(i)}
           {@const hp = holesOf(i)}
+          {@const bent = bentOf(i)}
           <li>
             <button type="button" class="tile" class:sel={sel?.id === i.id} aria-pressed={sel?.id === i.id} onclick={() => pick(i)}>
               {#if hp}
                 <span class="pic"><HolePicture pattern={hp} /></span>
                 <span class="mark">{t.kind.holes}</span>
+              {:else if v && bent && i.template.kind === 'custom'}
+                <span class="pic"><BendDrawing shape={i.template.shape} info={bent} /></span>
               {:else if v}
                 <svg viewBox={v.box} aria-hidden="true"><path d={v.d} transform="scale(1 -1)" /></svg>
               {:else}
@@ -136,29 +162,35 @@
   {#if sel}
     {@const v = view(sel)}
     {@const hp = holesOf(sel)}
+    {@const bent = bentOf(sel)}
     <Card title={sel.name} name>
       <div class="preview">
         {#if hp}
           <div class="pic"><HolePicture pattern={hp} labels /></div>
+        {:else if v && bent && sel.template.kind === 'custom'}
+          <div class="pic bent"><BendDrawing shape={sel.template.shape} info={bent} measures label="{sel.name} {templateSize(sel.template)} mm" /></div>
         {:else if v}
           <svg viewBox={v.box} role="img" aria-label="{sel.name} {templateSize(sel.template)} mm"><path d={v.d} transform="scale(1 -1)" /></svg>
         {:else}
           <p class="broken">{t.brokenLong}</p>
         {/if}
       </div>
-      <dl>
+      <dl class:short={!!bent}>
         <dt>{t.type}</dt><dd>{kindName(sel)}</dd>
         <dt>{t.size}</dt><dd class="mono">{templateSize(sel.template)} mm</dd>
         {#if sel.source?.kind === 'text' && sel.source.text.fontName}<dt>{t.font}</dt><dd>{sel.source.text.fontName}</dd>{/if}
         {#if v}<dt>{t.holes}</dt><dd class="mono">{v.holes}</dd>{/if}
+        {#if thick !== undefined}<dt>{m().models.thickness}</dt><dd class="mono">{thick === null ? '?' : `${fmt(thick)} mm`}</dd>{/if}
+        {#each bent?.k ?? [] as k (k.r)}<dt>{bent!.k.length > 1 ? m().models.bend.kFor(fmt(k.r)) : m().models.bend.k}</dt><dd>{m().models.bend.kept(num(k.k, 2), k.from)}</dd>{/each}
         <dt>{t.saved}</dt><dd>{date(sel.saved)}</dd>
       </dl>
+      {#if bent}<div class="bends"><BendList info={bent} /></div>{/if}
       {#if hp}
         <p class="muted">{t.holesNote}</p>
         <Button variant="primary" size="l" onclick={add}>{t.toCut}</Button>
       {:else}
         <NumberField label={t.count} value={count} unit="" min={1} max={200} int onchange={(n) => (count = n)} />
-        <Button variant="primary" size="l" disabled={!v} onclick={add}>{t.toSheet}</Button>
+        <Button variant="primary" size="l" stacked disabled={!v} state={wrongSheet ? 'open' : 'ready'} why={wrongSheet} warns onclick={add}>{t.toSheet}</Button>
       {/if}
       {#if replacing}
         <ConfirmBox label={replacing} oncancel={() => (replacing = null)}>
@@ -170,12 +202,14 @@
         </ConfirmBox>
       {:else}
         <div class="pair">
-          <Button disabled={!editable(sel)} onclick={edit}>{t.edit}</Button>
+          <Button disabled={!editable(sel)} onclick={edit}>{sel.source?.kind === 'onshape' ? m().onshape.fetch : t.edit}</Button>
           <Button onclick={remove}>{t.remove}</Button>
         </div>
       {/if}
       {#if sel.source?.kind === 'dxf'}
         <p class="muted">{t.dxfNote(sel.source.file)}</p>
+      {:else if sel.source?.kind === 'onshape'}
+        <p class="muted">{(editable(sel) ? m().onshape.note : sel.source.from.at.kind === 'w' ? m().onshape.noteAway : m().onshape.noteVersion)(sel.source.from.title || sel.source.from.name)}</p>
       {:else if !editable(sel)}
         <p class="muted">{t.notEditable}</p>
       {/if}
@@ -239,6 +273,19 @@
   }
   .preview .pic {
     height: 200px;
+  }
+  .preview .pic.bent {
+    height: 240px;
+  }
+  @media (max-height: 740px) {
+    .preview .pic.bent {
+      height: 170px;
+    }
+    /* Kind and date of a bent sheet: its bends say more. */
+    .short > :is(dt, dd):first-of-type,
+    .short > :is(dt, dd):last-of-type {
+      display: none;
+    }
   }
   .pic :global(svg) {
     margin: 0;

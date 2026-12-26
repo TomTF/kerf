@@ -4,15 +4,21 @@
  * `(Start hole 1: X120 Y45)`. The start confirmation asks for them to be drilled.
  */
 const LINE = /^\((?:Startbohrung|Start hole) \d+: X(-?[\d.,]+) Y(-?[\d.,]+)\)$/;
+/** Dots on the bend lines of a sheet, listed the same way: `(Biegepunkt 1: X50 Y25,5)`. */
+const BEND = /^\((?:Biegepunkt|Bend point) \d+: X(-?[\d.,]+) Y(-?[\d.,]+)\)$/;
 
 /** The start holes listed in the header of `lines`, in their order (work mm). */
-export function startHoles(lines: readonly string[]): [number, number][] {
+export const startHoles = (lines: readonly string[]) => listed(lines, LINE);
+/** The places on bend lines to be marked before the cut, likewise. */
+export const bendPoints = (lines: readonly string[]) => listed(lines, BEND);
+
+function listed(lines: readonly string[], what: RegExp): [number, number][] {
   const out: [number, number][] = [];
   for (const raw of lines) {
     const l = raw.trim();
     // The header ends at the first machine line.
     if (l !== '' && l !== '%' && !l.startsWith('(')) break;
-    const hit = LINE.exec(l);
+    const hit = what.exec(l);
     if (hit) out.push([Number(hit[1]!.replace(',', '.')), Number(hit[2]!.replace(',', '.'))]);
   }
   return out;

@@ -407,6 +407,12 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             )
         );
     }
+    // Marked before the cut, by plasma or by hand: "Biegepunkte markieren" reads them.
+    for (k, p) in o.bend_points.iter().enumerate() {
+        let name = l.pick("Biegepunkt", "Bend point");
+        let (n, x, y) = (k + 1, dec(l, p.0), dec(l, p.1));
+        let _ = writeln!(g, "({name} {n}: X{x} Y{y})");
+    }
     let probe_from = o.probe_from();
     let probe_to = -(cut.thickness + PROBE_BELOW).min(PROBE_MAX);
     let (from, to, travel) = (dec(l, probe_from), dec(l, probe_to), dec(l, o.probe_offset));
@@ -726,6 +732,32 @@ mod tests {
         assert!(g.contains("G3 ") || g.contains("G2 "));
         assert!(g.contains("(Kontur 2/2 - Ring: Aussenkontur)"));
         assert!(g.trim_end().ends_with("M30\n%"));
+    }
+
+    #[test]
+    fn lists_bend_points() {
+        let cut = builtin().into_iter().find(|c| c.thickness == 3.0).unwrap();
+        let parts = [Placement {
+            shape: Template::Circle { d: 80.0 }.shape().unwrap(),
+            x: 20.0,
+            y: 20.0,
+            rot: 0.0,
+            name: String::new(),
+        }];
+        let with = |lang| {
+            let o = CamOptions {
+                lang,
+                bend_points: vec![(50.0, 25.5), (50.0, 90.0)],
+                ..CamOptions::default()
+            };
+            program("Test", &plan(&parts, &cut, &o), &cut, &o).unwrap()
+        };
+        let de = with(crate::Lang::De);
+        assert!(
+            de.contains("\n(Biegepunkt 1: X50 Y25,5)\n(Biegepunkt 2: X50 Y90)\n"),
+            "{de}"
+        );
+        assert!(with(crate::Lang::En).contains("\n(Bend point 1: X50 Y25.5)\n"));
     }
 
     #[test]

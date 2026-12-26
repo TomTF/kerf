@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isEdgeStart, startHoles } from './start-holes';
+import { bendPoints, isEdgeStart, startHoles } from './start-holes';
 
 describe('start holes in the program header', () => {
   it('reads them in German and English, decimal comma or point', () => {
@@ -15,6 +15,12 @@ describe('start holes in the program header', () => {
     expect(isEdgeStart(['%', '(Vorschub 170 mm/min, Schnitthoehe 1,5 mm, kein Einstechen: Anschnitt an der Blechkante, Wartezeit 1,5 s)', 'G17'])).toBe(true);
     expect(isEdgeStart(['(Feed 170 mm/min, cut height 1.5 mm, no pierce: edge start, wait 1.5 s)'])).toBe(true);
     expect(isEdgeStart(['(Kerf Baustahl 3 mm)', 'G17', '(kein Einstechen: Anschnitt an der Blechkante)'])).toBe(false);
+  });
+
+  it('lists the dots on bend lines apart from them', () => {
+    const both = ['(Startbohrung 1: X1 Y2)', '(Biegepunkt 1: X50 Y25,5)', '(Bend point 2: X50 Y-3.5)', 'G17', '(Biegepunkt 3: X1 Y1)'];
+    expect(startHoles(both)).toEqual([[1, 2]]);
+    expect(bendPoints(both)).toEqual([[50, 25.5], [50, -3.5]]);
   });
 
   it('stops at the first machine line: a comment in the body is no start hole', () => {

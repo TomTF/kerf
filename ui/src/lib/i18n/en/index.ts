@@ -29,6 +29,8 @@ import { machine } from './machine';
 import { cut } from './cut';
 import { draw } from './draw';
 import { assist } from './assist';
+import { models } from './models';
+import { onshape } from './onshape';
 
 export const en: Messages = {
   ...job,
@@ -36,6 +38,8 @@ export const en: Messages = {
   ...cut,
   ...draw,
   ...assist,
+  ...models,
+  ...onshape,
   common: {
     cancel: 'Cancel',
     apply: 'Apply',
@@ -76,6 +80,7 @@ export const en: Messages = {
       theme: { title: 'Appearance', text: 'The colours of the app on this device. Holds at once, also while a job runs.' },
       language: { title: 'Language', text: 'Holds at once, also for the comments in the G-code.' },
       assist: { title: 'AI support', text: 'Draws proposals from your description. Never moves the machine.' },
+      interfaces: { title: 'Interfaces', text: 'Programs Kerf fetches parts from.' },
     },
     none: 'Not fitted',
     noOffset: 'Offset missing',

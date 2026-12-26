@@ -364,6 +364,29 @@ impl Contour {
     }
 }
 
+/// A contour many points are held against: what [`Contour::contains`] works out each time is here
+/// once.
+pub struct Inside {
+    line: Polyline<f64>,
+    bbox: BBox,
+}
+
+impl Inside {
+    pub fn of(c: &Contour) -> Self {
+        Self {
+            line: c.to_pline(),
+            bbox: c.bbox(),
+        }
+    }
+    pub fn holds(&self, p: (f64, f64)) -> bool {
+        self.bbox.holds(p)
+            && self
+                .line
+                .winding_number(cavalier_contours::core::math::Vector2::new(p.0, p.1))
+                != 0
+    }
+}
+
 /// The point of the segment from `a` to `b` (line or arc by `a`'s bulge) nearest to `p`: its
 /// parameter 0..1 along the segment and the distance.
 pub fn segment_nearest(a: Vertex, b: Vertex, p: (f64, f64)) -> (f64, f64) {

@@ -160,6 +160,77 @@ pub fn import_svg(text: &str, scale: f64, choice: &str) -> String {
     })
 }
 
+fn answer(out: Result<Value, String>) -> String {
+    out.unwrap_or_else(|e| json!({ "error": e })).to_string()
+}
+
+/// The parts of a Part Studio and what can be cut of each, from Onshape's answers
+/// `{ parts, bodies, flat, mesh }`: `{ parts }`. For the stand-in of Onshape; the app has its core
+/// read the real ones.
+#[wasm_bindgen(js_name = importStudio)]
+pub fn import_studio(input: &str) -> String {
+    answer(kerf_onshape::read::model(input).map(|m| json!({ "parts": m.parts() })))
+}
+
+/// The parts in a STEP file and what can be cut of each: `{ parts }`. One without a name in it goes
+/// by `name`.
+#[wasm_bindgen(js_name = importStep)]
+pub fn import_step(text: &str, name: &str) -> String {
+    use kerf_step::Trouble;
+    let why = |t| match t {
+        Trouble::Other => kerf_i18n::pick(
+            "Das ist keine STEP-Datei, oder sie ist beschädigt.",
+            "This is not a STEP file, or it is damaged.",
+        ),
+        Trouble::Empty => kerf_i18n::pick(
+            "In der Datei ist kein 3D-Teil.",
+            "There is no 3D part in the file.",
+        ),
+    };
+    answer(
+        kerf_step::model(text)
+            .map(|mut m| {
+                for b in m.bodies.iter_mut().filter(|b| b.name.is_empty()) {
+                    b.name = name.into();
+                }
+                json!({ "parts": m.parts() })
+            })
+            .map_err(|t| why(t).to_string()),
+    )
+}
+
+/// A bent sheet laid flat: `{ bent, k: [one for each radius], mark }` → its shape, bend lines and
+/// distances, or an error where it would overlap itself with these K.
+#[wasm_bindgen(js_name = unfoldSheet)]
+pub fn unfold_sheet(input: &str) -> String {
+    #[derive(Deserialize)]
+    struct Input {
+        bent: kerf_cam::unfold::Bent,
+        k: Vec<f64>,
+        #[serde(default)]
+        mark: kerf_cam::unfold::Mark,
+    }
+    run(input, |i: Input| {
+        i.bent.flat(&i.k, i.mark).map(|f| json!(f)).map_err(|_| {
+            kerf_i18n::pick(
+                "Mit diesem Biegefaktor überdeckt sich das flache Blech.",
+                "With this K factor the flat sheet overlaps itself.",
+            )
+            .to_string()
+        })
+    })
+}
+
+/// The sketches of a Part Studio, from Onshape's answer: `{ sketches }`.
+#[wasm_bindgen(js_name = importSketches)]
+pub fn import_sketches(input: &str) -> String {
+    run(input, |v: Value| {
+        let all = kerf_onshape::read::sketches(&v);
+        let cut: Vec<_> = all.iter().filter_map(kerf_cam::sketches::read).collect();
+        Ok(json!({ "sketches": cut }))
+    })
+}
+
 /// Parts from sketch segments `[{a, z, b}]`: `{ parts, warnings, unit }`.
 #[wasm_bindgen(js_name = sketchShapes)]
 pub fn sketch_shapes(input: &str) -> String {

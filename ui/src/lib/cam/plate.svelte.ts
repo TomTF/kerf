@@ -437,6 +437,21 @@ class Plate {
     this.save();
   }
 
+  /** Dots on the bend lines of the parts, to be marked before the cut (sheet mm). */
+  bendPoints = $derived.by((): [number, number][] => {
+    if (!this.ready) return [];
+    return this.parts.flatMap((p) => {
+      const t = p.template;
+      if (t.kind !== 'custom' || !t.bent?.dots.length || this.broken.has(p.id)) return [];
+      // Turned and moved with the part: as holes, whose two corners lie at either side of the dot.
+      const holes = t.bent.dots.map(([x, y]) => ({ verts: [{ x: x - 1, y, b: 1 }, { x: x + 1, y, b: 1 }] }));
+      return cam.placed({ shape: { outer: t.shape.outer, holes }, x: p.x, y: p.y, rot: p.rot, name: '' }).holes.map((h): [number, number] => {
+        const b = contourBox(h);
+        return [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2];
+      });
+    });
+  });
+
   /** A part on the sheet has holes or inner shapes (the choice for a thick sheet matters). */
   partsHaveHoles = $derived([...this.placed.values()].some((s) => s.holes.length > 0));
 
@@ -451,7 +466,7 @@ class Plate {
         cut: this.cut,
         // Not part of the stored options or the fingerprint: a switch changes no sheet. The
         // program zero of a hole pattern is its reference point (see holePlacement).
-        options: { ...this.options, lang, machine: camMachine(), ...(holes ? { holesOnly: true } : {}), ...this.#edge(!!holes) },
+        options: { ...this.options, lang, machine: camMachine(), ...(!holes && this.bendPoints.length ? { bendPoints: this.bendPoints } : {}), ...(holes ? { holesOnly: true } : {}), ...this.#edge(!!holes) },
       });
     } catch (e) {
       return { error: e instanceof CamError ? e.message : String(e) };

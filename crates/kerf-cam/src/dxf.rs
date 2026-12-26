@@ -8,10 +8,10 @@
 
 use crate::Shape;
 use crate::ends::{Choice, Closes, Rest, Ring, close_up, mend};
-use crate::geom::{Contour, Vertex};
+use crate::geom::{Contour, Inside, Vertex};
 use kerf_i18n::pick;
-use serde::Serialize;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::PI;
 
 /// A part found in the drawing: the shape moved so its box starts at (0, 0), and where it was.
@@ -152,7 +152,7 @@ fn sections<'a>(p: &[Pair<'a>]) -> (Option<i64>, Vec<Entity<'a>>) {
 }
 
 /// A segment between two points; `b` is the bulge (0 = line).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct Seg {
     pub a: (f64, f64),
     pub z: (f64, f64),
@@ -369,7 +369,7 @@ fn read_entity(e: &Entity, polyline: Option<&mut Vec<Vertex>>, f: &mut Found) {
 }
 
 /// Points along a NURBS curve, dense enough for plasma (CHORD tolerance on typical sizes).
-fn nurbs(
+pub(crate) fn nurbs(
     p: usize,
     knots: &[f64],
     weights: &[f64],
@@ -389,38 +389,49 @@ fn nurbs(
     (0..=n)
         .map(|k| {
             let u = u0 + (u1 - u0) * k as f64 / n as f64;
-            // Knot span.
-            let mut span = p;
-            while span < ctrl.len() - 1 && u >= knots[span + 1] {
-                span += 1;
-            }
-            // de Boor in homogeneous coordinates.
-            let mut d: Vec<(f64, f64, f64)> = (0..=p)
-                .map(|j| {
-                    let i = span + j - p;
-                    let (x, y) = ctrl[i];
-                    (x * w(i), y * w(i), w(i))
-                })
-                .collect();
-            for r in 1..=p {
-                for j in (r..=p).rev() {
-                    let i = span + j - p;
-                    let den = knots[i + p + 1 - r] - knots[i];
-                    let a = if den == 0.0 {
-                        0.0
-                    } else {
-                        (u - knots[i]) / den
-                    };
-                    d[j] = (
-                        (1.0 - a) * d[j - 1].0 + a * d[j].0,
-                        (1.0 - a) * d[j - 1].1 + a * d[j].1,
-                        (1.0 - a) * d[j - 1].2 + a * d[j].2,
-                    );
-                }
-            }
-            (d[p].0 / d[p].2, d[p].1 / d[p].2)
+            let [x, y] = nurbs_at(p, knots, w, |i| [ctrl[i].0, ctrl[i].1], ctrl.len(), u);
+            (x, y)
         })
         .collect()
+}
+
+/// The point at `u` of a spline of degree `p` with `n` control points.
+pub(crate) fn nurbs_at<const D: usize>(
+    p: usize,
+    knots: &[f64],
+    w: impl Fn(usize) -> f64,
+    ctrl: impl Fn(usize) -> [f64; D],
+    n: usize,
+    u: f64,
+) -> [f64; D] {
+    let mut span = p;
+    while span < n - 1 && u >= knots[span + 1] {
+        span += 1;
+    }
+    // de Boor in homogeneous coordinates.
+    let mut d: Vec<([f64; D], f64)> = (0..=p)
+        .map(|j| {
+            let i = span + j - p;
+            (ctrl(i).map(|c| c * w(i)), w(i))
+        })
+        .collect();
+    for r in 1..=p {
+        for j in (r..=p).rev() {
+            let i = span + j - p;
+            let den = knots[i + p + 1 - r] - knots[i];
+            let a = if den == 0.0 {
+                0.0
+            } else {
+                (u - knots[i]) / den
+            };
+            let (from, to) = (d[j - 1], d[j]);
+            d[j] = (
+                std::array::from_fn(|k| (1.0 - a) * from.0[k] + a * to.0[k]),
+                (1.0 - a) * from.1 + a * to.1,
+            );
+        }
+    }
+    d[p].0.map(|c| c / d[p].1)
 }
 
 /// The same way from the other end.
@@ -436,10 +447,89 @@ pub(crate) fn turned(piece: &[Seg]) -> Vec<Seg> {
         .collect()
 }
 
+/// Numbers that are none to be sorted by: there are no contours without an area.
+#[derive(PartialEq)]
+struct Ordered(f64);
+impl Eq for Ordered {}
+impl Ord for Ordered {
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&o.0)
+    }
+}
+impl PartialOrd for Ordered {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+/// Pieces still to be joined, found by where they end.
+struct Loose {
+    tol: f64,
+    /// With the number under which `ends` has them.
+    pieces: Vec<(usize, Vec<Seg>)>,
+    /// Where each is in `pieces`, once taken nowhere.
+    place: Vec<Option<usize>>,
+    ends: HashMap<(i64, i64), Vec<(usize, bool)>>,
+}
+
+impl Loose {
+    fn of(pieces: Vec<Vec<Seg>>, tol: f64) -> Loose {
+        let mut l = Loose {
+            tol,
+            place: (0..pieces.len()).map(Some).collect(),
+            pieces: pieces.into_iter().enumerate().collect(),
+            ends: HashMap::new(),
+        };
+        for (id, p) in &l.pieces {
+            for (at, last) in [(p[0].a, false), (p[p.len() - 1].z, true)] {
+                l.ends.entry(l.cell(at)).or_default().push((*id, last));
+            }
+        }
+        l
+    }
+    fn cell(&self, p: (f64, f64)) -> (i64, i64) {
+        let size = self.tol.max(1e-6);
+        ((p.0 / size).floor() as i64, (p.1 / size).floor() as i64)
+    }
+    fn pop(&mut self) -> Option<Vec<Seg>> {
+        let last = self.pieces.len().checked_sub(1)?;
+        Some(self.take(last))
+    }
+    fn take(&mut self, k: usize) -> Vec<Seg> {
+        let (id, p) = self.pieces.swap_remove(k);
+        self.place[id] = None;
+        if let Some((moved, _)) = self.pieces.get(k) {
+            self.place[*moved] = Some(k);
+        }
+        p
+    }
+    /// The nearest end within the tolerance: how far, of which piece, and whether its last one.
+    fn nearest(&self, p: (f64, f64)) -> Option<(f64, usize, bool)> {
+        let (x, y) = self.cell(p);
+        (-1..=1)
+            .flat_map(|i| (-1..=1).map(move |j| (x + i, y + j)))
+            .filter_map(|c| self.ends.get(&c))
+            .flatten()
+            .filter_map(|&(id, last)| {
+                let k = self.place[id]?;
+                let piece = &self.pieces[k].1;
+                let at = if last {
+                    piece[piece.len() - 1].z
+                } else {
+                    piece[0].a
+                };
+                Some((apart(at, p), k, last))
+            })
+            .filter(|n| n.0 <= self.tol)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))))
+    }
+}
+
 /// Joins pieces (a line, an arc, a whole curve) into closed contours; returns them and the chains
 /// that stay open. The nearest end within `tol` is the neighbour: a drawing can hold curves
 /// shorter than `tol`, and any other end within reach may be the far end of such a curve.
-pub(crate) fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
+pub(crate) fn join(pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Vec<Seg>>) {
+    let mut pieces = Loose::of(pieces, tol);
     let mut closed = Vec::new();
     let mut open = Vec::new();
     while let Some(mut chain) = pieces.pop() {
@@ -447,17 +537,7 @@ pub(crate) fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Ve
         let mut other_end_done = false;
         loop {
             let (start, end) = (chain[0].a, chain[chain.len() - 1].z);
-            let next = pieces
-                .iter()
-                .enumerate()
-                .flat_map(|(k, p)| {
-                    [
-                        (apart(p[0].a, end), k, false),
-                        (apart(p[p.len() - 1].z, end), k, true),
-                    ]
-                })
-                .filter(|n| n.0 <= tol)
-                .min_by(|a, b| a.0.total_cmp(&b.0));
+            let next = pieces.nearest(end);
             // Its own start, unless the chain is itself no longer than the gap.
             let own = apart(start, end);
             if own <= tol && length > 4.0 * own && next.is_none_or(|n| own <= n.0) {
@@ -470,7 +550,7 @@ pub(crate) fn join(mut pieces: Vec<Vec<Seg>>, tol: f64) -> (Vec<Contour>, Vec<Ve
                 break;
             }
             if let Some((_, k, from_its_end)) = next {
-                let p = pieces.swap_remove(k);
+                let p = pieces.take(k);
                 length += p.iter().map(Seg::length).sum::<f64>();
                 chain.extend(if from_its_end { turned(&p) } else { p });
             } else if !other_end_done {
@@ -624,12 +704,13 @@ pub(crate) fn parts_of(
         .map(|r| (r.contour.clone(), true))
         .collect();
     all.extend(contours.into_iter().map(|c| (c, false)));
-    all.sort_by(|a, b| b.0.area().abs().total_cmp(&a.0.area().abs()));
+    all.sort_by_cached_key(|a| std::cmp::Reverse(Ordered(a.0.area().abs())));
+    let inside: Vec<Inside> = all.iter().map(|c| Inside::of(&c.0)).collect();
     // Parent: the smallest larger contour containing this one's first vertex.
     let parent: Vec<Option<usize>> = (0..all.len())
         .map(|i| {
             let v = all[i].0.verts[0];
-            (0..i).rev().find(|&j| all[j].0.contains(v.x, v.y))
+            (0..i).rev().find(|&j| inside[j].holds((v.x, v.y)))
         })
         .collect();
     let depth = |mut i: usize| {
@@ -641,13 +722,17 @@ pub(crate) fn parts_of(
         d
     };
     let mut parts = Vec::new();
-    for i in 0..all.len() {
+    let mut within: Vec<Vec<usize>> = vec![vec![]; all.len()];
+    for (j, p) in parent.iter().enumerate() {
+        if let Some(p) = p {
+            within[*p].push(j);
+        }
+    }
+    for (i, within) in within.into_iter().enumerate() {
         if depth(i) % 2 != 0 {
             continue;
         }
-        let (open, holes): (Vec<usize>, Vec<usize>) = (0..all.len())
-            .filter(|&j| parent[j] == Some(i))
-            .partition(|&j| all[j].1);
+        let (open, holes): (Vec<usize>, Vec<usize>) = within.into_iter().partition(|&j| all[j].1);
         let holes = holes.iter().map(|&j| &all[j].0);
         if all[i].1 {
             rest.missing_parts += 1;

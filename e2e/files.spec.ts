@@ -1,4 +1,5 @@
 /** Files from outside, another machine, the other language. */
+import { readFileSync } from 'node:fs';
 import { FILE_WITHOUT_PROBE } from '../ui/src/lib/job/fixtures';
 import { dxf, OPEN_OUTLINE, PLATE } from '../ui/src/lib/cam/drawings';
 import { button, chooseFile, connectAndHome, expect, firstStart, playPreview, setUp, start, test, until, view } from './steps';
@@ -29,7 +30,7 @@ test('a DXF drawing becomes a part on the sheet and a program', async ({ page })
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
-  await chooseFile(page, 'Zeichnung öffnen', 'platte.dxf', DXF);
+  await chooseFile(page, 'Datei öffnen', 'platte.dxf', DXF);
   await expect(page.getByText(/80 × 50 mm/).first()).toBeVisible();
   await button(page, 'Aufs Blech').click();
   await view(page, 'Schneiden');
@@ -43,7 +44,7 @@ test('a DXF drawing without a unit can be taken as inches', async ({ page }) => 
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
-  await chooseFile(page, 'Zeichnung öffnen', 'platte.dxf', DXF.replace('9\n$INSUNITS\n70\n4\n', ''));
+  await chooseFile(page, 'Datei öffnen', 'platte.dxf', DXF.replace('9\n$INSUNITS\n70\n4\n', ''));
   await expect(page.getByText(/80 × 50 mm · 1 Loch/)).toBeVisible();
   await expect(page.getByRole('radio', { name: 'Millimeter' })).toBeChecked();
   await page.getByRole('radio', { name: 'Zoll' }).click();
@@ -65,7 +66,7 @@ test('an SVG drawing without a size is asked for it, then cut', async ({ page })
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
-  await chooseFile(page, 'Zeichnung öffnen', 'garderobe.svg', SVG);
+  await chooseFile(page, 'Datei öffnen', 'garderobe.svg', SVG);
   await expect(page.getByText('Welche Größe stimmt?')).toBeVisible();
   await expect(page.getByText(/1 × Text wird nicht geschnitten/)).toBeVisible();
   // The main button leads to the question first.
@@ -93,7 +94,7 @@ test('open ends in a drawing are shown, seen close up and repaired', async ({ pa
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
-  await chooseFile(page, 'Zeichnung öffnen', 'halteplatte.dxf', dxf(PLATE));
+  await chooseFile(page, 'Datei öffnen', 'halteplatte.dxf', dxf(PLATE));
   await expect(button(page, '2 Stellen reparieren')).toBeVisible();
   await expect(page.getByText('96 × 68 mm · 4 Löcher, 2 fehlen')).toBeVisible();
   await expect(button(page, /^Aufs Blech/)).toContainText('2 Löcher fehlen');
@@ -125,7 +126,7 @@ test('a drawing whose outline is open has no part before the repair', async ({ p
   await firstStart(page);
   await view(page, 'Zeichnen');
   await button(page, 'Datei').click();
-  await chooseFile(page, 'Zeichnung öffnen', 'halteplatte.dxf', dxf(OPEN_OUTLINE));
+  await chooseFile(page, 'Datei öffnen', 'halteplatte.dxf', dxf(OPEN_OUTLINE));
   await expect(page.getByText('Außenkontur offen, 0,9 mm')).toBeVisible();
   await expect(button(page, /^Aufs Blech/)).toBeDisabled();
   await button(page, '1 Stelle reparieren').click();
@@ -145,4 +146,51 @@ test('another machine keeps its plasma source, its table and the language', asyn
   await button(page, 'Cut').click();
   await expect(button(page, 'Change sheet size')).toContainText('1000 × 1000');
   await expect(button(page, /^Material: Mild steel 3 mm/)).toContainText('85 A');
+});
+
+test('a 3D model as STEP: bent sheet laid flat, its bends marked before the cut', async ({ page }) => {
+  await firstStart(page);
+  await view(page, 'Zeichnen');
+  await button(page, 'Datei').click();
+  await chooseFile(page, 'Datei öffnen', 'winkel.step', readFileSync('crates/kerf-step/tests/files/u_profile.step', 'utf8'));
+  await expect(page.getByRole('heading', { name: 'winkel' })).toBeVisible();
+  // Bent sheet of the thickness that lies on the table is ticked by itself.
+  await expect(page.getByText('3 mm dick · 2 Biegungen')).toBeVisible();
+  await button(page, 'Abwicklung ansehen').click();
+  await expect(page.getByText('Zuschnitt 148,5 × 120 mm')).toBeVisible();
+  await expect(page.getByText('Fertig außen 40 · 80 · 40 mm')).toBeVisible();
+  // A test strip says how the sheet really bends.
+  await button(page, /^Genau messen/).click();
+  const type = async (field: 'Maß A' | 'Maß B', value: string) => {
+    await button(page, new RegExp(`^${field}`)).click();
+    await expect(page.getByRole('dialog', { name: field })).toBeFocused();
+    await page.keyboard.type(value);
+    await page.keyboard.press('Enter');
+  };
+  await type('Maß A', '53');
+  await type('Maß B', '57');
+  await expect(button(page, /^K merken/)).toBeDisabled();
+  await type('Maß B', '52,5');
+  await button(page, 'K 0,38 merken').click();
+  await expect(page.getByText('Zuschnitt 149 × 120 mm')).toBeVisible();
+  await button(page, 'Punkte').click();
+  await button(page, 'Abwicklung übernehmen').click();
+  await button(page, '1 Stück aufs Blech').click();
+  await view(page, 'Schneiden');
+  await expect(page.getByRole('region', { name: 'Teile (1)' })).toBeVisible();
+  await expect(page.getByText('4 Biegepunkte vor dem Schneiden markieren (+ im Blechbild), in „Maschine“ beim Schritt Blech.')).toBeVisible();
+  await button(page, 'Prüfen und an die Maschine').click();
+  await playPreview(page);
+  await connectAndHome(page);
+  await setUp(page);
+  await button(page, 'Start').click();
+  await expect(page.getByText('4 Biegepunkte sind noch nicht markiert.')).toBeVisible();
+  await button(page, 'Abbrechen').click();
+  await button(page, /Biegepunkte markieren/).click();
+  await expect(button(page, 'B1–B4 markieren')).toBeVisible();
+  await view(page, 'Zeichnen');
+  // What it cannot read is said, and the model stays.
+  await chooseFile(page, 'Andere Datei ›', 'kaputt.step', 'nichts');
+  await expect(page.getByText('Das ist keine STEP-Datei, oder sie ist beschädigt.')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'winkel' })).toBeVisible();
 });

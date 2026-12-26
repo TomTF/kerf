@@ -7,6 +7,8 @@ export default defineConfig({
   plugins: [svelte()],
   clearScreen: false,
   server: { port: 5173, strictPort: true },
+  // Its own module, so it finds the core (models/step.worker.ts).
+  worker: { format: 'es' },
   build: { outDir: 'dist', emptyOutDir: true, target: 'es2023' },
   test: { root: '.', include: ['ui/src/**/*.test.ts'], setupFiles: ['ui/src/test-setup.ts'] },
 });

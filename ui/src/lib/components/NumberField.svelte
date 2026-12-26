@@ -33,6 +33,7 @@
     compact = false,
     sign = '',
     ask = null,
+    none = false,
     onchange,
   }: {
     label: string;
@@ -48,6 +49,8 @@
     sign?: string;
     /** A size not set yet: dashed, this text in place of the value ("antippen und eingeben"). */
     ask?: string | null;
+    /** Nothing set, and nothing asked for: a dash in place of the value. */
+    none?: boolean;
     onchange: (v: number) => void;
   } = $props();
 
@@ -111,6 +114,8 @@
   {#if !compact}<span class="label">{label}</span>{/if}
   {#if ask}
     <span class="asking">{ask}</span>
+  {:else if none}
+    <span class="value none">–</span>
   {:else}
     <span class="value">{sign ? `${sign} ` : ''}{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
   {/if}
@@ -189,6 +194,9 @@
     font-family: var(--font-mono);
     color: var(--text);
     white-space: nowrap;
+  }
+  .value.none {
+    color: var(--text-muted);
   }
   small {
     margin-left: 0.3em;

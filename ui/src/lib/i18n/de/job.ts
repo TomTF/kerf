@@ -296,6 +296,8 @@ export const job = {
         notTouredTick: 'Ich starte, ohne die Löcher abgefahren zu haben',
         /** `f` null: marking needs nothing else fitted. */
         cartridgeBack: (f: Fitting | null, source: string) => (f ? `${fitted(f)} wieder eingesetzt, Strom des Jobs am ${source} eingestellt` : `Strom des Jobs am ${source} eingestellt`),
+        /** Said, not asked for: the part can be bent without them. */
+        bendsLeft: (n: number) => `${n === 1 ? '1 Biegepunkt ist' : `${n} Biegepunkte sind`} noch nicht markiert. Nach dem Schneiden geht das nicht mehr.`,
         drillTick: (n: number) => (n === 1 ? 'Die Startbohrung ⌀ 8 mm ist gebohrt (B1, Liste in Schneiden)' : `Alle ${n} Startbohrungen ⌀ 8 mm sind gebohrt (B1–B${n}, Liste in Schneiden)`),
       },
       open: (list: string) => `Offen: ${list}.`,

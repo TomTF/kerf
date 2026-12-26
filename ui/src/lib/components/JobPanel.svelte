@@ -17,7 +17,7 @@
   import { phase } from '../phase-state.svelte';
   import { setup } from '../setup-state.svelte';
   import { sheetForm } from '../sheet-form.svelte';
-  import { drillMarks } from '../drill-marks.svelte';
+  import { drillMarks, drillText } from '../drill-marks.svelte';
   import { lockedForJob, sheetForJob } from '../job/locked-areas';
 
   /**
@@ -191,9 +191,9 @@
           {#if cornerOpen}<li><svg viewBox="0 0 16 16" aria-hidden="true"><path class="k-corner" d="M3 3V13H13" /><circle class="k-corner-dot" cx="3" cy="13" r="2.2" /></svg>{t.keyCorner}</li>{/if}
           {#if laserNow}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-laser" cx="8" cy="8" r="3.5" /><path class="k-laser" d="M1 8H15M8 1V15" /></svg>{t.keyLaser}</li>{/if}
           {#if drills}
-            <li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill" cx="8" cy="8" r="5" /></svg>{m().machine.drills.keyDrill(num(8, 0))}</li>
-            {#if drills.punched.length}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill done" cx="8" cy="8" r="5" /></svg>{drillMarks.way === 'plasma' ? m().machine.drills.keyMarked : m().machine.drills.keyDone}</li>{/if}
-            {#if drills.next !== null}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-next" cx="8" cy="8" r="6" /></svg>{m().machine.drills.keyNext}</li>{/if}
+            <li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill" cx="8" cy="8" r="5" /></svg>{drillText().keyDrill(num(8, 0))}</li>
+            {#if drills.punched.length}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-drill done" cx="8" cy="8" r="5" /></svg>{drillMarks.way === 'plasma' ? drillText().keyMarked : drillText().keyDone}</li>{/if}
+            {#if drills.next !== null}<li><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-next" cx="8" cy="8" r="6" /></svg>{drillText().keyNext}</li>{/if}
           {/if}
           {#if torchNow}<li class:faint={!!laserNow}><svg viewBox="0 0 16 16" aria-hidden="true"><circle class="k-torch" cx="8" cy="8" r="4.5" /></svg>{t.keyTorch}</li>{/if}
         </ul>

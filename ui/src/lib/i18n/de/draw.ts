@@ -428,7 +428,7 @@ export const draw = {
       },
     },
 
-    /** Opening a drawing: DXF or SVG. */
+    /** Opening a drawing (DXF or SVG); of a 3D model see models.ts. */
     file: {
       /** Name of a part from a drawing without a file name. */
       defaultName: 'Form',
@@ -445,11 +445,14 @@ export const draw = {
       none: 'Keine',
       openOther: 'Andere Datei',
       countEach: 'Anzahl je Teil',
-      lead: 'Eine Zeichnung als DXF oder SVG öffnen.',
-      about: 'Geschlossene Linien werden zu Teilen, Linien darin zu Löchern.',
+      lead: 'Eine Zeichnung oder ein 3D-Modell öffnen.',
+      about: 'Zeichnungen als DXF oder SVG, 3D-Modelle als STEP aus jedem CAD-Programm.',
       program: 'Fertigen G-Code öffnest du unter „Maschine“.',
+      asStep: (file: string) => `„${file}“ kann Kerf nicht lesen. Speichere das Modell im CAD-Programm als STEP.`,
+      asDxf: (file: string) => `„${file}“ kann Kerf nicht lesen. Speichere die Zeichnung im CAD-Programm als DXF.`,
+      triangles: (file: string) => `Aus „${file}“ kann Kerf nichts schneiden, darin sind nur Dreiecke. Du brauchst das Modell als STEP oder eine Zeichnung als DXF.`,
       isProgram: 'Das ist ein fertiges Programm, keine Zeichnung. Öffne es unter „Maschine“.',
-      open: 'Zeichnung öffnen',
+      open: 'Datei öffnen',
       /** SVG: size of the whole drawing. */
       whole: 'Ganze Zeichnung',
       width: 'Breite',

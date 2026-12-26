@@ -9,6 +9,8 @@
   import AssistSettings from '../lib/components/settings/AssistSettings.svelte';
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
+  import { inView } from '../lib/when-seen';
+  import InterfaceSettings from '../lib/components/settings/InterfaceSettings.svelte';
   import PlasmaSettings from '../lib/components/settings/PlasmaSettings.svelte';
   import ProbeSettings from '../lib/components/settings/ProbeSettings.svelte';
   import ProfileSettings from '../lib/components/settings/ProfileSettings.svelte';
@@ -19,6 +21,7 @@
   import { language, m } from '../lib/i18n/i18n.svelte';
   import { machine } from '../lib/machine.svelte';
   import { nav } from '../lib/nav.svelte';
+  import { onshape } from '../lib/onshape/onshape.svelte';
   import { profiles } from '../lib/profile/profile.svelte';
   import { sourceOf, sourceTitle } from '../lib/profile/sources';
   import { profileBlock } from '../lib/profile/switch';
@@ -67,6 +70,13 @@
     if (assist.usable) return p === 'local' || p === 'other' ? a.names[p] : `${a.names[p]} · ${a.what[p]}`;
     return p === 'local' || p === 'other' ? a.noAddress(a.names[p]) : a.noKey(a.names[p]);
   });
+  void onshape.look();
+  const onshapeNow = $derived.by(() => {
+    const now = m().onshape.now;
+    if (!onshape.available) return now.away;
+    if (onshape.refused) return now.refused;
+    return onshape.hint ? now.on : now.off;
+  });
   /** The list in its groups: the connection, the machine, the app. */
   const groups = $derived<{ id: Topic; now: string }[][]>([
     [{ id: 'connection', now: chipLabel(machine).text }],
@@ -81,6 +91,7 @@
     [
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
       { id: 'language', now: language().name },
+      { id: 'interfaces', now: onshapeNow },
       { id: 'assist', now: assistNow },
     ],
   ]);
@@ -88,7 +99,7 @@
    * The topics whose values belong to the machine profile: nothing changes while connected. Not
    * probing: its contacts are checked and measured at the connected machine.
    */
-  const ofProfile = $derived(topic !== 'connection' && topic !== 'probe' && topic !== 'theme' && topic !== 'language' && topic !== 'assist');
+  const ofProfile = $derived(topic !== 'connection' && topic !== 'probe' && topic !== 'theme' && topic !== 'language' && topic !== 'interfaces' && topic !== 'assist');
 </script>
 
 <div class="settings">
@@ -96,7 +107,7 @@
     {#each groups as g, i (i)}
       <div class="group">
         {#each g as x (x.id)}
-          <button type="button" class:sel={topic === x.id} aria-current={topic === x.id ? 'page' : undefined} onclick={() => (topic = x.id)}>
+          <button type="button" class:sel={topic === x.id} use:inView={topic === x.id} aria-current={topic === x.id ? 'page' : undefined} onclick={() => (topic = x.id)}>
             <strong>{t.topics[x.id].title}</strong><span>{x.now}</span>
           </button>
         {/each}
@@ -130,6 +141,8 @@
           {#if p.equipment.laser}<section><LaserSettings /></section>{/if}
         {:else if topic === 'theme'}
           <ThemePicker />
+        {:else if topic === 'interfaces'}
+          <InterfaceSettings />
         {:else if topic === 'assist'}
           {#if assist.available}<AssistSettings />{:else}<AssistAway />{/if}
         {:else}
