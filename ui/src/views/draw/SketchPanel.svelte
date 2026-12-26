@@ -147,7 +147,7 @@
   /** "Nur Löcher" with an outline drawn around holes: it would be cut out as one more hole. */
   const around = $derived(holes ? enclosing(sketch.s) : []);
   /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
-  const discs = $derived(!!result && looksLikeDiscs(sketch.s, result.parts));
+  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
 
   /** Least material between holes and to the edge: 5 mm, at least the sheet thickness. */
   const web = $derived(Math.max(WEB, plate.thickness));
@@ -166,15 +166,16 @@
   /** The open element the note and the "? mm" point at: the chosen one if it is open, else the first. */
   const target = $derived(sketch.sel.length === 1 && order.includes(sketch.sel[0]!) ? sketch.sel[0]! : (order[0] ?? null));
   const targetEnt = $derived(target === null ? undefined : entity(sketch.s, target));
-  /** Loose ends while the CAM core finds no closed shape. */
-  const ends = $derived.by(() => {
-    if (!why) return null;
+  /** Loose ends of what is drawn. */
+  const loose = $derived.by(() => {
     // A half is closed by its mirrored one: counted with it, but only what was drawn can be shown.
     const all = looseEnds(sketch.s.pats.length ? expand(sketch.s, false).s : sketch.s);
     return { pts: all.pts.filter((id) => sketch.s.pts.some((p) => p.id === id)), ents: all.ents.filter((id) => entity(sketch.s, id)) };
   });
   /** Two loose ends of one half: its counterpart would close it. */
-  const half = $derived(ends?.pts.length === 2 && !!mirrorable(sketch.s, ends.ents)?.half);
+  const half = $derived(!holes && loose.pts.length === 2 && !!mirrorable(sketch.s, loose.ents)?.half);
+  /** Those that matter: the CAM core finds no closed shape, or only the holes in the half drawn so far. */
+  const ends = $derived(why || half ? loose : null);
 
   $effect(() => {
     void sketch.s;
@@ -210,7 +211,7 @@
     if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
     if (!sketch.s.ents.length) return { state: 'locked', why: t.lockEmpty };
     if (crossing) return { state: 'open', why: t.contour.crossedShort };
-    if (!result) return ends?.pts.length ? { state: 'open', why: t.endsShow(ends.pts.length) } : { state: 'locked', why: t.lockOpen };
+    if (!result || half) return ends?.pts.length ? { state: 'open', why: t.endsShow(ends.pts.length) } : { state: 'locked', why: t.lockOpen };
     if (findings.length) return { state: 'open', why: t.pattern.check };
     // A missing reference is one more open thing: named with the sizes.
     if (sketch.open > 0) return { state: 'open', why: holes && !ref ? th.openAndRef(sketch.open) : t.openShort(sketch.open) };
@@ -224,7 +225,7 @@
       if (holes) toCut();
       else add();
     } else if (crossing) showContour();
-    else if (!result) showEnds();
+    else if (!result || half) showEnds();
     else if (findings[0]) sketch.openPattern(findings[0].pat);
     else if (sketch.open > 0) showFree();
     else if (holes && around.length) showAround();
@@ -357,7 +358,7 @@
   const note = $derived.by(() => {
     if (sketch.trial) return null;
     if (crossing) return { kind: 'crossing' as const };
-    if (why) return { kind: half ? ('half' as const) : ('closed' as const) };
+    if (why || half) return { kind: half ? ('half' as const) : ('closed' as const) };
     const f = findings.find((x) => x.pat !== sketch.panel);
     if (f) return { kind: 'pattern' as const, f };
     if (sketch.open > 0 && targetEnt) return { kind: 'open' as const };
@@ -647,7 +648,7 @@
               <p class="hint">{th.helpWhat}</p>
             </div>
             <span class="moretoggle"><Button variant="quiet" onclick={() => (more = !more)}>{more ? th.less : th.more}</Button></span>
-            {#if result?.warnings.length}
+            {#if result?.warnings.length && !half}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
           </ScrollArea>
@@ -663,7 +664,7 @@
             {/if}
             {@render behind()}
             {@render toDescribe()}
-            {#if result?.warnings.length}
+            {#if result?.warnings.length && !half}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
           </ScrollArea>
@@ -1189,6 +1190,7 @@
   .note.half {
     flex-wrap: nowrap;
     white-space: nowrap;
+    padding-block: 0;
     padding-right: var(--space-2);
   }
   .note.half p {

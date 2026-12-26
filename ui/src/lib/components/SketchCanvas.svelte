@@ -1160,6 +1160,7 @@
   const isOn = (x: { key: string; on?: boolean }) => (seek ? said.has(x.key) : x.on);
   /** Elements lit up: the chosen ones, or the sides as long as the size looked for; without any trace of it all it may belong to. */
   const lit = $derived.by(() => {
+    if (store.trial?.kind === 'around') return [];
     if (!seek) return store.sel;
     const sides = store.s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && seek.side(lengthOf(store.s, e))).map((e) => e.id);
     return sides.length || said.size ? sides : seek.ents;

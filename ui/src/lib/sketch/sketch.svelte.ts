@@ -348,10 +348,14 @@ export class SketchStore {
     if (kind && v !== undefined) this.#cut[kind] = v;
     let to = v ?? (kind ? this.#cut[kind] : 0);
     if (kind && v === undefined) {
+      // The next corner may take part of the same side: smaller until both have room.
       const s = this.#snapshot();
-      setCorner(s, p, { kind, v: to });
-      const k = fits(s).get(p)?.k ?? 1;
-      if (k < 1) to = Math.max(0.5, Math.floor(to * k));
+      for (let i = 0; i < 20; i++) {
+        setCorner(s, p, { kind, v: to });
+        const k = fits(s).get(p)?.k ?? 1;
+        if (k > 1 - 1e-6 || to <= 0.5) break;
+        to = Math.max(0.5, Math.min(to - 0.5, Math.floor(to * k)));
+      }
     }
     return this.change((s) => setCorner(s, p, kind ? { kind, v: to } : null), true);
   }

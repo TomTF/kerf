@@ -760,10 +760,15 @@ mod tests {
         };
         let de = with(crate::Lang::De);
         assert!(
-            de.contains("\n(Bohrpunkt 1: X60 Y60)\n(Biegepunkt 1: X50 Y25,5)\n(Biegepunkt 2: X50 Y90)\n"),
+            de.contains(
+                "\n(Bohrpunkt 1: X60 Y60)\n(Biegepunkt 1: X50 Y25,5)\n(Biegepunkt 2: X50 Y90)\n"
+            ),
             "{de}"
         );
-        assert!(with(crate::Lang::En).contains("\n(Drill point 1: X60 Y60)\n(Bend point 1: X50 Y25.5)\n"));
+        assert!(
+            with(crate::Lang::En)
+                .contains("\n(Drill point 1: X60 Y60)\n(Bend point 1: X50 Y25.5)\n")
+        );
     }
 
     #[test]

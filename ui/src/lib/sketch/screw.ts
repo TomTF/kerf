@@ -22,10 +22,10 @@ export const SCREWS: readonly Screw[] = [
   { m: 24, through: 26, thread: 21 },
 ];
 
-/** The screw a hole of this diameter is for already, if any. */
+/** The screw a hole of this diameter is for already, if any. A round size such as ⌀ 14 was hardly meant as a core hole. */
 export function screwOf(d: number): { m: number; use: ScrewUse } | null {
   for (const use of ['through', 'thread'] as const) {
-    const s = SCREWS.find((x) => Math.abs(x[use] - d) < 0.05);
+    const s = use === 'thread' && Number.isInteger(d) ? undefined : SCREWS.find((x) => Math.abs(x[use] - d) < 0.05);
     if (s) return { m: s.m, use };
   }
   return null;
