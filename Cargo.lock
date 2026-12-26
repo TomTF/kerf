@@ -1936,6 +1936,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerf-trace"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "kerf-wasm"
 version = "0.1.0"
 dependencies = [

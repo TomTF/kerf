@@ -1,0 +1,15 @@
+//! A flat part from a photo ("Teil abfotografieren").
+//!
+//! The part lies on or beside a printed sheet with marks (`sheet`). `marks` finds them in the
+//! photo, `camera` works out where the camera stood, `outline` takes the part's edge in mm and
+//! `fit` makes lines, arcs and circles of it. No network and no model: plain geometry, the same
+//! in the app and in the browser.
+
+pub mod camera;
+pub mod fit;
+pub mod marks;
+pub mod outline;
+pub mod picture;
+pub mod sheet;
+
+pub type P2 = [f64; 2];
