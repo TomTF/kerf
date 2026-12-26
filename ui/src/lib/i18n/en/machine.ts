@@ -627,6 +627,11 @@ export const machine: typeof German = {
       keyDone: 'punched',
       keyMarked: 'marked',
       keyNext: 'next',
+      later: {
+        closedAsk: 'Drill points?',
+        moved: 'Do not move the sheet afterwards.',
+        keyDrill: () => 'Drill point',
+      },
       bends: {
         name: 'Mark bend points',
         closedAsk: 'Bend points?',

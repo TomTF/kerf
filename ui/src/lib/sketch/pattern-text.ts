@@ -22,6 +22,7 @@ export const patternTitle = (s: Sketch, p: Pattern) => m().draw.sketch.pattern.t
 export function patternLine(s: Sketch, p: Pattern): string {
   const t = m().draw.sketch.pattern;
   if (p.kind === 'row') return p.spread === 'edges' ? t.rowEdges(p.n, fmt(p.edge)) : t.rowStep(p.n, fmt(rowStep(s, p)));
+  if (p.kind === 'mirror') return typeof p.axis === 'number' ? m().draw.sketch.mirror.title : `${m().draw.sketch.mirror.title} · ${m().draw.sketch.con[p.axis === 'v' ? 'vertical' : 'horizontal']}`;
   if (p.kind === 'grid') return t.grid(p.nx, p.ny, fmt(p.dx), fmt(p.dy));
   return t.circle(total(p), fmt(circleAt(s, p).r * 2));
 }

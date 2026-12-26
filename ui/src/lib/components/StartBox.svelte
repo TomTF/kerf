@@ -248,6 +248,7 @@
           <span>{m().preflight.confirm.sheet.cartridgeBack(drillMarks.jobFitting, sourceName())}</span>
         </label>
       {/if}
+      {#if drillMarks.marksLeft}<p class="thcline warn">{m().preflight.confirm.sheet.marksLeft(drillMarks.marksLeft)}</p>{/if}
       {#if drillMarks.bendsLeft}<p class="thcline warn">{m().preflight.confirm.sheet.bendsLeft(drillMarks.bendsLeft)}</p>{/if}
       {#if confirmation.again}<p class="openline">{confirmation.again}</p>{/if}
       {#if untoured}

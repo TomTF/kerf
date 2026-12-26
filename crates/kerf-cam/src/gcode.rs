@@ -407,11 +407,16 @@ pub fn program(name: &str, plan: &Plan, cut: &CutParams, o: &CamOptions) -> Resu
             )
         );
     }
-    // Marked before the cut, by plasma or by hand: "Biegepunkte markieren" reads them.
-    for (k, p) in o.bend_points.iter().enumerate() {
-        let name = l.pick("Biegepunkt", "Bend point");
-        let (n, x, y) = (k + 1, dec(l, p.0), dec(l, p.1));
-        let _ = writeln!(g, "({name} {n}: X{x} Y{y})");
+    // Marked before the cut, by plasma or by hand: "Bohrpunkte markieren" reads them.
+    let marks = [
+        (l.pick("Bohrpunkt", "Drill point"), &o.mark_points),
+        (l.pick("Biegepunkt", "Bend point"), &o.bend_points),
+    ];
+    for (name, points) in marks {
+        for (k, p) in points.iter().enumerate() {
+            let (n, x, y) = (k + 1, dec(l, p.0), dec(l, p.1));
+            let _ = writeln!(g, "({name} {n}: X{x} Y{y})");
+        }
     }
     let probe_from = o.probe_from();
     let probe_to = -(cut.thickness + PROBE_BELOW).min(PROBE_MAX);
@@ -735,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_bend_points() {
+    fn lists_points_to_mark() {
         let cut = builtin().into_iter().find(|c| c.thickness == 3.0).unwrap();
         let parts = [Placement {
             shape: Template::Circle { d: 80.0 }.shape().unwrap(),
@@ -748,16 +753,17 @@ mod tests {
             let o = CamOptions {
                 lang,
                 bend_points: vec![(50.0, 25.5), (50.0, 90.0)],
+                mark_points: vec![(60.0, 60.0)],
                 ..CamOptions::default()
             };
             program("Test", &plan(&parts, &cut, &o), &cut, &o).unwrap()
         };
         let de = with(crate::Lang::De);
         assert!(
-            de.contains("\n(Biegepunkt 1: X50 Y25,5)\n(Biegepunkt 2: X50 Y90)\n"),
+            de.contains("\n(Bohrpunkt 1: X60 Y60)\n(Biegepunkt 1: X50 Y25,5)\n(Biegepunkt 2: X50 Y90)\n"),
             "{de}"
         );
-        assert!(with(crate::Lang::En).contains("\n(Bend point 1: X50 Y25.5)\n"));
+        assert!(with(crate::Lang::En).contains("\n(Drill point 1: X60 Y60)\n(Bend point 1: X50 Y25.5)\n"));
     }
 
     #[test]

@@ -7,7 +7,10 @@
   import { boxAround, contourAt, placeIn } from '../sketch/free';
   import { quiet, shownSizes } from '../sketch/quiet';
   import { edgeOf, reference } from '../sketch/holes';
-  import { expand, patternDims, total, type Finding, type XY } from '../sketch/pattern';
+  import { fits, opening, sidesAt } from '../sketch/corners';
+  import { axisLines, axisSpan, sideOf, span } from '../sketch/mirror';
+  import { expand, loops, patternDims, total, type Finding, type XY } from '../sketch/pattern';
+  import { pieceAt, pieceTrace, silent, type Piece } from '../sketch/trim';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
   import type { Seek } from '../assist/find';
   import { sketch, type SketchStore, type SizeTap } from '../sketch/sketch.svelte';
@@ -54,6 +57,14 @@
   const ex = $derived(expand(store.s));
   const exPts = $derived(new Map(ex.s.pts.map((p) => [p.id, p])));
 
+  /** The sketch's own elements as drawn, with what stands at its corners. */
+  const drawn = $derived(ex.s.ents.filter((e) => !ex.byEnt.has(e.id)));
+  const axes = $derived(axisLines(store.s));
+  /** Corners cut round or slanted: no line reaches them. */
+  const cut = $derived(new Set(ex.byCorner.values()));
+  /** Only to look at, or a change is being tried: it moves and zooms, nothing in it can be tapped. */
+  const still = $derived(readonly || store.trial !== null);
+
   let el: SVGSVGElement | undefined = $state();
   // 0 until the canvas is measured; fitting waits for the real size.
   let w = $state(0);
@@ -75,7 +86,7 @@
   /** Fits the drawing into the view (or a 200 mm area when empty), with room for the pattern lanes. */
   export function fit() {
     // Rows and grids put their sizes in a lane outside the part; a bolt circle keeps them inside.
-    const lanes = store.s.pats.some((p) => p.kind !== 'circle');
+    const lanes = store.s.pats.some((p) => p.kind === 'row' || p.kind === 'grid');
     // "Nur Löcher" names its helper lines and the reference outside the drawing: room as for lanes.
     view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || store.s.holes || overall.length ? PATTERN_ROOM : LABEL_ROOM);
     untouched = true;
@@ -165,11 +176,19 @@
     pending = [];
     dimFirst = null;
     dimNone = false;
+    piece = null;
   });
+  /** "Kürzen": the piece under the pressed finger. */
+  let piece = $state<Piece | null>(null);
+  function trimHit(at: XY): Piece | null {
+    const id = hitEnt(at);
+    const e = id === null ? undefined : store.s.ents.find((x) => x.id === id);
+    return e && !isHelp(e) ? pieceAt(store.s, e.id, at) : null;
+  }
   /** An element of the sketch itself under the finger (a pattern copy carries no sizes of its own). */
   const dimHit = (at: { x: number; y: number }) => {
     const id = hitEnt(at);
-    return id !== null && !ex.byEnt.has(id) ? id : null;
+    return id !== null && !ex.byEnt.has(id) && !ex.byCorner.has(id) ? id : null;
   };
 
   /** Ends a line chain (Fertig / Escape). */
@@ -190,7 +209,7 @@
 
   function tap(p: Snap) {
     const t = store.tool;
-    if (t === 'select') return;
+    if (t === 'select' || t === 'trim') return;
     if (t === 'path') {
       if (p.pt === -1) {
         if (pending.length >= 3) closeContour();
@@ -284,7 +303,7 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let gesture: {
     /** `label`: on a size label; a tap opens it, moving pans. `badge`: on the "7×" of a pattern. */
-    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim';
+    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim' | 'trim';
     tap?: SizeTap;
     pat?: number;
     id?: number;
@@ -338,7 +357,14 @@
   function tapEnt(at: { x: number; y: number }) {
     const id = hitEnt(at);
     const c = id === null ? undefined : ex.byEnt.get(id);
-    if (c && store.lineFor === null) store.pickCopy(c.pat, c.index);
+    const corner = id === null ? undefined : ex.byCorner.get(id);
+    const free = store.lineFor === null && !store.refFor;
+    // The other half, or the axis: what they follow is said in the panel of the mirror.
+    const mirror = free ? store.s.pats.find((p) => p.kind === 'mirror' && (p.id === c?.pat || (id !== null && axes.has(id) && p.axis === id))) : undefined;
+    if (mirror) onpattern?.(mirror.id);
+    else if (corner !== undefined) {
+      if (free && !store.multi) store.pickJoint(corner);
+    } else if (c && store.lineFor === null) store.pickCopy(c.pat, c.index);
     else if (id !== null && !c && store.s.ents.find((e) => e.id === id)?.kind === 'path') store.pickContour(id, at);
     else store.select(c ? null : id);
   }
@@ -348,6 +374,8 @@
     const e = contourAt(store.s, pt);
     const near = nearEnt(at);
     const p = point(store.s, pt);
+    // Right on a corner between two lines: that corner is meant, not one of its lines.
+    if (!e && !store.multi && !store.refFor && store.lineFor === null && Math.hypot(p.x - at.x, p.y - at.y) * view.k < 18 && sidesAt(store.s, pt)) return store.pickJoint(pt);
     if (e && (!near || near.id === e.id || near.px > Math.hypot(p.x - at.x, p.y - at.y) * view.k)) store.pickContour(e.id, { corner: pt });
     else tapEnt(at);
   }
@@ -358,11 +386,12 @@
     if (pointers.size === 2) {
       if (gesture?.kind === 'point') stopDrag();
       press = null;
+      piece = null;
       const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
       gesture = { kind: 'pinch', x0: (p.x + q.x) / 2, y0: (p.y + q.y) / 2, view0: { ...view }, moved: true, d0: Math.hypot(p.x - q.x, p.y - q.y) };
       return;
     }
-    if (readonly) {
+    if (still) {
       gesture = { kind: 'pan', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
@@ -371,6 +400,12 @@
     if (store.tool === 'dim') {
       press = dimHit(at);
       gesture = { kind: 'dim', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+      return;
+    }
+    // "Kürzen" goes the same way: off the element nothing happens.
+    if (store.tool === 'trim') {
+      piece = trimHit(at);
+      gesture = { kind: piece ? 'trim' : 'pan', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
     let pt = store.tool === 'select' ? hitPoint(at) : null;
@@ -402,8 +437,12 @@
   function move(e: PointerEvent) {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const at = world(e);
-    if (store.tool !== 'select' && store.tool !== 'dim') hover = snap(at);
+    if (store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim') hover = snap(at);
     if (!gesture) return;
+    if (gesture.kind === 'trim') {
+      piece = trimHit(at);
+      return;
+    }
     if (gesture.kind === 'dim') {
       press = dimHit(at);
       return;
@@ -455,12 +494,18 @@
       if (step.open) onsize?.(step.open);
       return;
     }
+    if (g.kind === 'trim') {
+      const p = piece;
+      piece = null;
+      if (p) store.trim(p);
+      return;
+    }
     if (g.kind === 'point') {
       if (g.moved) stopDrag(g.onto, g.id);
       else if (g.id !== undefined) tapPoint(g.id, world(e));
       return;
     }
-    if (g.moved || g.kind === 'pinch' || readonly) return;
+    if (g.moved || g.kind === 'pinch' || still) return;
     if (g.kind === 'label' && g.tap) {
       sizeTapped(g.tap);
       return;
@@ -500,8 +545,7 @@
   const near = (from: unknown, text: string) => (from ? `≈ ${text}` : text);
 
   /** SVG path of an entity (of the sketch or a copy) in screen coordinates. */
-  function entPath(e: Ent): string {
-    const P = (id: number): Pt => exPts.get(id) ?? point(store.s, id);
+  function entPath(e: Ent, P: (id: number) => XY = (id) => exPts.get(id) ?? point(store.s, id)): string {
     if (e.kind === 'line') {
       const a = P(e.a);
       const b = P(e.b);
@@ -557,7 +601,7 @@
   }
 
   /** Patterns shown with their sizes: the one open in the panel, the one a copy of is tapped, the one whose template is chosen. */
-  const active = $derived(new Set(store.s.pats.filter((p) => p.id === store.panel || p.id === store.copy?.pat || p.of.some((id) => store.sel.includes(id))).map((p) => p.id)));
+  const active = $derived(new Set(store.s.pats.filter((p) => p.id === store.panel || p.id === store.copy?.pat || (p.kind !== 'mirror' && p.of.some((id) => store.sel.includes(id)))).map((p) => p.id)));
 
   /** How each copy is drawn: left out (dashed), not fitting (amber), tapped (dashed blue). */
   function copyLook(pat: number, index: number, skipped: boolean): string {
@@ -615,6 +659,7 @@
   function patternScene(items: Item[], strokes: Stroke[], rings: { key: string; cx: number; cy: number; r: number }[], bands: Rect[]) {
     const t = say.pattern;
     for (const p of store.s.pats) {
+      if (p.kind === 'mirror') continue;
       const own = ex.copies.filter((c) => c.pat === p.id);
       const tb = screenBox(p.of);
       // To look at, a pattern shows its sizes at once: the operator cannot open it.
@@ -690,12 +735,18 @@
     let mid = middle(store.s, e);
     let dir: XY = { x: 0, y: -1 };
     if (e.kind === 'line') {
-      const nn = away(store.s, e);
+      const nn = away(store.s, e, hub);
       dir = nn;
     } else if (e.kind === 'circle') mid = { x: point(store.s, e.c).x, y: point(store.s, e.c).y + e.r };
     const field = e.kind === 'line' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
     items.push({ key: 'a:ask', x: sx(mid.x) + dir.x * 26, y: sy(mid.y) + dir.y * 24, text: say.unknownSize, kind: 'ask', dir, tap: { ids: [e.id], field } as SizeTap });
   }
+
+  /** With a mirrored half the middle of both: sizes go out from there. */
+  const hub = $derived.by(() => {
+    const b = store.s.pats.some((p) => p.kind === 'mirror') ? bounds(ex.s) : null;
+    return b ? { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 } : undefined;
+  });
 
   /** Unit normal of a line on the screen, pointing away from `from` (model; the middle of the drawing). */
   function away(s: Sketch, e: Extract<Ent, { kind: 'line' }>, from?: XY): XY {
@@ -722,6 +773,7 @@
     // Lines of a pattern's template: their sizes stay beside the template, not out at the part's edge.
     const home = new Map<number, XY>();
     for (const p of s.pats) {
+      if (p.kind === 'mirror') continue;
       const pts = p.of.flatMap((id) => {
         const e = s.ents.find((x) => x.id === id);
         return e ? [middle(s, e)] : [];
@@ -740,7 +792,7 @@
         let mid = middle(s, e);
         if (e.kind === 'circle') mid = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
         const own = home.get(e.id);
-        const dir = e.kind === 'line' ? away(s, e, own) : { x: 0, y: -1 };
+        const dir = e.kind === 'line' ? away(s, e, own ?? hub) : { x: 0, y: -1 };
         const text = near(c.from, c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`);
         const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
         // A template's size looks for room around the template (no direction out).
@@ -757,7 +809,7 @@
       const e = s.ents.find((x) => x.id === id);
       if (!e) continue;
       const mid = middle(s, e);
-      const dir = e.kind === 'line' ? away(s, e) : { x: 0, y: 1 };
+      const dir = e.kind === 'line' ? away(s, e, hub) : { x: 0, y: 1 };
       // Inside the drawing, beside the line.
       items.push({ key: `k:${id}`, x: sx(mid.x) - dir.x * 16, y: sy(mid.y) - dir.y * 16, text: syms.join(' '), kind: 'mark', dir: { x: -dir.x, y: -dir.y }, optional: true });
     }
@@ -830,7 +882,7 @@
   function distanceScene(items: Item[], strokes: Stroke[]) {
     const s = store.s;
     for (const c of sizes) {
-      if (c.kind !== 'distance') continue;
+      if (c.kind !== 'distance' || silent(s, c)) continue;
       const e = s.ents.find((x) => x.id === c.e);
       const f = s.ents.find((x) => x.id === c.f);
       if (!e || !f || e.kind === 'path' || f.kind === 'path') continue;
@@ -881,7 +933,7 @@
 
   /** Overall width under and height left of the drawing; outside the lanes of patterns. */
   function overallScene(items: Item[], strokes: Stroke[]) {
-    const lane = store.s.pats.some((p) => p.kind !== 'circle') ? LANE * 2 : LANE;
+    const lane = store.s.pats.some((p) => p.kind === 'row' || p.kind === 'grid') ? LANE * 2 : LANE;
     for (const { id, box: b } of overall) {
       const [x0, x1, y0, y1] = [sx(b.minX), sx(b.maxX), sy(b.minY) + lane, sx(b.minX) - lane];
       const on = id !== null && store.contour?.id === id && store.corner === null;
@@ -927,6 +979,99 @@
     if (p) to({ x: p.box.minX + p.x, y: p.box.minY + p.y }, p.box, (field) => ({ ids: [id], field }));
   }
 
+  /** Sizes at corners: one label for all that are alike in one outline, at the chosen one if it is among them. */
+  function cornerScene(items: Item[]) {
+    const s = store.s;
+    if (!s.corners?.length) return;
+    const all = fits(s);
+    const groups = new Map<string, number[]>();
+    for (const [p, c] of all) {
+      const key = `${c.cut.kind}${n(c.cut.v)}`;
+      groups.set(key, [...(groups.get(key) ?? []), p]);
+    }
+    for (const [key, ps] of groups) {
+      const p = ps.includes(store.joint ?? -1) ? store.joint! : ps[ps.length - 1]!;
+      const { sides, cut } = all.get(p)!;
+      const at = point(s, p);
+      // Out of the corner, between its two sides.
+      const [u, v] = sides.map((e) => point(s, e.a === p ? e.b : e.a)).map((q) => unit(at, q)) as [XY, XY];
+      const dir = unit({ x: u.x + v.x, y: -(u.y + v.y) }, { x: 0, y: 0 });
+      const text = `${ps.length > 1 ? `${ps.length}× ` : ''}${cut.kind === 'round' ? 'R' : ''}${n(cut.v)}`;
+      items.push({ key: `c:${key}`, x: sx(at.x) + dir.x * 26, y: sy(at.y) + dir.y * 20, text, kind: 'size', on: p === store.joint, dir, tap: { ids: [], field: 'cut', corner: p } });
+    }
+  }
+
+  /** The chosen corner between two lines: what is taken off there. */
+  const chosenJoint = $derived.by(() => {
+    const p = store.joint;
+    if (p === null) return null;
+    const at = point(store.s, p);
+    const c = fits(store.s).get(p);
+    const legs = !c
+      ? []
+      : c.sides.map((e) => {
+          const q = point(store.s, e.a === p ? e.b : e.a);
+          const u = unit(at, q);
+          const t = (c.cut.kind === 'cut' ? c.cut.v : c.cut.v / Math.tan(opening(store.s, p, ...c.sides) / 2)) * c.k;
+          return { x: sx(at.x + u.x * t), y: sy(at.y + u.y * t) };
+        });
+    return { p: { x: sx(at.x), y: sy(at.y) }, legs };
+  });
+
+  /** The axes of mirrors, a little longer than what they mirror. */
+  const axisPaths = $derived(
+    store.s.pats.flatMap((p) => {
+      if (p.kind !== 'mirror') return [];
+      const [a, b] = axisSpan(store.s, p, 34 / view.k);
+      return [{ id: p.id, d: `M${sx(a.x)} ${sy(a.y)}L${sx(b.x)} ${sy(b.y)}` }];
+    }),
+  );
+  /** "gesamt 160" under a half and its counterpart: it follows, there is nothing to type. */
+  function mirrorScene(items: Item[]) {
+    const b = store.s.pats.some((p) => p.kind === 'mirror') ? bounds(ex.s) : null;
+    if (!b) return;
+    for (const p of store.s.pats) {
+      if (p.kind !== 'mirror') continue;
+      const g = span(store.s, p);
+      const side = sideOf(store.s, p);
+      if (!g || !side) continue;
+      const text = say.mirror.total(n(g.value));
+      const upright = side === 'left' || side === 'right';
+      const far = { x: g.to.x * 0.75 + g.from.x * 0.25, y: g.to.y * 0.75 + g.from.y * 0.25 };
+      items.push(
+        upright
+          ? { key: `n:${p.id}`, x: sx(far.x), y: sy(b.minY) + 24, text, kind: 'help', dir: { x: 0, y: 1 } }
+          : { key: `n:${p.id}`, x: sx(b.minX) - boxOf({ kind: 'help', text }).w / 2 - 12, y: sy(far.y), text, kind: 'help', dir: { x: -1, y: 0 } },
+      );
+    }
+  }
+
+  /** What a change being tried would give, drawn in blue over the sketch as it is. */
+  const ghost = $derived.by(() => {
+    const [t, d] = [store.trial, store.draft];
+    if (!t || !d) return null;
+    const x = expand(d.s, false);
+    const own = new Set(d.ents);
+    const P = new Map(x.s.pts.map((p) => [p.id, p]));
+    const at = (id: number) => P.get(id)!;
+    // Of an outline all of it, its corners and its mirrored half too; of a hole every copy.
+    const ls = loops({ ...x.s, ents: x.s.ents.filter((e) => !isHelp(e)) }).filter((l) => l.ents.some((e) => own.has(e.id)));
+    const copies = t.kind === 'screw' ? x.copies.filter((c) => d.s.pats.some((p) => p.id === c.pat && p.of.some((id) => own.has(id)))).flatMap((c) => c.ents) : [];
+    const ents = [...ls.flatMap((l) => l.ents), ...x.s.ents.filter((e) => copies.includes(e.id) && e.kind === 'circle')];
+    const box = bounds({ ...x.s, ents: ls[0]?.ents ?? [] });
+    return { paths: ents.map((e) => entPath(e, at)), box, d };
+  });
+  function trialScene(items: Item[]) {
+    const [t, g] = [store.trial, ghost];
+    if (!t || !g?.box) return;
+    const b = g.box;
+    if (t.kind === 'around') {
+      // Between the old line and the new one, on the right half of the top edge.
+      const y = b.maxY - (t.dir * t.d) / 2;
+      items.push({ key: 't:by', x: sx(b.minX * 0.25 + b.maxX * 0.75), y: sy(y) + (t.d * view.k < 30 ? (t.dir < 0 ? 24 : -24) : 0), text: n(t.d), kind: 'size', on: true, dir: { x: 0, y: t.dir < 0 ? 1 : -1 } });
+    } else if (t.m !== null) items.push({ key: 't:d', x: sx((b.minX + b.maxX) / 2), y: sy(b.minY) + 22, text: `Ø${n(b.maxX - b.minX)}`, kind: 'size', on: true, dir: { x: 0, y: 1 } });
+  }
+
   /** Room between the part and the lane of pattern sizes (px). */
   const LANE = 30;
 
@@ -942,13 +1087,16 @@
     const pat: Item[] = [];
     patternScene(pat, strokes, rings, bands);
     items.push(...pat.filter((i) => i.kind === 'size'));
+    trialScene(items);
     placeScene(items, strokes);
     distanceScene(items, strokes);
     overallScene(items, strokes);
     sizeScene(items);
+    cornerScene(items);
     askScene(items);
     angleScene(items, strokes);
     helpScene(items);
+    mirrorScene(items);
     items.push(...pat.filter((i) => i.kind === 'tag'), ...pat.filter((i) => i.kind === 'sub'));
     items.sort((a, b) => (a.optional ? 1 : 0) - (b.optional ? 1 : 0));
     const obstacles: (Obstacle & { key?: string })[] = [];
@@ -1044,7 +1192,7 @@
     const s = store.s;
     const t = say.holes;
     for (const e of s.ents) {
-      if (e.kind !== 'line' || !isHelp(e)) continue;
+      if (e.kind !== 'line' || !isHelp(e) || axes.has(e.id)) continue;
       const edge = edgeOf(s, e, ref);
       const text = edge ? `${t.help} · ${t.edge[edge]}` : t.help;
       const a = point(s, e.a);
@@ -1067,7 +1215,7 @@
   const preview = $derived.by(() => {
     const p = hover;
     const t = store.tool;
-    if (!p || t === 'select' || t === 'dim') return '';
+    if (!p || t === 'select' || t === 'dim' || t === 'trim') return '';
     const [a, b] = pending;
     if (!a) return '';
     if (t === 'path') return `M${[...pending, p].map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}`;
@@ -1085,9 +1233,12 @@
   const next = $derived.by(() => {
     const h = say.hint;
     const next = pending.length > 0;
-    if (store.lineFor !== null) return h.pickLine;
+    if (store.trial) return store.trial.kind === 'around' ? say.around.say : say.screw.say;
+    if (store.lineFor !== null) return store.s.pats.find((p) => p.id === store.lineFor)?.kind === 'mirror' ? say.mirror.pickLine : h.pickLine;
     if (store.refFor) return say.holes.pickRef;
     const shown = store.s.pats.find((p: Pattern) => active.has(p.id));
+    if (store.tool === 'select' && store.joint !== null) return say.joint.say;
+    if (store.tool === 'select' && shown?.kind === 'mirror') return say.mirror.say(sideOf(store.s, shown));
     if (store.tool === 'select' && shown) return shown.kind === 'row' && shown.spread === 'edges' ? say.pattern.followEdges : say.pattern.followHint;
     if (store.tool === 'select' && !store.multi) {
       if (store.contour) return h.contour;
@@ -1100,11 +1251,14 @@
       rect: next ? h.rectEnd : h.rectStart,
       circle: next ? h.circleEdge : h.circleCentre,
       arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
+      trim: h.trim,
       dim: dimNone ? h.dimNone : dimFirst === null ? h.dimFirst : h.dimSecond,
     }[store.tool];
   });
   $effect(() => {
-    hint = `${next} · ${say.grid(n(grid))}`;
+    // The grid matters while points are put down or moved.
+    const plain = store.trial || store.tool === 'trim' || (store.tool === 'select' && (store.joint !== null || store.s.pats.some((p) => p.kind === 'mirror' && p.id === store.panel)));
+    hint = plain ? next : `${next} · ${say.grid(n(grid))}`;
   });
 </script>
 
@@ -1123,6 +1277,8 @@
       pointers.delete(e.pointerId);
       if (gesture?.kind === 'point') stopDrag();
       gesture = null;
+      piece = null;
+      press = null;
     }}
     onpointerleave={() => (hover = null)}
     onwheel={wheel}
@@ -1149,12 +1305,27 @@
       {@const look = copyLook(c.pat, c.index, c.skipped)}
       {#each c.ents as id (id)}
         {@const e = ex.s.ents.find((x) => x.id === id)}
-        {#if e}<path class="copy {look}" d={entPath(e)} />{/if}
+        {#if e}<path class="copy {look}" class:mark={e.kind === 'circle' && e.mark} d={entPath(e)} />{/if}
       {/each}
     {/each}
-    {#each store.s.ents as e (e.id)}
-      <path class="ent" class:help={isHelp(e)} class:sel={lit.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+    {#each drawn as e (e.id)}
+      {@const corner = ex.byCorner.get(e.id)}
+      {#if !axes.has(e.id)}
+      <path class="ent" class:help={isHelp(e)} class:mark={e.kind === 'circle' && e.mark && !store.s.holes} class:sel={corner === undefined ? lit.includes(e.id) : corner === store.joint || sidesAt(store.s, corner)?.every((x) => lit.includes(x.id))} class:old={store.trial?.kind === 'around' && store.trial.as === 'part' && !!ghost && store.trial.of.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+      {/if}
     {/each}
+    <!-- Holes that are only marked: a cross where the drill goes in. -->
+    {#if !store.s.holes}
+      {#each ex.s.ents as e (e.id)}
+        {#if e.kind === 'circle' && e.mark}
+          {@const c = exPts.get(e.c)!}
+          <path class="drill" d="M{sx(c.x) - 6} {sy(c.y)}h12M{sx(c.x)} {sy(c.y) - 6}v12" />
+        {/if}
+      {/each}
+    {/if}
+    {#each axisPaths as a (a.id)}<path class="axis" d={a.d} />{/each}
+    {#each ghost?.paths ?? [] as d, i (i)}<path class="ghost" {d} />{/each}
+    {#if piece}<path class="piece" d="M{pieceTrace(store.s, piece).map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}" />{/if}
     {#if refMark}
       <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
       <g class="refmark" aria-hidden="true">
@@ -1167,11 +1338,15 @@
       <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={isOn(st)} d={st.d} />
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
+    {#if chosenJoint?.legs.length}
+      <path class="legs" d="M{chosenJoint.legs[0]!.x} {chosenJoint.legs[0]!.y}L{chosenJoint.p.x} {chosenJoint.p.y}L{chosenJoint.legs[1]!.x} {chosenJoint.legs[1]!.y}" />
+    {/if}
     {#if chosenCorner?.r}
       <path class="legs" d="M{chosenCorner.legs[0]!.x} {chosenCorner.legs[0]!.y}L{chosenCorner.p.x} {chosenCorner.p.y}L{chosenCorner.legs[1]!.x} {chosenCorner.legs[1]!.y}" />
     {/if}
     {#each dots as p (p.id)}
-      <circle class="pt" class:on={store.corner === p.id} cx={sx(p.x)} cy={sy(p.y)} r={store.corner === p.id ? 7 : calm || corners.has(p.id) ? 3 : 4} />
+      {@const on = store.corner === p.id || store.joint === p.id}
+      {#if on || !cut.has(p.id)}<circle class="pt" class:on cx={sx(p.x)} cy={sy(p.y)} r={on ? 7 : calm || corners.has(p.id) ? 3 : 4} />{/if}
     {/each}
     {#if store.spot && !readonly}
       <!-- Where "Ecke hier einfügen" puts one. -->
@@ -1179,13 +1354,13 @@
       <path class="spot" d="M{at.x - 8} {at.y}h16M{at.x} {at.y - 8}v16" />
     {/if}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
-    {#if hover && store.tool !== 'select' && store.tool !== 'dim'}
+    {#if hover && store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
     {#each scene.items as l (l.key)}
       {#if l.leader}<path class="leader {l.tone ?? ''}" d={l.leader} />{/if}
       {#if l.kind === 'tag'}
-        <g class="tag {l.tone}" class:live={l.pat !== undefined && store.tool === 'select' && !readonly} data-pat={l.pat}>
+        <g class="tag {l.tone}" class:live={l.pat !== undefined && store.tool === 'select' && !still} data-pat={l.pat}>
           {#if l.pat !== undefined}<rect class="tag-hit" x={l.x - Math.max(l.w, 48) / 2} y={l.y - 24} width={Math.max(l.w, 48)} height="48" />{/if}
           <rect x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx={l.h / 2} />
           <text x={l.x} y={l.y}>{l.text}</text>
@@ -1206,7 +1381,7 @@
       {/if}
     {/each}
     {#each taps as t, i (t.key)}
-      <rect class="hit" class:live={store.tool === 'select' && !readonly} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
+      <rect class="hit" class:live={store.tool === 'select' && !still} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
     {/each}
   </svg>
   {#if store.tool === 'line' && pending.length}
@@ -1297,6 +1472,44 @@
   .ent.sel {
     stroke: var(--accent);
     stroke-width: 3.5;
+  }
+  /* Its line is replaced by the blue one. */
+  .ent.old {
+    stroke: var(--text-muted);
+    stroke-width: 1.5;
+  }
+  /* Only marked, to be drilled: not a cut line. */
+  .ent.mark,
+  .copy.mark {
+    stroke-dasharray: 3 4;
+    stroke-width: 1.5;
+  }
+  .drill {
+    fill: none;
+    stroke: var(--text-2);
+    stroke-width: 1.5;
+    pointer-events: none;
+  }
+  .axis {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 14 5 3 5;
+    pointer-events: none;
+  }
+  .ghost {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 2.5;
+    pointer-events: none;
+  }
+  .piece {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 5;
+    stroke-linecap: round;
+    stroke-dasharray: 1 9;
+    pointer-events: none;
   }
   /* "Bemaßen": the element under the pressed finger, taken when it is let go. */
   .ent.press {

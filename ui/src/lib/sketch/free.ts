@@ -2,6 +2,7 @@
  * What the operator does with a free contour: make one from a closed outline drawn with lines and
  * arcs, add and remove corners, change its overall size, and place holes in it.
  */
+import { bake, cornerOf } from './corners';
 import { cornersOf, roundings, sideAt, type Piece } from './contour';
 import { addEnt, addPoint, bounds, dropCorner, entity, isHelp, point, pointsOf, removeEnt, sweep, type Ent, type Path, type Sketch } from './model';
 import { crossed, loops, middleOf, outline, patternOf, shiftTemplate, type XY } from './pattern';
@@ -49,9 +50,13 @@ export function canFree(s: Sketch, sel: number[]): boolean {
  * they are.
  */
 export function makeFree(s: Sketch, sel: number[]): number | null {
-  const c = chainOf(s, sel);
-  if (!c) return null;
-  const corners = cornersOf(c.pieces);
+  const own = chainOf(s, sel);
+  if (!own) return null;
+  // Slanted corners become sides, round ones go over as they are.
+  for (const e of own.pieces) if (cornerOf(s, e.a)?.kind === 'cut') bake(s, e.a);
+  const c = chainOf(s, sel)!;
+  const cut = new Map((s.corners ?? []).map((k) => [k.p, k.v]));
+  const corners = cornersOf(c.pieces).map((q) => (q.id !== undefined && cut.has(q.id) ? { ...q, r: cut.get(q.id)! } : q));
   if (corners.length < 3) return null;
   const v = corners.map((q) => q.id ?? addPoint(s, q.at.x, q.at.y));
   const id = addEnt(s, { kind: 'path', v, r: corners.map((q) => q.r), b: corners.map((q) => q.b) });

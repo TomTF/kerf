@@ -2,23 +2,30 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type Path, type RowDir, type Sketch } from './model';
+import { addCon, alike, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type CornerCut, type PatternKind as AnyKind, type Path, type RowDir, type Sketch } from './model';
 import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
+import { fits, likeCorners, setCorner, sidesAt } from './corners';
+import { dropMirror, makeMirror, mirrorable, type Axis } from './mirror';
 import { settle, typed } from './sizes';
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
 import type { Round } from './contour';
+import { draftOf, mark, type Trial } from './trial';
+import { trim, type Piece } from './trim';
 import { addCorner, contourAt, makeFree, placeAt, removeCorner, resize, soften } from './free';
 
-/** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). */
-export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim';
+/** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). `trim`: "Kürzen" (trim.ts). */
+export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim' | 'trim';
+
+/** What "Wiederholen" makes; a mirror is none of them. */
+type PatternKind = Exclude<AnyKind, 'mirror'>;
 
 /** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
-export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance' | 'left' | 'bottom' | 'width' | 'height';
+export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance' | 'left' | 'bottom' | 'width' | 'height' | 'cut';
 export interface SizeTap {
   ids: number[];
   field: SizeField;
-  /** A corner of a free contour: the size is its own. */
+  /** A corner of a free contour, or one between two lines (`cut`): the size is its own. */
   corner?: number;
 }
 
@@ -71,6 +78,14 @@ export class SketchStore {
   /** In a free contour: the corner chosen, or the spot on a side where one can be added. */
   #corner = $state<number | null>(null);
   #spot = $state<{ x: number; y: number } | null>(null);
+  /** The chosen corner between two lines, to be cut round or slanted. */
+  #joint = $state<number | null>(null);
+  /** A change shown before it is made ("Rundum größer oder kleiner", "Loch für Schraube"). */
+  trial = $state<Trial | null>(null);
+  draft = $derived(this.trial ? draftOf(this.s, this.trial) : null);
+  /** The sizes used last: of a corner, and all round. */
+  #cut = { round: 10, cut: 10 };
+  #around = { dir: -1 as 1 | -1, d: 10, as: 'frame' as 'frame' | 'part' };
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
@@ -166,6 +181,7 @@ export class SketchStore {
       return false;
     }
     this.message = null;
+    this.trial = null;
     this.#push(before);
     this.s = draft;
     this.sel = this.sel.filter((id) => entity(draft, id));
@@ -254,6 +270,7 @@ export class SketchStore {
     this.canUndo = this.#undo.length > 0;
     this.canRedo = this.#redo.length > 0;
     this.sel = this.sel.filter((id) => entity(this.s, id));
+    this.trial = null;
     this.#tidy();
     this.message = null;
     this.jumps++;
@@ -279,6 +296,7 @@ export class SketchStore {
       delete s.holes;
       delete s.ref;
       delete s.discs;
+      delete s.corners;
       Object.assign(s, copy);
     }, true);
     this.refits++;
@@ -302,12 +320,125 @@ export class SketchStore {
 
   /** Selects exactly these entities (a size tapped, "Zeigen"). */
   pick(ids: number[]) {
+    this.trial = null;
+    this.#joint = null;
     this.#corner = null;
     this.#spot = null;
     this.sel = ids.filter((id) => entity(this.s, id)).slice(this.multi ? -MANY : -2);
     this.copy = null;
     this.panel = null;
     this.message = null;
+  }
+
+  /** The chosen corner between two lines, while nothing else is. */
+  get joint(): number | null {
+    return this.#joint !== null && !this.sel.length && !this.copy && this.panel === null && sidesAt(this.s, this.#joint) ? this.#joint : null;
+  }
+
+  /** A tap on a corner between two lines. */
+  pickJoint(p: number) {
+    this.pick([]);
+    this.#joint = p;
+  }
+
+  /** "Scharf · Rund · Schräg" and the size of the chosen corner; a kind chosen anew starts with the size used last, as far as there is room. */
+  setJoint(kind: CornerCut['kind'] | null, v?: number): boolean {
+    const p = this.joint;
+    if (p === null) return false;
+    if (kind && v !== undefined) this.#cut[kind] = v;
+    let to = v ?? (kind ? this.#cut[kind] : 0);
+    if (kind && v === undefined) {
+      const s = this.#snapshot();
+      setCorner(s, p, { kind, v: to });
+      const k = fits(s).get(p)?.k ?? 1;
+      if (k < 1) to = Math.max(0.5, Math.floor(to * k));
+    }
+    return this.change((s) => setCorner(s, p, kind ? { kind, v: to } : null), true);
+  }
+
+  /** "Alle äußeren Ecken so". */
+  sameJoints(): boolean {
+    const p = this.joint;
+    if (p === null) return false;
+    return this.change((s) => {
+      const c = s.corners?.find((x) => x.p === p);
+      for (const q of likeCorners(s, p).all) setCorner(s, q, c ? { kind: c.kind, v: c.v } : null);
+    }, true);
+  }
+
+  /** "Spiegeln": the chosen shapes (or `of`) with their counterpart, its settings open. */
+  mirror(of: number[] = this.sel): boolean {
+    const own = $state.snapshot(of);
+    if (!mirrorable(this.s, own)) return false;
+    let id: number | null = null;
+    // An axis nearly upright is held upright, unless the sizes say otherwise.
+    const ok = this.change((s) => void (id = makeMirror(s, own))) || this.change((s) => void (id = makeMirror(s, own, false)));
+    if (ok && id !== null) {
+      this.tool = 'select';
+      this.openPattern(id);
+      this.refits++;
+    }
+    return ok;
+  }
+
+  /** "Achse": upright, level, or a line of the sketch. A side of the mirrored shape itself opens it there: the two become one. */
+  setAxis(id: number, axis: Axis): boolean {
+    const ok = this.change((s) => {
+      const p = s.pats.find((x) => x.id === id);
+      if (p?.kind !== 'mirror') return;
+      p.axis = axis;
+      const e = typeof axis === 'number' ? entity(s, axis) : undefined;
+      if (e?.kind !== 'line' || !p.of.includes(e.id)) return;
+      e.help = true;
+      p.of = p.of.filter((x) => x !== e.id);
+    });
+    if (ok) this.refits++;
+    return ok;
+  }
+
+  /** "Spiegelung entfernen": the counterpart goes. */
+  dropMirror(id: number) {
+    this.change((s) => dropMirror(s, id), true);
+    this.panel = null;
+  }
+
+  /** "Kürzen": the piece goes, with the sizes that were its own. */
+  trim(p: Piece) {
+    this.change((s) => trim(s, p), true);
+  }
+
+  /** "Rundum größer oder kleiner" on the chosen outline. */
+  tryAround(of: number[]) {
+    this.trial = { kind: 'around', of, ...this.#around };
+  }
+
+  /** "Für Schraube" on a circle. */
+  tryScrew(id: number, to: { use: 'through' | 'thread'; m: number | null }) {
+    const e = entity(this.s, id);
+    this.trial = { kind: 'screw', id, ...to, mark: e?.kind === 'circle' && !!e.mark };
+  }
+
+  /** "Übernehmen". */
+  takeTrial(): boolean {
+    const [t, d] = [this.trial, this.draft];
+    if (!t || !d) return false;
+    const next = $state.snapshot(d.s) as Sketch;
+    if (t.kind === 'around') this.#around = { dir: t.dir, d: t.d, as: t.as };
+    const ents = [...d.ents];
+    const ok = this.change((s) => {
+      delete s.corners;
+      Object.assign(s, next);
+    });
+    if (ok && t.kind === 'around') {
+      this.sel = [];
+      if (t.dir > 0) this.refits++;
+    } else if (ok) this.sel = ents.slice(0, 1);
+    return ok;
+  }
+
+  /** "Nur anzeichnen" on a circle, with those held equal to it. */
+  setMark(id: number, on: boolean) {
+    this.change((s) => mark(s, alike(s, id), on), true);
   }
 
   /** The free contour chosen, when it alone is. */
@@ -424,7 +555,8 @@ export class SketchStore {
       const p = this.lineFor;
       this.lineFor = null;
       if (id !== null && entity(this.s, id)?.kind === 'line') {
-        this.setDir(p, id);
+        if (this.s.pats.find((x) => x.id === p)?.kind === 'mirror') this.setAxis(p, id);
+        else this.setDir(p, id);
         return;
       }
     }
@@ -432,6 +564,7 @@ export class SketchStore {
     this.panel = null;
     this.#corner = null;
     this.#spot = null;
+    this.#joint = null;
     if (id === null) this.sel = [];
     else if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
     else this.sel = this.multi ? [...this.sel, id].slice(-MANY) : [id];
@@ -456,8 +589,10 @@ export class SketchStore {
   openPattern(id: number) {
     const p = this.s.pats.find((x) => x.id === id);
     if (!p) return;
-    this.sel = [...p.of];
+    // A mirrored half shows as it is drawn: the axis says what follows what.
+    this.sel = p.kind === 'mirror' ? [] : [...p.of];
     this.copy = null;
+    this.trial = null;
     this.panel = id;
     this.message = null;
   }
@@ -509,7 +644,7 @@ export class SketchStore {
     return this.change((s) => {
       const i = s.pats.findIndex((x) => x.id === id);
       const p = s.pats[i];
-      if (p && p.kind !== kind) s.pats[i] = makePattern(s, p.of, kind, id);
+      if (p && p.kind !== 'mirror' && p.kind !== kind) s.pats[i] = makePattern(s, p.of, kind, id);
     }) && ++this.refits > 0;
   }
 
@@ -519,7 +654,7 @@ export class SketchStore {
       typed(p, (['step', 'dx', 'dy'] as const).filter((k) => values[k] !== undefined));
       if (p.kind === 'row') Object.assign(p, pickKeys(values, ['n', 'step']));
       else if (p.kind === 'grid') Object.assign(p, pickKeys(values, ['nx', 'ny', 'dx', 'dy', 'stagger']));
-      else Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
+      else if (p.kind === 'circle') Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
     });
   }
 
@@ -673,6 +808,7 @@ export class SketchStore {
       const holes = s.holes;
       delete s.ref;
       delete s.discs;
+      delete s.corners;
       Object.assign(s, emptySketch(), holes ? { holes } : {});
     }, true);
     this.refFor = false;

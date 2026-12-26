@@ -355,7 +355,7 @@ export function planOf(found: Found[], off: ReadonlySet<number>, step: number): 
 }
 
 /** The sizes of a pattern that come from the photo. */
-const patternKeys = (p: Pattern): NonNullable<Pattern['from']> => (p.kind === 'circle' ? ['d'] : p.kind === 'row' ? ['step'] : [...(p.nx > 1 ? (['dx'] as const) : []), ...(p.ny > 1 ? (['dy'] as const) : [])]);
+const patternKeys = (p: Pattern): NonNullable<Pattern['from']> => (p.kind === 'circle' ? ['d'] : p.kind === 'row' ? ['step'] : p.kind === 'mirror' ? [] : [...(p.nx > 1 ? (['dx'] as const) : []), ...(p.ny > 1 ? (['dy'] as const) : [])]);
 
 /**
  * The sketch: every size set and marked as coming from the photo, equal rounds held equal by one

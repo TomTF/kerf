@@ -755,6 +755,12 @@ export const machine = {
       keyDone: 'gekörnt',
       keyMarked: 'markiert',
       keyNext: 'nächster',
+      /** Only holes of a part that are drilled after the cut. */
+      later: {
+        closedAsk: 'Bohrpunkte?',
+        moved: 'Das Blech danach nicht mehr verschieben.',
+        keyDrill: (_dia: string): string => 'Bohrpunkt',
+      },
       /** The same for the dots on the bend lines of a sheet laid flat. */
       bends: {
         name: 'Biegepunkte markieren',

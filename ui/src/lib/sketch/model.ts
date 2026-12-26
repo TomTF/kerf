@@ -17,7 +17,8 @@ export type Ent =
   | { id: number; kind: 'line'; a: number; b: number; help?: true }
   /** Counter-clockwise from `a` to `b` around the centre `c`. */
   | { id: number; kind: 'arc'; c: number; a: number; b: number }
-  | { id: number; kind: 'circle'; c: number; r: number }
+  /** `mark`: too small to be cut well; its middle is only marked, it is drilled. */
+  | { id: number; kind: 'circle'; c: number; r: number; mark?: true }
   /** A free contour (contour.ts): closed, held by its corners alone; it takes no sizes or conditions. */
   | ({ id: number; kind: 'path'; /** Taken from a photo, its size not checked yet. */ from?: 'photo' } & Contour);
 
@@ -88,9 +89,28 @@ export type Pattern = { id: number; of: number[]; skip: number[]; /** Its sizes 
       whole: boolean;
       span: number;
     }
+  | {
+      /** One copy on the other side of an axis; it may close an open template to a shape. */
+      kind: 'mirror';
+      /** Upright or level through the middle of the outline around the template (without one: through `at`), or a line of the sketch. */
+      axis: 'v' | 'h' | number;
+      at: { x: number; y: number };
+    }
 );
 
 export type PatternKind = Pattern['kind'];
+
+/**
+ * A corner between two lines that is cut round or slanted (Design-Konzept 20b). The lines still
+ * meet in it: sizes and conditions reach to the corner, corners.ts takes it off when drawn and cut.
+ */
+export interface CornerCut {
+  /** The point the two lines share. */
+  p: number;
+  kind: 'round' | 'cut';
+  /** Radius, or what is taken off each side (mm). */
+  v: number;
+}
 /** A size of a pattern: the step of a row or a grid, the diameter of a bolt circle. */
 export type PatternSize = 'step' | 'dx' | 'dy' | 'd';
 
@@ -103,6 +123,8 @@ export interface Sketch {
   cons: Con[];
   /** Patterns; sketches saved before they existed have none until `repair`. */
   pats: Pattern[];
+  /** Corners that are not sharp; absent: all are. */
+  corners?: CornerCut[];
   /** Next free id (points, entities, conditions and patterns share it). */
   next: number;
   /**
@@ -178,6 +200,10 @@ export function repair(s: Sketch): Sketch {
   const pts = new Set(s.pts.map((p) => p.id));
   s.ents = s.ents.filter((e) => (e.kind !== 'path' || validContour(e)) && pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
   for (const e of s.ents) if (e.kind === 'line' && e.help !== undefined && e.help !== true) delete e.help;
+  for (const e of s.ents) if (e.kind === 'circle' && e.mark !== undefined && e.mark !== true) delete e.mark;
+  const corners = Array.isArray(s.corners) ? s.corners.filter((c) => !!c && pts.has(c.p) && (c.kind === 'round' || c.kind === 'cut') && Number.isFinite(c.v) && c.v > 0) : [];
+  if (corners.length) s.corners = corners;
+  else delete s.corners;
   for (const e of s.ents) if (e.kind === 'path' && e.from !== undefined && e.from !== 'photo') delete e.from;
   if (s.holes !== undefined && s.holes !== true) delete s.holes;
   if (s.discs !== undefined && s.discs !== true) delete s.discs;
@@ -196,7 +222,7 @@ export function repair(s: Sketch): Sketch {
     if (ok.kind === 'grid') {
       ok.ny = Math.min(ok.ny, Math.floor(room / ok.nx));
       if (ok.ny < 1) [ok.nx, ok.ny] = [room, 1];
-    } else ok.n = Math.min(ok.n, room);
+    } else if (ok.kind !== 'mirror') ok.n = Math.min(ok.n, room);
     s.pats.push(ok);
   }
   return s;
@@ -219,7 +245,7 @@ export const MAX_ELEMENTS = 4000;
 
 /** Places of a pattern, the template's own included. */
 export function total(p: Pattern): number {
-  return p.kind === 'grid' ? p.nx * p.ny : p.n;
+  return p.kind === 'grid' ? p.nx * p.ny : p.kind === 'mirror' ? 2 : p.n;
 }
 
 /** Elements a pattern makes: its places times its template's elements. */
@@ -255,6 +281,11 @@ function validPattern(x: unknown, pts: Set<number>, ents: Set<number>): Pattern 
   if (p.kind === 'grid' && count(p.nx) && count(p.ny) && size(p.dx) && size(p.dy) && sign(p.sx) && sign(p.sy)) {
     return { ...base, kind: 'grid', nx: p.nx, ny: p.ny, dx: p.dx, dy: p.dy, sx: p.sx, sy: p.sy, stagger: p.stagger === true };
   }
+  if (p.kind === 'mirror') {
+    const a = p.at as { x?: unknown; y?: unknown } | undefined;
+    if (!(p.axis === 'v' || p.axis === 'h' || (typeof p.axis === 'number' && ents.has(p.axis))) || !Number.isFinite(a?.x) || !Number.isFinite(a?.y)) return null;
+    return { ...base, skip: [], kind: 'mirror', axis: p.axis, at: { x: a!.x as number, y: a!.y as number } };
+  }
   if (p.kind === 'circle' && count(p.n) && size(p.span)) {
     const a = p.about as unknown;
     const spot = a && typeof a === 'object' && Number.isFinite((a as { x: unknown }).x) && Number.isFinite((a as { y: unknown }).y);
@@ -285,6 +316,8 @@ export function mergePoints(s: Sketch, from: number, to: number) {
   }
   for (const p of s.pats) if (p.kind === 'circle' && typeof p.about === 'number') p.about = swap(p.about);
   if (s.ref !== undefined) s.ref = swap(s.ref);
+  // Joined to another corner: what was taken off this one goes.
+  if (s.corners) s.corners = s.corners.filter((c) => c.p !== from);
   for (const e of s.ents.filter((x) => (x.kind === 'path' ? x.v.length < 3 : x.kind !== 'circle' && x.a === x.b))) removeEnt(s, e.id);
   s.pts = s.pts.filter((p) => p.id !== from);
 }
@@ -298,22 +331,30 @@ export function dropCorner(e: Path, i: number) {
 
 /**
  * Removes an entity, the conditions on it and the points nothing else uses. A pattern whose
- * template loses it goes (its copies would be open shapes); a row along it runs along X; a
- * circle around one of its points keeps the spot.
+ * template loses it goes (its copies would be open shapes), a mirrored half only loses its
+ * counterpart; without its axis a mirror goes. A row along it runs along X; a circle around one of
+ * its points keeps the spot.
  */
 export function removeEnt(s: Sketch, id: number) {
   s.ents = s.ents.filter((e) => e.id !== id);
   s.cons = s.cons.filter((c) => c.e !== id && !('f' in c && c.f === id));
+  for (const p of s.pats) if (p.kind === 'mirror' && p.of.length > 1) p.of = p.of.filter((e) => e !== id);
+  s.pats = s.pats.filter((p) => !p.of.includes(id) && !(p.kind === 'mirror' && p.axis === id));
+  for (const p of s.pats) if (p.kind === 'row' && p.dir === id) p.dir = 'x';
+  dropUnused(s);
+}
+
+/** Drops the points nothing uses any more, and what hung on them: a circle around one keeps the spot. */
+export function dropUnused(s: Sketch) {
   const used = new Set(s.ents.flatMap(pointsOf));
-  s.pats = s.pats.filter((p) => !p.of.includes(id));
   for (const p of s.pats) {
-    if (p.kind === 'row' && p.dir === id) p.dir = 'x';
     if (p.kind === 'circle' && typeof p.about === 'number' && !used.has(p.about)) {
       const c = s.pts.find((q) => q.id === p.about);
       p.about = { x: c?.x ?? 0, y: c?.y ?? 0 };
     }
   }
   s.pts = s.pts.filter((p) => used.has(p.id));
+  if (s.corners) s.corners = s.corners.filter((c) => used.has(c.p));
   if (s.ref !== undefined && !used.has(s.ref)) delete s.ref;
 }
 
@@ -508,7 +549,8 @@ export function toSegments(s: Sketch): SketchSeg[] {
     if (e.kind === 'line') {
       const a = point(s, e.a);
       const b = point(s, e.b);
-      out.push({ a: [a.x, a.y], z: [b.x, b.y], b: 0 });
+      // Taken off at both corners: nothing is left between them.
+      if (Math.hypot(a.x - b.x, a.y - b.y) > 1e-9) out.push({ a: [a.x, a.y], z: [b.x, b.y], b: 0 });
     } else if (e.kind === 'arc') {
       const a = point(s, e.a);
       const b = point(s, e.b);

@@ -17,12 +17,12 @@
   import { patternTitle } from '../../lib/sketch/pattern-text';
 
   /** `web`: the least material between holes and to the edge (mm), from the sheet thickness. */
-  let { p, finding, web }: { p: Pattern; finding: Finding | undefined; web: number } = $props();
+  let { p, finding, web }: { p: Exclude<Pattern, { kind: 'mirror' }>; finding: Finding | undefined; web: number } = $props();
 
   const t = $derived(m().draw.sketch.pattern);
   /** Most holes this pattern may have beside the other patterns. */
   const room = $derived(roomFor(sketch.s, p));
-  const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
+  const KINDS: Exclude<PatternKind, 'mirror'>[] = ['row', 'grid', 'circle'];
   // Worked out on a copy of the sketch within a fixed time; not while a point is dragged.
   const ways = $derived(finding && !sketch.dragging ? fixes(sketch.s, finding, web) : []);
   const headline = $derived(finding ? (finding.out.length ? t.out(finding.out.length) : t.tight(finding.tight.length)) : '');

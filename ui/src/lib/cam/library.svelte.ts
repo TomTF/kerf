@@ -56,10 +56,12 @@ function read(): LibraryItem[] {
   }
 }
 
-/** Bends that cannot be drawn are dropped, the shape stays. */
+/** Bends that cannot be drawn and points that are none are dropped, the shape stays. */
 function validTemplate(t: Template): Template {
-  if (t.kind !== 'custom' || t.bent === undefined || validBent(t.bent)) return t;
-  return { kind: 'custom', shape: t.shape };
+  if (t.kind !== 'custom') return t;
+  const { bent, marks, ...plain } = t;
+  const points = Array.isArray(marks) && marks.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
+  return { ...plain, ...(bent !== undefined && validBent(bent) ? { bent } : {}), ...(points && marks.length ? { marks } : {}) };
 }
 
 /** A stored source without the expected shape is dropped; the part itself stays. */
