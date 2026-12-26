@@ -2,28 +2,15 @@
 
 use kerf_trace::outline::Ask;
 use kerf_trace::photo::{Frame, Photo};
-use kerf_trace::sheet::{Paper, SHEETS, pdf};
+use kerf_trace::sheet::SHEETS;
 use serde::Deserialize;
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 
-/// The sheets as a PDF to print, the first `count` of them, for US Letter or A4.
-#[wasm_bindgen(js_name = photoSheets)]
-pub fn photo_sheets(letter: bool, count: usize) -> Vec<u8> {
-    let paper = if letter { Paper::Letter } else { Paper::A4 };
-    let all: Vec<usize> = (0..count.clamp(1, SHEETS)).collect();
-    pdf(paper, &all, |n| {
-        [
-            kerf_i18n::pick(
-                format!("Kerf Fotoblatt {n}"),
-                format!("Kerf photo sheet {n}"),
-            ),
-            kerf_i18n::pick(
-                "in Originalgröße drucken".to_string(),
-                "print at actual size".to_string(),
-            ),
-        ]
-    })
+/// Sheet `n` (from 0) to print: an SVG path in mm, `sheet::WIDTH` × `sheet::HEIGHT`.
+#[wasm_bindgen(js_name = photoSheet)]
+pub fn photo_sheet(n: usize) -> String {
+    kerf_trace::sheet::path(n.min(SHEETS - 1))
 }
 
 /// A photo, read once and traced as often as the operator changes something.
