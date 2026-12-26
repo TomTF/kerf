@@ -1,10 +1,11 @@
 <script lang="ts">
   /**
    * The part of a side panel that scrolls on its own, between a fixed head and buttons pinned
-   * at the bottom. While more follows below, its lower edge fades out with a small ▾, so nothing
-   * is cut off without a sign, not even where the edge falls between two rows.
+   * at the bottom. While more follows below, its lower edge fades out over a "▾ mehr" that
+   * scrolls on, so nothing is cut off without a sign, not even where the edge falls between two rows.
    */
   import type { Snippet } from 'svelte';
+  import { m } from '../i18n/i18n.svelte';
 
   let { children }: { children: Snippet } = $props();
 
@@ -38,7 +39,8 @@
 
 <div class="area" class:more bind:this={el} onscroll={measure}>
   {@render children()}
-  <span class="sign" aria-hidden="true">▾</span>
+  <!-- For the finger only: with the keyboard and a screen reader the area scrolls by itself. -->
+  <button type="button" class="more-sign" tabindex="-1" aria-hidden="true" onclick={() => el?.scrollBy({ top: el.clientHeight * 0.7, behavior: 'smooth' })}>▾ {m().common.more}</button>
 </div>
 
 <style>
@@ -55,31 +57,28 @@
     scrollbar-width: auto;
     scrollbar-color: var(--border-strong) transparent;
   }
-  .area.more {
-    mask-image: linear-gradient(to bottom, #000 calc(100% - 32px), transparent), linear-gradient(#000, #000);
-    mask-size: 100% 100%, 40px 20px;
-    mask-position: 0 0, center bottom;
-    mask-repeat: no-repeat;
-  }
-  .sign {
+  .more-sign {
     position: sticky;
     bottom: 0;
+    z-index: 1;
     flex: none;
-    align-self: center;
-    width: 40px;
-    height: 20px;
+    height: var(--touch);
     /* Takes no room of its own. */
-    margin-top: calc(-20px - var(--space-3));
-    border-radius: 10px;
-    background: var(--surface-2);
-    color: var(--text);
-    font-size: 14px;
-    line-height: 20px;
-    text-align: center;
-    pointer-events: none;
+    margin-top: calc(-1 * var(--touch) - var(--space-3));
+    padding: 0;
+    display: flex;
+    align-items: end;
+    justify-content: center;
+    border: none;
+    background: linear-gradient(to bottom, transparent, var(--bg) 50%);
+    color: var(--text-2);
+    font: inherit;
+    font-size: 13px;
+    line-height: 22px;
+    cursor: pointer;
     visibility: hidden;
   }
-  .more .sign {
+  .more .more-sign {
     visibility: visible;
   }
 </style>

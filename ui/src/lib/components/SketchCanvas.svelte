@@ -943,7 +943,7 @@
       // Half the bolt circle, whose diameter stands there already.
       if (readonly && s.pats.some((p) => p.kind === 'circle' && p.of.includes(c.f)) && e.kind !== 'line') continue;
       const on = store.sel.includes(c.e) && store.sel.includes(c.f);
-      const across = e.kind === 'line' && f.kind === 'line' ? sideToSide(e, f, c.value) : null;
+      const across = e.kind === 'line' && f.kind === 'line' ? sideToSide(e, f, c.value, !!c.from) : null;
       if (across) {
         dimension(items, strokes, `d:${c.id}`, ...across, c.value, on, { ids: [c.e, c.f], field: 'distance' }, !!c.from);
         continue;
@@ -991,8 +991,11 @@
     return true;
   }
 
+  /** How far left of the part its height goes, so the label sits on its line and off the part. */
+  const sideRoom = (text: string) => boxOf({ kind: 'size', text }).w / 2 + 6;
+
   /** From one side of the drawing to the other: drawn outside, under it or left of it, not across what lies between. */
-  function sideToSide(e: Extract<Ent, { kind: 'line' }>, f: Extract<Ent, { kind: 'line' }>, v: number): [XY, XY] | null {
+  function sideToSide(e: Extract<Ent, { kind: 'line' }>, f: Extract<Ent, { kind: 'line' }>, v: number, from: boolean): [XY, XY] | null {
     const s = store.s;
     const b = bounds({ ...s, ents: s.ents.filter((x) => !isHelp(x)) });
     if (!b) return null;
@@ -1005,7 +1008,9 @@
       return [{ x: sx(b.minX), y }, { x: sx(b.maxX), y }];
     }
     if (same(a.y, z.y) && same(c.y, d.y) && same(v, b.maxY - b.minY)) {
-      const x = sx(b.minX) - lane;
+      const room = sideRoom(near(from, n(v)));
+      // Not so far out that its label would leave the view.
+      const x = Math.min(sx(b.minX) - LANE, Math.max(sx(b.minX) - Math.max(lane, room), room));
       return [{ x, y: sy(b.maxY) }, { x, y: sy(b.minY) }];
     }
     return null;

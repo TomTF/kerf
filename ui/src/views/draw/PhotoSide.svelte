@@ -41,7 +41,7 @@
   };
   const what = $derived(outer.look === 'circle' ? t.diameter : t.width);
 
-  const where = (s: Unsure) => `${s.hole ? t.hole : t.edge} ${place(s.x, s.y)}`;
+  const where = (s: Unsure) => `${s.hole ? t.one[photo.read?.found.find((f) => f.of === s.shape)?.look ?? 'circle'] : t.edge} ${place(s.x, s.y)}`;
 
   const next = $derived(photo.open === 'thick' ? { state: 'open' as const, why: t.noThick } : photo.open === 'spots' ? { state: 'open' as const, why: t.lookAt(photo.left.length) } : { state: 'ready' as const, why: null });
   function go() {
@@ -118,11 +118,6 @@
       </div>
     {/if}
     {#if photo.open !== 'spots'}
-    {#if photo.sheet === null && !photo.firm}
-      <!-- Printed a little smaller, every size would be too large: said until sheet or part was measured. -->
-      <NumberField label={t.sheet} value={SHEET_W} ask={t.enter} missing min={SHEET_RANGE[0]} max={SHEET_RANGE[1]} onchange={(mm) => photo.setSheet(mm)} />
-      <p>{t.sheetHint(SHEET_W)}</p>
-    {/if}
     {#if !photo.firm && photo.pen}<h3>{t.controlTitle}</h3>{/if}
     <NumberField bind:this={width} label={what} value={Math.round(photo.width * 10) / 10} about={!photo.firm} min={1} max={5000} onchange={(mm) => photo.measure(mm)} />
     {#if !photo.firm}
@@ -130,6 +125,11 @@
         <Button onclick={() => photo.confirm()}>{t.fits(v(photo.width))}</Button>
         <Button onclick={() => width?.open()}>{t.differs}</Button>
       </div>
+    {/if}
+    {#if photo.sheet === null && !photo.firm}
+      <!-- Printed a little smaller, every size would be too large: said until sheet or part was measured. -->
+      <NumberField label={t.sheet} value={SHEET_W} ask={t.enter} missing min={SHEET_RANGE[0]} max={SHEET_RANGE[1]} onchange={(mm) => photo.setSheet(mm)} />
+      <p>{t.sheetHint(SHEET_W)}</p>
     {/if}
     {/if}
     {#if photo.pen || (!photo.firm && !photo.open)}<h3>{t.foundTitle}</h3>{/if}

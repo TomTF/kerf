@@ -36,6 +36,8 @@ const ROOM = 30;
 const LONG = 1400;
 
 export interface Unsure {
+  /** Its place in `Part.shapes`. */
+  shape: number;
   /** At the outline, or at a cutout. */
   hole: boolean;
   /** Where in the part: left −1, right 1; below −1, above 1. */
@@ -87,7 +89,7 @@ export function unsure(part: Part, off: ReadonlySet<number>, also: readonly numb
     const [u, v] = [(c.x - box.minX) / (box.maxX - box.minX), (c.y - box.minY) / (box.maxY - box.minY)];
     // At the outline the side it is nearest to says enough.
     const side = Math.min(u, 1 - u) * (box.maxX - box.minX) < Math.min(v, 1 - v) * (box.maxY - box.minY);
-    const one: Unsure = { hole, at: s.at, size: s.len, x: hole ? third(u) : side ? (u < 0.5 ? -1 : 1) : 0, y: hole ? third(v) : side ? 0 : v < 0.5 ? -1 : 1 };
+    const one: Unsure = { shape: s.shape, hole, at: s.at, size: s.len, x: hole ? third(u) : side ? (u < 0.5 ? -1 : 1) : 0, y: hole ? third(v) : side ? 0 : v < 0.5 ? -1 : 1 };
     if (!out.some((o) => keyOf(o) === keyOf(one))) out.push(one);
   }
   return out.slice(0, MOST);

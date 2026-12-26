@@ -587,8 +587,9 @@
         <span class="go">{t.pattern.check}</span>
       </button>
     {:else if note?.kind === 'open' && targetEnt && !note.beside}
-      <button type="button" class="note" onclick={showFree}>
-        <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open, t.elementIn[elementKind(sketch.s, targetEnt)], sketch.sel.includes(targetEnt.id))}</span>
+      <button type="button" class="note ends" onclick={() => walk.start('ask') || showFree()}>
+        <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open)}</span>
+        <span class="go">{t.walk.start}</span>
       </button>
     {:else if note?.kind === 'photo' && !sketch.sel.length && sketch.tool === 'select'}
       <button type="button" class="note ends" onclick={() => walk.start()}>
@@ -630,7 +631,7 @@
         bind:hint
         parts={result?.parts ?? []}
         {findings}
-        ask={walk.at ? (walk.kind === 'ask' ? walk.at.ids : null) : targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' && sketch.tool !== 'free' ? [targetEnt.id] : null}
+        ask={walk.at ? (walk.kind === 'ask' ? walk.at.ids : null) : targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' && !note.beside && sketch.tool !== 'free' ? [targetEnt.id] : null}
         asked={walk.at?.key ?? null}
         walking={!!walk.at}
         onsize={tapSize}

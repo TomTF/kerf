@@ -10,7 +10,7 @@ import { freedom, inside } from './solve';
 import type { SizeField } from './sketch.svelte';
 
 /** What a size is called in a sentence of its own ("Breite", "Abstand von links"). */
-export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | 'slotWide' | 'slotLong' | 'slotLeft' | 'slotBottom' | 'rectWide' | 'rectHigh' | 'hole' | 'holes' | 'holeLeft' | 'holeBottom' | PatternSize;
+export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | 'slotWide' | 'slotLong' | 'slotRound' | 'rounds' | 'slotLeft' | 'slotBottom' | 'rectWide' | 'rectHigh' | 'hole' | 'holes' | 'holeLeft' | 'holeBottom' | PatternSize;
 
 export interface Size {
   /** Stays the same while the size is there: `c4` a condition, `p7:dx` a pattern, `e3` a free contour. */
@@ -51,6 +51,14 @@ export function slotMore(s: Sketch, ids: readonly number[]): number {
   return 2 * radius(s, a);
 }
 
+/** Whose radius it is: the end of a slot, or one of several rounds alike. */
+function roundOf(s: Sketch, e: Ent): SizeName {
+  const l = whole(s).find((o) => o.ents.some((x) => x.id === e.id));
+  const arcs = l?.ents.filter((x) => x.kind === 'arc').map((x) => x.id) ?? [];
+  if (arcs.length === 2 && slotMore(s, arcs)) return 'slotRound';
+  return places(s, e.id) > 1 ? 'rounds' : 'radius';
+}
+
 /** A condition with a value as a size of the sketch. */
 export function sizeOf(s: Sketch, c: Con): Size | null {
   const e = entity(s, c.e);
@@ -60,7 +68,7 @@ export function sizeOf(s: Sketch, c: Con): Size | null {
   const more = c.kind === 'length' ? slotMore(s, [c.e]) : c.kind === 'distance' ? slotMore(s, [c.e, c.f]) : 0;
   if (more) return { ...own, ids: c.kind === 'distance' ? [c.e, c.f] : own.ids, field: c.kind === 'distance' ? 'distance' : 'length', name: 'slotLong', value: c.value + more, less: more };
   if (c.kind === 'length') return { ...own, field: 'length', name: kind === 'horizontal' || kind === 'vertical' ? overall(s, kind === 'horizontal', c.value) ?? 'length' : 'length' };
-  if (c.kind === 'radius') return e.kind === 'circle' ? { ...own, field: 'diameter', name: 'diameter', value: c.value * 2 } : { ...own, field: 'radius', name: 'radius' };
+  if (c.kind === 'radius') return e.kind === 'circle' ? { ...own, field: 'diameter', name: 'diameter', value: c.value * 2 } : { ...own, field: 'radius', name: roundOf(s, e) };
   if (c.kind === 'angle') return { ...own, field: e.kind === 'arc' ? 'sweep' : 'slope', name: 'angle' };
   if (c.kind !== 'between' && c.kind !== 'distance') return null;
   const two = { ...own, ids: [c.e, c.f] };

@@ -46,6 +46,7 @@ export const en: Messages = {
     cancel: 'Cancel',
     apply: 'Apply',
     undo: 'Undo',
+    more: 'more',
     connect: 'Connect',
     details: 'Details',
     searching: 'Searching …',

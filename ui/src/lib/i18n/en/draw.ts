@@ -105,14 +105,6 @@ export const draw: typeof German = {
         arc: 'Arc',
         path: 'Free contour',
       },
-      elementIn: {
-        line: 'line',
-        horizontal: 'horizontal line',
-        vertical: 'vertical line',
-        circle: 'circle',
-        arc: 'arc',
-        path: 'free contour',
-      },
       contour: {
         close: 'Close contour',
         corner: 'Corner',
@@ -143,7 +135,7 @@ export const draw: typeof German = {
       walk: {
         at: (k, n) => `Size ${k} of ${n}:`,
         blue: (what) => `${what}, blue in the drawing`,
-        name: { width: 'Width', height: 'Height', length: 'Length', diameter: 'Diameter', radius: 'Radius', angle: 'Angle', centres: 'Distance of centres', apart: 'Distance', left: 'Distance from left', right: 'Distance from right', bottom: 'Distance from bottom', top: 'Distance from top', slotWide: 'Width of the slot', slotLong: 'Whole length of the slot', slotLeft: 'Middle of the round end from the left', slotBottom: 'Middle of the round end from the bottom', rectWide: 'Width of the rectangle', rectHigh: 'Height of the rectangle', hole: 'Diameter of the hole', holes: 'Diameter of the holes', holeLeft: 'Middle of the hole from the left', holeBottom: 'Middle of the hole from the bottom', step: 'Hole spacing', dx: 'Hole spacing across', dy: 'Hole spacing up', d: 'Bolt circle' },
+        name: { width: 'Width', height: 'Height', length: 'Length', diameter: 'Diameter', radius: 'Radius', angle: 'Angle', centres: 'Distance of centres', apart: 'Distance', left: 'Distance from left', right: 'Distance from right', bottom: 'Distance from bottom', top: 'Distance from top', slotWide: 'Width of the slot', slotLong: 'Whole length of the slot', slotRound: 'Radius at the slot', rounds: 'Radius of the rounds', slotLeft: 'Middle of the round end from the left', slotBottom: 'Middle of the round end from the bottom', rectWide: 'Width of the rectangle', rectHigh: 'Height of the rectangle', hole: 'Diameter of the hole', holes: 'Diameter of the holes', holeLeft: 'Middle of the hole from the left', holeBottom: 'Middle of the hole from the bottom', step: 'Hole spacing', dx: 'Hole spacing across', dy: 'Hole spacing up', d: 'Bolt circle' },
         drawn: (v: string) => `drawn ≈ ${v}`,
         /** The way in: all open sizes one after the other. */
         start: 'Enter sizes ›',
@@ -156,7 +148,7 @@ export const draw: typeof German = {
       conditions: 'Constraints',
       askSize: 'tap and enter',
       unknownSize: '? mm',
-      openAt: (n: number, what: string, chosen: boolean) => `${n === 1 ? '1 dimension' : `${n} dimensions`} still open: ${what}${chosen ? ' (selected)' : ''}`,
+      openAt: (n: number) => `${n === 1 ? '1 size' : `${n} sizes`} still open`,
       openShort: (n: number) => (n === 1 ? '1 dimension open ›' : `${n} dimensions open ›`),
       endsOpen: (n: number) => (n === 1 ? '1 open end' : `${n} open ends`),
       endsShow: (n: number) => (n === 1 ? '1 open end ›' : `${n} open ends ›`),
@@ -390,7 +382,7 @@ export const draw: typeof German = {
         edit: 'Change ›',
         rowEdges: (n: number, mm: string) => `Row · ${n} · edge ${mm}`,
         rowStep: (n: number, mm: string) => `Row · ${n} · spacing ${mm}`,
-        grid: (nx: number, ny: number, dx: string, dy: string) => `Grid · ${nx} × ${ny} · spacing ${dx} × ${dy}`,
+        grid: (nx: number, ny: number, dx: string, dy: string) => `Grid · ${nx} × ${ny} · spacing ${dx}\u00a0×\u00a0${dy}`,
         circle: (n: number, d: string) => `Bolt circle · ${n} · ⌀ ${d}`,
         template: 'Original',
         times: (n: number) => `${n}×`,

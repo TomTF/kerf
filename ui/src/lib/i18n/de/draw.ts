@@ -120,14 +120,6 @@ export const draw = {
         arc: 'Bogen',
         path: 'Freie Kontur',
       },
-      elementIn: {
-        line: 'Linie',
-        horizontal: 'waagrechte Linie',
-        vertical: 'senkrechte Linie',
-        circle: 'Kreis',
-        arc: 'Bogen',
-        path: 'freie Kontur',
-      },
       /** A free contour: held by its corners, no sizes or conditions. */
       contour: {
         close: 'Kontur schließen',
@@ -162,7 +154,7 @@ export const draw = {
       walk: {
         at: (k: number, n: number) => `Maß ${k} von ${n}:`,
         blue: (what: string) => `${what}, blau in der Zeichnung`,
-        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', slotWide: 'Breite des Langlochs', slotLong: 'Ganze Länge des Langlochs', slotLeft: 'Mitte der Rundung von links', slotBottom: 'Mitte der Rundung von unten', rectWide: 'Breite des Rechtecks', rectHigh: 'Höhe des Rechtecks', hole: 'Durchmesser des Lochs', holes: 'Durchmesser der Löcher', holeLeft: 'Lochmitte von links', holeBottom: 'Lochmitte von unten', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
+        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', slotWide: 'Breite des Langlochs', slotLong: 'Ganze Länge des Langlochs', slotRound: 'Radius am Langloch', rounds: 'Radius der Rundungen', slotLeft: 'Mitte der Rundung von links', slotBottom: 'Mitte der Rundung von unten', rectWide: 'Breite des Rechtecks', rectHigh: 'Höhe des Rechtecks', hole: 'Durchmesser des Lochs', holes: 'Durchmesser der Löcher', holeLeft: 'Lochmitte von links', holeBottom: 'Lochmitte von unten', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
         drawn: (v: string) => `gezeichnet ≈ ${v}`,
         /** The way in: all open sizes one after the other. */
         start: 'Maße eingeben ›',
@@ -177,7 +169,7 @@ export const draw = {
       askSize: 'antippen und eingeben',
       unknownSize: '? mm',
       /** The note over the canvas: which size is open; a tap shows it. */
-      openAt: (n: number, what: string, chosen: boolean) => `Noch ${n === 1 ? '1 Maß' : `${n} Maße`} offen: ${what}${chosen ? ' (gewählt)' : ''}`,
+      openAt: (n: number) => `Noch ${n === 1 ? '1 Maß' : `${n} Maße`} offen`,
       /** "Aufs Blech" while sizes are open (rule 1, state open). */
       openShort: (n: number) => (n === 1 ? '1 Maß offen ›' : `${n} Maße offen ›`),
       /** An outline whose lines do not meet (rule 3: the fix in the same box). */
@@ -431,7 +423,7 @@ export const draw = {
         /** One line about a pattern: "Reihe · 7 · Rand 20". */
         rowEdges: (n: number, mm: string) => `Reihe · ${n} · Rand ${mm}`,
         rowStep: (n: number, mm: string) => `Reihe · ${n} · Abstand ${mm}`,
-        grid: (nx: number, ny: number, dx: string, dy: string) => `Raster · ${nx} × ${ny} · Abstand ${dx} × ${dy}`,
+        grid: (nx: number, ny: number, dx: string, dy: string) => `Raster · ${nx} × ${ny} · Abstand ${dx}\u00a0×\u00a0${dy}`,
         circle: (n: number, d: string) => `Lochkreis · ${n} · ⌀ ${d}`,
         /** On the canvas. */
         template: 'Vorlage',

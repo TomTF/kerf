@@ -25,6 +25,8 @@ export const de = {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',
     undo: 'Rückgängig',
+    /** Under what goes on below, scrolls there. */
+    more: 'mehr',
     connect: 'Verbinden',
     details: 'Details',
     searching: 'Suche läuft …',
