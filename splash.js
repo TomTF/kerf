@@ -4,18 +4,23 @@
 (() => {
   // The language as ui/src/lib/i18n/i18n.svelte.ts picks it: `?lang`, the saved choice, else the
   // system's. This screen is painted before that module loads, so the rule is repeated here.
+  // The languages are German and those the words below the logo are there in (`data-<code>`).
+  const words = document.getElementById('splash-words');
+  const known = ['de', ...Object.keys(words ? words.dataset : {})];
   let lang = new URLSearchParams(location.search).get('lang');
-  if (lang !== 'de' && lang !== 'en') {
+  if (!known.includes(lang)) {
     try {
       lang = localStorage.getItem('kerf.lang');
     } catch {
       lang = null;
     }
   }
-  if (lang !== 'de' && lang !== 'en') lang = (navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en';
+  if (!known.includes(lang)) {
+    const own = (navigator.language || '').toLowerCase().split('-')[0];
+    lang = known.includes(own) ? own : 'en';
+  }
   document.documentElement.lang = lang;
-  const words = document.getElementById('splash-words');
-  if (words && lang === 'en') words.textContent = words.dataset.en || words.textContent;
+  if (words) words.textContent = words.dataset[lang] || words.textContent;
 
   // The theme as ui/src/lib/theme/theme.svelte.ts picks it: `?theme`, the saved choice, else dark.
   let theme = new URLSearchParams(location.search).get('theme');
