@@ -9,6 +9,7 @@ pub mod camera;
 pub mod fit;
 pub mod marks;
 pub mod outline;
+pub mod photo;
 pub mod picture;
 pub mod sheet;
 

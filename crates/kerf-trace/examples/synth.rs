@@ -1,261 +1,25 @@
 //! Made-up photos of a part with known sizes: how close does the way from photo to mm come?
 //! `cargo run --release -p kerf-trace --example synth -- <folder for pictures>`
 
-use kerf_trace::camera::{Camera, fit, lay};
+#[path = "../tests/made/mod.rs"]
+mod made;
+
+use kerf_trace::camera::fit;
 use kerf_trace::fit::{Edge, Seg, edge};
-use kerf_trace::outline::trace;
-use kerf_trace::picture::Picture;
-use kerf_trace::{P2, marks, sheet};
+use kerf_trace::outline::{Ask, trace};
+use kerf_trace::{P2, marks};
+use made::{Case, HOLE, Part, Rng, shoot, usual};
 use std::io::Write;
 
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> f64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 11) as f64 / (1u64 << 53) as f64
-    }
-    fn normal(&mut self) -> f64 {
-        (-2.0 * self.next().max(1e-12).ln()).sqrt() * (std::f64::consts::TAU * self.next()).cos()
-    }
-}
-
-/// The part: W × H with corners R 10, four holes, a slot and a sharp notch.
-struct Part {
-    w: f64,
-    h: f64,
-    at: P2,
-    turn: f64,
-}
-const HOLE: f64 = 14.0;
-impl Part {
-    fn own(&self, p: P2) -> P2 {
-        let (s, c) = self.turn.sin_cos();
-        let d = [p[0] - self.at[0], p[1] - self.at[1]];
-        [d[0] * c + d[1] * s, -d[0] * s + d[1] * c]
-    }
-    fn inside(&self, p: P2) -> bool {
-        let [x, y] = self.own(p);
-        let (w, h) = (self.w / 2.0, self.h / 2.0);
-        if x.abs() > w || y.abs() > h {
-            return false;
-        }
-        let (cx, cy) = (x.abs() - (w - 10.0), y.abs() - (h - 10.0));
-        if cx > 0.0 && cy > 0.0 && cx * cx + cy * cy > 100.0 {
-            return false;
-        }
-        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-            let (a, b) = (x - sx * (w - 20.0), y - sy * (h - 20.0));
-            if a * a + b * b < HOLE * HOLE / 4.0 {
-                return false;
-            }
-        }
-        let u = (x.abs() - 15.0).max(0.0);
-        if u * u + y * y < 36.0 {
-            return false;
-        }
-        !(x.abs() < 12.0 && y > h - 18.0)
-    }
-}
-
-struct Case {
-    name: &'static str,
-    px: (usize, usize),
-    height: f64,
-    tilt: f64,
-    thick: f64,
-    k1: f64,
-    /// True focal length against the usual one.
-    focal: f64,
-    shadow: f64,
-    top: [f64; 3],
-    part: Part,
-    sheets: Vec<(usize, [f64; 3])>,
-    /// Bow of the paper (mm in the middle).
-    bow: f64,
-}
-
-fn shoot(c: &Case, rng: &mut Rng) -> Picture {
-    let codes = sheet::codes();
-    let (w, h) = c.px;
-    let f = 0.75 * w as f64 * c.focal;
-    let mid = [131.0 + rng.normal() * 8.0, 97.0 + rng.normal() * 8.0];
-    let look = if c.sheets.len() > 1 { c.part.at } else { mid };
-    // Tilted about a skew axis, looking at the middle.
-    let a: f64 = rng.next() * std::f64::consts::TAU;
-    let (st, ct) = c.tilt.to_radians().sin_cos();
-    let back = [st * a.cos(), st * a.sin(), ct];
-    let eye = [
-        look[0] + back[0] * c.height,
-        look[1] + back[1] * c.height,
-        back[2] * c.height,
-    ];
-    let roll: f64 = 0.1 * rng.normal();
-    let up = [roll.sin(), roll.cos(), 0.0];
-    let norm = |v: [f64; 3]| {
-        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        v.map(|x| x / l)
-    };
-    let cr = |a: [f64; 3], b: [f64; 3]| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    let z = back.map(|x| -x);
-    let x = norm(cr(z, up));
-    let y = cr(z, x);
-    let r = [x[0], x[1], x[2], y[0], y[1], y[2], z[0], z[1], z[2]];
-    let t = std::array::from_fn(|i| {
-        -(r[i * 3] * eye[0] + r[i * 3 + 1] * eye[1] + r[i * 3 + 2] * eye[2])
-    });
-    let cam = Camera {
-        mid: [(w - 1) as f64 / 2.0, (h - 1) as f64 / 2.0],
-        f,
-        k: [c.k1, 0.0],
-        r,
-        t,
-    };
-    let light: Vec<[f64; 2]> = (0..24)
-        .map(|_| [0.5 + rng.normal() * 0.25, 0.35 + rng.normal() * 0.25])
-        .collect();
-
-    let col = |px: f64, py: f64| -> [f64; 3] {
-        let Some(g) = cam.on_table([px, py]) else {
-            return [0.2; 3];
-        };
-        // Along the ray from the upper plane down to the paper.
-        let at = |z: f64| {
-            let s = (eye[2] - z) / eye[2];
-            [eye[0] + (g[0] - eye[0]) * s, eye[1] + (g[1] - eye[1]) * s]
-        };
-        let sun = 1.0 - 0.12 * (g[0] / 263.0) - 0.08 * (g[1] / 194.0);
-        if c.part.inside(at(c.thick)) {
-            return c.top.map(|v| v * sun);
-        }
-        if c.thick > 0.0 {
-            for i in 0..12 {
-                if c.part.inside(at(c.thick * f64::from(i) / 12.0)) {
-                    return c.top.map(|v| v * 0.7 * sun);
-                }
-            }
-        }
-        let mut base = if c.sheets.len() > 1
-            && (-60.0..660.0).contains(&g[0])
-            && (-60.0..480.0).contains(&g[1])
-        {
-            [0.78, 0.77, 0.74]
-        } else {
-            [0.45, 0.33, 0.24]
-        };
-        for s in &c.sheets {
-            let (sin, cos) = s.1[2].sin_cos();
-            let d = [g[0] - s.1[0], g[1] - s.1[1]];
-            let mut q = [d[0] * cos + d[1] * sin, -d[0] * sin + d[1] * cos];
-            if q[0] > -17.0 && q[1] > -8.0 && q[0] < 280.0 && q[1] < 202.0 {
-                // A bowed sheet: its middle is nearer, so it shows shifted away from the camera.
-                let z = c.bow * (std::f64::consts::PI * (q[0] + 17.0) / 297.0).sin();
-                q[0] += (eye[0] - g[0]) * z / eye[2];
-                q[1] += (eye[1] - g[1]) * z / eye[2];
-                base = if sheet::black(&codes, s.0, q) {
-                    [0.09; 3]
-                } else {
-                    [0.86, 0.85, 0.82]
-                };
-            }
-        }
-        let shade = if c.shadow > 0.0 && c.thick > 0.0 {
-            let mut hit = 0.0;
-            for l in &light {
-                if (1..=4).any(|i| {
-                    let z = c.thick * f64::from(i) / 4.0;
-                    c.part.inside([g[0] + l[0] * z, g[1] + l[1] * z])
-                }) {
-                    hit += 1.0 / light.len() as f64;
-                }
-            }
-            1.0 - c.shadow * hit
-        } else {
-            1.0
-        };
-        base.map(|v| v * sun * shade)
-    };
-    let mut rgb = Vec::with_capacity(w * h * 3);
-    let rows: Vec<Vec<u8>> = std::thread::scope(|s| {
-        let threads = 3;
-        let hs: Vec<_> = (0..threads)
-            .map(|k| {
-                let col = &col;
-                s.spawn(move || {
-                    let mut rng = Rng(77 + k as u64 * 991);
-                    let mut out = Vec::new();
-                    for j in (h * k / threads)..(h * (k + 1) / threads) {
-                        for i in 0..w {
-                            // A little out of focus: 9 places within 1.4 px.
-                            let mut v = [0.0; 3];
-                            for (dx, dy) in [
-                                (-0.5, -0.5),
-                                (0.0, -0.6),
-                                (0.5, -0.5),
-                                (-0.6, 0.0),
-                                (0.0, 0.0),
-                                (0.6, 0.0),
-                                (-0.5, 0.5),
-                                (0.0, 0.6),
-                                (0.5, 0.5),
-                            ] {
-                                let q = col(i as f64 + dx * 1.2, j as f64 + dy * 1.2);
-                                for c in 0..3 {
-                                    v[c] += q[c] / 9.0;
-                                }
-                            }
-                            for x in v {
-                                let g =
-                                    x.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + rng.normal() * 3.0;
-                                out.push(g.clamp(0.0, 255.0) as u8);
-                            }
-                        }
-                    }
-                    out
-                })
-            })
-            .collect();
-        hs.into_iter().map(|h| h.join().unwrap()).collect()
-    });
-    for r in rows {
-        rgb.extend(r);
-    }
-    Picture { w, h, rgb }
-}
-
 fn main() {
-    let dir = &std::env::args().nth(1);
-    let part = || Part {
-        w: 160.0,
-        h: 110.0,
-        at: [131.5, 97.0],
-        turn: 0.05,
-    };
-    let one = || vec![(0, [0.0, 0.0, 0.0])];
-    let steel = [0.10, 0.11, 0.13];
+    // Folder for the pictures, photos per case, first letters of the cases.
+    let arg = |i| std::env::args().nth(i);
+    let dir = &arg(1);
+    let runs: u32 = arg(2).and_then(|n| n.parse().ok()).unwrap_or(1);
+    let only = arg(3).unwrap_or_default();
     let bright = [0.38, 0.39, 0.41];
     let card = [0.42, 0.28, 0.15];
-    let base = |name| Case {
-        name,
-        px: (2000, 1500),
-        height: 450.0,
-        tilt: 8.0,
-        thick: 0.0,
-        k1: 0.0,
-        focal: 1.0,
-        shadow: 0.0,
-        top: steel,
-        part: part(),
-        sheets: one(),
-        bow: 0.0,
-    };
+    let base = usual;
     let four = || {
         vec![
             (0, [0.0, 0.0, 0.0]),
@@ -329,13 +93,26 @@ fn main() {
             k1: 0.02,
             ..base("400 x 270 auf vier Blättern")
         },
+        Case {
+            pen: Some((0.5, 0.4, [0.35, 0.35, 0.36])),
+            ..base("Bleistift")
+        },
+        Case {
+            pen: Some((0.4, 0.6, [0.10, 0.12, 0.45])),
+            tilt: 20.0,
+            ..base("Kuli, 20 Grad schräg")
+        },
+        Case {
+            pen: Some((1.5, 1.2, [0.05, 0.05, 0.05])),
+            ..base("Filzstift")
+        },
     ];
     let run_case = &|n: usize, c: &Case| {
         use std::fmt::Write as _;
         let mut said = String::new();
         let mut rng = Rng(0x1234_5678_9abc + n as u64 * 7919);
         let mut worst = (0f64, 0f64, 0f64);
-        for run in 0..3 {
+        for run in 0..runs {
             let pic = shoot(c, &mut rng);
             if let (Some(d), 0) = (dir, run) {
                 let mut f = std::fs::File::create(format!("{d}/syn{n}.ppm")).unwrap();
@@ -349,7 +126,16 @@ fn main() {
                 let _ = writeln!(said, "{}: {} Marken, keine Lage", c.name, found.len());
                 continue;
             };
-            let Some(out) = trace(&pic, &fit, &found, c.thick) else {
+            let Some(out) = trace(
+                &pic,
+                &fit,
+                &found,
+                Ask {
+                    thick: if c.pen.is_some() { 0.0 } else { c.thick },
+                    pen: c.pen.map(|p| p.1),
+                    wider: 0,
+                },
+            ) else {
                 let _ = writeln!(said, "{}: nichts gefunden", c.name);
                 continue;
             };
@@ -424,6 +210,45 @@ fn main() {
                 what = format!("{lines} Linien, {arcs} Bögen{what}, Abw. {off:.2}");
             }
             worst = (worst.0.max(size), worst.1.max(dia), worst.2.max(place));
+            let weak: Vec<String> = out
+                .loops
+                .iter()
+                .flat_map(|l| &l.weak)
+                .map(|w| {
+                    format!(
+                        "{:.0}{}",
+                        w.len.min(999.0),
+                        if w.covered { "m" } else { "" }
+                    )
+                })
+                .collect();
+            let _ = writeln!(said, "   unsicher: {}", weak.join(" "));
+            let sizes: Vec<String> = out
+                .loops
+                .iter()
+                .map(|l| {
+                    let b = l
+                        .pts
+                        .iter()
+                        .fold([f64::MAX, f64::MIN, f64::MAX, f64::MIN], |b, p| {
+                            [
+                                b[0].min(p[0]),
+                                b[1].max(p[0]),
+                                b[2].min(p[1]),
+                                b[3].max(p[1]),
+                            ]
+                        });
+                    format!(
+                        "{}{:.0}x{:.0}@{:.0},{:.0}",
+                        if l.hole { "-" } else { "+" },
+                        b[1] - b[0],
+                        b[3] - b[2],
+                        b[0],
+                        b[2]
+                    )
+                })
+                .collect();
+            let _ = writeln!(said, "   Konturen: {}", sizes.join(" "));
             if run == 0 {
                 let e = &fit.camera;
                 let _ = writeln!(
@@ -448,7 +273,7 @@ fn main() {
         }
         let _ = writeln!(
             said,
-            "   größter Fehler aus 3 Fotos: Außenmaß {:.2} mm, Loch {:.2} mm, Lochabstand {:.2} mm",
+            "   größter Fehler aus {runs} Fotos: Außenmaß {:.2} mm, Loch {:.2} mm, Lochabstand {:.2} mm",
             worst.0, worst.1, worst.2
         );
         said
@@ -457,10 +282,10 @@ fn main() {
         let hs: Vec<_> = cases
             .iter()
             .enumerate()
+            .filter(|(_, c)| c.name.starts_with(&only))
             .map(|(n, c)| s.spawn(move || run_case(n, c)))
             .collect();
         hs.into_iter().map(|h| h.join().unwrap()).collect()
     });
     print!("{}", out.concat());
-    let _ = lay;
 }

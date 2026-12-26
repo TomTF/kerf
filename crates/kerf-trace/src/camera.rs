@@ -154,6 +154,15 @@ pub struct Fit {
     pub rms: f64,
     /// How much wider the print is on each side (mm).
     pub spread: f64,
+    /// Measured over nominal size of the print.
+    pub scale: f64,
+}
+
+impl Fit {
+    /// A place given as on the drawn sheet, on the table: `at` is where that sheet lies.
+    pub fn put(&self, at: &[f64; 3], p: P2) -> P2 {
+        lay(at, [p[0] * self.scale, p[1] * self.scale])
+    }
 }
 
 /// A place on a sheet, on the table.
@@ -355,6 +364,7 @@ pub fn fit(marks: &[Mark], w: usize, h: usize, f0: f64, sure: f64, scale: f64) -
         sheets,
         rms,
         spread: x[3],
+        scale,
     })
 }
 
