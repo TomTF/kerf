@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
    * The side column while sizes are gone through one by one (Design-Konzept 20): the keypad
-   * stands open, the field is empty and says in grey what the photo gave. "14 stimmt" keeps it.
+   * stands open, the field is empty and says in grey what the photo gave, or how large it was drawn. "14 stimmt" keeps a size from the photo.
    */
   import { untrack } from 'svelte';
   import Button from '../../lib/components/Button.svelte';
@@ -15,6 +15,8 @@
 
   const t = $derived(m().draw.sketch.walk);
   const at = $derived(walk.at);
+  /** A size nobody has given yet: there is nothing to confirm. */
+  const asked = $derived(walk.kind === 'ask');
   const deg = $derived(at?.name === 'angle');
   let entry = $state<Entry>({ text: '', fresh: true });
 
@@ -42,7 +44,9 @@
     entry = press(entry, k, { int: false, signed: false, sep: decimalSign() });
   }
   function next() {
-    if (!entry.text) walk.confirm();
+    if (!entry.text) {
+      if (!asked) walk.confirm();
+    }
     else if (good) walk.enter(value);
   }
   function onkeydown(e: KeyboardEvent) {
@@ -64,7 +68,7 @@
   <section class="walk" aria-label={t.name[at.name]}>
     <h2>{t.name[at.name]}</h2>
     <output class="entry" class:bad={sketch.message === 'conflict'}>
-      <span class="was">{entry.text ? '' : t.photo(num(at.value, 1))}</span><span>{entry.text}<i aria-hidden="true"></i><small>{deg ? '°' : 'mm'}</small></span>
+      <span class="was">{entry.text ? '' : (asked ? t.drawn : t.photo)(num(at.value, asked && !deg ? 0 : 1))}</span><span>{entry.text}<i aria-hidden="true"></i><small>{deg ? '°' : 'mm'}</small></span>
     </output>
     <KeyGrid onkey={key} />
     {#if sketch.message === 'conflict'}
@@ -75,7 +79,7 @@
     <span class="gap"></span>
     <div class="pair">
       <Button size="l" onclick={() => walk.skip()}>{t.skip}</Button>
-      <Button size="l" variant="primary" disabled={!!entry.text && !good} onclick={next}>{entry.text ? t.next : m().photo.fits(`${num(at.value, 1)}${deg ? '°' : ''}`)}</Button>
+      <Button size="l" variant="primary" disabled={entry.text ? !good : asked} onclick={next}>{entry.text || asked ? t.next : m().photo.fits(`${num(at.value, 1)}${deg ? '°' : ''}`)}</Button>
     </div>
     <Button size="l" onclick={() => walk.stop()}>{t.later}</Button>
   </section>

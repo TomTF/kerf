@@ -113,18 +113,22 @@ test('an outline becomes a frame, not wider than there is room', async ({ page }
 });
 
 test('a hole for a screw, all equal ones with it', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('kerf.plate', JSON.stringify({ parts: [], thickness: 6 })));
   await open(page, sketch(RECT, { lengths: [0, 1], circles: [[30, 40, 14], [130, 40, 14]] }));
   await tap(page, 37, 40);
   await button(page, /^Für Schraube/).click();
   await button(page, 'M12').click();
   await expect(page.getByText('M12 zum Durchstecken: 13,5 mm. Gilt für alle 2 gleich großen Löcher.')).toBeVisible();
   await button(page, 'Übernehmen').click();
-  await expect(button(page, /^Durchmesser/)).toContainText('13,5');
-  // Thicker sheet than the core hole: Kerf offers to mark it, and to cut it again.
+  await expect(button(page, /^Durchmesser .*mm$/)).toContainText('13,5');
   await button(page, /^Für Schraube/).click();
   await button(page, 'Gewinde').click();
   await button(page, 'M4').click();
   await expect(page.getByText('Gewinde M4: Kernloch 3,3 mm.', { exact: false })).toBeVisible();
+  // Smaller than the 6 mm sheet is thick: marked, not cut.
+  await expect(button(page, 'Nur anzeichnen')).toHaveAttribute('aria-pressed', 'true');
+  await button(page, 'Übernehmen').click();
+  await expect.poll(async () => (await saved(page)).ents.filter((e: { mark?: boolean }) => e.mark).length).toBe(2);
 });
 
 test('trims the piece up to the next crossing', async ({ page }) => {

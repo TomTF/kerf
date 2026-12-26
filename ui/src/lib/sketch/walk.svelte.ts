@@ -1,21 +1,28 @@
 /**
  * Going through sizes one after the other: the drawing shows which one is meant, the keypad
- * stands open beside it. "Prüfen" takes those that came from a photo.
+ * stands open beside it. "Prüfen" takes those that came from a photo, "Maße eingeben" those still open.
  */
-import { sketch } from './sketch.svelte';
-import { unchecked, type Size } from './sizes';
+import { sketch, type Tool } from './sketch.svelte';
+import type { Sketch } from './model';
+import { openSizes, unchecked, type Size } from './sizes';
 
 export class Walk {
   #on = $state(false);
+  /** `check`: sizes from the photo, right or not. `ask`: sizes nobody has given yet. */
+  kind = $state<'check' | 'ask'>('check');
+  /** The tool in hand before: "Freihand" goes on afterwards. */
+  #tool: Tool = 'select';
   #total = $state(0);
   #skipped = $state<string[]>([]);
   /** What is still to come, the size asked for first. */
-  rest = $derived<Size[]>(this.#on ? unchecked(sketch.s).filter((z) => !this.#skipped.includes(z.key)) : []);
+  rest = $derived<Size[]>(this.#on ? (this.kind === 'ask' ? openSizes($state.snapshot(sketch.s) as Sketch) : unchecked(sketch.s)).filter((z) => !this.#skipped.includes(z.key)) : []);
   at = $derived<Size | null>(this.rest[0] ?? null);
   total = $derived(Math.max(this.#total, this.rest.length));
   number = $derived(this.total - this.rest.length + 1);
 
-  start() {
+  start(kind: 'check' | 'ask' = 'check') {
+    this.kind = kind;
+    this.#tool = sketch.tool;
     this.#skipped = [];
     this.#on = true;
     this.#total = this.rest.length;
@@ -24,6 +31,7 @@ export class Walk {
   stop() {
     this.#on = false;
     sketch.pick([]);
+    if (this.#tool === 'free') sketch.tool = 'free';
   }
 
   /** The operator went elsewhere: what they chose stays chosen. */

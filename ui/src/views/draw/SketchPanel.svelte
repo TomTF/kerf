@@ -87,7 +87,7 @@
     origin.sketch = null;
   }
 
-  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'path', 'dim', 'trim'];
+  const TOOLS: Tool[] = ['select', 'free', 'line', 'rect', 'circle', 'arc', 'path', 'dim', 'trim'];
   const t = $derived(m().draw.sketch);
 
   const ta = $derived(m().assist);
@@ -112,11 +112,19 @@
     if (describing.proposal && describing.phase === 'write') describing.shown = true;
   }
 
+  /** "Doch anders ▾" is open. */
+  let other = $state(false);
+  $effect(() => {
+    void sketch.stroke;
+    other = false;
+  });
+
   function pickTool(tool: Tool) {
     sketch.trial = null;
+    sketch.stroke = null;
     sketch.tool = tool;
-    // "Kürzen" says at the right how it goes: nothing chosen stands in its place.
-    if (tool === 'trim') sketch.pick([]);
+    // "Kürzen" and "Freihand" say at the right how it goes: nothing chosen stands in its place.
+    if (tool === 'trim' || tool === 'free') sketch.pick([]);
   }
 
   type Made = { result: ReturnType<typeof cam.sketch> } | { error: string } | null;
@@ -146,8 +154,6 @@
   const pattern = $derived(holes && result ? holePattern(name, $state.snapshot(sketch.s) as Sketch, result.parts, ref) : null);
   /** "Nur Löcher" with an outline drawn around holes: it would be cut out as one more hole. */
   const around = $derived(holes ? enclosing(sketch.s) : []);
-  /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
-  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
 
   /** Least material between holes and to the edge: 5 mm, at least the sheet thickness. */
   const web = $derived(Math.max(WEB, plate.thickness));
@@ -176,6 +182,8 @@
   const half = $derived(!holes && loose.pts.length === 2 && !!mirrorable(sketch.s, loose.ents)?.half);
   /** Those that matter: the CAM core finds no closed shape, or only the holes in the half drawn so far. */
   const ends = $derived(why || half ? loose : null);
+  /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
+  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
 
   $effect(() => {
     void sketch.s;
@@ -494,7 +502,12 @@
   {/if}
 {/snippet}
 
-<svelte:window onkeydown={key} />
+<svelte:window
+  onkeydown={(e) => (other && e.key === 'Escape' ? (other = false) : key(e))}
+  onpointerdown={(e) => {
+    if (other && !(e.target as Element).closest('.note.read')) other = false;
+  }}
+/>
 
 <div class="draw-grid side-foot sketch">
   <section class="board" aria-label={t.label}>
@@ -521,6 +534,22 @@
       <p class="hintline">{ta.phone.title}</p>
     {:else if walk.at}
       <p class="hintline" role="status"><strong>{t.walk.at(walk.number, walk.total)}</strong> {t.walk.blue(t.walk.name[walk.at.name])}</p>
+    {:else if sketch.stroke && sketch.tool === 'free'}
+      {@const k = sketch.stroke}
+      <!-- Read, not asked: another meaning is one tap away. -->
+      <div class="note read" role="status">
+        <p>{t.free.read} <strong>{t.free.as[k.reads[k.at]!.kind]}</strong></p>
+        {#if k.reads.length > 1}
+          <button type="button" class="act go" aria-haspopup="menu" aria-expanded={other} onclick={() => (other = !other)}>{t.free.other} <span aria-hidden="true">▾</span></button>
+        {/if}
+        {#if other}
+          <div class="others" role="menu" aria-label={t.free.other}>
+            {#each k.reads as r, i (r.kind)}
+              <button type="button" role="menuitemradio" aria-checked={i === k.at} class:sel={i === k.at} onclick={() => ((other = false), sketch.readAs(i))}>{t.free.as[r.kind]}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     {:else if note?.kind === 'crossing'}
       <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
@@ -588,7 +617,7 @@
         bind:hint
         parts={result?.parts ?? []}
         {findings}
-        ask={targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' ? targetEnt.id : null}
+        ask={walk.at ? (walk.kind === 'ask' ? walk.at.ids : null) : targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' && sketch.tool !== 'free' ? [targetEnt.id] : null}
         asked={walk.at?.key ?? null}
         onsize={tapSize}
         onpattern={(id) => sketch.openPattern(id)}
@@ -628,6 +657,12 @@
         <p class="hint">{t.trim.touch}</p>
         <p class="hint">{t.trim.sizes}</p>
       </Card>
+    {:else if sketch.tool === 'free' && sel.length === 0}
+      <Card title={t.tool.free}>
+        <p class="hint">{t.free.what}</p>
+        <p class="hint">{t.free.kinds}</p>
+        {#if sketch.open > 0}<Button onclick={() => walk.start('ask')}><span class="two">{t.walk.start}<small>{t.walk.open(sketch.open)}</small></span></Button>{/if}
+      </Card>
     {:else if assist.usable && describing.open && sel.length === 0}
       <DescribePanel />
     {:else}
@@ -662,6 +697,7 @@
             {:else}
               <p class="hint">{t.help}</p>
             {/if}
+            {#if sketch.open > 0}{@render row(t.walk.start.replace(' ›', ''), () => walk.start('ask'), t.walk.open(sketch.open))}{/if}
             {@render behind()}
             {@render toDescribe()}
             {#if result?.warnings.length && !half}
@@ -1055,6 +1091,7 @@
     min-height: var(--touch);
     display: flex;
     align-items: center;
+    gap: var(--space-2);
     min-width: 0;
   }
   /* Two lines at most beside the symbols at the right; the row keeps its height. */
@@ -1208,6 +1245,51 @@
     cursor: pointer;
   }
   .act.go {
+    color: var(--accent);
+  }
+  .note.read {
+    position: relative;
+    justify-content: space-between;
+    padding-block: 0;
+    padding-right: var(--space-2);
+  }
+  .others {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    min-width: 240px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+  .others button {
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    background: none;
+    border: none;
+    border-radius: var(--radius-s);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .others button.sel {
+    background: var(--surface-2);
+    font-weight: 700;
+  }
+  .two {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    line-height: 1.25;
+  }
+  .two small {
+    font-size: 13px;
     color: var(--accent);
   }
   .act .short {

@@ -134,6 +134,8 @@ export interface Sketch {
   holes?: true;
   /** The reference point ("Ecke links vorne") chosen by hand: a point of the sketch. Absent: the corner of the helper lines. */
   ref?: number;
+  /** Drawn roughly by hand, no size typed so far: the first one makes everything larger or smaller with it. */
+  rough?: true;
   /** "Scheiben sind richtig": separate shapes are meant as discs, the question is not asked again. */
   discs?: true;
 }
@@ -207,6 +209,7 @@ export function repair(s: Sketch): Sketch {
   for (const e of s.ents) if (e.kind === 'path' && e.from !== undefined && e.from !== 'photo') delete e.from;
   if (s.holes !== undefined && s.holes !== true) delete s.holes;
   if (s.discs !== undefined && s.discs !== true) delete s.discs;
+  if (s.rough !== undefined && s.rough !== true) delete s.rough;
   if (s.ref !== undefined && !(typeof s.ref === 'number' && pts.has(s.ref))) delete s.ref;
   const ents = new Set(s.ents.map((e) => e.id));
   const sized = new Set(s.ents.filter((e) => e.kind !== 'path').map((e) => e.id));

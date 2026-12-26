@@ -4,12 +4,13 @@
  */
 import { boxAround } from './free';
 import { distanceSide, elementKind } from './hints';
-import { alike, bounds, entity, isHelp, total, type Con, type Pattern, type PatternSize, type Sketch } from './model';
-import { circleAt } from './pattern';
+import { addCon, alike, bounds, entity, gap, isHelp, middle, radius, slope, sweep, between, length, total, type Con, type Ent, type New, type Pattern, type PatternSize, type Sketch } from './model';
+import { circleAt, whole, type Loop } from './pattern';
+import { freedom, inside } from './solve';
 import type { SizeField } from './sketch.svelte';
 
 /** What a size is called in a sentence of its own ("Breite", "Abstand von links"). */
-export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | PatternSize;
+export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | 'slotWide' | 'slotLong' | PatternSize;
 
 export interface Size {
   /** Stays the same while the size is there: `c4` a condition, `p7:dx` a pattern, `e3` a free contour. */
@@ -81,6 +82,88 @@ export function unchecked(s: Sketch): Size[] {
   );
   const rank = (z: Size) => (z.name === 'width' || z.name === 'height' ? 0 : 1);
   return [...free, ...set, ...pats].sort((a, b) => rank(a) - rank(b));
+}
+
+/** With more elements than this only the plain sizes are asked for: trying every distance would take too long. */
+const MANY = 40;
+
+type Asked = { con: New<Con>; name?: SizeName };
+
+/** The sizes one would measure on this shape, and where it lies in the one around it. */
+function candidates(s: Sketch): Asked[] {
+  const size = (l: Loop) => (l.box.maxX - l.box.minX) * (l.box.maxY - l.box.minY);
+  const mid = (l: Loop) => ({ x: (l.box.minX + l.box.maxX) / 2, y: (l.box.minY + l.box.maxY) / 2 });
+  // Corners cut round are no elements of their own: only what was drawn is asked for.
+  const ls = whole(s).map((l) => ({ l, es: l.ents.flatMap((e) => entity(s, e.id) ?? []) })).filter((x) => x.es.length);
+  const around = (l: Loop) => ls.filter((o) => o.l !== l && o.l.closed && size(o.l) > size(l) && inside(mid(l), o.l.traces)).sort((a, b) => size(a.l) - size(b.l))[0];
+  const outer = ls.filter((x) => !around(x.l)).sort((a, b) => size(b.l) - size(a.l));
+  const order = outer.flatMap((o) => [o, ...ls.filter((x) => outer.every((y) => y !== x) && around(x.l) === o).sort((a, b) => a.l.box.minX - b.l.box.minX)]);
+  order.push(...ls.filter((x) => !order.includes(x)));
+  const kind = (e: Ent) => elementKind(s, e);
+  const long = (e: Ent): Asked => ({ con: { kind: 'length', e: e.id, value: length(s, e) } });
+  const apart = (e: Ent | undefined, f: Ent | undefined, name?: SizeName): Asked[] => {
+    const g = e && f ? gap(s, e, f) : null;
+    return g && g.value > 1e-6 ? [{ con: { kind: 'distance', e: e!.id, f: f!.id, value: g.value, side: g.side }, name }] : [];
+  };
+  const side = (es: Ent[], k: 'vertical' | 'horizontal') => {
+    const at = (e: Ent) => (k === 'vertical' ? middle(s, e).x : middle(s, e).y);
+    return es.filter((e) => kind(e) === k).sort((a, b) => at(a) - at(b))[0];
+  };
+  return order.flatMap(({ l, es }) => {
+    const lines = es.filter((e) => e.kind === 'line');
+    const arcs = es.filter((e) => e.kind === 'arc');
+    const slot = l.closed && lines.length === 2 && arcs.length === 2;
+    const box = l.closed && lines.length === 4 && !arcs.length;
+    const rank = (e: Ent) => (kind(e) === 'horizontal' ? 0 : kind(e) === 'vertical' ? 1 : 2);
+    const own: Asked[] = [
+      ...(slot ? [...apart(lines[0], lines[1], 'slotWide'), ...apart(arcs[0], arcs[1], 'slotLong')] : []),
+      ...es.filter((e) => e.kind === 'circle').map((e): Asked => ({ con: { kind: 'radius', e: e.id, value: radius(s, e) } })),
+      ...lines.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || (rank(a.e) < 2 ? length(s, b.e) - length(s, a.e) : a.i - b.i)).map(({ e }) => ({ ...long(e), ...(box && rank(e) < 2 ? { name: rank(e) ? ('height' as const) : ('width' as const) } : {}) })),
+      ...arcs.map((e): Asked => ({ con: { kind: 'radius', e: e.id, value: radius(s, e) } })),
+    ];
+    const o = around(l)?.es;
+    if (!o) return own;
+    const c = es.find((e) => e.kind === 'circle') ?? arcs.sort((a, b) => middle(s, a).x - middle(s, b).x)[0];
+    return [...own, ...(['vertical', 'horizontal'] as const).flatMap((k) => apart(side(o, k), c ?? side(es, k)))];
+  });
+}
+
+/**
+ * The sizes to type until nothing is open, in the order one would measure them: the outline, then
+ * hole by hole its own and where it lies. Each really holds something the others before it leave open.
+ */
+export function openSizes(now: Sketch): Size[] {
+  const s = JSON.parse(JSON.stringify(now)) as Sketch;
+  let f = freedom(s);
+  const out: Size[] = [];
+  const take = (list: Asked[]) => {
+    for (const { con, name } of list) {
+      if (!f.open) return;
+      if (![con.e, ...('f' in con ? [con.f] : [])].some((id) => f.free.includes(id))) continue;
+      const id = addCon(s, con);
+      const g = freedom(s);
+      if (g.open >= f.open) {
+        s.cons.pop();
+        continue;
+      }
+      f = g;
+      const z = sizeOf(s, s.cons.find((c) => c.id === id)!)!;
+      out.push({ ...z, key: `a:${z.field}:${z.ids.join(':')}`, ...(name ? { name } : {}) });
+    }
+  };
+  take(candidates(s));
+  if (!f.open || s.ents.length > MANY) return out;
+  // What no plain size settles: angles, then distances between whatever there is.
+  const sized = s.ents.filter((e) => e.kind !== 'path');
+  const lines = sized.filter((e) => e.kind === 'line');
+  take(sized.flatMap((e): Asked[] => (e.kind === 'arc' ? [{ con: { kind: 'angle', e: e.id, value: sweep(s, e) / (Math.PI / 180), side: 1 } }] : [])));
+  take(lines.flatMap((e, i) => lines.slice(i + 1).flatMap((g): Asked[] => ([e.a, e.b].some((p) => p === g.a || p === g.b) ? [{ con: { kind: 'between', e: e.id, f: g.id, ...between(s, e, g) } }] : []))));
+  take(sized.flatMap((e, i) => sized.slice(i + 1).flatMap((g): Asked[] => {
+    const d = gap(s, e, g);
+    return d && d.value > 1e-6 ? [{ con: { kind: 'distance', e: e.id, f: g.id, value: d.value, side: d.side } }] : [];
+  })));
+  take(lines.flatMap((e): Asked[] => (elementKind(s, e) === 'line' ? [{ con: { kind: 'angle', e: e.id, ...slope(s, e) } }] : [])));
+  return out;
 }
 
 /** "14 stimmt": the size stays as it is and no longer counts as unchecked. */

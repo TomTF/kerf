@@ -88,6 +88,7 @@ export const draw: typeof German = {
         path: 'Contour',
         dim: 'Dimension',
         trim: 'Trim',
+        free: 'Freehand',
       },
       redo: 'Redo',
       multi: 'Select several',
@@ -142,7 +143,11 @@ export const draw: typeof German = {
       walk: {
         at: (k, n) => `Size ${k} of ${n}:`,
         blue: (what) => `${what}, blue in the drawing`,
-        name: { width: 'Width', height: 'Height', length: 'Length', diameter: 'Diameter', radius: 'Radius', angle: 'Angle', centres: 'Distance of centres', apart: 'Distance', left: 'Distance from left', right: 'Distance from right', bottom: 'Distance from bottom', top: 'Distance from top', step: 'Hole spacing', dx: 'Hole spacing across', dy: 'Hole spacing up', d: 'Bolt circle' },
+        name: { width: 'Width', height: 'Height', length: 'Length', diameter: 'Diameter', radius: 'Radius', angle: 'Angle', centres: 'Distance of centres', apart: 'Distance', left: 'Distance from left', right: 'Distance from right', bottom: 'Distance from bottom', top: 'Distance from top', slotWide: 'Width of the slot', slotLong: 'Distance between its round ends', step: 'Hole spacing', dx: 'Hole spacing across', dy: 'Hole spacing up', d: 'Bolt circle' },
+        drawn: (v: string) => `drawn ≈ ${v}`,
+        /** The way in: all open sizes one after the other. */
+        start: 'Enter sizes ›',
+        open: (n: number) => `${n} open`,
         photo: (v) => `from the photo ≈ ${v}`,
         skip: 'Skip',
         next: 'Next',
@@ -265,6 +270,7 @@ export const draw: typeof German = {
         pathNext: 'Tap the next corner',
         pathClose: 'Tap the next corner · close at the first one',
         trim: 'Tap the piece that should go. It reaches to the next crossing.',
+        free: 'Draw as on paper. Two fingers move the picture.',
         dimFirst: 'Tap the element that gets a size',
         dimSecond: 'Tap it again: its own size · a second element: the size between them',
         dimNone: 'There is no size between these two · tap another element',
@@ -281,6 +287,13 @@ export const draw: typeof German = {
         keeps: 'Sizes up to the corner stay as they are.',
         tight: (mm: string) => `There is only room for ${mm} mm here.`,
         say: 'Corner chosen. How it should look is at the right.',
+      },
+      free: {
+        read: 'Read as:',
+        other: 'Something else',
+        as: { line: 'Line', chain: 'Line by line', arc: 'Arc', circle: 'Circle', rect: 'Rectangle', round: 'Rectangle, round corners', slot: 'Slot', poly: 'Polygon', free: 'Free contour, as drawn' },
+        what: 'Draw roughly, as on paper. Sizes come afterwards.',
+        kinds: 'Works for: line, line by line, arc, circle, rectangle, slot.',
       },
       mirror: {
         title: 'Mirror',

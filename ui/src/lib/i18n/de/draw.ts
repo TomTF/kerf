@@ -100,6 +100,7 @@ export const draw = {
         path: 'Kontur',
         dim: 'Bemaßen',
         trim: 'Kürzen',
+        free: 'Freihand',
       },
       redo: 'Wiederherstellen',
       /** The switch: a tap adds to the selection instead of replacing it. */
@@ -161,7 +162,11 @@ export const draw = {
       walk: {
         at: (k: number, n: number) => `Maß ${k} von ${n}:`,
         blue: (what: string) => `${what}, blau in der Zeichnung`,
-        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
+        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', slotWide: 'Breite des Langlochs', slotLong: 'Abstand der beiden Rundungen', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
+        drawn: (v: string) => `gezeichnet ≈ ${v}`,
+        /** The way in: all open sizes one after the other. */
+        start: 'Maße eingeben ›',
+        open: (n: number) => `${n} offen`,
         photo: (v: string) => `aus dem Foto ≈ ${v}`,
         skip: 'Überspringen',
         next: 'Weiter',
@@ -298,6 +303,7 @@ export const draw = {
         pathNext: 'Nächste Ecke antippen',
         pathClose: 'Nächste Ecke antippen · an der ersten Ecke schließen',
         trim: 'Auf das Stück tippen, das weg soll. Es reicht bis zur nächsten Kreuzung.',
+        free: 'Zeichnen wie auf Papier. Zwei Finger verschieben das Bild.',
         dimFirst: 'Element antippen, das ein Maß bekommt',
         dimSecond: 'Noch einmal antippen: sein eigenes Maß · ein zweites Element: das Maß dazwischen',
         dimNone: 'Zwischen diesen beiden gibt es kein Maß · ein anderes Element antippen',
@@ -315,6 +321,14 @@ export const draw = {
         keeps: 'Die Maße bis zur Ecke bleiben, wie sie sind.',
         tight: (mm: string) => `Hier ist nur Platz für ${mm} mm.`,
         say: 'Ecke gewählt. Rechts steht, wie sie aussehen soll.',
+      },
+      /** "Freihand" (Design-Konzept 20c). */
+      free: {
+        read: 'Verstanden:',
+        other: 'Doch anders',
+        as: { line: 'Linie', chain: 'Linienzug', arc: 'Bogen', circle: 'Kreis', rect: 'Rechteck', round: 'Rechteck, runde Ecken', slot: 'Langloch', poly: 'Vieleck', free: 'Freie Kontur, wie gezeichnet' },
+        what: 'Zeichne grob, wie auf Papier. Maße kommen danach.',
+        kinds: 'Geht: Linie, Linienzug, Bogen, Kreis, Rechteck, Langloch.',
       },
       mirror: {
         title: 'Spiegelung',

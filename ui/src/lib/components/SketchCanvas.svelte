@@ -2,7 +2,7 @@
   import { dimTap } from '../sketch/dim';
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { DEG, addCon, addEnt, addPoint, bounds, distance, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { DEG, addCon, addEnt, addPoint, bounds, distance, gap, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
   import { contourSegs, legsOf, roundings, segPoints, segReach } from '../sketch/contour';
   import { boxAround, contourAt, placeIn } from '../sketch/free';
   import { quiet, shownSizes } from '../sketch/quiet';
@@ -10,6 +10,7 @@
   import { fits, opening, sidesAt } from '../sketch/corners';
   import { axisLines, axisSpan, sideOf, span } from '../sketch/mirror';
   import { expand, loops, patternDims, total, type Finding, type XY } from '../sketch/pattern';
+  import { mapped, readings } from '../sketch/stroke';
   import { pieceAt, pieceTrace, silent, type Piece } from '../sketch/trim';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
   import type { Seek } from '../assist/find';
@@ -22,7 +23,7 @@
 
   /**
    * `onsize`: a size label was tapped (select the entities, open their field). `findings`: copies
-   * of patterns that do not fit (drawn amber). `ask`: the element whose open size shows as
+   * of patterns that do not fit (drawn amber). `ask`: the element, or the two, whose open size shows as
    * "? mm". `onpattern`: the "7×" mark of a pattern was tapped.
    * `store`: the sketch shown, by default the one being drawn. `readonly`: only to look at (a proposal): it moves and zooms, nothing in it can be tapped.
    */
@@ -42,7 +43,7 @@
     readonly?: boolean;
     parts?: ImportedPart[];
     findings?: Finding[];
-    ask?: number | null;
+    ask?: number[] | null;
     /** The size being asked for (key of sizes.ts), lit. */
     asked?: string | null;
     /** A size looked for: only what carries it is lit, whatever is chosen. */
@@ -177,7 +178,23 @@
     dimFirst = null;
     dimNone = false;
     piece = null;
+    ink = [];
   });
+  /** "Freihand": the line of the finger so far (screen). */
+  let ink = $state<XY[]>([]);
+  function inkAt(e: PointerEvent): XY {
+    const r = el!.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  /** The stroke is done: what it was meant to be goes into the sketch. */
+  function strokeDone() {
+    const own = ink;
+    ink = [];
+    const at = (p: XY): XY => ({ x: view.cx + (p.x - w / 2) / view.k, y: view.cy + (p.y + h / 2) / view.k });
+    const up = own.map((p) => ({ x: p.x, y: -p.y }));
+    const reads = readings(up).map((r) => mapped(r, at, 1 / view.k));
+    if (reads.length) store.addStroke(reads, up.map(at), 28 / view.k);
+  }
   /** "Kürzen": the piece under the pressed finger. */
   let piece = $state<Piece | null>(null);
   function trimHit(at: XY): Piece | null {
@@ -209,7 +226,7 @@
 
   function tap(p: Snap) {
     const t = store.tool;
-    if (t === 'select' || t === 'trim') return;
+    if (t === 'select' || t === 'trim' || t === 'free') return;
     if (t === 'path') {
       if (p.pt === -1) {
         if (pending.length >= 3) closeContour();
@@ -303,7 +320,7 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let gesture: {
     /** `label`: on a size label; a tap opens it, moving pans. `badge`: on the "7×" of a pattern. */
-    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim' | 'trim';
+    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim' | 'trim' | 'stroke';
     tap?: SizeTap;
     pat?: number;
     id?: number;
@@ -387,12 +404,18 @@
       if (gesture?.kind === 'point') stopDrag();
       press = null;
       piece = null;
+      ink = [];
       const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
       gesture = { kind: 'pinch', x0: (p.x + q.x) / 2, y0: (p.y + q.y) / 2, view0: { ...view }, moved: true, d0: Math.hypot(p.x - q.x, p.y - q.y) };
       return;
     }
     if (still) {
       gesture = { kind: 'pan', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+      return;
+    }
+    if (store.tool === 'free') {
+      ink = [inkAt(e)];
+      gesture = { kind: 'stroke', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
     const at = world(e);
@@ -437,8 +460,14 @@
   function move(e: PointerEvent) {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const at = world(e);
-    if (store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim') hover = snap(at);
+    if (store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim' && store.tool !== 'free') hover = snap(at);
     if (!gesture) return;
+    if (gesture.kind === 'stroke') {
+      // Every place the finger was, not only the one per frame.
+      const all = e.getCoalescedEvents?.() ?? [];
+      ink = [...ink, ...(all.length ? all : [e]).map(inkAt)];
+      return;
+    }
     if (gesture.kind === 'trim') {
       piece = trimHit(at);
       return;
@@ -494,6 +523,7 @@
       if (step.open) onsize?.(step.open);
       return;
     }
+    if (g.kind === 'stroke') return strokeDone();
     if (g.kind === 'trim') {
       const p = piece;
       piece = null;
@@ -729,9 +759,23 @@
   }
 
   /** The open size the note points at, as a dashed "? mm" at its element; a tap opens its field. */
-  function askScene(items: Item[]) {
-    const e = ask === null ? undefined : store.s.ents.find((x) => x.id === ask);
+  function askScene(items: Item[], strokes: Stroke[]) {
+    const [e, f] = (ask ?? []).map((id) => store.s.ents.find((x) => x.id === id));
     if (!e) return;
+    if (f) {
+      if (e.kind === 'path' || f.kind === 'path') return;
+      const corner = e.kind === 'line' && f.kind === 'line' && !gap(store.s, e, f) ? [e.a, e.b].find((p) => p === f.a || p === f.b) : undefined;
+      if (corner !== undefined) {
+        const q = point(store.s, corner);
+        items.push({ key: 'a:ask', x: sx(q.x), y: sy(q.y) + 26, text: '? °', kind: 'ask', dir: { x: 0, y: 1 } });
+        return;
+      }
+      const { from, to } = gapEnds(store.s, e, f);
+      const [a, z] = [from, to].map((q) => ({ x: sx(q.x), y: sy(q.y) })) as [XY, XY];
+      strokes.push({ key: 'a:ask', kind: 'dim', on: true, d: `M${a.x} ${a.y}L${z.x} ${z.y}`, seg: [a, z] });
+      items.push({ key: 'a:ask', x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: say.unknownSize, kind: 'ask', along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: ['a:ask'] });
+      return;
+    }
     let mid = middle(store.s, e);
     let dir: XY = { x: 0, y: -1 };
     if (e.kind === 'line') {
@@ -1093,7 +1137,7 @@
     overallScene(items, strokes);
     sizeScene(items);
     cornerScene(items);
-    askScene(items);
+    askScene(items, strokes);
     angleScene(items, strokes);
     helpScene(items);
     mirrorScene(items);
@@ -1161,6 +1205,7 @@
   /** Elements lit up: the chosen ones, or the sides as long as the size looked for; without any trace of it all it may belong to. */
   const lit = $derived.by(() => {
     if (store.trial?.kind === 'around') return [];
+    if (store.stroke) return store.stroke.ids;
     if (!seek) return store.sel;
     const sides = store.s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && seek.side(lengthOf(store.s, e))).map((e) => e.id);
     return sides.length || said.size ? sides : seek.ents;
@@ -1216,7 +1261,7 @@
   const preview = $derived.by(() => {
     const p = hover;
     const t = store.tool;
-    if (!p || t === 'select' || t === 'dim' || t === 'trim') return '';
+    if (!p || t === 'select' || t === 'dim' || t === 'trim' || t === 'free') return '';
     const [a, b] = pending;
     if (!a) return '';
     if (t === 'path') return `M${[...pending, p].map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}`;
@@ -1253,12 +1298,13 @@
       circle: next ? h.circleEdge : h.circleCentre,
       arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
       trim: h.trim,
+      free: h.free,
       dim: dimNone ? h.dimNone : dimFirst === null ? h.dimFirst : h.dimSecond,
     }[store.tool];
   });
   $effect(() => {
     // The grid matters while points are put down or moved.
-    const plain = store.trial || store.tool === 'trim' || (store.tool === 'select' && (store.joint !== null || store.s.pats.some((p) => p.kind === 'mirror' && p.id === store.panel)));
+    const plain = store.trial || store.tool === 'trim' || store.tool === 'free' || (store.tool === 'select' && (store.joint !== null || store.s.pats.some((p) => p.kind === 'mirror' && p.id === store.panel)));
     hint = plain ? next : `${next} · ${say.grid(n(grid))}`;
   });
 </script>
@@ -1280,6 +1326,7 @@
       gesture = null;
       piece = null;
       press = null;
+      ink = [];
     }}
     onpointerleave={() => (hover = null)}
     onwheel={wheel}
@@ -1326,6 +1373,9 @@
     {/if}
     {#each axisPaths as a (a.id)}<path class="axis" d={a.d} />{/each}
     {#each ghost?.paths ?? [] as d, i (i)}<path class="ghost" {d} />{/each}
+    <!-- The line of the finger, while it draws and behind what it became. -->
+    {#if ink.length > 1}<path class="ink" d="M{ink.map((q) => `${q.x} ${q.y}`).join('L')}" />
+    {:else if store.stroke}<path class="ink past" d="M{store.stroke.ink.map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}" />{/if}
     {#if piece}<path class="piece" d="M{pieceTrace(store.s, piece).map((q) => `${sx(q.x)} ${sy(q.y)}`).join('L')}" />{/if}
     {#if refMark}
       <!-- The reference: a magenta cross like the laser crosshair it is found with at the machine. -->
@@ -1355,7 +1405,7 @@
       <path class="spot" d="M{at.x - 8} {at.y}h16M{at.x} {at.y - 8}v16" />
     {/if}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
-    {#if hover && store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim'}
+    {#if hover && store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim' && store.tool !== 'free'}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
     {#each scene.items as l (l.key)}
@@ -1503,6 +1553,19 @@
     stroke: var(--accent);
     stroke-width: 2.5;
     pointer-events: none;
+  }
+  .ink {
+    fill: none;
+    stroke: var(--accent);
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+  .ink.past {
+    stroke: var(--text-muted);
+    stroke-width: 9;
+    opacity: 0.35;
   }
   .piece {
     fill: none;
