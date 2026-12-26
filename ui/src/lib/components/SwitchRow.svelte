@@ -9,7 +9,9 @@
 </button>
 
 <style>
+  /* Never lower than its text, also where the column is full. */
   .switch {
+    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: space-between;

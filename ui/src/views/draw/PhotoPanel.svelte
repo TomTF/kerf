@@ -49,7 +49,7 @@
     if (phone.open) return null;
     if (photo.phase === 'start') return photo.large ? t.big : null;
     if (photo.phase !== 'part') return null;
-    if (photo.mending) return t.look;
+    if (photo.mending) return photo.spots.length ? t.look : t.lookNone;
     if (photo.open === 'thick') return t.found;
     if (photo.firm) return t.checked;
     return photo.pen ? t.line : t.checkOne;

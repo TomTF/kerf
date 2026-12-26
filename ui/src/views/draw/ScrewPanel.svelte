@@ -23,6 +23,7 @@
     const next = holeFor({ ...at, ...to });
     set({ ...to, mark: next !== null && !sketch.s.holes && tooSmall(next, plate.thickness) });
   };
+  const seen = (el: HTMLElement) => el.scrollIntoView({ block: 'nearest' });
 </script>
 
 <Card title={t.title}>
@@ -37,15 +38,16 @@
         <button type="button" class:on={at.m === s.m} aria-pressed={at.m === s.m} onclick={() => pick({ m: s.m })}>M{s.m}</button>
       {/each}
     </div>
-    <p class="hint" role="status">{at.m === null || d === null ? t.none : `${t[at.use](at.m, fmt(d))}${n > 1 ? ` ${t.same(n)}` : ''}`}</p>
     {#if small}
+      <!-- A choice is made for the operator here: it comes into view. -->
       <p class="draw-why">{t.small(fmt(plate.thickness))}</p>
-      <div class="seg" role="group" aria-label={t.how}>
+      <div class="seg" role="group" aria-label={t.how} use:seen>
         <button type="button" class:sel={at.mark} aria-pressed={at.mark} onclick={() => set({ mark: true })}>{t.mark}</button>
         <button type="button" class:sel={!at.mark} aria-pressed={!at.mark} onclick={() => set({ mark: false })}>{t.cut}</button>
       </div>
-      {#if at.mark}<p class="hint">{t.markHint}</p>{/if}
     {/if}
+    {#if at.m !== null && d !== null}<p class="hint" role="status">{t[at.use](at.m, fmt(d))}{n > 1 ? ` ${t.same(n)}` : ''}</p>{/if}
+    {#if small && at.mark}<p class="hint">{t.markHint}</p>{/if}
   </ScrollArea>
 </Card>
 <TrialFoot ready={at.m !== null && !!sketch.draft} />

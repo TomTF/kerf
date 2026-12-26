@@ -2,6 +2,7 @@
  * Going through sizes one after the other: the drawing shows which one is meant, the keypad
  * stands open beside it. "Prüfen" takes those that came from a photo, "Maße eingeben" those still open.
  */
+import { notice } from '../notice.svelte';
 import { sketch, type Tool } from './sketch.svelte';
 import type { Sketch } from './model';
 import { openSizes, unchecked, type Size } from './sizes';
@@ -15,17 +16,22 @@ export class Walk {
   #total = $state(0);
   #skipped = $state<string[]>([]);
   /** What is still to come, the size asked for first. */
-  rest = $derived<Size[]>(this.#on ? (this.kind === 'ask' ? openSizes($state.snapshot(sketch.s) as Sketch) : unchecked(sketch.s)).filter((z) => !this.#skipped.includes(z.key)) : []);
+  rest = $derived<Size[]>(this.#on ? (this.kind === 'ask' ? openSizes($state.snapshot(sketch.s) as Sketch) : unchecked(sketch.s)).filter((z) => ![z.key, z.needs].some((k) => k && this.#skipped.includes(k))) : []);
   at = $derived<Size | null>(this.rest[0] ?? null);
   total = $derived(Math.max(this.#total, this.rest.length));
   number = $derived(this.total - this.rest.length + 1);
 
-  start(kind: 'check' | 'ask' = 'check') {
+  /** False when there is nothing to go through. */
+  start(kind: 'check' | 'ask' = 'check'): boolean {
+    // "Rückgängig" there was about what came before.
+    notice.dismiss();
     this.kind = kind;
     this.#tool = sketch.tool;
     this.#skipped = [];
     this.#on = true;
     this.#total = this.rest.length;
+    if (!this.#total) this.#on = false;
+    return this.#on;
   }
 
   stop() {
@@ -72,7 +78,12 @@ export class Walk {
 }
 
 /** Gives a size of the sketch the value `v`. */
-export function put(z: Size, v: number): boolean {
+export function put(z: Size, typed: number): boolean {
+  const v = typed - (z.less ?? 0);
+  if (v <= 0) {
+    sketch.message = 'conflict';
+    return false;
+  }
   const [e, f] = z.ids as [number, number];
   const pat = z.pat ?? 0;
   switch (z.field) {

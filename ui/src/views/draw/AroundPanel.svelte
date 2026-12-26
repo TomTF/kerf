@@ -31,7 +31,7 @@
       <button type="button" class:sel={at.as === 'frame'} aria-pressed={at.as === 'frame'} onclick={() => set({ as: 'frame' })}>{t.frame}</button>
       <button type="button" class:sel={at.as === 'part'} aria-pressed={at.as === 'part'} onclick={() => set({ as: 'part' })}>{t.part}</button>
     </div>
-    <p class="hint">{t.hint(fmt(at.d), at.dir < 0)}</p>
+    {#if sketch.draft}<p class="hint">{t.hint(fmt(at.d), at.dir < 0)}</p>{/if}
   </ScrollArea>
 </Card>
 <TrialFoot ready={!!sketch.draft} />

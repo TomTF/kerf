@@ -2,8 +2,8 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, alike, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, length, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type CornerCut, type PatternKind as AnyKind, type Path, type RowDir, type Sketch } from './model';
-import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
+import { addCon, alike, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, length, slope, gapEnds, mergePoints, point, pointsOf, possible, type Sized, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type CornerCut, type PatternKind as AnyKind, type Path, type RowDir, type Sketch } from './model';
+import { applyFix, circleAt, loops, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
 import { fits, likeCorners, setCorner, sidesAt } from './corners';
 import { dropMirror, makeMirror, mirrorable, type Axis } from './mirror';
 import { settle, typed } from './sizes';
@@ -61,6 +61,23 @@ function load(): Sketch {
 }
 
 const clone = <T>(s: T): T => JSON.parse(JSON.stringify(s)) as T;
+
+/** A hole measured from a line outside it moves to its place itself: the solver would push the outline as well. */
+function bring(s: Sketch, e: Sized, f: Sized, value: number) {
+  const [line, hole] = e.kind === 'line' ? [e, f] : [f, e];
+  if (line.kind !== 'line' || hole.kind === 'line') return;
+  const own = loops(s).find((l) => l.ents.some((x) => x.id === hole.id));
+  if (!own || own.ents.some((x) => x.id === line.id)) return;
+  const { from, to } = gapEnds(s, e, f);
+  const now = Math.hypot(from.x - to.x, from.y - to.y);
+  if (now < 1e-6) return;
+  const k = (value - now) / now;
+  for (const id of new Set(own.ents.flatMap(pointsOf))) {
+    const p = point(s, id);
+    p.x += (from.x - to.x) * k;
+    p.y += (from.y - to.y) * k;
+  }
+}
 
 export class SketchStore {
   s = $state<Sketch>(emptySketch());
@@ -921,6 +938,7 @@ export class SketchStore {
       if (!g) return;
       grown = this.#grow(s, g.value, value);
       s.cons = s.cons.filter((c) => !(c.kind === 'distance' && ((c.e === e && c.f === f) || (c.e === f && c.f === e))));
+      if (E?.kind !== 'path' && F?.kind !== 'path') bring(s, E!, F!, value);
       addCon(s, { kind: 'distance', e, f, value, side: g.side });
     });
     if (ok && grown) this.refits++;

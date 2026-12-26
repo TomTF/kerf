@@ -6,8 +6,8 @@
   import SwitchRow from '../../lib/components/SwitchRow.svelte';
   import { num } from '../../lib/i18n/format';
   import { m } from '../../lib/i18n/i18n.svelte';
-  import { PENS, photo, type Pen, type Unsure } from '../../lib/photo/photo.svelte';
-  import type { Look } from '../../lib/photo/shapes';
+  import { PENS, photo, SHEET_RANGE, SHEET_W, type Pen, type Unsure } from '../../lib/photo/photo.svelte';
+  import { boxOf, type Look } from '../../lib/photo/shapes';
 
   let { zoom = $bindable(null) }: { zoom?: Unsure | null } = $props();
   const t = $derived(m().photo);
@@ -30,12 +30,18 @@
     const [o, hole] = [photo.fine!.found[0]!, photo.fine!.found.find((f, i) => i > 0 && f.look === 'circle')];
     return [size(o.look, o.w, o.h), hole && size('circle', hole.w, hole.h)].filter(Boolean).join(' · ');
   });
+  const place = (x: number, y: number) => [x && (x < 0 ? t.side.left : t.side.right), y && (y < 0 ? t.side.below : t.side.above)].filter(Boolean).join(' ') || t.side.middle;
+  /** Several rows of one cutout each would read alike: then where it lies says which. */
+  const rowName = (look: Look, of: number[]) => {
+    const alike = photo.groups.filter((g) => g.of.length === 1 && (g.look === 'circle') === (look === 'circle') && (g.look === 'slot') === (look === 'slot'));
+    if (of.length > 1 || alike.length < 2) return count(look, of.length);
+    const [a, b] = [boxOf(photo.part!.shapes[of[0]!]!.edge), boxOf(photo.part!.shapes[0]!.edge)];
+    const third = (v: number) => (v < 1 / 3 ? -1 : v > 2 / 3 ? 1 : 0);
+    return `${t.one[look]} ${place(third(((a.minX + a.maxX) / 2 - b.minX) / (b.maxX - b.minX)), third(((a.minY + a.maxY) / 2 - b.minY) / (b.maxY - b.minY)))}`;
+  };
   const what = $derived(outer.look === 'circle' ? t.diameter : t.width);
 
-  const where = (s: Unsure) => {
-    const words = [s.x && (s.x < 0 ? t.side.left : t.side.right), s.y && (s.y < 0 ? t.side.below : t.side.above)].filter(Boolean);
-    return `${s.hole ? t.hole : t.edge} ${words.join(' ') || t.side.middle}`;
-  };
+  const where = (s: Unsure) => `${s.hole ? t.hole : t.edge} ${place(s.x, s.y)}`;
 
   const next = $derived(photo.open === 'thick' ? { state: 'open' as const, why: t.noThick } : photo.open === 'spots' ? { state: 'open' as const, why: t.lookAt(photo.left.length) } : { state: 'ready' as const, why: null });
   function go() {
@@ -67,7 +73,7 @@
 {/snippet}
 
 <header>
-  <h2>{photo.mending ? t.placesTitle : photo.open === 'thick' || photo.firm || photo.pen ? t.foundTitle : t.controlTitle}</h2>
+  <h2>{photo.mending ? (photo.spots.length ? t.placesTitle : t.adjustTitle) : photo.pen ? t.kind : photo.open || photo.firm ? t.foundTitle : t.controlTitle}</h2>
   {#if photo.mending}<Button variant="text" onclick={() => ((photo.mending = false), (zoom = null))}>‹ {t.back}</Button>{/if}
 </header>
 <ScrollArea>
@@ -84,6 +90,12 @@
     {:else}
       <p>{t.noPlaces}</p>
     {/if}
+    {#if !photo.pen}
+      <div>
+        {@render go2(t.penTip, () => photo.reset())}
+        <p>{t.penHint}</p>
+      </div>
+    {/if}
     <h3>{t.everywhere}</h3>
     <div class="pair">
       <Button disabled={photo.busy} onclick={() => photo.widen(-1)}>{t.tighter}</Button>
@@ -91,10 +103,6 @@
     </div>
     <h3>{t.kind}</h3>
     {@render kind()}
-    {#if !photo.pen}
-      <h3>{t.penTip}</h3>
-      <p>{t.penHint}</p>
-    {/if}
   {:else if photo.open === 'thick'}
     <p class="all">{t.openings(photo.read!.found.length - 1)}</p>
     <NumberField bind:this={thick} label={t.thick} value={0} ask={t.enter} missing min={0} max={50} onchange={(mm) => photo.setThick(mm)} />
@@ -102,7 +110,19 @@
     {@render go2(t.wrong, () => (photo.mending = true))}
     {@render go2(t.other, () => photo.reset())}
   {:else}
-    {#if photo.pen}{@render kind()}{/if}
+    {#if photo.pen}
+      {@render kind()}
+      <h3>{t.penTitle}</h3>
+      <div class="seg" role="group" aria-label={t.penTitle}>
+        {#each PEN as p (p)}<button type="button" class:sel={photo.pen === p} aria-pressed={photo.pen === p} disabled={photo.busy} onclick={() => photo.setPen(p)}>{t.pens[p]}</button>{/each}
+      </div>
+    {/if}
+    {#if photo.open !== 'spots'}
+    {#if photo.sheet === null && !photo.firm}
+      <!-- Printed a little smaller, every size would be too large: said until sheet or part was measured. -->
+      <NumberField label={t.sheet} value={SHEET_W} ask={t.enter} missing min={SHEET_RANGE[0]} max={SHEET_RANGE[1]} onchange={(mm) => photo.setSheet(mm)} />
+      <p>{t.sheetHint(SHEET_W)}</p>
+    {/if}
     {#if !photo.firm && photo.pen}<h3>{t.controlTitle}</h3>{/if}
     <NumberField bind:this={width} label={what} value={Math.round(photo.width * 10) / 10} about={!photo.firm} min={1} max={5000} onchange={(mm) => photo.measure(mm)} />
     {#if !photo.firm}
@@ -110,8 +130,9 @@
         <Button onclick={() => photo.confirm()}>{t.fits(v(photo.width))}</Button>
         <Button onclick={() => width?.open()}>{t.differs}</Button>
       </div>
-      {#if !photo.pen}<h3>{t.foundTitle}</h3>{/if}
     {/if}
+    {/if}
+    {#if photo.pen || (!photo.firm && !photo.open)}<h3>{t.foundTitle}</h3>{/if}
     <ul class="rows">
       <li><span class="grow">{t.outline}</span><span class="v">{size(outer.look, outer.w, outer.h)}</span></li>
       {#each photo.groups as g, i (i)}
@@ -119,7 +140,7 @@
         <li>
           <button type="button" class="tickrow" role="checkbox" aria-checked={on === g.of.length ? true : on ? 'mixed' : false} onclick={() => photo.toggle(g.of)}>
             <span class="box" class:on={on > 0} aria-hidden="true">{on === g.of.length ? '✓' : on ? '–' : ''}</span>
-            <span class="grow">{count(g.look, g.of.length)}</span>
+            <span class="grow">{rowName(g.look, g.of)}</span>
             <span class="v">{size(g.look, g.w, g.h)}</span>
           </button>
           {#if g.of.length > 1}
@@ -138,12 +159,7 @@
         {/if}
       {/each}
     </ul>
-    {#if photo.pen}
-      <h3>{t.penTitle}</h3>
-      <div class="seg" role="group" aria-label={t.penTitle}>
-        {#each PEN as p (p)}<button type="button" class:sel={photo.pen === p} aria-pressed={photo.pen === p} disabled={photo.busy} onclick={() => photo.setPen(p)}>{t.pens[p]}</button>{/each}
-      </div>
-    {:else}
+    {#if !photo.pen}
       <NumberField label={t.thick} value={photo.thick ?? 0} min={0} max={50} onchange={(mm) => photo.setThick(mm)} />
     {/if}
     <SwitchRow plain label={t.half} hint={t.asMeasured(fine)} on={photo.half} onchange={(on) => (photo.half = on)} />

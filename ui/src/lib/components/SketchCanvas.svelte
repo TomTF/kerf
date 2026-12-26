@@ -2,14 +2,15 @@
   import { dimTap } from '../sketch/dim';
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { DEG, addCon, addEnt, addPoint, bounds, distance, gap, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { DEG, addCon, addEnt, addPoint, alike, bounds, distance, gap, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Con, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
   import { contourSegs, legsOf, roundings, segPoints, segReach } from '../sketch/contour';
   import { boxAround, contourAt, placeIn } from '../sketch/free';
   import { quiet, shownSizes } from '../sketch/quiet';
   import { edgeOf, reference } from '../sketch/holes';
   import { fits, opening, sidesAt } from '../sketch/corners';
   import { axisLines, axisSpan, sideOf, span } from '../sketch/mirror';
-  import { expand, loops, patternDims, total, type Finding, type XY } from '../sketch/pattern';
+  import { expand, loops, patternDims, total, whole, type Finding, type XY } from '../sketch/pattern';
+  import { slotMore } from '../sketch/sizes';
   import { mapped, readings } from '../sketch/stroke';
   import { pieceAt, pieceTrace, silent, type Piece } from '../sketch/trim';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
@@ -33,6 +34,7 @@
     parts = [],
     findings = [],
     ask = null,
+    walking = false,
     asked = null,
     seek = null,
     onsize,
@@ -44,6 +46,8 @@
     parts?: ImportedPart[];
     findings?: Finding[];
     ask?: number[] | null;
+    /** Sizes are gone through one by one: nothing beside the one asked for, and all it holds for lit. */
+    walking?: boolean;
     /** The size being asked for (key of sizes.ts), lit. */
     asked?: string | null;
     /** A size looked for: only what carries it is lit, whatever is chosen. */
@@ -826,11 +830,15 @@
       for (const id of p.of) home.set(id, c);
     }
     // Signs only for the one chosen element: on a whole template they would crowd it.
-    const one = store.sel.length === 1 ? store.sel[0] : undefined;
+    const one = store.sel.length === 1 && !walking && !store.trial ? store.sel[0] : undefined;
+    // The hole gets a new size: the old one beside it would only confuse.
+    const trial = store.trial?.kind === 'screw' && store.trial.m !== null ? alike(s, store.trial.id) : [];
     for (const c of sizes) {
       const e = s.ents.find((x) => x.id === c.e);
       if (!e) continue;
       if (c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance') continue;
+      if (c.kind === 'radius' && trial.includes(c.e)) continue;
+      if (c.kind === 'length' && !readonly && slotMore(s, [c.e])) continue;
       if (c.kind === 'length' || c.kind === 'radius') {
         // Lines: beside the middle, outwards; arcs and circles: above the top.
         let mid = middle(s, e);
@@ -926,14 +934,21 @@
   function distanceScene(items: Item[], strokes: Stroke[]) {
     const s = store.s;
     for (const c of sizes) {
+      // A proposal keeps the numbers as they were read: from middle to middle, if the drawing says so.
+      if (!readonly && (c.kind === 'length' || c.kind === 'distance') && slotScene(items, strokes, c)) continue;
       if (c.kind !== 'distance' || silent(s, c)) continue;
       const e = s.ents.find((x) => x.id === c.e);
       const f = s.ents.find((x) => x.id === c.f);
       if (!e || !f || e.kind === 'path' || f.kind === 'path') continue;
       // Half the bolt circle, whose diameter stands there already.
       if (readonly && s.pats.some((p) => p.kind === 'circle' && p.of.includes(c.f)) && e.kind !== 'line') continue;
-      const { from, to, foot } = gapEnds(s, e, f);
       const on = store.sel.includes(c.e) && store.sel.includes(c.f);
+      const across = e.kind === 'line' && f.kind === 'line' ? sideToSide(e, f, c.value) : null;
+      if (across) {
+        dimension(items, strokes, `d:${c.id}`, ...across, c.value, on, { ids: [c.e, c.f], field: 'distance' }, !!c.from);
+        continue;
+      }
+      const { from, to, foot } = gapEnds(s, e, f);
       if (foot) {
         const dx = foot.b.x - foot.a.x;
         const dy = foot.b.y - foot.a.y;
@@ -947,6 +962,53 @@
       strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}`, seg: [a, z] });
       items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: near(c.from, n(c.value)), kind: 'size', on, along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap: { ids: [c.e, c.f], field: 'distance' } });
     }
+  }
+
+  /** The length of a slot, from end to end under it. */
+  function slotScene(items: Item[], strokes: Stroke[], c: Extract<Con, { kind: 'length' | 'radius' | 'distance' }>): boolean {
+    const s = store.s;
+    const ids = c.kind === 'distance' ? [c.e, c.f] : [c.e];
+    const more = slotMore(s, ids);
+    const [e, f] = ids.map((id) => s.ents.find((x) => x.id === id));
+    if (!more || !e || e.kind === 'path') return false;
+    const [a, z] = e.kind === 'line' ? [point(s, e.a), point(s, e.b)] : f && f.kind !== 'path' ? [gapEnds(s, e, f).from, gapEnds(s, e, f).to] : [];
+    if (!a || !z) return false;
+    const [p, q] = [a, z].map((v) => ({ x: sx(v.x), y: sy(v.y) })) as [XY, XY];
+    const u = unit(p, q);
+    // Off the slot, downwards (or to the right of an upright one).
+    const out = u.x > 1e-6 || (Math.abs(u.x) <= 1e-6 && u.y < 0) ? { x: -u.y, y: u.x } : { x: u.y, y: -u.x };
+    const r = (more / 2) * view.k;
+    let off = r + 16;
+    if (e.kind === 'line') {
+      // From the side it is on past the other one, if that is the lower.
+      const all = whole(s).find((l) => l.ents.some((x) => x.id === e.id))!.ents;
+      const other = all.find((x) => x.kind === 'line' && x.id !== e.id);
+      const m = other && middle(s, other);
+      off = m && (sx(m.x) - p.x) * out.x + (sy(m.y) - p.y) * out.y > 1 ? 2 * r + 16 : 16;
+    }
+    const at = (v: XY, k: number) => ({ x: v.x + out.x * off + u.x * k, y: v.y + out.y * off + u.y * k });
+    dimension(items, strokes, `d:${c.id}`, at(p, -r), at(q, r), c.value + more, asked === `c${c.id}` || ids.every((id) => store.sel.includes(id)), { ids, field: c.kind === 'distance' ? 'distance' : 'length' }, !!c.from);
+    return true;
+  }
+
+  /** From one side of the drawing to the other: drawn outside, under it or left of it, not across what lies between. */
+  function sideToSide(e: Extract<Ent, { kind: 'line' }>, f: Extract<Ent, { kind: 'line' }>, v: number): [XY, XY] | null {
+    const s = store.s;
+    const b = bounds({ ...s, ents: s.ents.filter((x) => !isHelp(x)) });
+    if (!b) return null;
+    const at = (l: typeof e) => [point(s, l.a), point(s, l.b)] as const;
+    const lane = s.pats.some((p) => p.kind === 'row' || p.kind === 'grid') ? LANE * 2 : LANE;
+    const [[a, z], [c, d]] = [at(e), at(f)];
+    const same = (p: number, q: number) => Math.abs(p - q) < 1e-3;
+    if (same(a.x, z.x) && same(c.x, d.x) && same(v, b.maxX - b.minX)) {
+      const y = sy(b.minY) + lane;
+      return [{ x: sx(b.minX), y }, { x: sx(b.maxX), y }];
+    }
+    if (same(a.y, z.y) && same(c.y, d.y) && same(v, b.maxY - b.minY)) {
+      const x = sx(b.minX) - lane;
+      return [{ x, y: sy(b.maxY) }, { x, y: sy(b.minY) }];
+    }
+    return null;
   }
 
   /** The conditions whose sizes are drawn. */
@@ -1206,6 +1268,7 @@
   const lit = $derived.by(() => {
     if (store.trial?.kind === 'around') return [];
     if (store.stroke) return store.stroke.ids;
+    if (walking && store.sel.length === 1) return alike(store.s, store.sel[0]!);
     if (!seek) return store.sel;
     const sides = store.s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && seek.side(lengthOf(store.s, e))).map((e) => e.id);
     return sides.length || said.size ? sides : seek.ents;
@@ -1279,7 +1342,7 @@
   const next = $derived.by(() => {
     const h = say.hint;
     const next = pending.length > 0;
-    if (store.trial) return store.trial.kind === 'around' ? say.around.say : say.screw.say;
+    if (store.trial) return store.trial.kind === 'around' ? (ghost?.paths.length ? say.around.say : '') : say.screw.say;
     if (store.lineFor !== null) return store.s.pats.find((p) => p.id === store.lineFor)?.kind === 'mirror' ? say.mirror.pickLine : h.pickLine;
     if (store.refFor) return say.holes.pickRef;
     const shown = store.s.pats.find((p: Pattern) => active.has(p.id));
@@ -1570,9 +1633,8 @@
   .piece {
     fill: none;
     stroke: var(--accent);
-    stroke-width: 5;
+    stroke-width: 7;
     stroke-linecap: round;
-    stroke-dasharray: 1 9;
     pointer-events: none;
   }
   /* "Bemaßen": the element under the pressed finger, taken when it is let go. */

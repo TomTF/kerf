@@ -171,11 +171,11 @@ describe('sizes one after the other', () => {
   }
   const $snapshot = () => JSON.parse(JSON.stringify(sketch.s)) as Sketch;
 
-  it('asks for all that is open, the outline first, then hole by hole with its place', () => {
+  it('asks for all that is open, the outline first, then hole by hole with its place, the slot last', () => {
     const s = plate();
     const list = openSizes(s);
     expect(list).toHaveLength(freedom(s).open);
-    expect(list.map((z) => z.name)).toEqual(['width', 'height', 'diameter', 'left', 'bottom', 'slotWide', 'slotLong', 'left', 'bottom', 'diameter', 'left', 'bottom']);
+    expect(list.map((z) => z.name)).toEqual(['rectWide', 'rectHigh', 'hole', 'holeLeft', 'holeBottom', 'hole', 'holeLeft', 'holeBottom', 'slotWide', 'slotLong', 'slotLeft', 'slotBottom']);
   });
 
   it('the first size makes the whole sketch grow, the next ones only change their own', () => {
@@ -183,21 +183,52 @@ describe('sizes one after the other', () => {
     sketch.tool = 'free';
     walk.start('ask');
     walk.show();
-    expect([walk.number, walk.total, walk.at?.name]).toEqual([1, 12, 'width']);
+    expect([walk.number, walk.total, walk.at?.name]).toEqual([1, 12, 'rectWide']);
     expect(walk.enter(300)).toBe(true);
     const circle = () => sketch.s.ents.find((e) => e.kind === 'circle')!;
     expect(circle().kind === 'circle' && (circle() as { r: number }).r).toBeCloseTo(14);
     expect(sketch.s.rough).toBeUndefined();
     walk.show();
-    expect([walk.number, walk.at?.name, Math.round(walk.at!.value)]).toEqual([2, 'height', 192]);
+    expect([walk.number, walk.at?.name, Math.round(walk.at!.value)]).toEqual([2, 'rectHigh', 192]);
     expect(walk.enter(200)).toBe(true);
     expect((circle() as { r: number }).r).toBeCloseTo(14);
-    for (const v of [30, 40, 160, 40, 70, 115, 90, 30, 260, 160]) {
+    for (const v of [30, 40, 160, 30, 260, 160, 40, 110, 115, 90]) {
       walk.show();
       expect(walk.at && walk.enter(v), walk.at?.name).toBe(true);
     }
     expect(sketch.open).toBe(0);
     expect([walk.at, sketch.tool]).toEqual([null, 'free']);
+  });
+
+  it('a slot is asked for from end to end; without its width its length has to wait', () => {
+    sketch.clear();
+    sketch.addStroke([{ kind: 'slot', c: { x: 75, y: 44 }, w: 54, h: 18, angle: 0, r: 9 }], [], 5);
+    walk.start('ask');
+    expect([walk.at?.name, walk.at?.value]).toEqual(['slotWide', 18]);
+    walk.skip();
+    expect(walk.at).toBeNull();
+    sketch.s.rough = undefined;
+    walk.start('ask');
+    walk.show();
+    expect(walk.enter(12)).toBe(true);
+    walk.show();
+    expect(walk.at?.name).toBe('slotLong');
+    expect(walk.enter(10)).toBe(false);
+    expect(walk.enter(42)).toBe(true);
+    const xs = sketch.s.ents.flatMap((e) => (e.kind === 'arc' ? [point(sketch.s, e.c).x] : []));
+    expect(Math.abs(xs[0]! - xs[1]!)).toBeCloseTo(30);
+  });
+
+  it('a hole goes to its place, the outline stays where it is', () => {
+    plate();
+    sketch.s.rough = undefined;
+    const [line, hole] = [sketch.s.ents.find((e) => e.kind === 'line' && Math.abs(point(sketch.s, e.a).x - point(sketch.s, e.b).x) < 1e-6 && point(sketch.s, e.a).x < 10)!, sketch.s.ents.find((e) => e.kind === 'circle')!];
+    const corner = () => (line.kind === 'line' ? { ...point(sketch.s, line.a) } : null);
+    const was = corner()!;
+    expect(sketch.setDistance(line.id, hole.id, 35)).toBe(true);
+    expect(corner()!.x).toBeCloseTo(was.x, 3);
+    const c = sketch.s.ents.find((e) => e.id === hole.id);
+    expect(c?.kind === 'circle' && point(sketch.s, c.c).x).toBeCloseTo(was.x + 35, 3);
   });
 
   it('another meaning replaces the stroke, one undo takes it all back', () => {

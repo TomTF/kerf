@@ -49,6 +49,8 @@ This AI support is in the Windows app only, not in the browser demo: nobody shou
 ## What it does
 
 - **Draw** parts from templates, sketches, text, DXF or SVG files. Open ends in a file are marked in the picture and repaired on request. Free shapes such as animals are one contour, changed at its corners.
+- **Copy a flat part from a photo**: lay it on a printed sheet and take a picture. Kerf finds outline and holes and measures them, you check the sizes. Worked out on your own computer, without AI.
+- **Draw roughly with a finger**: strokes become lines, arcs, circles, rectangles and slots, then Kerf asks for the sizes one after the other. Corners, mirroring, screw holes, trimming and moving an outline are a tap away.
 - **3D models** as STEP files, from any CAD program: Fusion, SolidWorks, Inventor, FreeCAD and others. Flat parts come with their thickness. Of any other part you choose faces to cut, or its outline.
 - **Bent sheet laid flat:** Kerf unfolds a bent part from its 3D model, also one drawn with sharp corners, with bend lines, the distances for the press brake and notches at the edge. A test strip shows how your sheet really bends, and Kerf keeps the K factor.
 - **Onshape** (Windows app): with your own API key, pick a document by its picture and fetch parts and sketches without a file. Sheet metal comes as its flat pattern.

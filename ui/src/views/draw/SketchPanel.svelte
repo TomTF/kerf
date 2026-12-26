@@ -49,7 +49,7 @@
   import { isHelp, point } from '../../lib/sketch/model';
   import { roundings } from '../../lib/sketch/contour';
   import { quiet } from '../../lib/sketch/quiet';
-  import { places, unchecked, type Size } from '../../lib/sketch/sizes';
+  import { places, slotMore, unchecked, type Size } from '../../lib/sketch/sizes';
   import { walk } from '../../lib/sketch/walk.svelte';
   import SizeWalk from './SizeWalk.svelte';
   import { boxAround, hardCorners, canFree, placeIn, tangled } from '../../lib/sketch/free';
@@ -235,7 +235,9 @@
     } else if (crossing) showContour();
     else if (!result || half) showEnds();
     else if (findings[0]) sketch.openPattern(findings[0].pat);
-    else if (sketch.open > 0) showFree();
+    else if (sketch.open > 0) {
+      if (!walk.start('ask')) showFree();
+    }
     else if (holes && around.length) showAround();
     else if (holes && !ref && !sketch.refFor) sketch.pickRef();
   }
@@ -277,6 +279,8 @@
     const g = sel.length === 2 && e && f ? gap(sketch.s, e, f) : null;
     return g && e && f ? { e, f, ...g } : null;
   });
+  /** The straight side of a slot, or its two rounds: asked for as the whole slot. */
+  const slot = $derived(one || dist ? slotMore(sketch.s, sketch.sel) : 0);
   /** What a distance condition measures, by the kinds of its elements. */
   function gapName(c: Con): string {
     const e = entity(sketch.s, c.e);
@@ -327,6 +331,8 @@
   const covered = (c: Con) => sketch.sel.includes(c.e) && (!('f' in c) || sketch.sel.includes(c.f));
 
   function describe(c: Con): string {
+    const more = c.kind === 'length' ? slotMore(sketch.s, [c.e]) : c.kind === 'distance' ? slotMore(sketch.s, [c.e, c.f]) : 0;
+    if (more && 'value' in c) return t.distanceIs(t.walk.name.slotLong, fmt(c.value + more));
     if (c.kind === 'length') return t.lengthIs(fmt(c.value));
     if (c.kind === 'radius') {
       const e = entity(sketch.s, c.e);
@@ -366,10 +372,12 @@
   const note = $derived.by(() => {
     if (sketch.trial) return null;
     if (crossing) return { kind: 'crossing' as const };
+    // In the middle of trimming ends are loose for a moment.
+    if (sketch.tool === 'trim' && (why || half)) return null;
     if (why || half) return { kind: half ? ('half' as const) : ('closed' as const) };
     const f = findings.find((x) => x.pat !== sketch.panel);
     if (f) return { kind: 'pattern' as const, f };
-    if (sketch.open > 0 && targetEnt) return { kind: 'open' as const };
+    if (sketch.open > 0 && targetEnt) return { kind: 'open' as const, beside: !holes && !sel.length && !openPat && !copyPat && sketch.joint === null && sketch.tool !== 'trim' };
     if (photo.length) return { kind: 'photo' as const };
     return null;
   });
@@ -485,6 +493,11 @@
   </button>
 {/snippet}
 
+<!-- The next thing to do while sizes are open: the one blue button. -->
+{#snippet enter()}
+  {#if sketch.open > 0 && note?.kind === 'open'}<Button variant="primary" stacked why={t.walk.open(sketch.open)} onclick={() => walk.start('ask') || showFree()}>{t.walk.start}</Button>{/if}
+{/snippet}
+
 {#snippet behind()}
   {#if sketch.behind}<SwitchRow plain label={m().photo.behind} on={sketch.shows} onchange={(on) => (sketch.shows = on)} />{/if}
 {/snippet}
@@ -573,7 +586,7 @@
         <span>{f.out.length ? t.pattern.out(f.out.length) : t.pattern.tight(f.tight.length)}</span>
         <span class="go">{t.pattern.check}</span>
       </button>
-    {:else if note?.kind === 'open' && targetEnt}
+    {:else if note?.kind === 'open' && targetEnt && !note.beside}
       <button type="button" class="note" onclick={showFree}>
         <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open, t.elementIn[elementKind(sketch.s, targetEnt)], sketch.sel.includes(targetEnt.id))}</span>
       </button>
@@ -619,6 +632,7 @@
         {findings}
         ask={walk.at ? (walk.kind === 'ask' ? walk.at.ids : null) : targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' && sketch.tool !== 'free' ? [targetEnt.id] : null}
         asked={walk.at?.key ?? null}
+        walking={!!walk.at}
         onsize={tapSize}
         onpattern={(id) => sketch.openPattern(id)}
       />
@@ -661,7 +675,7 @@
       <Card title={t.tool.free}>
         <p class="hint">{t.free.what}</p>
         <p class="hint">{t.free.kinds}</p>
-        {#if sketch.open > 0}<Button onclick={() => walk.start('ask')}><span class="two">{t.walk.start}<small>{t.walk.open(sketch.open)}</small></span></Button>{/if}
+        {@render enter()}
       </Card>
     {:else if assist.usable && describing.open && sel.length === 0}
       <DescribePanel />
@@ -697,7 +711,7 @@
             {:else}
               <p class="hint">{t.help}</p>
             {/if}
-            {#if sketch.open > 0}{@render row(t.walk.start.replace(' ›', ''), () => walk.start('ask'), t.walk.open(sketch.open))}{/if}
+            {@render enter()}
             {@render behind()}
             {@render toDescribe()}
             {#if result?.warnings.length && !half}
@@ -716,7 +730,7 @@
               {#if isHelp(one)}<p class="hint">{th.isHelp}</p>{/if}
             {/if}
             {#if one?.kind === 'line'}
-              <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} about={!!fromPhoto('length')} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+              <NumberField bind:this={fields.length} label={slot ? t.walk.name.slotLong : t.length} ask={ask(one)} about={!!fromPhoto('length')} value={length(sketch.s, one) + slot} min={slot + 0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v - slot)} />
               {@render fits('length')}
               <NumberField bind:this={fields.slope} label={t.slope} unit="°" about={!!fromPhoto('slope')} value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
               {@render fits('slope')}
@@ -747,12 +761,12 @@
             {#if dist}
               <NumberField
                 bind:this={fields.distance}
-                label={t.gap[dist.kind]}
-                value={dist.value}
-                min={dist.kind === 'centre-line' ? 0 : 0.1}
+                label={slot ? t.walk.name.slotLong : t.gap[dist.kind]}
+                value={dist.value + slot}
+                min={dist.kind === 'centre-line' ? 0 : slot + 0.1}
                 max={5000}
                 about={!!fromPhoto('distance')}
-                onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
+                onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v - slot)}
               />
               {@render fits('distance')}
             {/if}
@@ -800,7 +814,7 @@
                 {#each listed as c (c.id)}
                   <li>
                     <span>{describe(c)}</span>
-                    <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{t.release}</button>
+                    <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{'value' in c ? t.release : t.releaseCon}</button>
                   </li>
                 {/each}
               </ul>
@@ -1265,7 +1279,7 @@
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-m);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+    box-shadow: var(--shadow);
   }
   .others button {
     min-height: var(--touch);
@@ -1282,15 +1296,9 @@
     background: var(--surface-2);
     font-weight: 700;
   }
-  .two {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    line-height: 1.25;
-  }
-  .two small {
-    font-size: 13px;
-    color: var(--accent);
+  .note .act:focus-visible {
+    outline-offset: -4px;
+    border-radius: var(--radius-m);
   }
   .act .short {
     display: none;

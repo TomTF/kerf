@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { freedom, solve } from '../sketch/solve';
 import { bounds, type Sketch } from '../sketch/model';
-import { FINE, HALF, cluster, cornersOf, groups, planOf, reading, sketchOf, type Edge, type Pair, type Part, type Seg } from './shapes';
+import { boxOf, FINE, HALF, cluster, cornersOf, groups, planOf, reading, sketchOf, type Edge, type Pair, type Part, type Seg } from './shapes';
 
 /** A little off, always the same way, as a photo gives it. */
 let seed = 1;
@@ -133,7 +133,12 @@ describe('a part from a photo', () => {
       const m: Pair = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
       return { kind: 'arc', a, b, c: m, r: Math.hypot(a[0] - b[0], a[1] - b[1]) / 2, ccw: true };
     });
-    const w = sketchOf(planOf(reading(part({ kind: 'path', segs: wave }), 1, HALF).found, none, HALF));
+    const read = reading(part({ kind: 'path', segs: wave }), 1, HALF).found;
+    // As large as its line, not as its corners: the bows stand out.
+    const real = boxOf({ kind: 'path', segs: wave });
+    expect(Math.abs(read[0]!.w - (real.maxX - real.minX))).toBeLessThan(0.6);
+    expect(read[0]!.w).toBeGreaterThan(130);
+    const w = sketchOf(planOf(read, none, HALF));
     expect(w.ents.map((e) => e.kind)).toEqual(['path']);
   });
 

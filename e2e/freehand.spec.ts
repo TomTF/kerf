@@ -40,7 +40,7 @@ test('a rough rectangle with a hole gets its sizes one after the other', async (
   await expect(page.getByText('Verstanden: Kreis')).toBeVisible();
   await button(page, /^Maße eingeben/).click();
   const status = page.getByText(/^Maß \d von \d/);
-  for (const [n, name, v] of [[1, 'Breite', '300'], [2, 'Höhe', '200'], [3, 'Durchmesser', '14'], [4, 'Abstand von links', '30'], [5, 'Abstand von unten', '40']] as const) {
+  for (const [n, name, v] of [[1, 'Breite des Rechtecks', '300'], [2, 'Höhe des Rechtecks', '200'], [3, 'Durchmesser des Lochs', '14'], [4, 'Lochmitte von links', '30'], [5, 'Lochmitte von unten', '40']] as const) {
     await expect(status).toContainText(`Maß ${n} von 5`);
     await expect(page.getByRole('heading', { name })).toBeVisible();
     await expect(button(page, 'Weiter')).toBeDisabled();

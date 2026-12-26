@@ -49,6 +49,11 @@
     }
     else if (good) walk.enter(value);
   }
+  /** "Rest später" keeps what is typed already; if that does not fit, it says so and stays. */
+  function later() {
+    if (good && entry.text && !walk.enter(value)) return;
+    walk.stop();
+  }
   function onkeydown(e: KeyboardEvent) {
     const target = e.target as HTMLElement | null;
     if (e.ctrlKey || e.metaKey || e.altKey || target?.closest('input, textarea, [role="dialog"]')) return;
@@ -81,7 +86,7 @@
       <Button size="l" onclick={() => walk.skip()}>{t.skip}</Button>
       <Button size="l" variant="primary" disabled={entry.text ? !good : asked} onclick={next}>{entry.text || asked ? t.next : m().photo.fits(`${num(at.value, 1)}${deg ? '°' : ''}`)}</Button>
     </div>
-    <Button size="l" onclick={() => walk.stop()}>{t.later}</Button>
+    <Button size="l" onclick={later}>{t.later}</Button>
   </section>
 {/if}
 

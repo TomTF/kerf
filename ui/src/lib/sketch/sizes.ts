@@ -4,13 +4,13 @@
  */
 import { boxAround } from './free';
 import { distanceSide, elementKind } from './hints';
-import { addCon, alike, bounds, entity, gap, isHelp, middle, radius, slope, sweep, between, length, total, type Con, type Ent, type New, type Pattern, type PatternSize, type Sketch } from './model';
+import { addCon, alike, bounds, entity, gap, isHelp, middle, point, radius, slope, sweep, between, length, total, type Con, type Ent, type New, type Pattern, type PatternSize, type Sketch } from './model';
 import { circleAt, whole, type Loop } from './pattern';
 import { freedom, inside } from './solve';
 import type { SizeField } from './sketch.svelte';
 
 /** What a size is called in a sentence of its own ("Breite", "Abstand von links"). */
-export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | 'slotWide' | 'slotLong' | PatternSize;
+export type SizeName = 'width' | 'height' | 'length' | 'diameter' | 'radius' | 'angle' | 'centres' | 'apart' | 'left' | 'right' | 'bottom' | 'top' | 'slotWide' | 'slotLong' | 'slotLeft' | 'slotBottom' | 'rectWide' | 'rectHigh' | 'hole' | 'holes' | 'holeLeft' | 'holeBottom' | PatternSize;
 
 export interface Size {
   /** Stays the same while the size is there: `c4` a condition, `p7:dx` a pattern, `e3` a free contour. */
@@ -21,6 +21,10 @@ export interface Size {
   field: SizeField | PatternSize;
   name: SizeName;
   value: number;
+  /** Typed over all, kept without this much: a slot from end to end, held by the middles of its rounds. */
+  less?: number;
+  /** Skipped with the size of this key. */
+  needs?: string;
 }
 
 /** How many places a size of this element holds for: those held equal, with the copies of their patterns. */
@@ -31,12 +35,30 @@ export function places(s: Sketch, e: number): number {
   }, 0);
 }
 
+/**
+ * A slot is measured from end to end, but held by its straight sides or the middles of its rounds.
+ * How much longer it is than what these elements measure: its width; 0 where they are no slot's.
+ */
+export function slotMore(s: Sketch, ids: readonly number[]): number {
+  const l = whole(s).find((o) => o.closed && o.ents.length === 4 && ids.every((id) => o.ents.some((e) => e.id === id)));
+  if (!l) return 0;
+  const arcs = l.ents.filter((e) => e.kind === 'arc');
+  const own = l.ents.filter((e) => ids.includes(e.id));
+  if (arcs.length !== 2 || l.ents.some((e) => e.kind !== 'arc' && e.kind !== 'line') || !own.length || own.length !== ids.length) return 0;
+  if (!(own.length === 1 ? own[0]!.kind === 'line' : own.every((e) => e.kind === 'arc'))) return 0;
+  const [a, b] = arcs.map((e) => entity(s, e.id)) as [Ent | undefined, Ent | undefined];
+  if (!a || !b || Math.abs(radius(s, a) - radius(s, b)) > 0.05) return 0;
+  return 2 * radius(s, a);
+}
+
 /** A condition with a value as a size of the sketch. */
 export function sizeOf(s: Sketch, c: Con): Size | null {
   const e = entity(s, c.e);
   if (!e || !('value' in c)) return null;
   const own = { key: `c${c.id}`, ids: [c.e], value: c.value };
   const kind = elementKind(s, e);
+  const more = c.kind === 'length' ? slotMore(s, [c.e]) : c.kind === 'distance' ? slotMore(s, [c.e, c.f]) : 0;
+  if (more) return { ...own, ids: c.kind === 'distance' ? [c.e, c.f] : own.ids, field: c.kind === 'distance' ? 'distance' : 'length', name: 'slotLong', value: c.value + more, less: more };
   if (c.kind === 'length') return { ...own, field: 'length', name: kind === 'horizontal' || kind === 'vertical' ? overall(s, kind === 'horizontal', c.value) ?? 'length' : 'length' };
   if (c.kind === 'radius') return e.kind === 'circle' ? { ...own, field: 'diameter', name: 'diameter', value: c.value * 2 } : { ...own, field: 'radius', name: 'radius' };
   if (c.kind === 'angle') return { ...own, field: e.kind === 'arc' ? 'sweep' : 'slope', name: 'angle' };
@@ -87,7 +109,7 @@ export function unchecked(s: Sketch): Size[] {
 /** With more elements than this only the plain sizes are asked for: trying every distance would take too long. */
 const MANY = 40;
 
-type Asked = { con: New<Con>; name?: SizeName };
+type Asked = { con: New<Con>; name?: SizeName; needs?: string };
 
 /** The sizes one would measure on this shape, and where it lies in the one around it. */
 function candidates(s: Sketch): Asked[] {
@@ -96,8 +118,10 @@ function candidates(s: Sketch): Asked[] {
   // Corners cut round are no elements of their own: only what was drawn is asked for.
   const ls = whole(s).map((l) => ({ l, es: l.ents.flatMap((e) => entity(s, e.id) ?? []) })).filter((x) => x.es.length);
   const around = (l: Loop) => ls.filter((o) => o.l !== l && o.l.closed && size(o.l) > size(l) && inside(mid(l), o.l.traces)).sort((a, b) => size(a.l) - size(b.l))[0];
+  // Holes one after the other, then slots and the rest.
+  const round = (es: Ent[]) => (es.length === 1 && es[0]!.kind === 'circle' ? 0 : 1);
   const outer = ls.filter((x) => !around(x.l)).sort((a, b) => size(b.l) - size(a.l));
-  const order = outer.flatMap((o) => [o, ...ls.filter((x) => outer.every((y) => y !== x) && around(x.l) === o).sort((a, b) => a.l.box.minX - b.l.box.minX)]);
+  const order = outer.flatMap((o) => [o, ...ls.filter((x) => outer.every((y) => y !== x) && around(x.l) === o).sort((a, b) => (round(a.es) - round(b.es)) || a.l.box.minX - b.l.box.minX)]);
   order.push(...ls.filter((x) => !order.includes(x)));
   const kind = (e: Ent) => elementKind(s, e);
   const long = (e: Ent): Asked => ({ con: { kind: 'length', e: e.id, value: length(s, e) } });
@@ -116,15 +140,21 @@ function candidates(s: Sketch): Asked[] {
     const box = l.closed && lines.length === 4 && !arcs.length;
     const rank = (e: Ent) => (kind(e) === 'horizontal' ? 0 : kind(e) === 'vertical' ? 1 : 2);
     const own: Asked[] = [
-      ...(slot ? [...apart(lines[0], lines[1], 'slotWide'), ...apart(arcs[0], arcs[1], 'slotLong')] : []),
-      ...es.filter((e) => e.kind === 'circle').map((e): Asked => ({ con: { kind: 'radius', e: e.id, value: radius(s, e) } })),
-      ...lines.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || (rank(a.e) < 2 ? length(s, b.e) - length(s, a.e) : a.i - b.i)).map(({ e }) => ({ ...long(e), ...(box && rank(e) < 2 ? { name: rank(e) ? ('height' as const) : ('width' as const) } : {}) })),
+      ...(slot
+        ? [
+            ...apart(lines[0], lines[1], 'slotWide'),
+            ...apart(arcs[0], arcs[1], 'slotLong').map((a) => ({ ...a, needs: `a:distance:${lines[0]!.id}:${lines[1]!.id}` })),
+          ]
+        : []),
+      ...es.filter((e) => e.kind === 'circle').map((e): Asked => ({ con: { kind: 'radius', e: e.id, value: radius(s, e) }, name: around(l) ? (places(s, e.id) > 1 ? 'holes' : 'hole') : 'diameter' })),
+      ...lines.map((e, i) => ({ e, i })).sort((a, b) => rank(a.e) - rank(b.e) || (rank(a.e) < 2 ? length(s, b.e) - length(s, a.e) : a.i - b.i)).map(({ e }) => ({ ...long(e), ...(box && rank(e) < 2 ? { name: rank(e) ? ('rectHigh' as const) : ('rectWide' as const) } : {}) })),
       ...arcs.map((e): Asked => ({ con: { kind: 'radius', e: e.id, value: radius(s, e) } })),
     ];
     const o = around(l)?.es;
     if (!o) return own;
-    const c = es.find((e) => e.kind === 'circle') ?? arcs.sort((a, b) => middle(s, a).x - middle(s, b).x)[0];
-    return [...own, ...(['vertical', 'horizontal'] as const).flatMap((k) => apart(side(o, k), c ?? side(es, k)))];
+    const c = es.find((e) => e.kind === 'circle') ?? arcs.sort((a, b) => point(s, a.c).x - point(s, b.c).x || point(s, a.c).y - point(s, b.c).y)[0];
+    const to = (k: 'vertical' | 'horizontal'): SizeName | undefined => (c?.kind === 'circle' ? (k === 'vertical' ? 'holeLeft' : 'holeBottom') : slot ? (k === 'vertical' ? 'slotLeft' : 'slotBottom') : undefined);
+    return [...own, ...(['vertical', 'horizontal'] as const).flatMap((k) => apart(side(o, k), c ?? side(es, k), to(k)))];
   });
 }
 
@@ -137,7 +167,7 @@ export function openSizes(now: Sketch): Size[] {
   let f = freedom(s);
   const out: Size[] = [];
   const take = (list: Asked[]) => {
-    for (const { con, name } of list) {
+    for (const { con, name, needs } of list) {
       if (!f.open) return;
       if (![con.e, ...('f' in con ? [con.f] : [])].some((id) => f.free.includes(id))) continue;
       const id = addCon(s, con);
@@ -148,7 +178,7 @@ export function openSizes(now: Sketch): Size[] {
       }
       f = g;
       const z = sizeOf(s, s.cons.find((c) => c.id === id)!)!;
-      out.push({ ...z, key: `a:${z.field}:${z.ids.join(':')}`, ...(name ? { name } : {}) });
+      out.push({ ...z, key: `a:${z.field}:${z.ids.join(':')}`, ...(name ? { name } : {}), ...(needs ? { needs } : {}) });
     }
   };
   take(candidates(s));

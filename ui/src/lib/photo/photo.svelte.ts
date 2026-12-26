@@ -12,7 +12,7 @@ import type { Sketch } from '../sketch/model';
 import { sketch } from '../sketch/sketch.svelte';
 import { pictureOf, readPixels, type Pixels } from './read';
 import { beside, type Ask, type Found, type Reader } from './reader';
-import { boxOf, extent, FINE, groups, HALF, planOf, reading, sketchOf, type Edge, type Part } from './shapes';
+import { boxOf, extent, FINE, groups, HALF, planOf, reading, sketchOf, type Edge, type Look, type Part } from './shapes';
 
 /** The printed sheet across, outside at its marks (mm). */
 export const SHEET_W = 263;
@@ -26,7 +26,7 @@ export const PENS = { pencil: 0.4, ballpoint: 0.6, felt: 1.2 } as const;
 export type Pen = keyof typeof PENS;
 
 /** Most places shown as unsure at once. */
-const MOST = 6;
+const MOST = 8;
 /** Of the edge guessed: beside a shadow, not only at a few places. */
 const SHADOW = 0.12;
 /** Marks lie this far off (mm): the sheet is not flat. */
@@ -62,11 +62,25 @@ const mid = (e: Edge) => {
   return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, w: b.maxX - b.minX, h: b.maxY - b.minY };
 };
 
-/** The places to look at, those with the longest guess first, one for each name. */
-export function unsure(part: Part, off: ReadonlySet<number>): Unsure[] {
+/** Cutouts nearly round that are no circle: most likely a hole seen badly. */
+export function odd(part: Part, found: readonly { of: number; look: Look }[]): number[] {
+  return found.slice(1).flatMap((f) => {
+    const e = part.shapes[f.of]!.edge;
+    if (f.look !== 'free' || e.kind !== 'path' || !e.segs.some((s) => s.kind === 'arc')) return [];
+    const x = extent(e);
+    return (4 * Math.PI * x.area) / x.round ** 2 > 0.8 ? [f.of] : [];
+  });
+}
+
+/** The places to look at, those with the longest guess first, one for each name; `also`: whole cutouts. */
+export function unsure(part: Part, off: ReadonlySet<number>, also: readonly number[] = []): Unsure[] {
   const box = boxOf(part.shapes[0]!.edge);
   const out: Unsure[] = [];
-  for (const s of [...part.spots].sort((a, b) => b.len - a.len)) {
+  const whole = also.filter((i) => !part.spots.some((s) => s.shape === i)).map((shape) => {
+    const c = mid(part.shapes[shape]!.edge);
+    return { shape, at: [c.x, c.y] as [number, number], len: Math.max(c.w, c.h) };
+  });
+  for (const s of [...part.spots, ...whole].sort((a, b) => b.len - a.len)) {
     if (off.has(s.shape) || !part.shapes[s.shape]) continue;
     const hole = s.shape > 0;
     const c = hole ? mid(part.shapes[s.shape]!.edge) : { x: s.at[0], y: s.at[1] };
@@ -140,7 +154,7 @@ export class PhotoPart {
   /** As measured, for "gemessen 160,1 × 109,9". */
   fine = $derived(this.part ? reading(this.part, this.factor, FINE) : null);
   groups = $derived(this.read ? groups(this.read.found) : []);
-  spots = $derived(this.part ? unsure(this.part, this.off) : []);
+  spots = $derived(this.part ? unsure(this.part, this.off, odd(this.part, this.read!.found)) : []);
   left = $derived(this.spots.filter((s) => !this.#passed.has(keyOf(s))));
   shadow = $derived((this.part?.guessed ?? 0) > SHADOW);
   wavy = $derived((this.found?.uneven ?? 0) > WAVY);
@@ -166,7 +180,15 @@ export class PhotoPart {
     this.sheet = typeof localStorage === 'undefined' ? null : measured();
   }
 
+  /** The sheet measured only now, with a photo open: what was read from it, times this. */
+  #late = 1;
+
   setSheet(mm: number) {
+    if (this.part && !this.firm) {
+      const more = mm / (this.sheet ?? SHEET_W);
+      this.#late *= more;
+      this.factor *= more;
+    }
     this.sheet = mm;
     try {
       localStorage.setItem(KEY, String(mm));
@@ -215,6 +237,8 @@ export class PhotoPart {
 
   /** Looks for sheet and part in a photo; the part before goes. */
   async take(file: Blob) {
+    // "Rückgängig" there was about the photo before.
+    notice.dismiss();
     this.reset();
     const run = this.#run;
     const still = () => run === this.#run;
@@ -257,7 +281,7 @@ export class PhotoPart {
   }
 
   #ask(): Ask {
-    return { thick: this.pen ? 0 : (this.thick ?? 0), wider: this.wider, pen: this.pen && PENS[this.pen] };
+    return { thick: this.pen ? 0 : (this.thick ?? 0) / this.#late, wider: this.wider, pen: this.pen && PENS[this.pen] / this.#late };
   }
 
   /** The picture from straight above, around the part. */
@@ -361,7 +385,7 @@ export class PhotoPart {
     this.why = this.raw = this.found = this.part = this.flat = this.thick = this.pen = null;
     this.large = this.busy = this.seen = this.firm = this.mending = false;
     this.wider = 0;
-    this.factor = 1;
+    this.factor = this.#late = 1;
     this.half = true;
     this.off = new Set();
     this.#passed = new Set();

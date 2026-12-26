@@ -5,6 +5,7 @@
  */
 import { build } from '../assist/build';
 import { shape, type Plan, type Shape } from '../assist/plan';
+import { contourSegs, segPoints } from '../sketch/contour';
 import { entity, type Con, type Ent, type Pattern, type Sketch } from '../sketch/model';
 
 export type Pair = [number, number];
@@ -228,7 +229,10 @@ function cornered(v: Corner[], step: number): Pick<Found, 'shape' | 'look' | 'w'
   const points = v.map(({ x, y, r, b }) => (b ? { x, y, r, b } : { x, y, r }));
   const [xs, ys] = [v.map((c) => c.x), v.map((c) => c.y)];
   const all = { w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
-  const free = { shape: shape({ kind: 'polygon', points }), look: 'free' as const, ...all };
+  // The sides may bow out past the corners: a free shape is as large as its line, not its corners.
+  const line = contourSegs((i) => v[i]!, { v: v.map((_, i) => i), r: v.map((c) => c.r), b: v.map((c) => c.b) }).flatMap((s) => segPoints(s, 0.01));
+  const span = (of: (p: XY) => number) => round(Math.max(...line.map(of)) - Math.min(...line.map(of)), step);
+  const free = { shape: shape({ kind: 'polygon', points }), look: 'free' as const, w: span((p) => p.x), h: span((p) => p.y) };
   if (v.length !== 4 || v.some((c) => c.b)) return free;
   const len = (i: number) => Math.hypot(v[(i + 1) % 4]!.x - v[i]!.x, v[(i + 1) % 4]!.y - v[i]!.y);
   const [a, b, c, d] = [v[0]!, v[1]!, v[2]!, v[3]!];
@@ -247,7 +251,7 @@ function cornered(v: Corner[], step: number): Pick<Found, 'shape' | 'look' | 'w'
   }
   const size = all;
   if (slot) return { shape: shape({ kind: 'slot', ...mid, width: all.w, height: all.h }), look: 'slot', ...size };
-  if (v.some((q) => q.r !== a.r)) return { ...free, look: 'rect', ...size };
+  if (v.some((q) => q.r !== a.r)) return { shape: free.shape, look: 'rect', ...size };
   return { shape: shape({ kind: 'rect', ...mid, width: all.w, height: all.h, corner: a.r }), look: 'rect', ...size };
 }
 

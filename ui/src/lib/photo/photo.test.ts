@@ -4,7 +4,7 @@ import { sketch } from '../sketch/sketch.svelte';
 import { emptySketch } from '../sketch/model';
 import { unchecked } from '../sketch/sizes';
 import { walk } from '../sketch/walk.svelte';
-import { drawn, PENS, PhotoPart, unsure } from './photo.svelte';
+import { drawn, odd, PENS, PhotoPart, SHEET_W, unsure } from './photo.svelte';
 import { lensOf } from './read';
 import type { Ask, Found, Reader } from './reader';
 import type { Edge, Pair, Part, Seg } from './shapes';
@@ -91,6 +91,37 @@ describe('a photo of a part', () => {
     expect(p.read!.found[0]!.h).toBeCloseTo(112.2, 6);
     await p.setThick(4);
     expect(p.width).toBeCloseTo(163.2, 6);
+  });
+
+  it('the sheet measured only at the result corrects what is there, and what is traced later', async () => {
+    const { p, asked } = made(() => part(PLATE));
+    p.sheet = null;
+    await p.take(PHOTO);
+    await p.setThick(4);
+    p.setSheet(SHEET_W * 0.95);
+    expect([p.width, p.firm]).toEqual([152, false]);
+    expect(p.read!.found[1]!.w).toBeCloseTo(13.5, 1);
+    // The reader measures in the sheet it was given: the thickness goes in as it would see it.
+    await p.setThick(3.8);
+    expect(asked.at(-1)!.thick).toBeCloseTo(4, 6);
+    // Set right again: no trace of the first value.
+    p.setSheet(SHEET_W);
+    expect(p.width).toBe(160);
+  });
+
+  it('a hole that did not come out round is looked at, whatever the photo said of its edge', () => {
+    const bent: Edge = { kind: 'path', segs: [
+      { kind: 'arc', a: [27, 20], b: [13, 20], c: [20, 20], r: 7, ccw: true },
+      { kind: 'line', a: [13, 20], b: [16, 14.5] },
+      { kind: 'line', a: [16, 14.5], b: [24, 14.5] },
+      { kind: 'line', a: [24, 14.5], b: [27, 20] },
+    ] };
+    const p = part([PLATE[0]!, bent, round(140, 90, 14)]);
+    const looks = [{ of: 0, look: 'rect' as const }, { of: 1, look: 'free' as const }, { of: 2, look: 'circle' as const }];
+    expect(odd(p, looks)).toEqual([1]);
+    expect(unsure(p, new Set(), [1]).map((s) => [s.hole, s.x, s.y])).toEqual([[true, -1, -1]]);
+    // A long cutout is no hole gone wrong.
+    expect(odd(part([PLATE[0]!, { kind: 'path', segs: [{ kind: 'arc', a: [40, 50], b: [40, 60], c: [40, 55], r: 5, ccw: true }, { kind: 'line', a: [40, 60], b: [100, 60] }, { kind: 'line', a: [100, 60], b: [100, 50] }, { kind: 'line', a: [100, 50], b: [40, 50] }] }]), looks.slice(0, 2))).toEqual([]);
   });
 
   it('places Kerf is unsure of are looked at before the sketch; a hole left out is none', async () => {
