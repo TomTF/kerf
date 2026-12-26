@@ -3,6 +3,7 @@
   import './draw/draw.css';
   import { draw, type DrawMode } from '../lib/cam/draw.svelte';
   import FilePanel from './draw/FilePanel.svelte';
+  import PhotoPanel from './draw/PhotoPanel.svelte';
   import SketchPanel from './draw/SketchPanel.svelte';
   import TemplatePanel from './draw/TemplatePanel.svelte';
   import TextPanel from './draw/TextPanel.svelte';
@@ -12,7 +13,7 @@
 
   let { onopensheet }: { onopensheet: () => void } = $props();
 
-  const MODES: DrawMode[] = ['template', 'sketch', 'text', 'file'];
+  const MODES: DrawMode[] = ['template', 'sketch', 'photo', 'text', 'file'];
   const th = $derived(m().draw.sketch.holes);
 </script>
 
@@ -39,6 +40,8 @@
     <TemplatePanel {onopensheet} />
   {:else if draw.mode === 'sketch'}
     <SketchPanel {onopensheet} />
+  {:else if draw.mode === 'photo'}
+    <PhotoPanel />
   {:else if draw.mode === 'text'}
     <TextPanel {onopensheet} />
   {:else}

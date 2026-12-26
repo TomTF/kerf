@@ -13,7 +13,7 @@ import { num } from '../i18n/format';
 import { m, type Lang } from '../i18n/i18n.svelte';
 import type { PlacedWhat } from '../i18n/de/draw';
 
-export type DrawMode = 'template' | 'sketch' | 'text' | 'file';
+export type DrawMode = 'template' | 'sketch' | 'photo' | 'text' | 'file';
 
 export const draw = $state<{ mode: DrawMode }>({ mode: 'template' });
 

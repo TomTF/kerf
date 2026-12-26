@@ -66,7 +66,6 @@ pub fn run() {
             phone::phone_link,
             phone::phone_resume,
             phone::phone_hide,
-            phone::phone_stop,
             phone::phone_forget,
             dictate::dictate,
             set_language,

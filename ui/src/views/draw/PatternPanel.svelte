@@ -9,8 +9,9 @@
   import CountStepper from '../../lib/components/CountStepper.svelte';
   import NumberField from '../../lib/components/NumberField.svelte';
   import { fmt } from '../../lib/cam/draw.svelte';
-  import { roomFor, type Pattern, type PatternKind } from '../../lib/sketch/model';
+  import { roomFor, type Pattern, type PatternKind, type PatternSize } from '../../lib/sketch/model';
   import { circleAt, fixes, total, type Finding, type Fix } from '../../lib/sketch/pattern';
+  import { unchecked } from '../../lib/sketch/sizes';
   import { sketch } from '../../lib/sketch/sketch.svelte';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { patternTitle } from '../../lib/sketch/pattern-text';
@@ -26,6 +27,9 @@
   const ways = $derived(finding && !sketch.dragging ? fixes(sketch.s, finding, web) : []);
   const headline = $derived(finding ? (finding.out.length ? t.out(finding.out.length) : t.tight(finding.tight.length)) : '');
   const noFix = $derived(finding?.out.includes(0) ? t.noFix.first : finding?.out.length ? t.noFix.out : t.noFix.tight);
+  /** Its sizes from the photo, not checked yet. */
+  const photo = $derived(p.from ? unchecked(sketch.s).filter((z) => z.pat === p.id) : []);
+  const from = (which: PatternSize) => !!p.from?.includes(which);
   const circle = $derived(p.kind === 'circle' ? circleAt(sketch.s, p) : null);
 
   /** The words on a fix button; the same step again only moves the pattern to the middle. */
@@ -98,7 +102,7 @@
         {:else}
           <div class="row">
             <span>{t.step}</span>
-            <NumberField compact label={t.step} value={p.step} min={0.1} max={5000} onchange={(step) => sketch.setPattern(p.id, { step })} />
+            <NumberField compact label={t.step} about={from('step')} value={p.step} min={0.1} max={5000} onchange={(step) => sketch.setPattern(p.id, { step })} />
           </div>
         {/if}
       {:else if p.kind === 'grid'}
@@ -113,8 +117,8 @@
         <div class="row">
           <span>{t.step}</span>
           <div class="pair">
-            <NumberField compact label={t.stepX} unit="→" value={p.dx} min={0.1} max={5000} onchange={(dx) => sketch.setPattern(p.id, { dx })} />
-            <NumberField compact label={t.stepY} unit="↑" value={p.dy} min={0.1} max={5000} onchange={(dy) => sketch.setPattern(p.id, { dy })} />
+            <NumberField compact label={t.stepX} unit="→" about={from('dx')} value={p.dx} min={0.1} max={5000} onchange={(dx) => sketch.setPattern(p.id, { dx })} />
+            <NumberField compact label={t.stepY} unit="↑" about={from('dy')} value={p.dy} min={0.1} max={5000} onchange={(dy) => sketch.setPattern(p.id, { dy })} />
           </div>
         </div>
         <button type="button" class="check" class:on={p.stagger} role="switch" aria-checked={p.stagger} onclick={() => sketch.setPattern(p.id, { stagger: !p.stagger })}>
@@ -127,7 +131,7 @@
         </div>
         <div class="row">
           <span>{t.pcd}</span>
-          <NumberField compact label={t.pcd} value={circle.r * 2} min={0.1} max={10000} onchange={(d) => sketch.setCircle(p.id, { d })} />
+          <NumberField compact label={t.pcd} about={from('d')} value={circle.r * 2} min={0.1} max={10000} onchange={(d) => sketch.setCircle(p.id, { d })} />
         </div>
         <div class="row">
           <span>{t.spread}</span>
@@ -150,6 +154,7 @@
       {/if}
     </div>
 
+    {#each photo as z (z.key)}<Button onclick={() => sketch.confirm(z.key)}>{m().photo.fits(fmt(z.value))}</Button>{/each}
     {#if sketch.message === 'conflict'}<p class="draw-why" role="status">{m().draw.sketch.conflict}</p>{/if}
     {#if sketch.message === 'tooMany'}<p class="draw-why" role="status">{m().draw.sketch.tooMany(sketch.limit)}</p>{/if}
 

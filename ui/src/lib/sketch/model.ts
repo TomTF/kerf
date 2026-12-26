@@ -19,13 +19,14 @@ export type Ent =
   | { id: number; kind: 'arc'; c: number; a: number; b: number }
   | { id: number; kind: 'circle'; c: number; r: number }
   /** A free contour (contour.ts): closed, held by its corners alone; it takes no sizes or conditions. */
-  | ({ id: number; kind: 'path' } & Contour);
+  | ({ id: number; kind: 'path'; /** Taken from a photo, its size not checked yet. */ from?: 'photo' } & Contour);
 
 /** What sizes and conditions can be put on. */
 export type Sized = Exclude<Ent, { kind: 'path' }>;
 export type Path = Extract<Ent, { kind: 'path' }>;
 
-export type Con =
+/** `from`: a size taken from a photo and not checked yet; typed or confirmed it goes. */
+export type Con = { from?: 'photo' } & (
   | { id: number; kind: 'horizontal' | 'vertical'; e: number }
   /** Line length, or radius of an arc or circle (mm). */
   | { id: number; kind: 'length' | 'radius'; e: number; value: number }
@@ -40,7 +41,8 @@ export type Con =
   /** Degrees between two lines (0 … 180), at their corner when they meet; `side`: which way round. */
   | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1 }
   /** mm, as `gap` measures it; `side`: which side of the line the other element stays on. */
-  | { id: number; kind: 'distance'; e: number; f: number; value: number; side: 1 | -1 };
+  | { id: number; kind: 'distance'; e: number; f: number; value: number; side: 1 | -1 }
+);
 
 export type ConKind = Con['kind'];
 
@@ -53,7 +55,7 @@ export type RowDir = 'x' | 'y' | number;
  * made from it afterwards (pattern.ts) and carry no sizes or conditions of their own. Copies are
  * numbered from 1 (0 is the template); `skip` holds those left out.
  */
-export type Pattern = { id: number; of: number[]; skip: number[] } & (
+export type Pattern = { id: number; of: number[]; skip: number[]; /** Its sizes taken from a photo, not checked yet. */ from?: PatternSize[] } & (
   | {
       kind: 'row';
       dir: RowDir;
@@ -89,6 +91,8 @@ export type Pattern = { id: number; of: number[]; skip: number[] } & (
 );
 
 export type PatternKind = Pattern['kind'];
+/** A size of a pattern: the step of a row or a grid, the diameter of a bolt circle. */
+export type PatternSize = 'step' | 'dx' | 'dy' | 'd';
 
 /** Omit that keeps the variants of a union apart. */
 export type New<T> = T extends unknown ? Omit<T, 'id'> : never;
@@ -148,17 +152,40 @@ export function addCon(s: Sketch, c: New<Con>): number {
   return id;
 }
 
+/** The size that holds a line's length or a round's radius: its own, or that of an element held equal to it. */
+export function carrier(s: Sketch, e: number, kind: 'length' | 'radius'): Extract<Con, { kind: 'length' | 'radius' }> | undefined {
+  for (const id of alike(s, e)) {
+    const c = s.cons.find((x) => x.kind === kind && x.e === id);
+    if (c?.kind === kind) return c;
+  }
+  return undefined;
+}
+
+/** The element and all held equal to it. */
+export function alike(s: Sketch, e: number): number[] {
+  const out = [e];
+  for (const id of out)
+    for (const c of s.cons) {
+      if (c.kind !== 'equal') continue;
+      const other = c.e === id ? c.f : c.f === id ? c.e : null;
+      if (other !== null && !out.includes(other)) out.push(other);
+    }
+  return out;
+}
+
 /** Drops what refers to missing points or entities (a sketch read from storage). */
 export function repair(s: Sketch): Sketch {
   const pts = new Set(s.pts.map((p) => p.id));
   s.ents = s.ents.filter((e) => (e.kind !== 'path' || validContour(e)) && pointsOf(e).every((id) => pts.has(id)) && (e.kind !== 'circle' || (Number.isFinite(e.r) && e.r > 0)));
   for (const e of s.ents) if (e.kind === 'line' && e.help !== undefined && e.help !== true) delete e.help;
+  for (const e of s.ents) if (e.kind === 'path' && e.from !== undefined && e.from !== 'photo') delete e.from;
   if (s.holes !== undefined && s.holes !== true) delete s.holes;
   if (s.discs !== undefined && s.discs !== true) delete s.discs;
   if (s.ref !== undefined && !(typeof s.ref === 'number' && pts.has(s.ref))) delete s.ref;
   const ents = new Set(s.ents.map((e) => e.id));
   const sized = new Set(s.ents.filter((e) => e.kind !== 'path').map((e) => e.id));
   s.cons = s.cons.filter((c) => sized.has(c.e) && (!('f' in c) || sized.has(c.f)));
+  for (const c of s.cons) if (c.from !== undefined && (c.from !== 'photo' || !('value' in c))) delete c.from;
   const pats = Array.isArray(s.pats) ? (s.pats as unknown[]) : [];
   s.pats = [];
   for (const p of pats) {
@@ -219,7 +246,8 @@ function validPattern(x: unknown, pts: Set<number>, ents: Set<number>): Pattern 
   const of = (p.of as unknown[]).filter((id): id is number => typeof id === 'number' && ents.has(id));
   if (!of.length) return null;
   const skip = Array.isArray(p.skip) ? (p.skip as unknown[]).filter((k): k is number => Number.isInteger(k) && (k as number) > 0) : [];
-  const base = { id: p.id as number, of, skip };
+  const from = Array.isArray(p.from) ? (p.from as unknown[]).filter((k): k is PatternSize => ['step', 'dx', 'dy', 'd'].includes(k as string)) : [];
+  const base = { id: p.id as number, of, skip, ...(from.length ? { from } : {}) };
   if (p.kind === 'row' && count(p.n) && size(p.step) && size(p.edge) && sign(p.sign) && (p.spread === 'step' || p.spread === 'edges')) {
     const dir: RowDir = p.dir === 'x' || p.dir === 'y' ? p.dir : typeof p.dir === 'number' && ents.has(p.dir) ? p.dir : 'x';
     return { ...base, kind: 'row', dir, sign: p.sign, n: p.n, spread: p.spread, step: p.step, edge: p.edge };

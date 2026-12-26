@@ -17,6 +17,7 @@
    * UI language: `2,5` or `2.5`.
    */
   import Button from './Button.svelte';
+  import KeyGrid from './KeyGrid.svelte';
   import { entryValue, keyOf, press, type Key } from '../keypad';
   import { decimalSign, num } from '../i18n/format';
   import { portal } from '../portal';
@@ -33,6 +34,8 @@
     compact = false,
     sign = '',
     ask = null,
+    missing = false,
+    about = false,
     none = false,
     onchange,
   }: {
@@ -49,6 +52,10 @@
     sign?: string;
     /** A size not set yet: dashed, this text in place of the value ("antippen und eingeben"). */
     ask?: string | null;
+    /** With `ask`: nothing goes on without it, in amber. */
+    missing?: boolean;
+    /** Not checked yet: "≈" before the value. */
+    about?: boolean;
     /** Nothing set, and nothing asked for: a dash in place of the value. */
     none?: boolean;
     onchange: (v: number) => void;
@@ -106,18 +113,16 @@
     else return;
     e.preventDefault();
   }
-
-  const KEYS: Key[] = ['7', '8', '9', '4', '5', '6', '1', '2', '3', ',', '0', 'del'];
 </script>
 
-<button type="button" class="field" class:compact class:ask={!!ask} {disabled} aria-label={compact ? `${label}: ${show(value)} ${unit}`.trim() : undefined} onclick={start}>
+<button type="button" class="field" class:compact class:ask={!!ask} class:missing {disabled} aria-label={compact ? `${label}: ${show(value)} ${unit}`.trim() : undefined} onclick={start}>
   {#if !compact}<span class="label">{label}</span>{/if}
   {#if ask}
     <span class="asking">{ask}</span>
   {:else if none}
     <span class="value none">–</span>
   {:else}
-    <span class="value">{sign ? `${sign} ` : ''}{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
+    <span class="value">{about ? '≈ ' : ''}{sign ? `${sign} ` : ''}{show(value)}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</span>
   {/if}
 </button>
 
@@ -129,16 +134,7 @@
       <div class="head">{label}</div>
       <output class="entry" class:fresh>{entry || ' '}{#if unit}<small class:deg={unit === '°'}>{unit}</small>{/if}</output>
       <p class="hint" class:bad={!!problem && !fresh}>{problem && !fresh ? problem : m().keypad.range(show(min), show(max), unit)}</p>
-      <div class="keys">
-        {#each KEYS as k (k)}
-          <button type="button" class="key" disabled={k === ',' && int} aria-label={k === 'del' ? m().keypad.del : k === ',' ? m().keypad.decimal : k} onclick={() => key(k)}>
-            {k === 'del' ? '⌫' : k === ',' ? decimalSign() : k}
-          </button>
-        {/each}
-        {#if signed}
-          <button type="button" class="key sign" aria-label={m().keypad.sign} onclick={() => key('±')}>+/−</button>
-        {/if}
-      </div>
+      <KeyGrid {int} {signed} onkey={key} />
       <div class="actions">
         <Button onclick={() => (shown = false)}>{m().common.cancel}</Button>
         <Button variant="primary" disabled={!!problem} onclick={take}>{m().common.apply}</Button>
@@ -171,6 +167,13 @@
     border: 1.5px dashed var(--accent);
     background: var(--accent-bg);
     color: var(--text);
+  }
+  .field.ask.missing {
+    border-color: var(--warn);
+    background: var(--field);
+  }
+  .missing .asking {
+    color: var(--warn);
   }
   .asking {
     color: var(--accent);
@@ -248,31 +251,6 @@
   }
   .hint.bad {
     color: var(--warn);
-  }
-  .keys {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-2);
-  }
-  .key {
-    min-height: var(--touch-l);
-    font-size: 22px;
-    font-family: var(--font-mono);
-    background: var(--button);
-    color: var(--text);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-s);
-    cursor: pointer;
-  }
-  .key:active:not(:disabled) {
-    background: var(--accent-bg-strong);
-  }
-  .key:disabled {
-    opacity: 0.35;
-  }
-  /* Below the digits across the pad, so the usual keys stay where they always are. */
-  .key.sign {
-    grid-column: 1 / -1;
   }
   .actions {
     display: grid;

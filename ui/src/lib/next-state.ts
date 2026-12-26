@@ -11,7 +11,7 @@ export type NextState = 'ready' | 'open' | 'locked';
 
 export interface NextButton {
   state: NextState;
-  /** What is missing (open) or why it is locked; null when ready. */
+  /** What is missing (open) or why it is locked; when ready, what to know ("9 Maße nur aus dem Foto") or null. */
   why: string | null;
 }
 

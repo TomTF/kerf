@@ -2,7 +2,7 @@
  * What the sketch tells the operator (Z2): which open size to point at first, how an element is
  * called, and where an outline is still open, so the fix can sit in the same box (rule 3).
  */
-import { isHelp, length, middle, point, type Con, type Ent, type Sketch } from './model';
+import { carrier, isHelp, length, middle, point, type Con, type Ent, type Sketch } from './model';
 
 export type ElementKind = 'line' | 'horizontal' | 'vertical' | 'circle' | 'arc' | 'path';
 
@@ -13,9 +13,9 @@ export function elementKind(s: Sketch, e: Ent): ElementKind {
   return held?.kind === 'horizontal' || held?.kind === 'vertical' ? held.kind : 'line';
 }
 
-/** Whether the element has its own size (a length, a diameter or a radius). */
+/** Whether the element has a size (a length, a diameter or a radius), its own or by being held equal to one that has. */
 export function hasSize(s: Sketch, e: Ent): boolean {
-  return s.cons.some((c) => c.e === e.id && (c.kind === (e.kind === 'line' ? 'length' : 'radius')));
+  return !!carrier(s, e.id, e.kind === 'line' ? 'length' : 'radius');
 }
 
 /**

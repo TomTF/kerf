@@ -29,6 +29,7 @@
     parts = [],
     findings = [],
     ask = null,
+    asked = null,
     seek = null,
     onsize,
     onpattern,
@@ -39,6 +40,8 @@
     parts?: ImportedPart[];
     findings?: Finding[];
     ask?: number | null;
+    /** The size being asked for (key of sizes.ts), lit. */
+    asked?: string | null;
     /** A size looked for: only what carries it is lit, whatever is chosen. */
     seek?: Seek | null;
     onsize?: (t: SizeTap) => void;
@@ -493,6 +496,8 @@
 
   /** A size on the canvas, one decimal at most, in the UI language. */
   const n = (v: number) => num(v, 1);
+  /** From a photo and not checked yet. */
+  const near = (from: unknown, text: string) => (from ? `≈ ${text}` : text);
 
   /** SVG path of an entity (of the sketch or a copy) in screen coordinates. */
   function entPath(e: Ent): string {
@@ -650,9 +655,10 @@
         const [nx, ny] = [-u.y * 6, u.x * 6];
         const key = `m:${p.id}-${i}`;
         strokes.push({ key, kind: 'dim', d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
-        const text = l.kind === 'edge' || l.count === 1 ? n(l.step) : `${l.count} × ${n(l.step)} = ${n(l.count * l.step)}`;
+        const which = p.kind === 'row' ? 'step' : l.n.x ? 'dy' : 'dx';
+        const text = near(l.kind === 'span' && p.from?.includes(which), l.kind === 'edge' || l.count === 1 ? n(l.step) : `${l.count} × ${n(l.step)} = ${n(l.count * l.step)}`);
         const mid = { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 };
-        items.push({ key: `m:${key}`, ...mid, text, kind: 'size', along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key, 'lane'] });
+        items.push({ key: `m:${key}`, ...mid, text, kind: 'size', on: asked === `p${p.id}:${which}`, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key, 'lane'] });
         // Out of the part on the screen: the lane's side.
         const out = { x: l.n.x, y: -l.n.y };
         if (l.kind === 'span' && p.kind === 'row' && p.spread === 'edges') items.push({ key: `u:${key}`, x: mid.x + out.x * 22, y: mid.y + out.y * 22, text: t.follows, kind: 'sub', dir: out, own: ['lane'], optional: true });
@@ -668,7 +674,7 @@
         const r = c.r * view.k;
         rings.push({ key: `r${p.id}`, cx, cy, r });
         const hole = Math.max(tb.x1 - tb.x0, tb.y1 - tb.y0) / 2;
-        items.push({ key: `t:p${p.id}`, x: cx, y: cy + r + hole + 20, text: t.pcdTag(n(c.r * 2)), kind: 'tag', tone: 'accent', anchor: { x: cx, y: cy + r } });
+        items.push({ key: `t:p${p.id}`, x: cx, y: cy + r + hole + 20, text: near(p.from?.includes('d'), t.pcdTag(n(c.r * 2))), kind: 'tag', tone: 'accent', anchor: { x: cx, y: cy + r } });
         // The step between the template and the next copy, inside the circle.
         const ang = (c.start + c.step / 2) * DEG;
         const rr = Math.max(r - hole - 22, r * 0.5);
@@ -735,10 +741,10 @@
         if (e.kind === 'circle') mid = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
         const own = home.get(e.id);
         const dir = e.kind === 'line' ? away(s, e, own) : { x: 0, y: -1 };
-        const text = c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`;
+        const text = near(c.from, c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`);
         const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
         // A template's size looks for room around the template (no direction out).
-        items.push({ key: `s:${c.id}`, x: sx(mid.x) + dir.x * 18, y: sy(mid.y) + dir.y * 16, text, kind: 'size', dir: own ? undefined : dir, tap: { ids: [e.id], field } });
+        items.push({ key: `s:${c.id}`, x: sx(mid.x) + dir.x * 18, y: sy(mid.y) + dir.y * 16, text, kind: 'size', on: asked === `c${c.id}`, dir: own ? undefined : dir, tap: { ids: [e.id], field } });
       } else {
         // Signs on the chosen elements only: ↔ horizontal, ↕ vertical, = equal, ∥ parallel, ⊥ perpendicular, ⌒ tangent.
         // U+FE0E: draw the arrows as text, not as coloured emoji.
@@ -765,6 +771,7 @@
     const s = store.s;
     const big = w > 1100 ? 50 : 34;
     let on = false;
+    let from: string | undefined;
     let tap: SizeTap = { ids: [], field: 'slope' };
     /** Arc of `r` px at screen point (px, py) from model direction u to model direction v. */
     const arc = (key: number, px: number, py: number, u: number, v: number, r: number, value: number, ref = '') => {
@@ -776,17 +783,18 @@
       // Model counter-clockwise is sweep flag 0 on the mirrored screen.
       strokes.push({ key: `g:${key}`, kind: 'angle', on, d: `M${x0} ${y0}A${r} ${r} 0 0 ${th > 0 ? 0 : 1} ${x1} ${y1}` });
       if (ref) strokes.push({ key: `r:${key}`, kind: 'ref', on, d: ref });
-      items.push({ key: `g:${key}`, x: lx, y: ly, text: `${n(value)}°`, kind: 'size', on, tap });
+      items.push({ key: `g:${key}`, x: lx, y: ly, text: near(from, `${n(value)}°`), kind: 'size', on, tap });
     };
     for (const c of sizes) {
       const e = s.ents.find((x) => x.id === c.e);
       on = store.sel.includes(c.e) || ('f' in c && store.sel.includes(c.f));
+      from = c.from;
       tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
       if (c.kind === 'angle' && e?.kind === 'arc') {
         const mid = middle(s, e);
         const o = point(s, e.c);
         const l = Math.hypot(mid.x - o.x, mid.y - o.y) || 1;
-        items.push({ key: `g:${c.id}`, x: sx(mid.x) - ((mid.x - o.x) / l) * 18, y: sy(mid.y) + ((mid.y - o.y) / l) * 18, text: `${n(c.value)}°`, kind: 'size', on, tap });
+        items.push({ key: `g:${c.id}`, x: sx(mid.x) - ((mid.x - o.x) / l) * 18, y: sy(mid.y) + ((mid.y - o.y) / l) * 18, text: near(from, `${n(c.value)}°`), kind: 'size', on, tap });
       } else if (c.kind === 'angle' && e?.kind === 'line') {
         let a = point(s, e.a);
         let b = point(s, e.b);
@@ -808,7 +816,7 @@
           // Lines apart: only the value, between their middles.
           const a = middle(s, e);
           const b = middle(s, f);
-          items.push({ key: `g:${c.id}`, x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: `∠ ${n(c.value)}°`, kind: 'size', on, tap });
+          items.push({ key: `g:${c.id}`, x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: near(from, `∠ ${n(c.value)}°`), kind: 'size', on, tap });
         }
       }
     }
@@ -841,7 +849,7 @@
       const z = { x: sx(to.x), y: sy(to.y) };
       const key = `d:${c.id}`;
       strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}`, seg: [a, z] });
-      items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: n(c.value), kind: 'size', on, along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap: { ids: [c.e, c.f], field: 'distance' } });
+      items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: near(c.from, n(c.value)), kind: 'size', on, along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap: { ids: [c.e, c.f], field: 'distance' } });
     }
   }
 
@@ -864,11 +872,11 @@
   });
 
   /** A measured line between two screen points with ticks at its ends and its value on it. */
-  function dimension(items: Item[], strokes: Stroke[], key: string, a: XY, z: XY, value: number, on: boolean, tap?: SizeTap) {
+  function dimension(items: Item[], strokes: Stroke[], key: string, a: XY, z: XY, value: number, on: boolean, tap?: SizeTap, from = false) {
     const u = unit(a, z);
     const [nx, ny] = [-u.y * 6, u.x * 6];
     strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
-    items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: n(value), kind: 'size', on, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap });
+    items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: near(from, n(value)), kind: 'size', on, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap });
   }
 
   /** Overall width under and height left of the drawing; outside the lanes of patterns. */
@@ -878,8 +886,11 @@
       const [x0, x1, y0, y1] = [sx(b.minX), sx(b.maxX), sy(b.minY) + lane, sx(b.minX) - lane];
       const on = id !== null && store.contour?.id === id && store.corner === null;
       const tap = (field: 'width' | 'height'): SizeTap | undefined => (id === null ? undefined : { ids: [id], field });
-      dimension(items, strokes, `o:w${id}`, { x: x0, y: y0 }, { x: x1, y: y0 }, b.maxX - b.minX, on, tap('width'));
-      dimension(items, strokes, `o:h${id}`, { x: y1, y: sy(b.maxY) }, { x: y1, y: sy(b.minY) }, b.maxY - b.minY, on, tap('height'));
+      // A free contour has its own size from the photo; the overall one of a quiet sketch is that of its outline.
+      const e = id === null ? undefined : store.s.ents.find((x) => x.id === id);
+      const from = (v: number) => (e?.kind === 'path' ? !!e.from : store.s.cons.some((c) => c.from && 'value' in c && Math.abs(c.value - v) < 0.05));
+      dimension(items, strokes, `o:w${id}`, { x: x0, y: y0 }, { x: x1, y: y0 }, b.maxX - b.minX, on, tap('width'), from(b.maxX - b.minX));
+      dimension(items, strokes, `o:h${id}`, { x: y1, y: sy(b.maxY) }, { x: y1, y: sy(b.minY) }, b.maxY - b.minY, on, tap('height'), from(b.maxY - b.minY));
     }
   }
 
@@ -1116,6 +1127,11 @@
     onpointerleave={() => (hover = null)}
     onwheel={wheel}
   >
+    {#if store.behind && store.shows}
+      {@const b = store.behind}
+      <!-- The photo the sketch was taken from, pale and true to size under everything. -->
+      <image class="behind" href={b.url} x={sx(b.x)} y={sy(b.y + b.h)} width={b.w * view.k} height={b.h * view.k} preserveAspectRatio="none" />
+    {/if}
     <g class="grid">
       {#each gridLines.xs as x (x)}<line x1={sx(x)} x2={sx(x)} y1="0" y2={h} class:major={Math.round(x / grid) % 5 === 0} />{/each}
       {#each gridLines.ys as y (y)}<line y1={sy(y)} y2={sy(y)} x1="0" x2={w} class:major={Math.round(y / grid) % 5 === 0} />{/each}
@@ -1216,6 +1232,10 @@
     border-radius: var(--radius-l);
     touch-action: none;
     user-select: none;
+  }
+  .behind {
+    opacity: 0.42;
+    pointer-events: none;
   }
   .grid line {
     stroke: var(--border);

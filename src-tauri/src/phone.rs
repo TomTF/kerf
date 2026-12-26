@@ -131,13 +131,6 @@ pub async fn phone_hide(state: State<'_, PhoneState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Serves nothing any more; a phone stays paired for the next time.
-#[tauri::command]
-pub async fn phone_stop(state: State<'_, PhoneState>) -> Result<(), String> {
-    *state.0.lock().await = None;
-    Ok(())
-}
-
 /// "Entkoppeln": the key no longer opens anything.
 #[tauri::command]
 pub async fn phone_forget(state: State<'_, PhoneState>) -> Result<(), String> {

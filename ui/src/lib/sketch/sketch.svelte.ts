@@ -2,8 +2,9 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type Path, type RowDir, type Sketch } from './model';
+import { addCon, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type Path, type RowDir, type Sketch } from './model';
 import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
+import { settle, typed } from './sizes';
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
 import type { Round } from './contour';
@@ -19,6 +20,15 @@ export interface SizeTap {
   field: SizeField;
   /** A corner of a free contour: the size is its own. */
   corner?: number;
+}
+
+/** A photo behind the sketch, true to size: its lower left, width and height (mm). */
+export interface Behind {
+  url: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 const KEY = 'kerf.sketch';
@@ -76,6 +86,10 @@ export class SketchStore {
   dragging = $state(false);
   /** Counts changes that call for fitting the view again (a sketch opened, a pattern made or grown). */
   refits = $state(0);
+  /** The photo the sketch was taken from; not kept when Kerf is closed. */
+  behind = $state.raw<Behind | null>(null);
+  /** "Foto dahinter". */
+  shows = $state(true);
   canUndo = $state(false);
   canRedo = $state(false);
   /** Counts jumps of the whole sketch (undo, redo, clearing): a tool in progress starts over. */
@@ -257,8 +271,9 @@ export class SketchStore {
   #loaded: string | null = null;
 
   /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
-  load(next: Sketch, jump?: { back: () => void; again: () => void }) {
+  load(next: Sketch, jump?: { back: () => void; again: () => void }, behind: Behind | null = null) {
     const copy = repair(clone(next));
+    const was = this.behind;
     this.change((s) => {
       // What only the old sketch had ("Nur Löcher", a reference point) goes with it.
       delete s.holes;
@@ -267,7 +282,13 @@ export class SketchStore {
       Object.assign(s, copy);
     }, true);
     this.refits++;
-    this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
+    const put = (b: Behind | null, then?: () => void) => () => {
+      this.behind = b;
+      then?.();
+    };
+    this.#mark = jump || was || behind ? { depth: this.#undo.length, out: false, back: put(was, jump?.back), again: put(behind, jump?.again) } : null;
+    this.behind = behind;
+    this.shows = true;
     this.#loaded = JSON.stringify(this.#snapshot());
     this.sel = [];
     this.jumps++;
@@ -374,7 +395,11 @@ export class SketchStore {
   /** Overall width or height of the chosen contour. */
   setExtent(to: { w?: number; h?: number }) {
     const e = this.contour;
-    if (e) this.change((s) => resize(s, e.id, to), true);
+    if (!e) return;
+    this.change((s) => {
+      resize(s, e.id, to);
+      settle(s, `e${e.id}`);
+    }, true);
   }
 
   /** The place of a shape in a free contour, its middle from the left and the bottom. */
@@ -491,6 +516,7 @@ export class SketchStore {
   /** Plain numbers of a pattern (counts, steps, the range of a bolt circle …). */
   setPattern(id: number, values: Partial<{ n: number; step: number; nx: number; ny: number; dx: number; dy: number; stagger: boolean; whole: boolean; span: number }>): boolean {
     return this.#edit(id, (p) => {
+      typed(p, (['step', 'dx', 'dy'] as const).filter((k) => values[k] !== undefined));
       if (p.kind === 'row') Object.assign(p, pickKeys(values, ['n', 'step']));
       else if (p.kind === 'grid') Object.assign(p, pickKeys(values, ['nx', 'ny', 'dx', 'dy', 'stagger']));
       else Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
@@ -521,6 +547,7 @@ export class SketchStore {
       if (r && spread === 'edges') p.edge = Math.round((r.at - r.near) * 10) / 10;
       if (r && spread === 'step' && p.n > 1) p.step = Math.round(((r.far - p.edge - r.at) / (p.n - 1)) * 10) / 10;
       p.spread = spread;
+      typed(p, ['step']);
     });
   }
 
@@ -537,6 +564,7 @@ export class SketchStore {
   setCircle(id: number, at: { d?: number; start?: number }): boolean {
     return this.#edit(id, (p, s) => {
       if (p.kind !== 'circle') return;
+      if (at.d !== undefined) typed(p, ['d']);
       const now = circleAt(s, p);
       placeOnCircle(s, p, (at.d ?? now.r * 2) / 2, at.start ?? now.start);
     });
@@ -570,7 +598,11 @@ export class SketchStore {
 
   /** One of the computed ways out of a pattern finding. */
   fix(id: number, fix: Fix): boolean {
-    return this.change((s) => applyFix(s, id, fix));
+    return this.change((s) => {
+      applyFix(s, id, fix);
+      const p = s.pats.find((x) => x.id === id);
+      if (p) typed(p, ['step', 'dx', 'dy', 'd']);
+    });
   }
 
   /** Closes an open outline with a line between its two loose ends. */
@@ -650,12 +682,18 @@ export class SketchStore {
     this.jumps++;
   }
 
-  /** Sets a line's length or a round's radius (replacing an earlier one). */
+  /** Sets a line's length or a round's radius (replacing an earlier one, also one it has through an element held equal). */
   setSize(e: number, kind: 'length' | 'radius', value: number): boolean {
     return this.change((s) => {
-      s.cons = s.cons.filter((c) => !(c.kind === kind && c.e === e));
-      addCon(s, { kind, e, value });
+      const old = carrier(s, e, kind);
+      s.cons = s.cons.filter((c) => c !== old);
+      addCon(s, { kind, e: old?.e ?? e, value });
     });
+  }
+
+  /** "14 stimmt": a size from the photo is right as it is. */
+  confirm(key: string): boolean {
+    return this.change((s) => settle(s, key));
   }
 
   /**

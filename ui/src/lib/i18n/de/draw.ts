@@ -20,6 +20,7 @@ export const draw = {
       label: 'Art der Zeichnung',
       template: 'Vorlage',
       sketch: 'Skizze',
+      photo: 'Foto',
       text: 'Text',
       file: 'Datei',
     },
@@ -154,6 +155,16 @@ export const draw = {
         many: 'Diese Skizze hat viele Maße, deshalb stehen nur Breite und Höhe an der Zeichnung. Eine freie Form lässt sich leichter an ihren Ecken ändern.',
         make: 'In freie Kontur umwandeln',
         makeHint: 'Der Umriss bleibt, wie er ist, und wird danach an seinen Ecken geändert. Seine Maße und Bedingungen entfallen.',
+      },
+      /** Sizes gone through one by one, the keypad beside the drawing. */
+      walk: {
+        at: (k: number, n: number) => `Maß ${k} von ${n}:`,
+        blue: (what: string) => `${what}, blau in der Zeichnung`,
+        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
+        photo: (v: string) => `aus dem Foto ≈ ${v}`,
+        skip: 'Überspringen',
+        next: 'Weiter',
+        later: 'Rest später',
       },
       conditions: 'Bedingungen',
       /** A size not set yet, in its field and on the canvas. */

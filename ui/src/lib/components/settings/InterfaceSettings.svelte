@@ -1,15 +1,21 @@
 <script lang="ts">
   /**
-   * Einstellungen › Schnittstellen: a program Kerf fetches parts from is a row that opens; the only
-   * one is open and needs no arrow. A further one goes into `apps`.
+   * Einstellungen › Schnittstellen: the programs and devices Kerf gets parts and photos from, one
+   * below the other. A further one goes into `apps`.
    */
   import { m } from '../../i18n/i18n.svelte';
   import { onshape } from '../../onshape/onshape.svelte';
   import OnshapeAway from './OnshapeAway.svelte';
   import OnshapeSettings from './OnshapeSettings.svelte';
+  import { phone } from '../../phone/phone.svelte';
+  import PhoneSettings from './PhoneSettings.svelte';
 
   const t = $derived(m().onshape);
-  const apps = $derived([{ id: 'onshape', name: t.app, now: !onshape.available ? t.now.away : onshape.refused ? t.failure[onshape.refused] : onshape.hint ? t.state.on : t.state.off, body: onshape.available ? OnshapeSettings : OnshapeAway }]);
+  const tp = $derived(m().photo.phone);
+  const apps = $derived([
+    { id: 'onshape', name: t.app, now: !onshape.available ? t.now.away : onshape.refused ? t.failure[onshape.refused] : onshape.hint ? t.state.on : t.state.off, body: onshape.available ? OnshapeSettings : OnshapeAway },
+    ...(phone.available ? [{ id: 'phone', name: tp.name, now: phone.paired ? `${tp.on}, ${tp.onHint}` : tp.off, body: PhoneSettings }] : []),
+  ]);
 </script>
 
 {#each apps as a (a.id)}

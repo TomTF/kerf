@@ -21,11 +21,11 @@ const T = {
     on: 'Verbunden',
     off: 'Nicht verbunden',
     arrived: 'In Kerf angekommen',
-    goOn: 'Am Rechner findest du es unter „Zeichnen“ bei „Teil beschreiben“.',
+    goOn: 'Am Rechner geht es unter „Zeichnen“ weiter.',
     again: 'Noch eins senden',
     tip: 'Leg diese Seite auf den Startbildschirm, dann brauchst du den QR-Code nicht mehr.',
     unreachable: 'Kerf ist nicht erreichbar. Läuft es, und ist das Handy im selben WLAN?',
-    unpaired: 'Dieses Handy ist nicht mehr gekoppelt. Tippe in Kerf bei „Teil beschreiben“ auf „Vom Handy“ und scanne den Code.',
+    unpaired: 'Dieses Handy ist nicht mehr gekoppelt. Tippe in Kerf unter „Zeichnen“, „Foto“ auf „Vom Handy“ und scanne den Code.',
     unreadable: 'Dieses Bild lässt sich nicht öffnen. Nimm ein anderes.',
     failed: 'Das hat nicht geklappt. Versuch es noch einmal.',
   },
@@ -47,11 +47,11 @@ const T = {
     on: 'Connected',
     off: 'Not connected',
     arrived: 'It is in Kerf',
-    goOn: 'On the computer it is under “Draw”, in “Describe the part”.',
+    goOn: 'On the computer it goes on under “Draw”.',
     again: 'Send another one',
     tip: 'Add this page to the home screen, then you no longer need the QR code.',
     unreachable: 'Kerf cannot be reached. Is it running, and is the phone on the same Wi-Fi?',
-    unpaired: 'This phone is no longer paired. In Kerf tap “From phone” in “Describe the part” and scan the code.',
+    unpaired: 'This phone is no longer paired. In Kerf tap “From phone” under “Draw”, “Photo” and scan the code.',
     unreadable: 'This picture cannot be opened. Take another one.',
     failed: 'That did not work. Try again.',
   },
@@ -67,7 +67,7 @@ $('remove').setAttribute('aria-label', t.remove);
 const key = location.hash.slice(1);
 
 /** Longest side sent (px), as Kerf itself takes it. */
-const LONGEST = 2000;
+const LONGEST = 3000;
 /** The photo as JPEG data URL. */
 let photo = null;
 let busy = false;

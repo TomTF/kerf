@@ -30,7 +30,7 @@
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type PatternKind, type Sketch } from '../../lib/sketch/model';
+  import { alike, between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type PatternKind, type Sketch } from '../../lib/sketch/model';
   import { check, cutSegments, loops, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
   import { patternLine } from '../../lib/sketch/pattern-text';
   import { distanceSide, elementKind, hasSize, looseEnds, openOrder } from '../../lib/sketch/hints';
@@ -39,6 +39,9 @@
   import { isHelp, point } from '../../lib/sketch/model';
   import { roundings } from '../../lib/sketch/contour';
   import { quiet } from '../../lib/sketch/quiet';
+  import { places, unchecked, type Size } from '../../lib/sketch/sizes';
+  import { walk } from '../../lib/sketch/walk.svelte';
+  import SizeWalk from './SizeWalk.svelte';
   import { boxAround, hardCorners, canFree, placeIn, tangled } from '../../lib/sketch/free';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -163,6 +166,14 @@
     sketch.pick(ends.ents);
   }
 
+  /** Sizes from a photo, neither typed nor confirmed since. */
+  const photo = $derived(sketch.dragging ? [] : unchecked(sketch.s));
+  /** That of the chosen elements for this field; a size held equal is everybody's. */
+  function fromPhoto(field: SizeField): Size | undefined {
+    const own = field === 'length' || field === 'diameter' || field === 'radius';
+    return photo.find((z) => z.field === field && (own ? alike(sketch.s, sketch.sel[0]!).includes(z.ids[0]!) : z.ids.length === sketch.sel.length && z.ids.every((id) => sketch.sel.includes(id))));
+  }
+
   /** "Aufs Blech" (rule 1): locked without a closed shape, open while a pattern or a size is open. */
   const next = $derived.by((): NextButton => {
     if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
@@ -174,7 +185,7 @@
     if (sketch.open > 0) return { state: 'open', why: holes && !ref ? th.openAndRef(sketch.open) : t.openShort(sketch.open) };
     if (holes && around.length) return { state: 'open', why: th.aroundOpen };
     if (holes && !ref) return { state: 'open', why: th.refOpen };
-    return { state: 'ready', why: null };
+    return { state: 'ready', why: photo.length ? m().photo.only(photo.length) : null };
   });
 
   function onnext() {
@@ -310,6 +321,7 @@
     const f = findings.find((x) => x.pat !== sketch.panel);
     if (f) return { kind: 'pattern' as const, f };
     if (sketch.open > 0 && targetEnt) return { kind: 'open' as const };
+    if (photo.length) return { kind: 'photo' as const };
     return null;
   });
 
@@ -401,6 +413,19 @@
   }
 </script>
 
+{#snippet fits(field: SizeField)}
+  {@const z = fromPhoto(field)}
+  {#if z}
+    {@const n = field === 'diameter' || field === 'radius' ? places(sketch.s, z.ids[0]!) : 1}
+    <Button onclick={() => sketch.confirm(z.key)}>{m().photo.fits(`${fmt(z.value)}${z.name === 'angle' ? '°' : ''}`)}</Button>
+    {#if n > 1}<p class="hint">{field === 'diameter' ? m().photo.sameHoles(n) : m().photo.sameRounds(n)}</p>{/if}
+  {/if}
+{/snippet}
+
+{#snippet behind()}
+  {#if sketch.behind}<SwitchRow plain label={m().photo.behind} on={sketch.shows} onchange={(on) => (sketch.shows = on)} />{/if}
+{/snippet}
+
 {#snippet toDescribe()}
   {#if assist.usable}
     <button type="button" class="describe" onclick={openDescribe}>
@@ -439,6 +464,8 @@
       <p class="hintline"><strong>{ta.proposal}</strong> · {ta.notYet}</p>
     {:else if phone.open}
       <p class="hintline">{ta.phone.title}</p>
+    {:else if walk.at}
+      <p class="hintline" role="status"><strong>{t.walk.at(walk.number, walk.total)}</strong> {t.walk.blue(t.walk.name[walk.at.name])}</p>
     {:else if note?.kind === 'crossing'}
       <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
@@ -458,6 +485,11 @@
     {:else if note?.kind === 'open' && targetEnt}
       <button type="button" class="note" onclick={showFree}>
         <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open, t.elementIn[elementKind(sketch.s, targetEnt)], sketch.sel.includes(targetEnt.id))}</span>
+      </button>
+    {:else if note?.kind === 'photo' && !sketch.sel.length && sketch.tool === 'select'}
+      <button type="button" class="note ends" onclick={() => walk.start()}>
+        <span><span class="dot" aria-hidden="true">●</span> {m().photo.sizes(photo.length)}</span>
+        <span class="go">{m().photo.check}</span>
       </button>
     {:else}
       <p class="hintline">{hint}</p>
@@ -495,6 +527,7 @@
         parts={result?.parts ?? []}
         {findings}
         ask={targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' ? targetEnt.id : null}
+        asked={walk.at?.key ?? null}
         onsize={tapSize}
         onpattern={(id) => sketch.openPattern(id)}
       />
@@ -513,6 +546,8 @@
       <DescribePanel />
     {:else if proposal}
       <ProposalPanel />
+    {:else if walk.at}
+      <SizeWalk />
     {:else}
     {#if copyPat && sketch.copy}
       <CopyPanel p={copyPat} index={sketch.copy.index} />
@@ -552,6 +587,7 @@
             {:else}
               <p class="hint">{t.help}</p>
             {/if}
+            {@render behind()}
             {@render toDescribe()}
             {#if result?.warnings.length}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
@@ -569,13 +605,18 @@
               {#if isHelp(one)}<p class="hint">{th.isHelp}</p>{/if}
             {/if}
             {#if one?.kind === 'line'}
-              <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
-              <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} about={!!fromPhoto('length')} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
+              {@render fits('length')}
+              <NumberField bind:this={fields.slope} label={t.slope} unit="°" about={!!fromPhoto('slope')} value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              {@render fits('slope')}
             {:else if one?.kind === 'circle'}
-              <NumberField bind:this={fields.diameter} label={t.diameter} ask={ask(one)} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+              <NumberField bind:this={fields.diameter} label={t.diameter} ask={ask(one)} about={!!fromPhoto('diameter')} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+              {@render fits('diameter')}
             {:else if one?.kind === 'arc'}
-              <NumberField bind:this={fields.radius} label={t.radius} ask={ask(one)} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
-              <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              <NumberField bind:this={fields.radius} label={t.radius} ask={ask(one)} about={!!fromPhoto('radius')} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+              {@render fits('radius')}
+              <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} about={!!fromPhoto('sweep')} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              {@render fits('sweep')}
             {:else if pair}
               <NumberField
                 bind:this={fields.between}
@@ -584,8 +625,10 @@
                 value={pair.value}
                 min={0}
                 max={180}
+                about={!!fromPhoto('between')}
                 onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
               />
+              {@render fits('between')}
             {/if}
             {#if dist}
               <NumberField
@@ -594,8 +637,10 @@
                 value={dist.value}
                 min={dist.kind === 'centre-line' ? 0 : 0.1}
                 max={5000}
+                about={!!fromPhoto('distance')}
                 onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
               />
+              {@render fits('distance')}
             {/if}
             {#if contour?.corner}
               {@const c = contour.corner}
@@ -613,8 +658,9 @@
               <NumberField bind:this={fields.bottom} label={t.contour.bottom} value={c.y} min={-5000} max={5000} onchange={(v) => sketch.setCorner({ y: contour.box.minY + v })} />
               <p class="hint">{t.contour.cornerHint}</p>
             {:else if contour}
-              <NumberField bind:this={fields.width} label={t.contour.width} value={contour.box.maxX - contour.box.minX} min={1} max={5000} onchange={(w) => sketch.setExtent({ w })} />
-              <NumberField bind:this={fields.height} label={t.contour.height} value={contour.box.maxY - contour.box.minY} min={1} max={5000} onchange={(h) => sketch.setExtent({ h })} />
+              <NumberField bind:this={fields.width} label={t.contour.width} about={!!contour.e.from} value={contour.box.maxX - contour.box.minX} min={1} max={5000} onchange={(w) => sketch.setExtent({ w })} />
+              <NumberField bind:this={fields.height} label={t.contour.height} about={!!contour.e.from} value={contour.box.maxY - contour.box.minY} min={1} max={5000} onchange={(h) => sketch.setExtent({ h })} />
+              {@render fits('width')}
               <p class="hint">{t.contour.sizeHint}</p>
               {#if softens}
                 <Button onclick={() => sketch.soften()}>{t.contour.soften}</Button>
@@ -665,6 +711,7 @@
               <Button onclick={() => sketch.makeContour()}>{t.contour.make}</Button>
               <p class="hint">{t.contour.makeHint}</p>
             {/if}
+            {@render behind()}
           </ScrollArea>
           <!-- Pinned below the part that scrolls: always in reach. -->
           <Button variant="quiet" disabled={!!contour?.corner && contour.e.v.length <= 3} onclick={() => sketch.removeSelected()}>{contour?.corner ? t.contour.remove : sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
@@ -955,6 +1002,9 @@
     font: inherit;
     font-size: 14px;
     text-align: left;
+  }
+  .note.ends {
+    justify-content: space-between;
   }
   .note.warn {
     border-color: var(--warn);

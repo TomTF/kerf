@@ -15,6 +15,7 @@
   import { cam } from '../lib/cam/wasm';
   import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
+  import { unchecked } from '../lib/sketch/sizes';
   import { m } from '../lib/i18n/i18n.svelte';
   import { num } from '../lib/i18n/format';
 
@@ -62,7 +63,9 @@
   function kindName(i: LibraryItem): string {
     if (holesOf(i)) return t.kind.holes;
     if (i.template.kind !== 'custom') return templateInfo(i.template.kind).name;
-    return t.kind[i.source?.kind ?? 'own'];
+    const kind = t.kind[i.source?.kind ?? 'own'];
+    // Its sizes, or some of them, are those of a photo and were not checked.
+    return i.source?.kind === 'sketch' && unchecked(i.source.sketch).length ? `${kind} ${m().photo.origin}` : kind;
   }
   /** The day of the last save; nothing for an entry without a readable date. */
   function date(iso: string): string {
