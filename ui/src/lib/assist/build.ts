@@ -4,7 +4,7 @@
  * checks and can be changed there afterwards.
  */
 import { addCon, addEnt, addPoint, emptySketch, entity, gap, length, mergePoints, point, slope, type Ent, type New, type Con, type Pattern, type Sketch } from '../sketch/model';
-import { freedom } from '../sketch/solve';
+import { freedom, solve } from '../sketch/solve';
 import { fill } from '../sketch/free';
 import { isFree, shape, SOFT, type Plan, type Shape } from './plan';
 
@@ -98,7 +98,14 @@ function pieces(s: Shape, name: string): Piece[] {
 }
 
 /** A free contour, its finished width and height as planned. */
-function freeContour(k: Sketch, v: (XY & { r: number; b?: number })[]) {
+function freeContour(k: Sketch, seen: (XY & { r: number; b?: number })[]) {
+  // A contour has three corners or more: of two arcs each gets one in its middle.
+  const v = seen.length > 2 ? seen : seen.flatMap((p, i) => {
+    const q = seen[(i + 1) % seen.length]!;
+    if (!p.b) return [p];
+    const b = Math.tan(Math.atan(p.b) / 2);
+    return [{ ...p, b }, { x: (p.x + q.x + p.b * (q.y - p.y)) / 2, y: (p.y + q.y - p.b * (q.x - p.x)) / 2, r: 0, b }];
+  });
   const pts = v.map((p) => addPoint(k, p.x, p.y));
   const e = entity(k, addEnt(k, { kind: 'path', v: pts, r: v.map((p) => (p.r === SOFT ? 'soft' : p.r)), b: v.map((p) => p.b ?? 0) })) as Path;
   // Traced from a photo: its corners lie where they were seen.
@@ -117,11 +124,13 @@ function drawn(s: Shape, name: string): Sketch {
   }
   const ps = pieces(s, name);
   if (ps.every((p) => p.c) && ps.length === 1) return drawn({ ...s, kind: 'circle', diameter: Math.min(s.width, s.height) }, name);
-  if (isFree(s) || (s.points.length > 12 && s.points.some((p) => p.b))) {
-    // Its radii fit: `pieces` has checked them against the sides.
-    freeContour(k, corners(s, name));
-    return k;
-  }
+  // Its radii fit: `pieces` has checked them against the sides.
+  const free = () => {
+    const f = emptySketch();
+    freeContour(f, corners(s, name));
+    return f;
+  };
+  if (isFree(s) || isBowed(s)) return free();
   const at = ps.map((p) => addPoint(k, p.from.x, p.from.y));
   const lines: LineEnt[] = [];
   const arcs: ArcEnt[] = [];
@@ -151,7 +160,13 @@ function drawn(s: Shape, name: string): Sketch {
   if (!straight.length && lean.length) wish.push(angle(lean.shift()!));
   const turns = wish.length ? 1 : 0;
   const size = (e: LineEnt): New<Con> => ({ kind: 'length', e: e.id, value: length(k, e) });
-  for (const [e, f] of touch) if (e.kind === 'line' && f.kind === 'arc') wish.push({ kind: 'tangent', e: e.id, f: f.id });
+  // A side may also meet an arc at a corner: held smooth there, all of the shape would be bent.
+  const smooth = (e: LineEnt, f: ArcEnt) => {
+    const [a, b, c] = [P(e.a), P(e.b), P(f.c)];
+    const off = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / length(k, e);
+    return Math.abs(Math.abs(off) - Math.hypot(P(f.a).x - c.x, P(f.a).y - c.y)) < 1e-4;
+  };
+  for (const [e, f] of touch) if (e.kind === 'line' && f.kind === 'arc' && smooth(e, f)) wish.push({ kind: 'tangent', e: e.id, f: f.id });
   for (const e of arcs) wish.push({ kind: 'radius', e: e.id, value: Math.hypot(P(e.a).x - P(e.c).x, P(e.a).y - P(e.c).y) });
   if (arcs.length) {
     // Rounded corners shorten the sides: the size meant is the one across. First all across, then
@@ -190,7 +205,21 @@ function drawn(s: Shape, name: string): Sketch {
     if (now < open) open = now;
     else k.cons = k.cons.filter((x) => x.id !== id);
   }
-  return k;
+  // Whatever its conditions: a shape goes into the sketch as it was planned.
+  const held = JSON.parse(JSON.stringify(k)) as Sketch;
+  const stays = solve(held, { count: false }).ok && held.pts.every((p, i) => Math.hypot(p.x - k.pts[i]!.x, p.y - k.pts[i]!.y) < 0.01);
+  return stays || s.kind !== 'polygon' ? k : free();
+}
+
+/** Mostly arcs, traced from a photo: sizes of arcs and between their centres would tell nothing, its corners do. */
+function isBowed(s: Shape): boolean {
+  if (s.kind !== 'polygon') return false;
+  const bows = s.points.filter((p) => p.b).length;
+  const straight = s.points.filter((p, i) => {
+    const q = s.points[(i + 1) % s.points.length]!;
+    return !p.b && (Math.abs(p.x - q.x) < EPS || Math.abs(p.y - q.y) < EPS);
+  }).length;
+  return bows > 0 && (s.points.length > 12 || bows > straight);
 }
 
 function sweepOf(k: Sketch, e: ArcEnt): number {
