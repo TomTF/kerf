@@ -262,7 +262,10 @@ fn join(p: &[P2], sums: &Sums, runs: &[(usize, usize, bool)]) -> (Vec<Seg>, f64)
             let (m, _, _) = (shift(pa, da, gap / 2.0), 0, 0);
             if let Shape::Circle(c, _, _) = c {
                 let t = (c[0] - m[0]) * da[0] + (c[1] - m[1]) * da[1];
-                shapes[i] = Shape::Circle([m[0] + da[0] * t, m[1] + da[1] * t], gap / 2.0, ccw);
+                let c = [m[0] + da[0] * t, m[1] + da[1] * t];
+                if (gap / 2.0 - r).abs() < 0.2 * r {
+                    shapes[i] = Shape::Circle(c, gap / 2.0, ccw);
+                }
             }
             continue;
         }
@@ -284,7 +287,8 @@ fn join(p: &[P2], sums: &Sums, runs: &[(usize, usize, bool)]) -> (Vec<Seg>, f64)
                 best = (s, r, c);
             }
         }
-        if best.0 < f64::MAX {
+        // Only where it still lies on the points.
+        if (best.0 / (k0 - i0) as f64).sqrt() < 0.4 {
             shapes[i] = Shape::Circle(best.2, best.1, ccw);
         }
     }
@@ -301,8 +305,13 @@ fn join(p: &[P2], sums: &Sums, runs: &[(usize, usize, bool)]) -> (Vec<Seg>, f64)
                 Shape::Line(..) => Seg::Line { a, b },
                 Shape::Circle(c, r, ccw) => {
                     let (i, k, _) = runs[i];
-                    let (c, r, ccw) = through(a, b, p[(i + k) / 2], (c, r, ccw));
-                    Seg::Arc { a, b, c, r, ccw }
+                    match through(a, b, p[(i + k) / 2], (c, r, ccw)) {
+                        // A tiny curl is no shape, just a corner with a stray point.
+                        Some((c, r, ccw)) if r > 2.0 || sweep(a, b, c, ccw) < 4.0 => {
+                            Seg::Arc { a, b, c, r, ccw }
+                        }
+                        _ => Seg::Line { a, b },
+                    }
                 }
             }
         })
@@ -325,11 +334,12 @@ fn foot(p: P2, m: P2, d: P2) -> P2 {
 }
 
 /// The circle of an arc whose ends are moved: through both of them, and past the points between.
-fn through(a: P2, b: P2, by: P2, was: (P2, f64, bool)) -> (P2, f64, bool) {
-    let (c, r, _) = was;
+/// `None` if that makes another arc of it: then it was too short to be one.
+fn through(a: P2, b: P2, by: P2, was: (P2, f64, bool)) -> Option<(P2, f64, bool)> {
+    let (c, r, ccw) = was;
     let off = |q: P2| (dist2(q, c).sqrt() - r).abs();
     if off(a).max(off(b)) < 0.01 {
-        return was;
+        return Some(was);
     }
     let v = sub(by, c);
     let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-9);
@@ -337,15 +347,20 @@ fn through(a: P2, b: P2, by: P2, was: (P2, f64, bool)) -> (P2, f64, bool) {
     let (u, w) = (sub(b, a), sub(m, a));
     let d = 2.0 * cross(u, w);
     if d.abs() < 1e-6 {
-        return was;
+        return None;
     }
     let (uu, ww) = (u[0] * u[0] + u[1] * u[1], w[0] * w[0] + w[1] * w[1]);
     let x = [(w[1] * uu - u[1] * ww) / d, (u[0] * ww - w[0] * uu) / d];
-    (
-        [a[0] + x[0], a[1] + x[1]],
-        (x[0] * x[0] + x[1] * x[1]).sqrt(),
-        d < 0.0,
-    )
+    let new = (x[0] * x[0] + x[1] * x[1]).sqrt();
+    let same = (d < 0.0) == ccw && (0.6..1.7).contains(&(new / r));
+    same.then_some(([a[0] + x[0], a[1] + x[1]], new, ccw))
+}
+
+/// How far an arc goes round (radians).
+fn sweep(a: P2, b: P2, c: P2, ccw: bool) -> f64 {
+    let (u, v) = (sub(a, c), sub(b, c));
+    let turn = cross(u, v).atan2(u[0] * v[0] + u[1] * v[1]);
+    (if ccw { turn } else { -turn }).rem_euclid(std::f64::consts::TAU)
 }
 
 fn on_circle(p: P2, c: P2, r: f64) -> P2 {
@@ -411,13 +426,15 @@ mod tests {
     fn a_moved_arc_goes_through_its_ends_the_same_way_round() {
         // A quarter around the origin, one end pushed 0.5 mm outwards.
         let (a, b, by) = ([10.0, 0.0], [0.0, 10.5], [7.1, 7.1]);
-        let (c, r, ccw) = through(a, b, by, ([0.0; 2], 10.0, true));
+        let (c, r, ccw) = through(a, b, by, ([0.0; 2], 10.0, true)).unwrap();
         assert!(ccw);
         for q in [a, b] {
             assert!((dist2(q, c).sqrt() - r).abs() < 1e-9);
         }
-        let (c, r, ccw) = through(b, a, by, ([0.0; 2], 10.0, false));
+        let (c, r, ccw) = through(b, a, by, ([0.0; 2], 10.0, false)).unwrap();
         assert!(!ccw && (dist2(a, c).sqrt() - r).abs() < 1e-9);
+        // Ends nearly together: no arc any more, and never most of a circle.
+        assert!(through([1.0, 0.0], [1.05, 0.0], [1.0, 0.1], ([0.0; 2], 1.0, true)).is_none());
     }
 
     #[test]

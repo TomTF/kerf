@@ -19,7 +19,9 @@ const CLEAR: f32 = 0.02;
 /// Narrower than this (mm) nothing light is taken for the ground of a hole.
 const NARROW: f64 = 1.2;
 /// Widest dark groove that does not end the part (mm).
-const GROOVE: f64 = 1.6;
+pub const GROOVE: f64 = 1.6;
+/// Widest line along an edge that shines as light as paper (mm).
+const RIM: f64 = 0.8;
 
 /// A piece of the table seen from straight above.
 pub struct View<'a> {
@@ -212,6 +214,7 @@ pub fn cut(v: &View, paper: impl Fn(usize) -> bool) -> Vec<Is> {
         })
         .collect();
     bridge(&mut out, v, |k| label[k] == 0);
+    close(&mut out, v, |k| label[k] == 0);
     out
 }
 
@@ -234,6 +237,27 @@ fn bridge(is: &mut [Is], v: &View, paper: impl Fn(usize) -> bool) {
     let most = (GROOVE / v.step * 3.0) as u16 + 3;
     for k in 0..w * h {
         if is[k] != Is::Part && !paper(k) && one[k] + other[k] <= most {
+            is[k] = Is::Part;
+        }
+    }
+}
+
+/// Narrow grooves within the part (between ribs, along a rail) belong to it, open at the end or
+/// not. Only where paper shows on their ground, wider than a rim that shines, it is a slit.
+fn close(is: &mut [Is], v: &View, paper: impl Fn(usize) -> bool) {
+    let (w, h) = (v.w, v.h);
+    let px = |mm: f64| (mm / v.step * 3.0) as u16;
+    let deep = distance(w, h, |k| !paper(k));
+    let ground = distance(w, h, |k| deep[k] > px(RIM / 2.0));
+    let near = distance(w, h, |k| is[k] == Is::Part);
+    let half = px(GROOVE / 2.0);
+    let inside = distance(w, h, |k| near[k] > half);
+    let fill = areas(w, h, |k| {
+        is[k] != Is::Part && inside[k] > half && !(paper(k) && ground[k] <= px(RIM / 2.0) + 3)
+    });
+    for (k, l) in fill.label.iter().enumerate() {
+        // Tiny ones are just the inner corners of the outline.
+        if *l > 0 && fill.list[*l as usize - 1].n as f64 * v.step * v.step > 0.6 {
             is[k] = Is::Part;
         }
     }
@@ -389,7 +413,7 @@ fn slopes(p: &Plane) -> Vec<f32> {
 }
 
 /// Three times the distance to the next pixel of `on`.
-fn distance(w: usize, h: usize, on: impl Fn(usize) -> bool) -> Vec<u16> {
+pub fn distance(w: usize, h: usize, on: impl Fn(usize) -> bool) -> Vec<u16> {
     let mut d: Vec<u16> = (0..w * h)
         .map(|k| if on(k) { 0 } else { u16::MAX / 2 })
         .collect();
@@ -432,4 +456,38 @@ fn distance(w: usize, h: usize, on: impl Fn(usize) -> bool) -> Vec<u16> {
         }
     }
     d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A part of 40 × 20 mm with a line 1.2 mm wide right across it; what the line was taken for.
+    fn across(line: f32) -> Is {
+        let (w, h, step) = (260, 160, 0.2);
+        let mut off = vec![0f32; w * h];
+        for y in 30..130 {
+            for x in 30..230 {
+                off[y * w + x] = if (77..83).contains(&y) { line } else { 0.4 };
+            }
+        }
+        let tint = vec![0f32; w * h];
+        let view = View {
+            w,
+            h,
+            step,
+            off: &off,
+            tint: [&tint, &tint],
+            light: 0.55,
+        };
+        let is = cut(&view, |k| off[k] < 0.06);
+        assert!(is[50 * w + 130] == Is::Part && is[110 * w + 130] == Is::Part);
+        is[80 * w + 130]
+    }
+
+    #[test]
+    fn a_dark_groove_is_part_and_a_slit_is_not() {
+        assert_eq!(across(0.85), Is::Part);
+        assert_eq!(across(0.0), Is::Paper);
+    }
 }

@@ -1,5 +1,6 @@
 //! A real photo through the tracer, for a look at what it makes of it. The picture as binary PPM.
-//! `cargo run --release -p kerf-trace --example photo -- <photo.ppm> [thickness in mm] [wider]`
+//! `cargo run --release -p kerf-trace --example photo -- <photo.ppm> [thickness in mm] [wider] [lens]`
+//! `lens`: focal length against the longer side, as the photo names it.
 //! Prints the shapes, the unsure places and the frame as JSON.
 
 use kerf_trace::outline::Ask;
@@ -26,7 +27,8 @@ fn main() -> Result<(), String> {
         .iter()
         .flat_map(|p| [p[0], p[1], p[2], 255])
         .collect();
-    let photo = Photo::read(&rgba, w, h, 1.0, None).map_err(|n| format!("only {n} marks"))?;
+    let photo = Photo::read(&rgba, w, h, 1.0, arg(4).and_then(|l| l.parse().ok()))
+        .map_err(|n| format!("only {n} marks"))?;
     let part = photo
         .trace(Ask {
             thick: arg(2).and_then(|t| t.parse().ok()).unwrap_or(0.0),

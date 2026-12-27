@@ -19,6 +19,8 @@ pub struct Photo {
     pic: Picture,
     marks: Vec<Mark>,
     fit: Fit,
+    /// The photo as coarse as an edge needs it.
+    coarse: Option<(Picture, Fit)>,
 }
 
 /// One closed edge. All places are in the part's own directions: its long straight sides level or
@@ -133,7 +135,12 @@ impl Photo {
         };
         match camera::fit(&marks, w, h, f0 * long, sure, scale) {
             // A camera that explains the marks no better than this did not see our sheet.
-            Some(fit) if fit.rms < long * 0.002 => Ok(Photo { pic, marks, fit }),
+            Some(fit) if fit.rms < long * 0.002 => Ok(Photo {
+                coarse: outline::coarse(&pic, &fit),
+                pic,
+                marks,
+                fit,
+            }),
             _ => Err(marks.len()),
         }
     }
@@ -151,7 +158,12 @@ impl Photo {
 
     /// The part on the sheet; `None` if there is none.
     pub fn trace(&self, ask: Ask) -> Option<Part> {
-        let found = outline::trace(&self.pic, &self.fit, &self.marks, ask)?;
+        // A drawn line is thin: there every pixel counts.
+        let (pic, fit) = match &self.coarse {
+            Some((pic, fit)) if ask.pen.is_none() => (pic, fit),
+            _ => (&self.pic, &self.fit),
+        };
+        let found = outline::trace(pic, fit, &self.marks, ask)?;
         let mut list: Vec<(f64, bool, Edge, Vec<outline::Weak>, f64)> = found
             .loops
             .iter()

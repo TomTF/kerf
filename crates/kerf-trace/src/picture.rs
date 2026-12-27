@@ -31,6 +31,49 @@ impl Picture {
         }
     }
 
+    /// The same picture smaller (`k` < 1), each pixel the mean of those it stands for.
+    pub fn shrink(&self, k: f64) -> Picture {
+        let size = |n: usize| ((n as f64 * k) as usize).max(1);
+        let (w, h) = (size(self.w), size(self.h));
+        // For each new pixel of a row: the first old one, and how much of each counts.
+        let shares = |n: usize, old: usize| -> Vec<(usize, Vec<f32>)> {
+            (0..n)
+                .map(|i| {
+                    let (a, b) = (i as f64 / k, (i as f64 + 1.0) / k);
+                    let first = a as usize;
+                    let last = (b.ceil() as usize).min(old);
+                    let part = (first..last)
+                        .map(|j| (((j as f64 + 1.0).min(b) - (j as f64).max(a)) * k) as f32)
+                        .collect();
+                    (first, part)
+                })
+                .collect()
+        };
+        let (across, down) = (shares(w, self.w), shares(h, self.h));
+        let mut rgb = Vec::with_capacity(w * h * 3);
+        let mut row = vec![0f32; self.w * 3];
+        for (first, part) in &down {
+            row.fill(0.0);
+            for (j, s) in part.iter().enumerate() {
+                let from = (first + j) * self.w * 3;
+                for (r, v) in row.iter_mut().zip(&self.rgb[from..from + self.w * 3]) {
+                    *r += f32::from(*v) * s;
+                }
+            }
+            for (first, part) in &across {
+                for c in 0..3 {
+                    let v: f32 = part
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| row[(first + i) * 3 + c] * s)
+                        .sum();
+                    rgb.push(v.round() as u8);
+                }
+            }
+        }
+        Picture { w, h, rgb }
+    }
+
     /// The color at a place between pixels; `None` outside.
     pub fn at(&self, x: f64, y: f64) -> Option<[f32; 3]> {
         if !(x >= 0.0 && y >= 0.0 && x < (self.w - 1) as f64 && y < (self.h - 1) as f64) {

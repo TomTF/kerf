@@ -2,7 +2,7 @@
 
 use crate::P2;
 use crate::camera::Fit;
-use crate::cut::{Is, View, cut};
+use crate::cut::{GROOVE, Is, View, cut, distance};
 use crate::marks::{Mark, cross, dist2, edge_at, sub};
 use crate::picture::{Area, Areas, Picture, Plane, areas, border};
 use crate::sheet;
@@ -391,6 +391,23 @@ fn weak(raw: &[(P2, Sure)]) -> Vec<Weak> {
         .collect()
 }
 
+/// Finer than this (mm a pixel) the edge of a part is not looked at: it is a little round, and in
+/// a sharp photo that would look like the soft rim of a shadow.
+const GRAIN: f64 = 0.2;
+
+/// The photo as coarse as the edge needs it, with the camera that goes with it; `None`: as it is.
+pub fn coarse(pic: &Picture, fit: &Fit) -> Option<(Picture, Fit)> {
+    let k = fit.camera.place()[2] / fit.camera.f / GRAIN;
+    if k > 0.85 {
+        return None;
+    }
+    let mut fit = fit.clone();
+    fit.camera.f *= k;
+    fit.camera.mid = fit.camera.mid.map(|m| (m + 0.5) * k - 0.5);
+    fit.rms *= k;
+    Some((pic.shrink(k), fit))
+}
+
 pub fn trace(pic: &Picture, fit: &Fit, marks: &[Mark], ask: Ask) -> Option<Found> {
     let paper = Paper::read(pic, fit, marks)?;
     let fine = fit.camera.place()[2] / fit.camera.f;
@@ -653,7 +670,15 @@ fn part(
     let (w, h) = (*w, *h);
     let nudge = 0.85f64.powi(ask.wider);
     let level = (otsu(off) * nudge).clamp(0.08, 0.6);
-    let found = areas(w, h, |k| off[k] >= level as f32 || off[k] < 0.0);
+    let dark = |k: usize| off[k] >= level as f32 || off[k] < 0.0;
+    // A thin light line (a rim, a step in the part) does not make two parts of one.
+    let near = distance(w, h, dark);
+    let thin = (GROOVE / 2.0 / step * 3.0) as u16;
+    let found = areas(w, h, |k| near[k] <= thin);
+    let mut size = vec![0usize; found.list.len()];
+    for k in (0..w * h).filter(|k| dark(*k)) {
+        size[found.label[k] as usize - 1] += 1;
+    }
     let inner = |a: &Area| a.x0 > 0 && a.y0 > 0 && a.x1 + 1 < w && a.y1 + 1 < h;
     let mm2 = step * step;
     let mut loops = Vec::new();
@@ -736,7 +761,7 @@ fn part(
         finish(&mut loops, &pts, hole);
     };
     for (i, a) in found.list.iter().enumerate() {
-        if !inner(a) || (a.n as f64) * mm2 < 80.0 {
+        if !inner(a) || size[i] as f64 * mm2 < 80.0 {
             continue;
         }
         let part = field.cut(
