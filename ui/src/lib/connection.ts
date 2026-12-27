@@ -3,6 +3,7 @@
 import type { Device, MachineState, MachineStatus, Target } from './backend/types';
 import { m } from './i18n/i18n.svelte';
 import { profiles } from './profile/profile.svelte';
+import { kept } from './store/kept';
 
 /** Address of the last real controller (kept from before the target kind was remembered). */
 export const URL_KEY = 'kerf.controllerUrl';
@@ -19,10 +20,10 @@ export interface KeyStore {
   removeItem?(key: string): void;
 }
 
-/** The browser storage, or null where there is none (private mode, tests). */
+/** Where Kerf keeps things (store/kept), or null where there is none (private mode, tests). */
 export function storage(): KeyStore | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage;
+    return typeof localStorage === 'undefined' ? null : kept;
   } catch {
     return null;
   }

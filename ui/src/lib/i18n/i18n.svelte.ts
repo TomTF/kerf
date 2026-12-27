@@ -5,6 +5,7 @@
  */
 import type { Messages } from './de';
 import { LANGS, LANGUAGES, type Lang, type Language, type OwnText } from './languages';
+import { kept } from '../store/kept';
 
 export { LANGS, type Lang };
 /** The operator's choice; without one the system language decides. */
@@ -21,7 +22,7 @@ export function detectLang(saved: string | null, system: string | undefined): La
 
 function savedLang(): string | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem(LANG_KEY);
+    return typeof localStorage === 'undefined' ? null : kept.getItem(LANG_KEY);
   } catch {
     return null;
   }
@@ -67,7 +68,7 @@ export function dataName(key: string): string {
 export function setLang(lang: Lang) {
   locale.lang = lang;
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(LANG_KEY, lang);
+    if (typeof localStorage !== 'undefined') kept.setItem(LANG_KEY, lang);
   } catch {
     // No storage (private mode): the choice holds until the app closes.
   }

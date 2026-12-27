@@ -26,6 +26,7 @@
     next,
     onnext,
     label,
+    warns = false,
     nocount = false,
   }: {
     name: string;
@@ -42,6 +43,8 @@
     onnext: () => void;
     /** The main button's words; "Aufs Blech" when not given. */
     label?: string;
+    /** `next.why` warns: the button works all the same. */
+    warns?: boolean;
     /** No count ("Nur Löcher": one pattern for the part on the table). */
     nocount?: boolean;
   } = $props();
@@ -63,7 +66,7 @@
     <SaveChoice question={asking} {many} onreplace={() => onanswer('replace')} onnew={() => onanswer('new')} oncancel={() => onanswer(null)} />
   {/if}
   <div class="next">
-    <Button variant="primary" size="l" stacked state={next.state} why={next.why} onclick={onnext}>{label ?? t.toSheet}</Button>
+    <Button variant="primary" size="l" stacked state={next.state} why={next.why} {warns} onclick={onnext}>{label ?? t.toSheet}</Button>
   </div>
 </div>
 

@@ -22,6 +22,7 @@ import type { Pt } from './sheet-shape';
 import { sheetForm } from './sheet-form.svelte';
 import { setup } from './setup-state.svelte';
 import { dotAt, dotLines, jobAmps, jobProbe, laserTarget, tourStep, turned, type DrillWay } from './drill-marks';
+import { kept } from './store/kept';
 
 const WAY_KEY = 'kerf.drill.way';
 
@@ -37,7 +38,7 @@ interface Tour {
 
 function loadWay(): DrillWay {
   try {
-    return localStorage.getItem(WAY_KEY) === 'plasma' ? 'plasma' : 'laser';
+    return kept.getItem(WAY_KEY) === 'plasma' ? 'plasma' : 'laser';
   } catch {
     return 'laser';
   }
@@ -153,7 +154,7 @@ class DrillMarks {
     if (w === 'laser' && !sheetForm.laserSet) return;
     this.#way = w;
     try {
-      localStorage.setItem(WAY_KEY, w);
+      kept.setItem(WAY_KEY, w);
     } catch {
       /* private mode: the choice holds until the reload */
     }

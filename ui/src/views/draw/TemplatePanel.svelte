@@ -4,7 +4,8 @@
   import NumberField from '../../lib/components/NumberField.svelte';
   import DrawFoot from './DrawFoot.svelte';
   import { TEMPLATES, templateInfo, templateName, templateSize } from '../../lib/cam/catalog';
-  import { current, drafts, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { current, drafts, past, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { onTable } from '../../lib/history/on-table.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { shapeView } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -34,7 +35,7 @@
 
   /** "Aufs Blech": locked while the CAM core loads or the numbers do not make a part. */
   const next = $derived<NextButton>(
-    !plate.ready ? { state: 'locked', why: m().cut.blocker.loading } : problem ? { state: 'locked', why: m().draw.templates.lockBad } : { state: 'ready', why: null },
+    !plate.ready ? { state: 'locked', why: m().cut.blocker.loading } : problem ? { state: 'locked', why: m().draw.templates.lockBad } : past.want && onTable.differs(past.want) ? { state: 'open', why: onTable.differs(past.want) } : { state: 'ready', why: null },
   );
 
   function set(key: string, v: number) {
@@ -46,7 +47,8 @@
     current.name = '';
   }
 
-  function add() {
+  const add = () => onTable.start(place, past.want);
+  function place() {
     if (!shape) return;
     const missing = plate.add(template, name, current.count);
     showPlaced(placedNote(current.count - missing, current.count), missing === 0, onopensheet);
@@ -143,6 +145,7 @@
     {asking}
     onanswer={save}
     {next}
+    warns={next.state === 'open'}
     onnext={add}
   />
   </div>

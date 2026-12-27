@@ -4,7 +4,7 @@
  * "Form übernehmen" (the X/Y zero goes on the shape's lower left box corner and Schneiden takes the
  * shape as its sheet), the check at point 1 for a shape taken before the last homing, the laser's
  * offset to the torch, and for a G-code file that does not fit the search for a place.
- * The shape and the laser offset are kept in localStorage like the sheet in Schneiden.
+ * The shape and the laser offset are kept (store/kept) like the sheet in Schneiden.
  */
 import { CRATER, plate } from './cam/plate.svelte';
 import { m } from './i18n/i18n.svelte';
@@ -36,6 +36,7 @@ import {
 import { hasLaser } from './machine-limits';
 import { profiles } from './profile/profile.svelte';
 import { zeroing } from './zeroing.svelte';
+import { kept } from './store/kept';
 
 const KEY = 'kerf.form';
 /** Measured at the machine, so kept per machine profile. */
@@ -98,7 +99,7 @@ const isPts = (v: unknown): v is Pt[] => Array.isArray(v) && v.every((p) => Arra
 
 function read<T>(key: string): Partial<T> {
   try {
-    const raw = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown;
+    const raw = JSON.parse(kept.getItem(key) ?? '{}') as unknown;
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<T>) : {};
   } catch {
     return {};
@@ -107,7 +108,7 @@ function read<T>(key: string): Partial<T> {
 
 function write(key: string, value: unknown) {
   try {
-    localStorage.setItem(key, JSON.stringify(value));
+    kept.setItem(key, JSON.stringify(value));
   } catch {
     // Private mode: just not remembered.
   }

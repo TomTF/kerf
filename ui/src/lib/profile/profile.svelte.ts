@@ -7,6 +7,7 @@
  */
 import { SOURCES } from './sources';
 import { CAM_KEYS, HOME_ID, LIMITS, OWN_ID, TEMPLATES, freeId, readProfile, templateOf, type CamKey, type MachineProfile } from './profile';
+import { kept } from '../store/kept';
 
 const KEY = 'kerf.profile';
 /** Written by Kerf before it had profiles; one of them means it was used already. */
@@ -24,7 +25,7 @@ const LEGACY = [
 ];
 
 /** Kept per machine (`profiles.key`). */
-const PER_MACHINE = ['kerf.cuts', 'kerf.controllerUrl', 'kerf.thcUrl', 'kerf.laser', 'kerf.laser.meta'];
+export const PER_MACHINE = ['kerf.cuts', 'kerf.controllerUrl', 'kerf.thcUrl', 'kerf.laser', 'kerf.laser.meta'];
 
 interface Saved {
   active: string;
@@ -40,7 +41,7 @@ export type ProfileDraft = Writable<MachineProfile>;
 
 function stored(key: string): string | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+    return typeof localStorage === 'undefined' ? null : kept.getItem(key);
   } catch {
     return null;
   }
@@ -184,8 +185,8 @@ class Profiles {
     for (const base of PER_MACHINE) {
       try {
         if (typeof localStorage === 'undefined') continue;
-        localStorage.removeItem(`${base}.${id}`);
-        for (const s of [OWN_ID, ...SOURCES.map((x) => x.id)]) localStorage.removeItem(`${base}.${id}@${s}`);
+        kept.removeItem(`${base}.${id}`);
+        for (const s of [OWN_ID, ...SOURCES.map((x) => x.id)]) kept.removeItem(`${base}.${id}@${s}`);
       } catch {
         // No storage: nothing was kept.
       }
@@ -195,7 +196,7 @@ class Profiles {
   #save() {
     const s: Saved = { active: this.#id, chosen: this.chosen, profiles: [...this.#kept] };
     try {
-      if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, JSON.stringify(s));
+      if (typeof localStorage !== 'undefined') kept.setItem(KEY, JSON.stringify(s));
     } catch {
       // Private mode: the profile holds until the app closes.
     }

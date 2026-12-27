@@ -6,6 +6,7 @@
  */
 import type { AssistBackend, Failure, FailureKind, Model, Provider } from './backend';
 import { shape, type Assumption, type Shape } from './plan';
+import { kept } from '../store/kept';
 
 const MODELS: Record<Provider, Model[]> = {
   anthropic: [{ id: 'claude-opus-5-6', name: 'Claude Opus 5.6' }, { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' }],
@@ -85,10 +86,10 @@ function answer(text: string, photo = false): string {
 export function createMockAssist(how: string): AssistBackend {
   const [start, fail] = how.split('-') as [string, FailureKind | 'wait' | 'change' | undefined];
   const keys: Partial<Record<Provider, string>> = start === 'ready' || start === 'kept' ? { anthropic: '7Q4A' } : {};
-  if (typeof localStorage !== 'undefined' && !localStorage.getItem('kerf.ai')) {
+  if (typeof localStorage !== 'undefined' && !kept.getItem('kerf.ai')) {
     const on = start === 'ready';
     const set = on || start === 'kept';
-    localStorage.setItem('kerf.ai', JSON.stringify({ on, provider: set ? 'anthropic' : null, models: set ? { anthropic: MODELS.anthropic[0] } : {}, accepted: set ? { anthropic: Date.now() } : {}, used: { month: '', n: 0 } }));
+    kept.setItem('kerf.ai', JSON.stringify({ on, provider: set ? 'anthropic' : null, models: set ? { anthropic: MODELS.anthropic[0] } : {}, accepted: set ? { anthropic: Date.now() } : {}, used: { month: '', n: 0 } }));
   }
   let stop: (() => void) | null = null;
   const refuse = (kind: FailureKind): Failure => ({ kind, detail: '' });

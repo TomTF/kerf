@@ -9,7 +9,8 @@
   import OnshapePicker from './OnshapePicker.svelte';
   import DrawingView from '../../lib/components/DrawingView.svelte';
   import SpotList from '../../lib/components/SpotList.svelte';
-  import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { fmt, past, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { onTable } from '../../lib/history/on-table.svelte';
   import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
@@ -136,7 +137,8 @@
     askBox?.querySelector('button')?.focus();
   }
 
-  function add() {
+  const add = () => onTable.start(place, past.want);
+  function place() {
     const r = drawing.result;
     if (!r) return;
     let placed = 0;
@@ -144,7 +146,7 @@
     r.parts.forEach((p, i) => {
       if (!drawing.on[i]) return;
       wanted += drawing.count;
-      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count);
+      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count, 0, { kind: 'dxf', file: drawing.file ?? undefined });
     });
     showPlaced(placedNote(placed, wanted), placed === wanted, onopensheet);
   }

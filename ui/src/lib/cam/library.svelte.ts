@@ -1,12 +1,13 @@
 /**
- * Saved parts: a template with its numbers, or an imported shape, under a name. Kept in
- * localStorage for now (later a file in the app's data folder).
+ * Saved parts: a template with its numbers, or an imported shape, under a name.
  */
 import { validContour, type Sketch } from '../sketch/model';
 import { onshapeBackend } from '../onshape/backend';
 import { validOrigin, type Origin } from '../onshape/link';
 import { validBent } from '../models/bent-info';
 import type { Template, TextOptions } from './types';
+import { kept } from '../store/kept';
+import { hashText } from './fingerprint';
 
 /** Text part as typed: the options and the font, by file key and by the name stored in it. */
 export type TextSource = TextOptions & { font: string | null; fontName?: string };
@@ -30,6 +31,8 @@ export interface OnshapeSource {
 
 export interface LibraryItem {
   id: number;
+  /** Stays the same for good, also in a backup: tells whether a part there is one of these. */
+  uid: string;
   name: string;
   template: Template;
   /** ISO date of the last save. */
@@ -38,26 +41,72 @@ export interface LibraryItem {
 }
 
 /** A template, or a sketch or text whose input was saved with it, can be opened in "Zeichnen"; a part from Onshape is fetched again, unless from a version, which never changes. */
-export function editable(i: LibraryItem): boolean {
+export function editable(i: Pick<LibraryItem, 'template' | 'source'>): boolean {
   return i.template.kind !== 'custom' || i.source?.kind === 'sketch' || i.source?.kind === 'text' || (i.source?.kind === 'onshape' && onshapeBackend !== null && i.source.from.at.kind === 'w');
 }
 
 const KEY = 'kerf.library';
+/** The `uid` of parts deleted here: a backup does not bring them back unasked. */
+const GONE_KEY = 'kerf.gone';
+const GONE_MAX = 500;
 
-function read(): LibraryItem[] {
+/** The parts in a stored library, here or in a backup. */
+export function readItems(text: string | null | undefined): LibraryItem[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]') as unknown;
+    const raw = JSON.parse(text ?? '[]') as unknown;
     if (!Array.isArray(raw)) return [];
+    const uids = new Set<string>();
     return raw
       .filter((i): i is LibraryItem => !!i && typeof i.name === 'string' && typeof i.template === 'object' && i.template !== null)
-      .map((i, k) => ({ ...i, id: k + 1, saved: String(i.saved ?? ''), template: validTemplate(i.template), source: validSource(i.source) }));
+      .map((i, k) => {
+        const saved = String(i.saved ?? '');
+        // Saved before there was one: the same each time it is read, until it is written.
+        let uid = typeof i.uid === 'string' && i.uid ? i.uid : hashText(`${i.name}|${saved}`);
+        while (uids.has(uid)) uid += '+';
+        uids.add(uid);
+        return { ...i, id: k + 1, uid, saved, template: validTemplate(i.template), source: validSource(i.source) };
+      });
   } catch {
     return [];
   }
 }
 
+export function readGone(text: string | null | undefined): string[] {
+  try {
+    const raw = JSON.parse(text ?? '[]') as unknown;
+    return Array.isArray(raw) ? raw.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** What cannot be read is put aside: the next save must not write over it. */
+function whole(): string | null {
+  const text = read(KEY);
+  try {
+    if (text !== null && !Array.isArray(JSON.parse(text))) throw new Error();
+  } catch {
+    try {
+      kept.setItem(`${KEY}-broken`, text!);
+    } catch {
+      // Full: nothing more can be done for it.
+    }
+  }
+  return text;
+}
+
+function read(key: string): string | null {
+  try {
+    return kept.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export const newUid = () => Array.from(crypto.getRandomValues(new Uint8Array(9)), (b) => b.toString(36).padStart(2, '0')).join('');
+
 /** Bends that cannot be drawn and points that are none are dropped, the shape stays. */
-function validTemplate(t: Template): Template {
+export function validTemplate(t: Template): Template {
   if (t.kind !== 'custom') return t;
   const { bent, marks, ...plain } = t;
   const points = Array.isArray(marks) && marks.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite));
@@ -65,7 +114,7 @@ function validTemplate(t: Template): Template {
 }
 
 /** A stored source without the expected shape is dropped; the part itself stays. */
-function validSource(s: unknown): PartSource | undefined {
+export function validSource(s: unknown): PartSource | undefined {
   if (!s || typeof s !== 'object') return undefined;
   const p = s as PartSource;
   if (p.kind === 'sketch') return validSketch(p.sketch) ? p : undefined;
@@ -102,13 +151,14 @@ export type Saved = 'saved' | 'replaced' | 'failed';
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 class Library {
-  items = $state<LibraryItem[]>(read());
+  items = $state<LibraryItem[]>(readItems(whole()));
+  gone = readGone(read(GONE_KEY));
   #nextId = this.items.length + 1;
 
   /** Writes the library; false if storage refused (full, private mode). */
   #store(): boolean {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.items));
+      kept.setItem(KEY, JSON.stringify(this.items));
       return true;
     } catch {
       return false;
@@ -131,7 +181,7 @@ class Library {
     const old = this.taken(name);
     const ok = this.#commit(() => {
       if (old) Object.assign(old, { name, template, source, saved });
-      else this.items.push({ id: this.#nextId++, name, template, saved, source });
+      else this.items.push({ id: this.#nextId++, uid: newUid(), name, template, saved, source });
     });
     return !ok ? 'failed' : old ? 'replaced' : 'saved';
   }
@@ -181,13 +231,39 @@ class Library {
     const item = $state.snapshot(this.items[index]!);
     this.items.splice(index, 1);
     this.#store();
+    this.#setGone([...this.gone, item.uid]);
     return { item, index };
+  }
+
+  #setGone(uids: string[]) {
+    this.gone = uids.slice(-GONE_MAX);
+    try {
+      kept.setItem(GONE_KEY, JSON.stringify(this.gone));
+    } catch {
+      // Full: a backup offers it as missing then, which does no harm.
+    }
+  }
+
+  /** Parts from a backup, each as it was there; false if they did not fit. A taken name gets a number. */
+  bring(items: Omit<LibraryItem, 'id'>[]): boolean {
+    const ok = this.#commit(() => {
+      for (const i of items) this.items.push({ ...i, name: this.freeName(i.name), id: this.#nextId++ });
+    });
+    if (ok) this.#setGone(this.gone.filter((u) => !items.some((i) => i.uid === u)));
+    return ok;
+  }
+
+  /** Undo of `bring`: they go again, and those deleted before stay deleted. */
+  unbring(uids: string[], gone: string[]) {
+    this.#commit(() => (this.items = this.items.filter((i) => !uids.includes(i.uid))));
+    this.#setGone(gone);
   }
 
   restore(r: { item: LibraryItem; index: number }) {
     if (this.items.some((i) => i.id === r.item.id)) return;
     this.items.splice(Math.min(r.index, this.items.length), 0, r.item);
     this.#store();
+    this.#setGone(this.gone.filter((u) => u !== r.item.uid));
   }
 }
 

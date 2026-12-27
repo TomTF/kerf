@@ -1,7 +1,8 @@
 <script lang="ts">
   /** "Zeichnen": a part from a template, a free sketch, text, or a file (DXF, SVG). */
   import './draw/draw.css';
-  import { draw, type DrawMode } from '../lib/cam/draw.svelte';
+  import { draw, past, type DrawMode } from '../lib/cam/draw.svelte';
+  import PastNote from './history/PastNote.svelte';
   import FilePanel from './draw/FilePanel.svelte';
   import PhotoPanel from './draw/PhotoPanel.svelte';
   import SketchPanel from './draw/SketchPanel.svelte';
@@ -25,6 +26,7 @@
         <button type="button" class:sel={draw.mode === mode} aria-pressed={draw.mode === mode} onclick={() => (draw.mode = mode)}>{m().draw.modes[mode]}</button>
       {/each}
     </div>
+    {#if past.now && draw.mode !== 'sketch'}<div class="past"><PastNote /></div>{/if}
     {#if draw.mode === 'sketch'}
       <!-- What the sketch cuts (6b): a part with its outline, or only holes in a part on the table. -->
       <div class="cuts">
@@ -65,6 +67,10 @@
     align-items: center;
     gap: var(--space-4);
     padding: var(--space-4) var(--space-6) 0;
+  }
+  .past {
+    margin-left: auto;
+    min-width: 0;
   }
   .cuts {
     margin-left: auto;

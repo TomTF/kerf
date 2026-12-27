@@ -7,7 +7,7 @@ import { job } from './job/job.svelte';
 import { holeSetup } from './hole-setup.svelte';
 import { readProgram } from './job/program';
 import { xyZeroAt } from './job/preflight';
-import { sheetOrigin, sheetPlan } from './job/take-sheet';
+import { sheetOrigin, sheetPlan, sheetTaken } from './job/take-sheet';
 import { machine } from './machine.svelte';
 import { nav } from './nav.svelte';
 import { nextSheetDialog } from './next-sheet';
@@ -203,7 +203,9 @@ class FinishState {
     phase.choose('new');
     job.restoreFull();
     job.newSheet();
+    const back = plate.uncut();
     freeAllWithUndo(() => {
+      back();
       job.restoreRotation(before.rotation, before.stamps);
       phase.restoreChoice(null);
     });
@@ -250,6 +252,7 @@ class FinishState {
     phase.take();
     // A new sheet at the stop: the areas cut on the old one are not on it.
     plate.freeAllUsed();
+    plate.uncut();
     if (job.full) {
       job.restoreFull();
       if (setup.startBlock !== null || !setup.current.ready) {
@@ -305,7 +308,10 @@ class FinishState {
     if (fromSheet) {
       const p = sheetPlan();
       retaken = !!p && job.retake(p.gcode, sheetOrigin());
-      if (retaken) void machine.realtime('feedReset');
+      if (retaken) {
+        sheetTaken(p!);
+        void machine.realtime('feedReset');
+      }
     }
     const newText = job.full?.text ?? job.text;
     this.written = {

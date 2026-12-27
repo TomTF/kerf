@@ -15,6 +15,7 @@ import type { Read } from './stroke';
 import { draftOf, mark, type Trial } from './trial';
 import { trim, type Piece } from './trim';
 import { addCorner, contourAt, makeFree, placeAt, removeCorner, resize, soften } from './free';
+import { kept } from '../store/kept';
 
 /** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). `trim`: "Kürzen" (trim.ts). `free`: "Freihand" (stroke.ts). */
 export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim' | 'trim' | 'free';
@@ -52,7 +53,7 @@ function pickKeys<T extends object, K extends keyof T>(o: T, keys: K[]): Partial
 
 function load(): Sketch {
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Sketch | null;
+    const s = JSON.parse(kept.getItem(KEY) ?? 'null') as Sketch | null;
     if (s && Array.isArray(s.pts) && Array.isArray(s.ents) && Array.isArray(s.cons) && Number.isFinite(s.next)) return repair(s);
   } catch {
     // Unreadable: start empty.
@@ -157,7 +158,7 @@ export class SketchStore {
   #store() {
     if (!this.#keeps) return;
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.s));
+      kept.setItem(KEY, JSON.stringify(this.s));
     } catch {
       // Not kept: fine.
     }

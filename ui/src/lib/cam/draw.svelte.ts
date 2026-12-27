@@ -9,6 +9,9 @@ import type { LibraryItem, TextSource } from './library.svelte';
 import type { Import, Template, TemplateKind, TextOptions } from './types';
 import { notice, undoAction } from '../notice.svelte';
 import { plate } from './plate.svelte';
+import { onTable } from '../history/on-table.svelte';
+import type { PastCut } from '../history/entry';
+import { nav } from '../nav.svelte';
 import { num } from '../i18n/format';
 import { m, type Lang } from '../i18n/i18n.svelte';
 import type { PlacedWhat } from '../i18n/de/draw';
@@ -43,6 +46,44 @@ export interface Origin {
   name: string;
 }
 
+/** A part of a job from the history, open for changes: its sheet comes along, and its way back. */
+export interface FromPast {
+  mode: DrawMode;
+  /** The template it is, for as long as that is the one shown. */
+  kind: TemplateKind | null;
+  want: PastCut | null;
+  /** It went onto the sheet. */
+  onadd: () => void;
+}
+class Past {
+  #from = $state.raw<FromPast | null>(null);
+  /** Only while what was opened is still what is shown. */
+  now = $derived.by(() => {
+    const p = this.#from;
+    if (!p || draw.mode !== p.mode || (p.kind && current.kind !== p.kind) || (p.mode === 'sketch' && !sketch.s.ents.length)) return null;
+    return p;
+  });
+  want = $derived(this.now?.want ?? null);
+  open(p: FromPast | null) {
+    this.#from = p;
+  }
+}
+export const past = new Past();
+
+/** "Anpassen" in the history: as `editItem`, but no entry of the library is open, and the count comes along. */
+export function editPast(i: Pick<LibraryItem, 'name' | 'template' | 'source'>, count: number, want: PastCut | null, onadd: () => void): boolean {
+  if (!editItem({ id: -1, uid: '', saved: '', ...i })) return false;
+  if (draw.mode === 'sketch') {
+    origin.sketch = null;
+    sketchOut.count = Math.max(1, count);
+  } else if (draw.mode === 'text') {
+    origin.text = null;
+    lettering.count = Math.max(1, count);
+  } else current.count = Math.max(1, count);
+  past.open({ mode: draw.mode, kind: draw.mode === 'template' ? current.kind : null, want, onadd });
+  return true;
+}
+
 /**
  * Opens a saved sketch for editing (from the library). Undo goes back to the sketch before,
  * and with it to its name and entry.
@@ -69,7 +110,8 @@ export function editSketch(s: Sketch, item: Origin) {
 export function replacesWork(i: LibraryItem): string | null {
   if (i.template.kind !== 'custom') return null;
   if (i.source?.kind === 'sketch' && sketch.s.ents.length > 0) {
-    const same = origin.sketch?.id === i.id && sketch.unchanged(i.source.sketch);
+    // One from the history (`id` -1) has no entry: the same sketch untouched is not work either.
+    const same = (i.id < 0 || origin.sketch?.id === i.id) && sketch.unchanged(i.source.sketch);
     return same ? null : m().draw.replaceSketch;
   }
   if (i.source?.kind === 'text' && (Object.keys(TEXT_START) as (keyof typeof TEXT_START)[]).some((k) => lettering[k] !== TEXT_START[k])) {
@@ -90,6 +132,7 @@ export function editText(t: TextSource, item: Origin) {
 
 /** Opens a library entry in "Zeichnen"; false if it cannot be edited (from a file, saved without its input). */
 export function editItem(i: LibraryItem): boolean {
+  past.open(null);
   if (i.template.kind !== 'custom') editTemplate(i.template, i.name);
   else if (i.source?.kind === 'sketch') editSketch(i.source.sketch, i);
   else if (i.source?.kind === 'text') editText(i.source.text, i);
@@ -114,12 +157,15 @@ export function placedNote(placed: number, wanted: number, what: PlacedWhat = 'p
   return m().draw.placed(placed, wanted, what);
 }
 
-/** Tells what went on the sheet, with "Zum Blech"; amber when not everything fitted. */
-export function showPlaced(text: string, all: boolean, onopensheet: () => void, label = m().draw.openSheet) {
+/** Tells what went on the sheet, with "Zum Blech"; amber when not everything fitted. `inDraw`: a part opened from the history offers the way back there. */
+export function showPlaced(text: string, all: boolean, onopensheet: () => void, label = m().draw.openSheet, inDraw = true) {
   // The parts replaced a hole pattern as the job of Schneiden: said, with the way back.
   const replaced = plate.takeReplaced();
-  if (replaced) notice.show(`${text} ${m().cut.holes.replaced}`, undoAction(() => plate.setHoles(replaced)), all ? 'info' : 'warn');
-  else notice.show(text, { label, run: onopensheet }, all ? 'info' : 'warn');
+  const said = [onTable.takeSaid(), text].filter(Boolean).join(' ');
+  const back = inDraw ? past.now : null;
+  back?.onadd();
+  if (replaced) notice.show(`${said} ${m().cut.holes.replaced}`, undoAction(() => plate.setHoles(replaced)), all ? 'info' : 'warn');
+  else notice.show(said, back ? { label: m().history.back, run: () => (nav.past = true) } : { label, run: onopensheet }, all ? 'info' : 'warn');
 }
 
 /** A size in the UI language, one decimal at most: `12,5` / `12.5`. */

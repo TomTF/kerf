@@ -33,6 +33,13 @@
   import { restoreSheetJob, sheetPlan, takeSheet } from './lib/job/take-sheet';
   import { lockCut } from './lib/finish-state.svelte';
   import { SYMPTOMS, type Symptom } from './lib/cam/cut-help';
+  import SheetAsk from './views/history/SheetAsk.svelte';
+  import { onTable } from './lib/history/on-table.svelte';
+  import { pastView } from './lib/history/view.svelte';
+  import { demoJobs } from './lib/history/demo';
+  import { history } from './lib/history/history.svelte';
+  import { recordJobs } from './lib/history/record.svelte';
+  import { backup } from './lib/backup/backup.svelte';
   import { previewRun } from './lib/job/run-preview.svelte';
   import { previewReady } from './lib/job/ready-preview.svelte';
   import { arcAlarm } from './lib/arc-alarm';
@@ -53,6 +60,8 @@
   tellLanguage(locale.lang);
   $effect(() => tellLanguage(locale.lang));
   void phone.start();
+  recordJobs();
+  backup.follow();
 
   // Browser preview only: `?view=draw` opens a view, `?connect` connects the mock (used for screenshots).
   const params = new URLSearchParams(location.search);
@@ -273,6 +282,18 @@
       plate.arrange();
       plate.selected = null;
     }
+    // `?past`: jobs in the history; `?past=lies`: the last one still lies in Schneiden, cut.
+    if (params.has('past')) {
+      const jobs = params.get('past') === 'empty' ? [] : demoJobs(previewHoles());
+      history.jobs = jobs;
+      const last = jobs[0];
+      if (params.get('past') === 'lies' && last?.cut) {
+        plate.putSheet({ w: 1000, h: 500 }, last.parts.map((q) => ({ ...last.shapes[q.s]!, x: q.x, y: q.y, rot: q.rot })));
+        plate.setCut(last.cut.torch, last.cut.material, last.cut.thickness, last.cut.cartridge);
+        plate.setCutJob(last.id);
+      }
+      pastView.tab = 'past';
+    }
     // `?holes`: the sample hole pattern in Schneiden; a known start without it otherwise.
     if (params.has('holes')) plate.setHoles(previewHoles());
     else if (params.has('demo') || jobParam === 'sheet') plate.setHoles(null);
@@ -296,7 +317,8 @@
   function previewHoles() {
     const s = emptySketch();
     buildDemo('holes', s);
-    return holePattern(m().demoParts.holeRow, s, cam.sketch(cutSegments(s)).parts);
+    const p = holePattern(m().demoParts.holeRow, s, cam.sketch(cutSegments(s)).parts);
+    return p && { ...p, sketch: s };
   }
 
   /** The preview, and where it was opened from: back goes there ("‹ Zur Tafel" from Schneiden). */
@@ -317,6 +339,13 @@
     // The chip menu ("Adresse ändern") or "Ändern" beside the laser offset: Einstellungen takes the request.
     if (!nav.settings) return;
     view = 'settings';
+    simulating = false;
+  });
+  $effect(() => {
+    if (!nav.past) return;
+    nav.past = false;
+    pastView.tab = 'past';
+    view = 'library';
     simulating = false;
   });
   $effect(() => {
@@ -423,7 +452,14 @@
     {:else if view === 'settings'}
       <SettingsView />
     {:else}
-      <LibraryView ondraw={() => (view = 'draw')} onopensheet={() => (view = 'cut')} />
+      <LibraryView
+        ondraw={() => (view = 'draw')}
+        onopensheet={() => (view = 'cut')}
+        onmachine={() => {
+          view = 'machine';
+          simulating = false;
+        }}
+      />
     {/if}
     </main>
     <!-- In Maschine the bar repeats nothing the view shows large (position, run progress, arc voltage). -->
@@ -432,6 +468,7 @@
 </div>
 
 {#if askMachine}<ProfileChoice />{/if}
+{#if onTable.asked && !onTable.asked.inline}<SheetAsk />{/if}
 
 <style>
   .app {

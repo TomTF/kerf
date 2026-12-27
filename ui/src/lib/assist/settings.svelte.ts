@@ -3,6 +3,7 @@
  * outside Einstellungen and nothing is sent. `usable` is what the rest of the app asks.
  */
 import { assistBackend, failureOf, PROVIDERS, type Failure, type Model, type Provider } from './backend';
+import { kept } from '../store/kept';
 
 const KEY = 'kerf.ai';
 export const LIMIT = 100;
@@ -232,7 +233,7 @@ class AssistSettings {
 
   #save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.#s));
+      kept.setItem(KEY, JSON.stringify(this.#s));
     } catch {
       // Not kept: holds until the app closes.
     }
@@ -241,7 +242,7 @@ class AssistSettings {
 
 function storage(): string | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem(KEY);
+    return typeof localStorage === 'undefined' ? null : kept.getItem(KEY);
   } catch {
     return null;
   }

@@ -3,10 +3,11 @@
  * picture drawn on a canvas has to read `theme.current`, so it draws again after a switch.
  */
 import { DEFAULT_THEME, isThemeChoice, THEME_KEY, THEMES, themeFor, type ThemeChoice, type ThemeId } from './themes';
+import { kept } from '../store/kept';
 
 function saved(): string | null {
   try {
-    return typeof localStorage === 'undefined' ? null : localStorage.getItem(THEME_KEY);
+    return typeof localStorage === 'undefined' ? null : kept.getItem(THEME_KEY);
   } catch {
     return null;
   }
@@ -51,7 +52,7 @@ export function setTheme(choice: ThemeChoice) {
   theme.choice = choice;
   show();
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(THEME_KEY, choice);
+    if (typeof localStorage !== 'undefined') kept.setItem(THEME_KEY, choice);
   } catch {
     // No storage (private mode): the choice holds until the app closes.
   }

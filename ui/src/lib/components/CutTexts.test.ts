@@ -8,7 +8,7 @@ import LibraryView from '../../views/LibraryView.svelte';
 import { locale } from '../i18n/i18n.svelte';
 import type { Question } from '../cam/keep';
 
-const question: Question = { kind: 'from', item: { id: 1, name: 'Halter', template: { kind: 'rect', w: 10, h: 10, r: 0 }, saved: '' } };
+const question: Question = { kind: 'from', item: { id: 1, uid: 'a', name: 'Halter', template: { kind: 'rect', w: 10, h: 10, r: 0 }, saved: '' } };
 const choice = { question, many: true, onreplace: () => {}, onnew: () => {}, oncancel: () => {} };
 
 afterEach(() => {
@@ -29,7 +29,7 @@ describe('cut and library texts', () => {
     expect(save).toContain('Cancel');
     expect(save).not.toMatch(/Bibliothek|Abbrechen/);
 
-    const lib = render(LibraryView, { props: { onopensheet: () => {}, ondraw: () => {} } }).body;
+    const lib = render(LibraryView, { props: { onopensheet: () => {}, onmachine: () => {}, ondraw: () => {} } }).body;
     expect(lib).toContain('No parts saved yet.');
     expect(lib).toContain('Draw a part');
     expect(lib).not.toMatch(/Teil|gespeichert/);

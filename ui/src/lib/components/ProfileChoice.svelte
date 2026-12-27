@@ -7,6 +7,9 @@
   import { errorText, parseProfile, pickFile, readText } from '../profile/file';
   import { HOME_ID, OWN_ID, templateOf, type MachineProfile } from '../profile/profile';
   import { profiles } from '../profile/profile.svelte';
+  import { backup } from '../backup/backup.svelte';
+  import { momentText } from '../i18n/moment';
+  import type { Copy } from '../backup/backend';
   import { switchTo, useSource } from '../profile/switch';
 
   /**
@@ -19,6 +22,24 @@
 
   /** Another machine: its plasma source is asked for next. */
   let own = $state(false);
+
+  /** A new computer with a backup in reach. */
+  const tb = $derived(m().backup);
+  let found = $state.raw<Copy | null>(null);
+  let taking = $state(false);
+  const title = $derived(own ? t.firstSource : found ? tb.found : t.firstTitle);
+  void backup.found().then((c) => (found = c));
+  async function take() {
+    if (!found) return;
+    taking = true;
+    try {
+      await backup.takeAll(found);
+    } catch {
+      error = tb.unreadable;
+      found = null;
+    }
+    taking = false;
+  }
 
   function start(p: MachineProfile) {
     switchTo(profiles.add(p).id);
@@ -41,18 +62,25 @@
 </script>
 
 <div class="backdrop k-fade"></div>
-<div class="dialog k-pop" role="dialog" aria-modal="true" aria-label={own ? t.firstSource : t.firstTitle}>
+<div class="dialog k-pop" role="dialog" aria-modal="true" aria-label={title}>
   <div class="top">
-    <h2>{own ? t.firstSource : t.firstTitle}</h2>
+    <h2>{title}</h2>
     <!-- The switch of the start card lies under this dialog. -->
     <LanguageSwitch />
   </div>
   {#if profiles.damaged}<p class="warn" role="alert">{t.damaged}</p>{/if}
-  <p class="text">{own ? t.firstSourceText : t.firstText}</p>
+  {#if own || !found}<p class="text">{own ? t.firstSourceText : t.firstText}</p>{/if}
   {#if own}
     <SourcePicker onpick={begin} />
     <div><Button variant="text" onclick={() => (own = false)}>‹ {t.back}</Button></div>
   {:else}
+  {#if found}
+    <div class="found">
+      <p class="text">{tb.foundText(momentText(found.at, true), found.pc, found.parts, found.jobs)}</p>
+      <Button variant="primary" disabled={taking} onclick={() => void take()}>{tb.foundTake}</Button>
+    </div>
+    <h3>{tb.orNew}</h3>
+  {/if}
   <div class="ways">
     <button type="button" onclick={() => switchTo(HOME_ID)}><strong>{templateOf(HOME_ID)!.name}</strong><span>{t.firstHome}</span></button>
     <button type="button" onclick={() => (own = true)}><strong>{t.firstOwn}</strong><span>{t.firstOwnText}</span></button>
@@ -93,6 +121,11 @@
     font-size: 20px;
     font-weight: 600;
   }
+  h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 600;
+  }
   .top {
     display: flex;
     flex-wrap: wrap;
@@ -109,6 +142,13 @@
   }
   .warn {
     color: var(--warn);
+  }
+  .found {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-bottom: var(--space-3);
+    border-bottom: 1px solid var(--border);
   }
   .ways {
     display: flex;

@@ -9,6 +9,7 @@ import type { BendMark, BentInfo, BentSheet, Cut, KFrom, Template } from '../cam
 import { MARKS, num } from './bent-info';
 import { hasLaser } from '../machine-limits';
 import { profiles } from '../profile/profile.svelte';
+import { kept } from '../store/kept';
 
 /** The fibre that keeps its length lies between the inner side and the middle. */
 export const K_MAX = 0.5;
@@ -36,10 +37,10 @@ interface Stored {
 
 export const possible = (k: number) => k >= 0 && k <= K_MAX;
 
-function read(): Stored {
+function read(text: string | null): Stored {
   const out: Stored = { mark: 'notches', known: {}, strips: {} };
   try {
-    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Stored>;
+    const s = JSON.parse(text ?? '{}') as Partial<Stored>;
     if (MARKS.includes(s.mark!)) out.mark = s.mark!;
     for (const [key, v] of Object.entries(s.known ?? {})) if (num(v?.k) && possible(v.k) && (v.from === 'typed' || v.from === 'measured')) out.known[key] = { k: v.k, from: v.from };
     for (const [key, v] of Object.entries(s.strips ?? {})) if (num(v?.long)) out.strips[key] = { long: v.long, a: num(v.a) ? v.a : null, b: num(v.b) ? v.b : null };
@@ -47,6 +48,14 @@ function read(): Stored {
     // Nothing stored that can be read: estimates.
   }
   return out;
+}
+
+function stored(): string | null {
+  try {
+    return kept.getItem(KEY);
+  } catch {
+    return null;
+  }
 }
 
 const keyOf = (material: string, thickness: number, radius: number) => [material, thickness.toFixed(2), radius.toFixed(2)].join('|');
@@ -72,7 +81,7 @@ export function stripTemplate(long: number): Template {
 }
 
 class Bending {
-  #s = $state<Stored>(read());
+  #s = $state<Stored>(read(stored()));
   /** What was laid flat last of each sheet, and from what. */
   #flat = new WeakMap<BentSheet, { from: string; cut: Cut | null }>();
 
@@ -80,9 +89,21 @@ class Bending {
   readonly canDot = $derived(profiles.active.plasma.marking !== null || hasLaser());
   readonly mark = $derived<BendMark>(this.#s.mark === 'dots' && !this.canDot ? 'notches' : this.#s.mark);
 
+  /** The K factors of another state that are not known here; returns the undo. */
+  bring(text: string | null): () => void {
+    const from = read(text).known;
+    const added = Object.keys(from).filter((k) => !this.#s.known[k]);
+    for (const k of added) this.#s.known[k] = from[k]!;
+    if (added.length) this.#save();
+    return () => {
+      for (const k of added) delete this.#s.known[k];
+      if (added.length) this.#save();
+    };
+  }
+
   #save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.#s));
+      kept.setItem(KEY, JSON.stringify(this.#s));
     } catch {
       /* private mode: it holds until the reload */
     }

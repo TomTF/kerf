@@ -129,6 +129,8 @@ export interface HolePattern {
   help: [number, number, number, number][];
   /** How the reference was found, for the words beside the picture. */
   how: RefHow;
+  /** What it was drawn from, to change it again; absent when nobody knows. */
+  sketch?: Sketch;
 }
 
 const moved = (c: Contour, dx: number, dy: number): Contour => ({ verts: c.verts.map((v) => ({ x: v.x + dx, y: v.y + dy, b: v.b })) });
@@ -181,7 +183,7 @@ function helpers(s: Sketch, ref: Ref): [number, number, number, number][] {
  */
 export function storedPattern(name: string, shape: Shape, s: Sketch): HolePattern | null {
   const ref = reference(s);
-  return ref && shape.holes.length ? { name, shape, help: helpers(s, ref), how: ref.how } : null;
+  return ref && shape.holes.length ? { name, shape, help: helpers(s, ref), how: ref.how, sketch: s } : null;
 }
 
 /**
@@ -203,5 +205,5 @@ export function readHolePattern(x: unknown): HolePattern | null {
   if (typeof p.name !== 'string' || !p.shape || !contour(p.shape.outer) || !Array.isArray(p.shape.holes) || !p.shape.holes.length || !p.shape.holes.every(contour)) return null;
   const help = Array.isArray(p.help) ? p.help.filter((h) => Array.isArray(h) && h.length === 4 && h.every(num)) : [];
   const how: RefHow = p.how === 'point' || p.how === 'centre' ? p.how : 'corner';
-  return { name: p.name, shape: p.shape, help, how };
+  return { name: p.name, shape: p.shape, help, how, ...(p.sketch ? { sketch: p.sketch } : {}) };
 }

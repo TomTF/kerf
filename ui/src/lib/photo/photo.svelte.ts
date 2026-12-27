@@ -14,6 +14,7 @@ import { pictureOf, readPixels, type Pixels } from './read';
 import { beside, type Ask, type Found, type Reader } from './reader';
 import { guided, smoothed, stepped } from './smooth';
 import { boxOf, extent, FINE, groups, HALF, planOf, reading, sketchOf, type Edge, type Look, type Part } from './shapes';
+import { kept } from '../store/kept';
 
 /** The printed sheet across, outside at its marks (mm). */
 export const SHEET_W = 263;
@@ -117,7 +118,7 @@ export function drawn(part: Part): boolean {
 }
 
 function measured(): number | null {
-  const v = Number(localStorage.getItem(KEY));
+  const v = Number(kept.getItem(KEY));
   return v >= SHEET_RANGE[0] && v <= SHEET_RANGE[1] ? v : null;
 }
 
@@ -226,7 +227,7 @@ export class PhotoPart {
     }
     this.sheet = mm;
     try {
-      localStorage.setItem(KEY, String(mm));
+      kept.setItem(KEY, String(mm));
     } catch {
       // Not kept: fine.
     }

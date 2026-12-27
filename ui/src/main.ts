@@ -7,16 +7,19 @@ import '@fontsource/jetbrains-mono/500.css';
 import '@fontsource/jetbrains-mono/700.css';
 import './lib/theme/themes.css';
 import './lib/theme/tokens.css';
-import './lib/theme/theme.svelte';
-import App from './App.svelte';
-import { isTauri } from './lib/backend';
+import { isTauri } from './lib/in-app';
 import { guardReload } from './lib/reload-guard';
+import { hydrate } from './lib/store/kept';
 
 // In the app a reload would forget a running job; the browser preview keeps it for development.
 if (isTauri) guardReload(window);
 
 const target = document.getElementById('app');
 if (!target) throw new Error('index.html has no #app');
+// The stores read what is kept while they load: the files have to be there first.
+await hydrate();
+await import('./lib/theme/theme.svelte');
+const { default: App } = await import('./App.svelte');
 const app = mount(App, { target });
 
 /** The start screen (index.html) plays its cut once, then fades out. `?splash` keeps it (review). */

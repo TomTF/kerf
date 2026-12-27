@@ -16,7 +16,8 @@
   import PartsView from '../../lib/components/PartsView.svelte';
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import TextField from '../../lib/components/TextField.svelte';
-  import { fmt, fontWanted, lettering, origin, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { fmt, fontWanted, lettering, origin, past, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { onTable } from '../../lib/history/on-table.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { findFont, isOpenedFont, readSystemFont, systemFonts } from '../../lib/cam/fonts';
   import { contourBox } from '../../lib/cam/layout';
@@ -235,14 +236,18 @@
     asking = null;
   });
 
-  function add() {
+  /** It came from the history, off another sheet than the one set. */
+  const wrongSheet = $derived(onTable.differs(past.want));
+  const add = () => onTable.start(place, past.want);
+  function place() {
     if (!result) return;
     const missing =
       lettering.mode === 'plate'
-        ? plate.add({ kind: 'custom', shape: result.parts[0]!.shape }, name, lettering.count)
+        ? plate.add({ kind: 'custom', shape: result.parts[0]!.shape }, name, lettering.count, 0, source())
         : plate.addGroup(
             result.parts.map((p, i) => ({ template: { kind: 'custom', shape: p.shape }, name: `${name} ${i + 1}`, x: p.x, y: p.y })),
             lettering.count,
+            source(),
           );
     const text =
       lettering.mode === 'plate'
@@ -251,14 +256,19 @@
     showPlaced(text, missing === 0, onopensheet);
   }
 
-  /** The plate with the text, font and sizes it was made from. */
+  /** The text, font and sizes it is made from. */
+  function source() {
+    const fontName = [...opened, ...fonts].find((f) => f.file === lettering.font)?.name;
+    return { kind: 'text' as const, text: { ...$state.snapshot(options), font: lettering.font, fontName } };
+  }
+
+  /** The plate with what it was made from. */
   function piece(): Piece | null {
     if (!result || lettering.mode !== 'plate') return null;
-    const fontName = [...opened, ...fonts].find((f) => f.file === lettering.font)?.name;
     return {
       name,
       template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) },
-      source: { kind: 'text', text: { ...$state.snapshot(options), font: lettering.font, fontName } },
+      source: source(),
     };
   }
 
@@ -376,7 +386,7 @@
         <SaveChoice question={asking} onreplace={() => save('replace')} onnew={() => save('new')} oncancel={() => (asking = null)} />
       {/if}
       <NumberField label={m().draw.count} value={lettering.count} unit="" min={1} max={200} int onchange={(v) => (lettering.count = v)} />
-      <Button variant="primary" size="l" disabled={!result} onclick={add}>{m().draw.toSheet}</Button>
+      <Button variant="primary" size="l" stacked disabled={!result} state={wrongSheet ? 'open' : 'ready'} why={wrongSheet} warns onclick={add}>{m().draw.toSheet}</Button>
     </AddBar>
   </Card>
 </div>

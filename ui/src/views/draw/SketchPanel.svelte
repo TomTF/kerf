@@ -21,13 +21,15 @@
   import PhoneLink from './PhoneLink.svelte';
   import ProposalPanel from './ProposalPanel.svelte';
   import DrawFoot from './DrawFoot.svelte';
+  import PastNote from '../history/PastNote.svelte';
   import MirrorPanel from './MirrorPanel.svelte';
   import PatternPanel from './PatternPanel.svelte';
   import ScrewPanel from './ScrewPanel.svelte';
   import { assist } from '../../lib/assist/settings.svelte';
   import { describe as describing } from '../../lib/assist/describe.svelte';
   import { phone } from '../../lib/phone/phone.svelte';
-  import { fmt, origin, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
+  import { fmt, origin, past, placedNote, showPlaced, sketchOut } from '../../lib/cam/draw.svelte';
+  import { onTable } from '../../lib/history/on-table.svelte';
   import { nav } from '../../lib/nav.svelte';
   import { notice, undoAction } from '../../lib/notice.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
@@ -214,6 +216,8 @@
     return photo.find((z) => z.field === field && (own ? alike(sketch.s, sketch.sel[0]!).includes(z.ids[0]!) : z.ids.length === sketch.sel.length && z.ids.every((id) => sketch.sel.includes(id))));
   }
 
+  /** It came from the history, off another sheet than the one set. */
+  const wrongSheet = $derived(onTable.differs(past.want));
   /** "Aufs Blech" (rule 1): locked without a closed shape, open while a pattern or a size is open. */
   const next = $derived.by((): NextButton => {
     if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
@@ -225,11 +229,12 @@
     if (sketch.open > 0) return { state: 'open', why: holes && !ref ? th.openAndRef(sketch.open) : t.openShort(sketch.open) };
     if (holes && around.length) return { state: 'open', why: th.aroundOpen };
     if (holes && !ref) return { state: 'open', why: th.refOpen };
+    if (wrongSheet) return { state: 'open', why: wrongSheet };
     return { state: 'ready', why: photo.length ? m().photo.only(photo.length) : null };
   });
 
   function onnext() {
-    if (next.state === 'ready') {
+    if (next.state === 'ready' || next.why === wrongSheet) {
       if (holes) toCut();
       else add();
     } else if (crossing) showContour();
@@ -259,7 +264,7 @@
   /** "Weiter zum Schneiden": the hole pattern becomes the job of Schneiden, which opens. */
   function toCut() {
     if (!pattern) return;
-    plate.setHoles(pattern);
+    plate.setHoles({ ...pattern, sketch: drawn().sketch });
     notice.show(th.inCut(pattern.name));
     onopensheet();
   }
@@ -388,24 +393,30 @@
     return { kind: 'custom', shape: p.shape, ...(marks.length ? { marks } : {}) };
   }
 
-  function add() {
+  /** What a part was drawn from goes along with it, so it can be changed again later. */
+  const drawn = () => ({ kind: 'sketch' as const, sketch: $state.snapshot(sketch.s) as Sketch });
+
+  const add = () => onTable.start(place, past.want);
+  function place() {
     if (!result) return;
     const parts = result.parts;
+    const source = drawn();
     // Parts closer than the room the lead-ins need are placed one by one instead of as drawn.
     const apart = parts.length > 1 && tooClose(parts, plate.clearance);
     if (apart) {
       let placed = 0;
-      parts.forEach((p, i) => (placed += sketchOut.count - plate.add(templateOf(p), `${name} ${i + 1}`, sketchOut.count)));
+      parts.forEach((p, i) => (placed += sketchOut.count - plate.add(templateOf(p), `${name} ${i + 1}`, sketchOut.count, 0, source)));
       const wanted = parts.length * sketchOut.count;
       showPlaced(`${placedNote(placed, wanted)} ${t.apart(fmt(plate.clearance))}`, placed === wanted, onopensheet);
       return;
     }
     const missing =
       parts.length === 1
-        ? plate.add(templateOf(parts[0]!), name, sketchOut.count)
+        ? plate.add(templateOf(parts[0]!), name, sketchOut.count, 0, source)
         : plate.addGroup(
             parts.map((p, i) => ({ template: templateOf(p), name: `${name} ${i + 1}`, x: p.x, y: p.y })),
             sketchOut.count,
+            source,
           );
     const text =
       parts.length === 1
@@ -421,9 +432,9 @@
   function pieces(): Piece[] {
     if (!result) return [];
     // A hole pattern as made (its holes around the reference), with its sketch: the library opens it again.
-    if (holes) return pattern ? [{ name, template: { kind: 'custom', shape: $state.snapshot(pattern.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }] : [];
+    if (holes) return pattern ? [{ name, template: { kind: 'custom', shape: $state.snapshot(pattern.shape) }, source: drawn() }] : [];
     if (result.parts.length !== 1) return result.parts.map((p, i) => ({ name: `${name} ${i + 1}`, template: templateOf($state.snapshot(p)) }));
-    return [{ name, template: templateOf($state.snapshot(result.parts[0]!)), source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
+    return [{ name, template: templateOf($state.snapshot(result.parts[0]!)), source: drawn() }];
   }
 
   /** Saving waits for a pattern that does not fit: the panel opens on it with the reason. */
@@ -596,6 +607,8 @@
         <span><span class="dot" aria-hidden="true">●</span> {m().photo.sizes(photo.length)}</span>
         <span class="go">{m().photo.check}</span>
       </button>
+    {:else if past.now && sketch.tool === 'select' && !sketch.sel.length}
+      <PastNote />
     {:else}
       <p class="hintline">{hint}</p>
     {/if}
@@ -857,6 +870,7 @@
       many={!holes && (result?.parts.length ?? 0) > 1}
       onanswer={save}
       {next}
+      warns={next.state === 'open' && next.why === wrongSheet}
       {onnext}
     />
     {/if}
