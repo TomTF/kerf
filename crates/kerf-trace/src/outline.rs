@@ -425,7 +425,7 @@ pub fn trace(pic: &Picture, fit: &Fit, marks: &[Mark], ask: Ask) -> Option<Found
         fine * (0.6 / crisp).powi(2).clamp(1.0, 3.0),
     );
     if ask.drawing {
-        return Some(drawing::lines(fit, &field, fine, ask.wider));
+        return Some(drawing::lines(fit, marks, &field, fine, ask.wider));
     }
     match ask.pen {
         Some(beside) => Some(line_around(

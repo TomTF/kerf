@@ -68,6 +68,8 @@ pub struct Case {
     pub sheets: Vec<(usize, [f64; 3])>,
     /// Bow of the paper (mm in the middle).
     pub bow: f64,
+    /// How far its right edge stands up from the table (mm).
+    pub curl: f64,
     /// Drawn around instead of laid there: the line's width, its middle's distance from the edge
     /// and its color.
     pub pen: Option<(f64, f64, [f64; 3])>,
@@ -97,6 +99,7 @@ pub fn usual(name: &'static str) -> Case {
         },
         sheets: vec![(0, [0.0, 0.0, 0.0])],
         bow: 0.0,
+        curl: 0.0,
         pen: None,
     }
 }
@@ -187,7 +190,8 @@ pub fn shoot(c: &Case, rng: &mut Rng) -> Picture {
             let mut q = [d[0] * cos + d[1] * sin, -d[0] * sin + d[1] * cos];
             if q[0] > -17.0 && q[1] > -8.0 && q[0] < 280.0 && q[1] < 202.0 {
                 // A bowed sheet: its middle is nearer, so it shows shifted away from the camera.
-                let z = c.bow * (std::f64::consts::PI * (q[0] + 17.0) / 297.0).sin();
+                let z = c.bow * (std::f64::consts::PI * (q[0] + 17.0) / 297.0).sin()
+                    + c.curl * ((q[0] - 130.0).max(0.0) / 150.0).powi(2);
                 q[0] += (eye[0] - g[0]) * z / eye[2];
                 q[1] += (eye[1] - g[1]) * z / eye[2];
                 base = if sheet::black(&codes, s.0, q) {

@@ -87,11 +87,15 @@
   <button type="button" class="way" onclick={on}><span>{words}</span><i aria-hidden="true">›</i></button>
 {/snippet}
 
-<header>
-  <h2>{photo.mending ? (photo.spots.length ? (drawing ? t.gapsTitle : t.placesTitle) : drawing ? t.adjustLine : t.adjustTitle) : photo.kind !== 'part' ? t.kind : photo.open || photo.firm ? t.foundTitle : t.controlTitle}</h2>
-  {#if photo.mending}<Button variant="text" onclick={() => ((photo.mending = false), (zoom = null))}>‹ {t.back}</Button>{/if}
-</header>
+{#if photo.mending}
+  <header>
+    <h2>{photo.spots.length ? (drawing ? t.gapsTitle : t.placesTitle) : drawing ? t.adjustLine : t.adjustTitle}</h2>
+    <Button variant="text" onclick={() => ((photo.mending = false), (zoom = null))}>‹ {t.back}</Button>
+  </header>
+{/if}
 <ScrollArea>
+  <!-- It names only what stands right below it, so it moves along with that. -->
+  {#if !photo.mending}<header><h2>{photo.kind !== 'part' ? t.kind : photo.open || photo.firm ? t.foundTitle : t.controlTitle}</h2></header>{/if}
   {#if photo.mending}
     {#if photo.spots.length}
       <ul class="rows">

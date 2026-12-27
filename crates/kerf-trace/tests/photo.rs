@@ -200,3 +200,21 @@ fn a_line_taken_in_its_middle() {
     );
     assert!(p.spots.is_empty());
 }
+
+#[test]
+fn marks_on_a_curled_sheet_are_no_open_lines() {
+    for curl in [8.0, 12.0] {
+        let c = Case {
+            pen: Some((1.2, 0.6, [0.05, 0.05, 0.05])),
+            curl,
+            ..small("")
+        };
+        let p = read(&c, 1.0)
+            .trace(Ask {
+                drawing: true,
+                ..Ask::default()
+            })
+            .unwrap();
+        assert_eq!((p.shapes.len(), p.open.len()), (6, 0), "curl {curl}");
+    }
+}
