@@ -16,7 +16,7 @@
   import { validSource } from '../../lib/cam/library.svelte';
   import { plate } from '../../lib/cam/plate.svelte';
   import { materialName } from '../../lib/finish-state.svelte';
-  import { kindOf, type PastJob } from '../../lib/history/entry';
+  import { countOf, kindOf, type PastJob } from '../../lib/history/entry';
   import { history } from '../../lib/history/history.svelte';
   import { onTable } from '../../lib/history/on-table.svelte';
   import { pastView } from '../../lib/history/view.svelte';
@@ -162,10 +162,13 @@
   <div class="pic sheet">
     <SheetMini w={j.sheet?.w ?? table.w} h={j.sheet?.h ?? table.h} outline={j.sheet?.outline} parts={j.parts.map((p) => ({ ...p, template: j.shapes[p.s]!.template, off: j.end === 'stopped' && p.done }))} label="{size} mm" />
   </div>
-  <div class="over">
-    <span>{missingOnly ? t.missing : t.again}</span>
-    <Button variant="text" onclick={() => pastView.setCounts(j, swap.to)}>{swap.text}</Button>
-  </div>
+  <!-- It goes on at the machine: nothing to choose here before that. -->
+  {#if !waits}
+    <div class="over">
+      <span>{missingOnly ? t.missing : t.again}</span>
+      <Button variant="text" onclick={() => pastView.setCounts(j, swap.to)}>{swap.text}</Button>
+    </div>
+  {/if}
   <ScrollArea>
     <div class="parts">
       {#each order as i (i)}
@@ -174,9 +177,10 @@
           <button type="button" class="look" aria-label={t.open(s.name)} onclick={() => (pastView.shape = i)}>
             <span class="thumb"><PartThumb template={s.template} /></span>
             <span class="name"><b>{s.name}</b><small>{templateSize(s.template)}</small></span>
+            {#if waits}<span class="state">{t.doneShort(countOf(j)[i]!.done, countOf(j)[i]!.all)}</span>{/if}
             <span class="go" aria-hidden="true">›</span>
           </button>
-          <CountStepper label={s.name} value={counts[i]!} min={0} onchange={(n) => pastView.setCount(j, i, n)} />
+          {#if !waits}<CountStepper label={s.name} value={counts[i]!} min={0} onchange={(n) => pastView.setCount(j, i, n)} />{/if}
         </div>
       {/each}
     </div>
@@ -313,6 +317,11 @@
     flex: none;
     grid-template-columns: repeat(3, var(--touch));
     gap: var(--space-1);
+  }
+  .state {
+    flex: none;
+    font-size: 14px;
+    color: var(--text-2);
   }
   .look {
     flex: 1;

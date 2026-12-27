@@ -38,6 +38,7 @@ export const history: Pick<Messages, 'history'> = {
     cutIn: (what, time) => `${what} in ${time}`,
     rated: { good: 'Good cut', drossBelow: 'Dross below', drossAbove: 'Dross on top', bevel: 'Bevelled edge', notThrough: 'Not through' },
     doneOf: (done, all) => `${done} of ${all} parts done`,
+    doneShort: (done, all) => `${done} of ${all} done`,
     stoppedIn: (n, all) => `stopped in contour ${n} of ${all}`,
     unseenNote: 'Kerf did not see the end. Check what is done.',
     again: 'What do you want to cut again?',

@@ -38,6 +38,7 @@ export const history = {
     cutIn: (what: string, time: string) => `${what} in ${time}`,
     rated: { good: 'Schnitt gut', drossBelow: 'Bart unten', drossAbove: 'Bart oben', bevel: 'Kante schräg', notThrough: 'Nicht durch' },
     doneOf: (done: number, all: number) => `${done} von ${all} Teilen fertig`,
+    doneShort: (done: number, all: number) => `${done} von ${all} fertig`,
     stoppedIn: (n: number, all: number) => `gestoppt in Kontur ${n} von ${all}`,
     unseenNote: 'Kerf hat das Ende nicht gesehen. Schau nach, was fertig ist.',
     again: 'Was willst du noch einmal schneiden?',

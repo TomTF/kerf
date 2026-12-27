@@ -75,7 +75,9 @@
   }
   /* Beside the tabs, which only stand over the list. */
   .side {
-    margin-top: calc(-1 * var(--touch) - var(--space-3));
+    margin-top: calc(-1 * var(--touch) - var(--space-3) - 10px);
+    /* Room for the button in the heading, which stands higher than its text. */
+    padding-top: 10px;
     /* The scrollbar of the parts stands beside them. */
     margin-right: calc(-1 * var(--space-2));
     padding-right: var(--space-2);

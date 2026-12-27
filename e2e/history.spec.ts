@@ -65,6 +65,7 @@ test.describe('after a job', () => {
     await expect(page.getByText('1 von 2 Teilen fertig, gestoppt in Kontur 3 von 4')).toBeVisible();
     await expect(page.getByText('Wartet an der Maschine')).toBeVisible();
     await headStands(page);
+    await expect(page.locator('section.side').getByText('1 von 2 fertig', { exact: true })).toBeVisible();
     await button(page, 'Zur Maschine ›').click();
     await home(page, 'Unterbrochen');
     await button(page, 'Job beenden …').click();
