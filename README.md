@@ -57,6 +57,8 @@ This AI support is in the Windows app only, not in the browser demo: nobody shou
 - **Onshape** (Windows app): with your own API key, pick a document by its picture and fetch parts and sketches without a file. Sheet metal comes as its flat pattern.
 - **Cut:** arrange parts on the sheet, with lead-ins, kerf compensation and a cut table.
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.
+- **History:** every job is remembered with its parts, sheet and cut values. Find a part again by name or size, change it or cut it once more, or only what a stopped job left over.
+- **Backup:** Kerf saves everything to a folder of your choice by itself, a USB stick or a cloud folder for example, and brings it back on a new PC. API keys are never in it.
 - **Simulator** built in, to try all of it without a machine.
 - **Dark or light**, or as the system.
 
