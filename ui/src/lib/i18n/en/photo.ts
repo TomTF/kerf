@@ -10,7 +10,7 @@ export const photo: Pick<Messages, 'photo'> = {
     print: 'Print the photo sheet and measure it',
     printHint: 'Once, on A4 or Letter, at actual size. It is your scale from then on.',
     printNow: 'Print',
-    footer: (n) => `Kerf photo sheet ${n} · print at actual size`,
+    footer: (n) => [`Kerf photo sheet ${n}`, 'print at actual size'],
     measured: 'Measured',
     enter: 'enter',
     measuredHint: (mm) => `Outside at the marks, as in the picture. ${mm} mm would be exact, many printers shrink.`,

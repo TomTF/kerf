@@ -109,12 +109,42 @@ test('the sheet comes out of the printer in true size, and the size measured is 
   expect(mm).toBeGreaterThan(262.5);
   expect(mm).toBeLessThan(263.5);
   await expect(page.locator('#kerf-print svg')).toHaveCount(1);
+  // The sheet alone, not the window: the app blocks a <style> put in later.
+  await expect(page.locator('#app')).toBeHidden();
   await page.emulateMedia({ media: 'screen' });
   await enter(page, /^Gemessen/, '256');
   await page.reload();
   await view(page, 'Zeichnen');
   await button(page, 'Foto').click();
   await expect(button(page, /^Gemessen.*256/)).toBeVisible();
+});
+
+test('the sheet as printed, a plate on it, read again: every mark is free and the size is right', async ({ page }) => {
+  await photoPage(page);
+  await page.evaluate(() => (window.print = () => void ((window as unknown as { printed: number }).printed = 1)));
+  await button(page, 'Drucken').click();
+  await page.waitForFunction(() => 'printed' in window);
+  await page.setViewportSize({ width: 1300, height: 900 });
+  await page.emulateMedia({ media: 'print' });
+  const sheet = page.locator('#kerf-print svg');
+  // No word touches a mark: the marks lie 61.4 mm apart and are 17.4 wide.
+  const words = await sheet.locator('text').evaluateAll((all) => all.map((t) => (t as SVGTextElement).getBBox()).map((b) => [b.x, b.x + b.width]));
+  for (const [from, to] of words) for (let i = 0; i < 5; i++) expect(to! < 17 + i * 61.4 - 2 || from! > 17 + i * 61.4 + 19.4).toBe(true);
+  await sheet.evaluate((s) => {
+    const plate = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    plate.setAttribute('d', 'M88 65h120v80h-120z');
+    plate.setAttribute('fill', '#555');
+    s.append(plate);
+  });
+  const picture = await sheet.screenshot({ path: test.info().outputPath('sheet.png') });
+  await page.emulateMedia({ media: 'screen' });
+  await page.locator('input[type=file]').first().setInputFiles({ name: 'sheet.png', mimeType: 'image/png', buffer: picture });
+  await expect(page.getByText('Umriss gefunden.')).toBeVisible();
+  await button(page, /^In die Skizze.*Dicke fehlt/).click();
+  await page.clock.runFor(50);
+  await type(page, '1');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText(/^(119|120|121)(,\d)? × (79|80|81)(,\d)?$/)).toBeVisible();
 });
 
 test('from the phone: a photo with the sheet goes to "Foto", without AI support any photo', async ({ page }) => {

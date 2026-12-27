@@ -8,8 +8,8 @@ export const photo = {
     print: 'Fotoblatt drucken und nachmessen',
     printHint: 'Einmal auf A4, in Originalgröße. Es dient immer wieder als Maßstab.',
     printNow: 'Drucken',
-    /** Under the marks on the printed sheet. */
-    footer: (n: number) => `Kerf Fotoblatt ${n} · in Originalgröße drucken`,
+    /** Between the lower marks of the printed sheet, left and right of the middle one. */
+    footer: (n: number) => [`Kerf Fotoblatt ${n}`, 'in Originalgröße drucken'],
     measured: 'Gemessen',
     enter: 'eintragen',
     measuredHint: (mm: number) => `Außen an den Marken, wie im Bild. ${mm} mm wären genau, viele Drucker verkleinern.`,
