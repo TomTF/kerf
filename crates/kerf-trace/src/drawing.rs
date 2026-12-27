@@ -1,0 +1,678 @@
+//! Lines drawn by hand on the sheet: here the middle of a stroke is the edge, not one of its sides.
+//!
+//! The strokes are thinned to their middle. Ends that nearly meet are joined, what then goes round
+//! something is an edge; tails and strokes that go round nothing are left out.
+
+use crate::P2;
+use crate::camera::Fit;
+use crate::cut::distance;
+use crate::marks::{cross, dist2, sub};
+use crate::outline::{Field, Found, Loop, Weak, area, walk, within};
+use crate::picture::{Plane, areas, border};
+use crate::sheet;
+
+/// How much darker than the paper around it a stroke is, and the least for a faint pencil.
+const DARK: [f64; 2] = [0.09, 0.05];
+/// A stroke may be torn so far (mm): grown together before anything else.
+const TORN: f64 = 0.7;
+/// Ends no further apart than this are joined (mm); a gap up to `STILL` is not worth a word.
+const GAP: f64 = 12.0;
+const STILL: f64 = 2.5;
+/// Ends that ran past each other lie no further apart than this (mm).
+const PAST: f64 = 4.0;
+/// Shorter than this a tail or a stroke is a slip of the pen (mm).
+const SLIP: f64 = 10.0;
+/// Nothing smaller is meant to be cut (mm²).
+const LEAST: f64 = 6.0;
+/// Paper beyond the outside of the marks that may be drawn on (mm).
+const RIM: f64 = 6.0;
+
+/// A picture of strokes one pixel wide.
+struct Thin {
+    w: usize,
+    on: Vec<bool>,
+}
+
+impl Thin {
+    /// The eight neighbours of a pixel, in turn.
+    fn round(&self, k: usize) -> [usize; 8] {
+        let w = self.w;
+        [
+            k - w,
+            k - w + 1,
+            k + 1,
+            k + w + 1,
+            k + w,
+            k + w - 1,
+            k - 1,
+            k - w - 1,
+        ]
+    }
+    /// How many neighbours are on, and how often it changes from off to on around the pixel.
+    fn count(&self, k: usize) -> (usize, usize) {
+        let v = self.round(k).map(|i| self.on[i]);
+        let n = v.iter().filter(|x| **x).count();
+        (n, (0..8).filter(|i| !v[*i] && v[(i + 1) % 8]).count())
+    }
+
+    /// Down to one pixel from all sides (Zhang and Suen). Nothing on the rim of the picture is on.
+    fn of(w: usize, on: Vec<bool>) -> Thin {
+        let mut t = Thin { w, on };
+        let mut left: Vec<usize> = (0..t.on.len()).filter(|k| t.on[*k]).collect();
+        loop {
+            let before = left.len();
+            for step in 0..2 {
+                let gone: Vec<usize> = left
+                    .iter()
+                    .copied()
+                    .filter(|&k| {
+                        let (n, a) = t.count(k);
+                        let [up, _, right, _, down, _, left, _] = t.round(k).map(|i| t.on[i]);
+                        let side = if step == 0 {
+                            !(up && right && down) && !(right && down && left)
+                        } else {
+                            !(up && right && left) && !(up && down && left)
+                        };
+                        (2..=6).contains(&n) && a == 1 && side
+                    })
+                    .collect();
+                for k in gone {
+                    t.on[k] = false;
+                }
+                left.retain(|k| t.on[*k]);
+            }
+            if left.len() == before {
+                return t;
+            }
+        }
+    }
+
+    fn is_end(&self, k: usize) -> bool {
+        self.on[k] && matches!(self.count(k), (1, _) | (2, 1))
+    }
+
+    /// From an end along its stroke until it forks, at most `most` pixels.
+    fn tail(&self, end: usize, most: usize) -> (Vec<usize>, bool) {
+        let mut out = vec![end];
+        let mut at = end;
+        loop {
+            let next: Vec<usize> = self
+                .round(at)
+                .into_iter()
+                .filter(|i| self.on[*i] && !out[out.len().saturating_sub(4)..].contains(i))
+                .collect();
+            // Beside each other they are one way on; apart it forks.
+            let w = self.w as i64;
+            let beside = |a: usize, b: usize| {
+                let d = (a as i64 - b as i64).abs();
+                d == 1 || d == w
+            };
+            match next[..] {
+                [] => return (out, false),
+                [one] => at = one,
+                [a, b] if beside(a, b) => {
+                    // The nearer one first: straight, not across.
+                    let d = (a as i64 - at as i64).abs();
+                    at = if d == 1 || d == w { a } else { b };
+                }
+                _ => return (out, true),
+            }
+            out.push(at);
+            if out.len() >= most {
+                return (out, false);
+            }
+        }
+    }
+
+    /// Takes away everything that ends somewhere: what is left goes round.
+    fn rings(&self) -> Thin {
+        let mut t = Thin {
+            w: self.w,
+            on: self.on.clone(),
+        };
+        let loose = |t: &Thin, k: usize| t.on[k] && (t.count(k).0 == 0 || t.count(k).1 == 1);
+        let mut stack: Vec<usize> = (0..t.on.len()).filter(|k| t.is_end(*k)).collect();
+        while let Some(k) = stack.pop() {
+            if !loose(&t, k) {
+                continue;
+            }
+            t.on[k] = false;
+            stack.extend(t.round(k).into_iter().filter(|i| t.on[*i]));
+        }
+        t
+    }
+
+    /// Strokes that hang together: a number for each pixel (from 1), and the pixels of each.
+    fn strokes(&self) -> (Vec<u32>, Vec<Vec<usize>>) {
+        let mut label = vec![0u32; self.on.len()];
+        let mut list: Vec<Vec<usize>> = Vec::new();
+        for s in 0..self.on.len() {
+            if !self.on[s] || label[s] != 0 {
+                continue;
+            }
+            let id = list.len() as u32 + 1;
+            label[s] = id;
+            let mut own = vec![s];
+            let mut next = 0;
+            while next < own.len() {
+                for i in self.round(own[next]) {
+                    if self.on[i] && label[i] == 0 {
+                        label[i] = id;
+                        own.push(i);
+                    }
+                }
+                next += 1;
+            }
+            list.push(own);
+        }
+        (label, list)
+    }
+
+    /// A line between two pixels, no gap at its corners.
+    fn link(&mut self, a: usize, b: usize) {
+        let w = self.w as i64;
+        let (a, b) = (a as i64, b as i64);
+        let (x, y) = (a % w, a / w);
+        let (dx, dy) = (b % w - x, b / w - y);
+        let n = dx.abs().max(dy.abs()).max(1);
+        for i in 0..=n {
+            let k = (y + (dy * i + dy.signum() * n / 2) / n) * w
+                + x
+                + (dx * i + dx.signum() * n / 2) / n;
+            self.on[k as usize] = true;
+        }
+    }
+}
+
+pub(crate) fn lines(fit: &Fit, field: &Field, fine: f64, wider: i32) -> Found {
+    let mut out = at_level(fit, field, fine, DARK[0] * 0.8f64.powi(wider));
+    if out.loops.is_empty() {
+        out = at_level(fit, field, fine, DARK[1] * 0.8f64.powi(wider));
+    }
+    out
+}
+
+fn at_level(fit: &Fit, field: &Field, fine: f64, level: f64) -> Found {
+    let (w, h, step) = (field.w, field.h, field.step);
+    let place = |k: usize| -> P2 {
+        [
+            field.lo[0] + ((k % w) as f64 + 0.5) * step,
+            field.lo[1] + ((k / w) as f64 + 0.5) * step,
+        ]
+    };
+    let paper = on_paper(fit, field);
+    let near = Plane {
+        w,
+        h,
+        v: (0..w * h)
+            .map(|k| if paper[k] { field.off[k].max(0.0) } else { 0.0 })
+            .collect(),
+    }
+    .mean((5.0 / step) as usize);
+    let dark: Vec<f32> = (0..w * h)
+        .map(|k| {
+            let is = paper[k] && f64::from(field.off[k] - near.v[k]) > level;
+            f32::from(u8::from(is))
+        })
+        .collect();
+    let grown = Plane { w, h, v: dark }.mean((TORN / 2.0 / step).ceil().max(1.0) as usize);
+    let ink: Vec<bool> = (0..w * h)
+        .map(|k| {
+            let (x, y) = (k % w, k / w);
+            grown.v[k] > 1e-4 && x > 1 && y > 1 && x + 2 < w && y + 2 < h
+        })
+        .collect();
+    let deep = distance(w, h, |k| !ink[k]);
+    let mut thin = Thin::of(w, ink);
+
+    // Half the width of the strokes, grown as they are here.
+    let mut half: Vec<u16> = (0..w * h)
+        .filter(|k| thin.on[*k])
+        .map(|k| deep[k])
+        .collect();
+    if half.is_empty() {
+        return Found {
+            loops: Vec::new(),
+            level,
+            fine,
+            open: Vec::new(),
+        };
+    }
+    half.sort_unstable();
+    let half = f64::from(half[half.len() / 2]) / 3.0 * step;
+
+    let gaps = join(&mut thin, step, half, &place);
+    let rings = thin.rings();
+    let (label, strokes) = thin.strokes();
+
+    // Strokes that go round nothing, and long tails: along the longest way from an end.
+    let printed = |own: &[usize]| own.iter().all(|k| on_words(fit, place(*k)));
+    let mut tails: Vec<Vec<usize>> = vec![Vec::new(); strokes.len()];
+    for end in (0..w * h).filter(|k| thin.is_end(*k)) {
+        let (tail, _) = thin.tail(end, w + h);
+        let own = &mut tails[label[end] as usize - 1];
+        if tail.len() > own.len() {
+            *own = tail;
+        }
+    }
+    let mut open = Vec::new();
+    for (own, tail) in strokes.iter().zip(&tails) {
+        let goes_round = own.iter().any(|k| rings.on[*k]);
+        let wide = reach(own, w) as f64 * step;
+        let long = tail.len() as f64 * step;
+        if (long >= SLIP || !goes_round && wide > SLIP * 1.5) && !printed(own) {
+            open.push(tail.iter().map(|k| place(*k)).collect());
+        }
+    }
+
+    let mut found: Vec<(Vec<P2>, f64)> = rings
+        .strokes()
+        .1
+        .iter()
+        .flat_map(|own| outside(own, w, step, field.lo))
+        .map(|ring| {
+            let ring: Vec<P2> = walk(&ring)
+                .iter()
+                // The border goes along the outside of the pixels, half a one off their middle.
+                .map(|(p, out)| [p[0] - out[0] * step / 2.0, p[1] - out[1] * step / 2.0])
+                .collect();
+            let ring = pointed(ring, half);
+            let a = area(&ring).abs();
+            (ring, a)
+        })
+        .filter(|r| r.1 > LEAST && r.0.len() > 20)
+        .collect();
+    found.sort_by(|a, b| b.1.total_cmp(&a.1));
+
+    let loops = found
+        .iter()
+        .enumerate()
+        .map(|(i, (ring, _))| {
+            // Inside another line it is a hole, inside two of them a part again.
+            let depth = found[..i].iter().filter(|o| within(ring[0], &o.0)).count();
+            let weak = gaps
+                .iter()
+                .filter(|g| ring.iter().any(|p| dist2(*p, g.mid) < 1.0))
+                .copied()
+                .collect();
+            Loop {
+                pts: ring.clone(),
+                hole: depth % 2 == 1,
+                weak,
+            }
+        })
+        .collect();
+    Found {
+        loops,
+        level,
+        fine,
+        open,
+    }
+}
+
+/// Where on the table strokes are looked for: on the sheets, not on their marks.
+fn on_paper(fit: &Fit, field: &Field) -> Vec<bool> {
+    let (w, h, step) = (field.w, field.h, field.step);
+    let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for s in &fit.sheets {
+        for c in [
+            [0.0, 0.0],
+            [sheet::WIDTH, 0.0],
+            [sheet::WIDTH, sheet::HEIGHT],
+            [0.0, sheet::HEIGHT],
+        ] {
+            let q = fit.put(&s.1, c);
+            for i in 0..2 {
+                lo[i] = lo[i].min(q[i] - RIM);
+                hi[i] = hi[i].max(q[i] + RIM);
+            }
+        }
+    }
+    let mut out: Vec<bool> = (0..w * h)
+        .map(|k| {
+            let p = [
+                field.lo[0] + ((k % w) as f64 + 0.5) * step,
+                field.lo[1] + ((k / w) as f64 + 0.5) * step,
+            ];
+            field.off[k] >= 0.0 && (0..2).all(|i| p[i] > lo[i] && p[i] < hi[i])
+        })
+        .collect();
+    for s in &fit.sheets {
+        for i in 0..sheet::MARKS {
+            let c = sheet::place(i).map(|v| v + sheet::MARK / 2.0);
+            let m = fit.put(&s.1, c);
+            let far = sheet::MARK;
+            let cell =
+                |v: f64, i: usize, n: usize| (((v - field.lo[i]) / step).max(0.0) as usize).min(n);
+            for y in cell(m[1] - far, 1, h)..cell(m[1] + far, 1, h) {
+                for x in cell(m[0] - far, 0, w)..cell(m[0] + far, 0, w) {
+                    let p = [
+                        field.lo[0] + (x as f64 + 0.5) * step,
+                        field.lo[1] + (y as f64 + 0.5) * step,
+                    ];
+                    let q = on_sheet(fit, &s.1, p);
+                    if (0..2).all(|i| (q[i] - c[i]).abs() < sheet::MARK / 2.0 + 1.0) {
+                        out[y * w + x] = false;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// A place on the table in the directions of a sheet.
+fn on_sheet(fit: &Fit, at: &[f64; 3], p: P2) -> P2 {
+    let (sin, cos) = at[2].sin_cos();
+    let d = [p[0] - at[0], p[1] - at[1]];
+    [
+        (d[0] * cos + d[1] * sin) / fit.scale,
+        (-d[0] * sin + d[1] * cos) / fit.scale,
+    ]
+}
+
+/// Whether a place lies where the sheet's own words are printed (ui/src/lib/photo/print.ts).
+fn on_words(fit: &Fit, p: P2) -> bool {
+    fit.sheets.iter().any(|s| {
+        let q = on_sheet(fit, &s.1, p);
+        let side = (q[0] - sheet::WIDTH / 2.0).abs() - sheet::WIDTH / 8.6;
+        (3.0..14.0).contains(&q[1]) && side.abs() < (sheet::WIDTH - sheet::MARK) / 8.0
+    })
+}
+
+/// The longer side of the box around these pixels.
+fn reach(own: &[usize], w: usize) -> usize {
+    let span = |v: &dyn Fn(usize) -> usize| {
+        let (lo, hi) = own
+            .iter()
+            .fold((usize::MAX, 0), |b, k| (b.0.min(v(*k)), b.1.max(v(*k))));
+        hi - lo
+    };
+    span(&|k| k % w).max(span(&|k| k / w))
+}
+
+/// Joins the ends of strokes that go round nothing yet. Returns the gaps worth a look.
+fn join(thin: &mut Thin, step: f64, half: f64, place: &dyn Fn(usize) -> P2) -> Vec<Weak> {
+    struct End {
+        k: usize,
+        at: P2,
+        /// The way the pen went on.
+        way: P2,
+        of: u32,
+    }
+    let rings = thin.rings();
+    let (label, strokes) = thin.strokes();
+    let done: Vec<bool> = strokes
+        .iter()
+        .map(|own| own.iter().any(|k| rings.on[*k]))
+        .collect();
+    let ends: Vec<End> = (0..thin.on.len())
+        .filter(|k| thin.is_end(*k) && !done[label[*k] as usize - 1])
+        .filter_map(|k| {
+            let (tail, forks) = thin.tail(k, (3.0 / step) as usize);
+            // A short tail past a corner is no end.
+            if forks {
+                return None;
+            }
+            let (at, from) = (place(k), place(tail[tail.len() - 1]));
+            let l = dist2(at, from).sqrt();
+            // As short as a dot.
+            (l > 0.8).then(|| End {
+                k,
+                at,
+                way: sub(at, from).map(|v| v / l),
+                of: label[k],
+            })
+        })
+        .collect();
+    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    for (i, a) in ends.iter().enumerate() {
+        for (j, b) in ends.iter().enumerate().skip(i + 1) {
+            let v = sub(b.at, a.at);
+            let d = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            // A short stroke does not close on itself.
+            if d > GAP
+                || a.of == b.of
+                    && reach(&strokes[a.of as usize - 1], thin.w) as f64 * step < 2.0 * d
+            {
+                continue;
+            }
+            let ahead = |way: P2, s: f64| (way[0] * v[0] + way[1] * v[1]) * s / d.max(1e-9);
+            let worst = ahead(a.way, 1.0).min(ahead(b.way, -1.0));
+            if d < PAST || worst > 0.2 {
+                pairs.push((d * (1.6 - 0.6 * worst), i, j));
+            }
+        }
+    }
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut taken = vec![false; ends.len()];
+    let mut out = Vec::new();
+    for (_, i, j) in pairs {
+        if taken[i] || taken[j] {
+            continue;
+        }
+        (taken[i], taken[j]) = (true, true);
+        let (a, b) = (&ends[i], &ends[j]);
+        thin.link(a.k, b.k);
+        // The middle ends about half a stroke before the ink does.
+        let len = dist2(a.at, b.at).sqrt() - 2.0 * (half - TORN / 2.0).max(0.0);
+        if len > STILL {
+            out.push(Weak {
+                from: a.at,
+                to: b.at,
+                mid: [(a.at[0] + b.at[0]) / 2.0, (a.at[1] + b.at[1]) / 2.0],
+                len,
+                covered: false,
+            });
+        }
+    }
+    out
+}
+
+/// The outside of a stroke that goes round: its border on the table, counter-clockwise. Rings that
+/// only a single line holds together are taken one by one.
+fn outside(own: &[usize], w: usize, step: f64, lo: P2) -> Vec<Vec<P2>> {
+    let fold = |v: &dyn Fn(usize) -> usize| {
+        own.iter()
+            .fold((usize::MAX, 0), |b, k| (b.0.min(v(*k)), b.1.max(v(*k))))
+    };
+    let ((x0, x1), (y0, y1)) = (fold(&|k| k % w), fold(&|k| k / w));
+    let (bw, bh) = (x1 - x0 + 5, y1 - y0 + 5);
+    let mut on = vec![false; bw * bh];
+    for k in own {
+        on[(k / w - y0 + 2) * bw + k % w - x0 + 2] = true;
+    }
+    // What the paper around it does not reach is inside.
+    let ground = areas(bw, bh, |k| !on[k]);
+    let full: Vec<bool> = ground.label.iter().map(|l| *l != ground.label[0]).collect();
+    let near = |v: &[bool], k: usize, all: bool| {
+        let (x, y) = (k % bw, k / bw);
+        if x == 0 || y == 0 || x + 1 == bw || y + 1 == bh {
+            return false;
+        }
+        let mut n = (y - 1..=y + 1).flat_map(|y| (x - 1..=x + 1).map(move |x| y * bw + x));
+        if all {
+            n.all(|i| v[i])
+        } else {
+            n.any(|i| v[i])
+        }
+    };
+    let core: Vec<bool> = (0..bw * bh).map(|k| near(&full, k, true)).collect();
+    let body: Vec<bool> = (0..bw * bh).map(|k| near(&core, k, false)).collect();
+    let list = areas(bw, bh, |k| body[k]);
+    (0..list.list.len())
+        .filter_map(|i| {
+            let a = list.list[i];
+            let inside = |x: i64, y: i64| {
+                x >= 0
+                    && y >= 0
+                    && x < bw as i64
+                    && y < bh as i64
+                    && list.label[y as usize * bw + x as usize] == i as u32 + 1
+            };
+            let x = (a.x0..=a.x1).find(|x| inside(*x as i64, a.y0 as i64))?;
+            Some(
+                border(inside, (x as i64, a.y0 as i64))
+                    .iter()
+                    .map(|p| {
+                        [
+                            lo[0] + (p.0 as f64 + x0 as f64 - 2.0) * step,
+                            lo[1] + (p.1 as f64 + y0 as f64 - 2.0) * step,
+                        ]
+                    })
+                    .collect(),
+            )
+        })
+        .collect()
+}
+
+/// Gives sharp corners their point back: before two strokes meet there they run into one, and
+/// thinned that is short of the corner. Both sides are carried on, as bowed as they are, to where
+/// they cross.
+fn pointed(ring: Vec<P2>, half: f64) -> Vec<P2> {
+    let n = ring.len();
+    let round: f64 = (0..n)
+        .map(|i| dist2(ring[i], ring[(i + 1) % n]).sqrt())
+        .sum();
+    let step = round / n as f64;
+    // As far as the strokes touch each other, and how far the way is looked at.
+    let (near, far) = (2.2 * half, 2.2 * half + 5.0);
+    if round < 6.0 * far {
+        return ring;
+    }
+    let go =
+        |i: usize, l: f64| (i as i64 + (l / step).round() as i64).rem_euclid(n as i64) as usize;
+    let turn = |i: usize| {
+        let (u, v) = (
+            sub(ring[i], ring[go(i, -far)]),
+            sub(ring[go(i, far)], ring[i]),
+        );
+        cross(u, v).atan2(u[0] * v[0] + u[1] * v[1]).abs()
+    };
+    let turns: Vec<f64> = (0..n).map(turn).collect();
+    let reach = (far / step) as usize;
+    let mut out: Vec<(usize, usize, Vec<P2>)> = Vec::new();
+    for i in 0..n {
+        let most = (0..=2 * reach).all(|k| {
+            let j = (i + n + k - reach) % n;
+            turns[j] < turns[i] || turns[j] <= turns[i] && k >= reach
+        });
+        if turns[i] < 0.85 || !most {
+            continue;
+        }
+        // From a place clear of the corner back towards it: a line, or a bow through three places.
+        let side = |s: f64| {
+            let mean = |l: f64| {
+                let c = go(i, s * l);
+                let m = (0.6 / step) as usize;
+                let sum = (0..=2 * m).fold([0.0; 2], |a, k| {
+                    let p = ring[(c + n + k - m) % n];
+                    [a[0] + p[0], a[1] + p[1]]
+                });
+                sum.map(|v| v / (2 * m + 1) as f64)
+            };
+            let [a, b, c] = [0.0, 0.5, 1.0].map(|f| mean(near + f * (far - near)));
+            let (u, v, w) = (sub(a, b), sub(b, c), sub(a, c));
+            let l = dist2(a, c).sqrt().max(1e-9);
+            let k = 2.0 * cross(v, u) / (dist2(a, b).sqrt() * dist2(b, c).sqrt() * l).max(1e-9);
+            let way = w[1].atan2(w[0]) + k * l / 2.0;
+            let mut at = a;
+            (0..(3.0 * near / 0.1) as usize)
+                .map(|j| {
+                    let here = at;
+                    let t = way + k * 0.1 * (j as f64 + 0.5);
+                    at = [at[0] + 0.1 * t.cos(), at[1] + 0.1 * t.sin()];
+                    here
+                })
+                .collect::<Vec<P2>>()
+        };
+        let (a, b) = (side(-1.0), side(1.0));
+        let crossing = (0..a.len() + b.len()).find_map(|sum| {
+            (sum.saturating_sub(b.len() - 1)..=sum.min(a.len() - 1))
+                .find(|j| dist2(a[*j], b[sum - j]) < 0.0144)
+                .map(|j| (j, sum - j))
+        });
+        let Some((j, k)) = crossing else { continue };
+        let tip = a[j];
+        // A corner rounded on purpose stays round.
+        let open = (std::f64::consts::PI - turns[i]) / 2.0;
+        let most = (half * 0.5 / open.sin().powi(2)).min(5.0 * half);
+        if dist2(tip, ring[i]).sqrt() > most.max(0.5) {
+            continue;
+        }
+        let new = a[..j].iter().chain(b[..=k].iter().rev()).copied().collect();
+        out.push((go(i, -near), go(i, near), new));
+    }
+    if out.is_empty() {
+        return ring;
+    }
+    let mut new = Vec::with_capacity(n);
+    for (at, (_, end, _)) in out.iter().enumerate() {
+        let (start, _, tip) = &out[(at + 1) % out.len()];
+        let mut k = *end;
+        while k != *start {
+            new.push(ring[k]);
+            k = (k + 1) % n;
+        }
+        new.extend(tip);
+    }
+    new
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Strokes 3 wide on a small picture, thinned.
+    fn drawn(strokes: &[[f64; 4]]) -> Thin {
+        let (w, h) = (120, 90);
+        let on = (0..w * h)
+            .map(|k| {
+                let p = [(k % w) as f64, (k / w) as f64];
+                strokes.iter().any(|s| {
+                    let (a, b) = ([s[0], s[1]], [s[2], s[3]]);
+                    let d = sub(b, a);
+                    let t =
+                        ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]);
+                    let t = t.clamp(0.0, 1.0);
+                    dist2(p, [a[0] + d[0] * t, a[1] + d[1] * t]) < 2.6
+                })
+            })
+            .collect();
+        Thin::of(w, on)
+    }
+    const BOX: [[f64; 4]; 4] = [
+        [20.0, 20.0, 100.0, 20.0],
+        [100.0, 20.0, 100.0, 70.0],
+        [100.0, 70.0, 20.0, 70.0],
+        [20.0, 70.0, 20.0, 20.0],
+    ];
+
+    #[test]
+    fn tails_are_left_out_and_what_goes_round_stays() {
+        let mut s = BOX.to_vec();
+        s.push([60.0, 20.0, 60.0, 8.0]);
+        s.push([5.0, 5.0, 10.0, 40.0]);
+        let rings = drawn(&s).rings();
+        assert_eq!(rings.strokes().1.len(), 1);
+        let n = rings.on.iter().filter(|v| **v).count();
+        assert!((240..=262).contains(&n), "{n} pixels");
+        let own = outside(&rings.strokes().1[0], 120, 1.0, [0.0; 2]);
+        assert_eq!(own.len(), 1);
+        assert!((area(&own[0]).abs() - 81.0 * 51.0).abs() < 30.0);
+    }
+
+    #[test]
+    fn ends_that_nearly_meet_are_joined_and_a_gap_is_told() {
+        for (gap, told) in [(1.0, 0), (6.0, 1)] {
+            let mut s = BOX.to_vec();
+            s[0] = [20.0, 20.0, 58.0, 20.0];
+            s.push([62.0 + gap, 20.0, 100.0, 20.0]);
+            let mut t = drawn(&s);
+            assert!(t.rings().strokes().1.is_empty());
+            let gaps = join(&mut t, 1.0, 2.95, &|k| [(k % 120) as f64, (k / 120) as f64]);
+            assert_eq!(t.rings().strokes().1.len(), 1);
+            assert_eq!(gaps.len(), told, "gap {gap}: {gaps:?}");
+        }
+    }
+}

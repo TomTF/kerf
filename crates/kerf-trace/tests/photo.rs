@@ -158,3 +158,45 @@ fn no_sheet_no_part() {
     let gray = vec![128u8; 400 * 300 * 4];
     assert_eq!(Photo::read(&gray, 400, 300, 1.0, None).err(), Some(0));
 }
+
+#[test]
+fn a_line_taken_in_its_middle() {
+    // The pen ran 0.6 mm outside of the part, and inside of its holes.
+    let c = Case {
+        pen: Some((1.2, 0.6, [0.05, 0.05, 0.05])),
+        ..small("")
+    };
+    let p = read(&c, 1.0)
+        .trace(Ask {
+            drawing: true,
+            ..Ask::default()
+        })
+        .unwrap();
+    let Edge::Path { .. } = p.shapes[0].edge else {
+        panic!("no outline")
+    };
+    let line = &p.shapes[0].drawn.as_ref().unwrap().points;
+    let wide = line.iter().map(|q| q[0]).fold(f64::MIN, f64::max)
+        - line.iter().map(|q| q[0]).fold(f64::MAX, f64::min);
+    let holes: Vec<f64> = p
+        .shapes
+        .iter()
+        .filter_map(|s| match s.edge {
+            Edge::Circle { r, .. } if s.hole => Some(2.0 * r),
+            _ => None,
+        })
+        .collect();
+    // It lies a little askew on the sheet, and stays so.
+    let turn = c.part.turn;
+    let own = 161.2 * turn.cos() + 111.2 * turn.sin().abs();
+    assert!(
+        wide < own + 0.3 && wide > 161.2 * turn.cos(),
+        "wide {wide}, {own}"
+    );
+    assert_eq!((holes.len(), p.shapes.len(), p.open.len()), (4, 6, 0));
+    assert!(
+        holes.iter().all(|d| (d - (HOLE - 1.2)).abs() < 0.3),
+        "{holes:?}"
+    );
+    assert!(p.spots.is_empty());
+}

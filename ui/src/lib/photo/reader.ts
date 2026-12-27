@@ -17,6 +17,8 @@ export interface Ask {
   wider: number;
   /** A line drawn round the part instead: how far its middle lies from the part (mm). */
   pen: number | null;
+  /** Drawn by hand: the middle of the line is the edge. */
+  drawing: boolean;
 }
 export type Job =
   | { kind: 'open'; rgba: ArrayBufferLike; width: number; height: number; scale: number; lens: number }

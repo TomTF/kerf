@@ -13,12 +13,13 @@
   let W = $state(0);
   let H = $state(0);
   const box = $derived(boxOf(photo.part!.shapes[0]!.edge));
+  const all = $derived(photo.around);
   /** The picture fills its place, but never at the cost of the part or its sizes. */
   const view = $derived.by(() => {
     const f = photo.flat!;
     const cover = Math.max(W / f.w, H / f.h);
-    const k = Math.min(cover, Math.max(1, W - 130) / (box.maxX - box.minX), Math.max(1, H - 90) / (box.maxY - box.minY));
-    if (!zoom) return { k, x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+    const k = Math.min(cover, Math.max(1, W - 130) / (all.maxX - all.minX), Math.max(1, H - 90) / (all.maxY - all.minY));
+    if (!zoom) return { k, x: (all.minX + all.maxX) / 2, y: (all.minY + all.maxY) / 2 };
     // Large, but only what the picture has: no empty strip beside it.
     const near = Math.max(cover, 9);
     const keep = (v: number, from: number, size: number, room: number) => Math.min(from + size - room / near / 2, Math.max(from + room / near / 2, v));
@@ -50,7 +51,7 @@
   const tags = $derived.by(() => {
     const first = photo.read?.found[0];
     // Seen at an angle, a thick part's holes look like crescents until the thickness is known.
-    if (!first || zoom || photo.open === 'thick') return [];
+    if (!first || zoom || photo.open === 'thick' || photo.open === 'kind') return [];
     const out: { x: number; y: number; text: string; w: number }[] = [];
     const put = (x: number, y: number, text: string, must = false) => {
       const w = text.length * 9 + 18;
@@ -70,10 +71,41 @@
       const i = g.of.find((o) => !photo.off.has(o));
       if (i === undefined) continue;
       const b = boxOf(photo.part!.shapes[i]!.edge);
-      put(X((b.minX + b.maxX) / 2), Y(b.minY) + 24, size(g));
+      const text = size(g);
+      const x = X((b.minX + b.maxX) / 2);
+      const below = Y(b.minY) + 24;
+      if (!photo.line) {
+        put(x, below, text);
+        continue;
+      }
+      // Under it, within it or over it, wherever it covers no line. Else the list alone says it.
+      const y = [below, Y((b.minY + b.maxY) / 2), Y(b.maxY) - 24].find((y) => !covers(x, y, text.length * 9 + 18));
+      if (y !== undefined) put(x, y, text);
     }
     return out;
   });
+  /** Whether a tag there would lie on a line of the drawing. */
+  function covers(x: number, y: number, w: number): boolean {
+    const on = (px: number, py: number) => Math.abs(px - x) < w / 2 + 3 && Math.abs(py - y) < 17;
+    return photo.part!.shapes.some(({ edge: e }) => {
+      if (e.kind === 'circle') {
+        const [dx, dy, r] = [X(e.c[0]) - x, Y(e.c[1]) - y, e.r * view.k];
+        return Math.max(0, Math.abs(dx) - w / 2) < r && Math.max(0, Math.abs(dy) - 14) < r;
+      }
+      return e.segs.some((g) => {
+        const [ax, ay, bx, by] = [X(g.a[0]), Y(g.a[1]), X(g.b[0]), Y(g.b[1])];
+        const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 8) + 1;
+        return Array.from({ length: n + 1 }, (_, i) => i / n).some((f) => {
+          const [px, py] = [ax + f * (bx - ax), ay + f * (by - ay)];
+          if (g.kind === 'line') return on(px, py);
+          // Out from the chord to the bow, which is flat enough for that.
+          const [cx, cy, r] = [X(g.c[0]), Y(g.c[1]), g.r * view.k];
+          const d = Math.hypot(px - cx, py - cy) || 1;
+          return on(cx + ((px - cx) / d) * r, cy + ((py - cy) / d) * r);
+        });
+      });
+    });
+  }
   const cutouts = $derived((photo.read?.found ?? []).slice(1));
   const name = (look: 'circle' | 'slot' | 'rect' | 'free', w: number, h: number) => `${t.one[look]} ${size({ look, w, h })}`;
 </script>
@@ -82,10 +114,13 @@
   {#if photo.flat && W && H}
     {@const f = photo.flat}
     <svg width={W} height={H} role="group" aria-label={t.picture}>
-      <image href={f.url} x={X(f.x)} y={Y(f.y + f.h)} width={f.w * view.k} height={f.h * view.k} preserveAspectRatio="none" />
-      <g class="rim">
-        {#each photo.part!.shapes as s, i (i)}{#if i === 0 || cutouts.some((c) => c.of === i && !photo.off.has(i))}<path d={path(s.edge)} />{/if}{/each}
-      </g>
+      {#if photo.line}<rect class="paper" width={W} height={H} />{/if}
+      <image class:pale={photo.line} href={f.url} x={X(f.x)} y={Y(f.y + f.h)} width={f.w * view.k} height={f.h * view.k} preserveAspectRatio="none" />
+      {#if !photo.line}
+        <g class="rim">
+          {#each photo.part!.shapes as s, i (i)}{#if i === 0 || cutouts.some((c) => c.of === i && !photo.off.has(i))}<path d={path(s.edge)} />{/if}{/each}
+        </g>
+      {/if}
       <path class="line" d={path(photo.part!.shapes[0]!.edge)} />
       {#each cutouts as c (c.of)}
         {@const off = photo.off.has(c.of)}
@@ -100,6 +135,10 @@
           onclick={() => photo.toggle([c.of])}
           onkeydown={(e) => e.key === ' ' && photo.toggle([c.of])}
         />
+      {/each}
+      {#each photo.loose as l, i (i)}
+        <path class="loose" d="M{l.map(xy).join('L')}" />
+        {#each [l[0]!, l[l.length - 1]!] as p, j (j)}<circle class="end" cx={X(p[0])} cy={Y(p[1])} r="6" />{/each}
       {/each}
       {#each tags as g (g.text + g.x)}
         <g class="tag" transform="translate({g.x} {g.y})">
@@ -141,6 +180,13 @@
     fill: none;
     stroke-linejoin: round;
   }
+  /* The line lies on the stroke itself: that is paler, so both are seen. */
+  .paper {
+    fill: var(--photo-rim);
+  }
+  .pale {
+    opacity: 0.45;
+  }
   .rim path {
     stroke: var(--photo-rim);
     stroke-width: 5;
@@ -149,6 +195,13 @@
   .line {
     stroke: var(--photo-line);
     stroke-width: 2.5;
+    pointer-events: none;
+  }
+  .loose,
+  .end {
+    fill: none;
+    stroke: var(--photo-ask);
+    stroke-width: 3;
     pointer-events: none;
   }
   .hole {

@@ -17,6 +17,22 @@ const PLATE = [box(0, 0, 160, 110), round(20, 20, 14), round(140, 90, 14)];
 /** The line of a pen round the plate, seen as a thin part: outer edge, and inside it as a hole. */
 const LINE = [box(-1, -1, 161, 111), box(0, 0, 160, 110)];
 
+/** The same drawn by hand, as it comes from the reader; `shake` in mm. */
+const hand = (edges: Edge[], shake = 0): Part => {
+  const p = part(edges);
+  const wave = (i: number) => shake * Math.sin(i / 9);
+  const points = (e: Edge): Pair[] =>
+    e.kind === 'circle'
+      ? Array.from({ length: 80 }, (_, i): Pair => [e.c[0] + (e.r + wave(i) / 4) * Math.cos(i / 12.732), e.c[1] + (e.r + wave(i) / 4) * Math.sin(i / 12.732)])
+      : e.segs.flatMap((s) => {
+          const [dx, dy] = [s.b[0] - s.a[0], s.b[1] - s.a[1]];
+          const l = Math.hypot(dx, dy);
+          const n = Math.round(l * 3);
+          return Array.from({ length: n }, (_, i): Pair => [s.a[0] + (dx * i) / n - (dy / l) * wave(i), s.a[1] + (dy * i) / n + (dx / l) * wave(i)]);
+        });
+  return { ...p, shapes: p.shapes.map((s) => ({ ...s, drawn: { points: points(s.edge), calm: s.edge } })) };
+};
+
 const FOUND: Found = { ok: true, marks: 14, sheets: 1, uneven: 0.1 };
 const settled = () => new Promise((r) => setTimeout(r, 0));
 /** Answers with what `trace` gives for what is asked. */
@@ -66,20 +82,49 @@ describe('a photo of a part', () => {
 
   it('sees by itself that it is the line of a pen, and needs no thickness then', async () => {
     expect([drawn(part(LINE)), drawn(part(PLATE)), drawn(part([box(0, 0, 200, 8)]))]).toEqual([true, false, false]);
-    const { p } = made((a) => part(a.pen === null ? LINE : PLATE));
+    const { p, asked } = made((a) => (a.drawing ? hand(PLATE) : part(a.pen === null ? LINE : PLATE)));
     await p.take(PHOTO);
-    expect([p.pen, p.seen, p.open, p.width]).toEqual(['ballpoint', true, null, 160]);
+    // Straight sides and right angles: a part may have lain there. Kerf asks.
+    expect([p.kind, p.open, p.use()]).toEqual([null, 'kind', false]);
+    await p.setKind('round');
+    expect([p.kind, p.pen, p.open, p.width, asked.at(-1)!.pen]).toEqual(['round', 'ballpoint', null, 160, PENS.ballpoint]);
     await p.setPen('felt');
-    expect(p.pen).toBe('felt');
+    expect([p.pen, asked.at(-1)!.pen]).toEqual(['felt', PENS.felt]);
+  });
+
+  it('a drawing is told from it by its shake; its sizes are nothing to check', async () => {
+    const { p, asked } = made((a) => (a.drawing ? hand(PLATE, 0.5) : a.pen === null ? part(LINE) : null));
+    await p.take(PHOTO);
+    expect([p.kind, p.open, p.width]).toEqual(['drawing', null, 160]);
+    // Not to be had: all stays.
+    await p.setKind('round');
+    expect([p.kind, asked.at(-1)!.drawing]).toEqual(['drawing', true]);
+    p.measure(200);
+    expect([p.width, p.half, p.read!.found[1]!.w]).toEqual([200, true, 17.5]);
+    p.measure(100.3);
+    expect([p.width, p.half]).toEqual([100.3, true]);
+    p.measure(200);
+    expect(p.use()).toBe(true);
+    expect(unchecked(sketch.s)).toEqual([]);
+  });
+
+  it('a gap that was closed is looked at once, each by itself', async () => {
+    const { p } = made((a) => (a.drawing ? { ...hand(PLATE, 0.5), spots: [{ shape: 0, at: [80, 0], len: 5 }, { shape: 0, at: [90, 0], len: 4 }], open: [[[10, 130], [60, 131]]] } : part(LINE)));
+    await p.take(PHOTO);
+    expect([p.open, p.left.length, p.loose.length]).toEqual(['spots', 2, 1]);
+    p.pass(p.left[0]!);
+    expect(p.left).toHaveLength(1);
+    p.pass(p.left[0]!);
+    expect(p.open).toBe(null);
   });
 
   it('a narrow part without a line in the photo stays a part', async () => {
-    const { p, asked } = made((a) => (a.pen === null ? part([box(0, 0, 200, 2)]) : null));
+    const { p, asked } = made((a) => (a.drawing ? null : part([box(0, 0, 200, 2)])));
     await p.take(PHOTO);
-    expect([p.phase, p.pen]).toEqual(['part', null]);
+    expect([p.phase, p.kind]).toEqual(['part', 'part']);
     // The reader holds the part again, not the search for a line.
-    expect(asked.at(-1)!.pen).toBe(null);
-    expect(asked.some((a) => a.pen === PENS.ballpoint)).toBe(true);
+    expect(asked.at(-1)!.drawing).toBe(false);
+    expect(asked.some((a) => a.drawing)).toBe(true);
   });
 
   it('one size measured on the part corrects all, and stays right when the thickness changes', async () => {

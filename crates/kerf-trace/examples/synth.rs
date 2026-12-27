@@ -145,7 +145,7 @@ fn main() {
                 Ask {
                     thick: if c.pen.is_some() { 0.0 } else { c.thick },
                     pen: c.pen.map(|p| p.1),
-                    wider: 0,
+                    ..Ask::default()
                 },
             ) else {
                 let _ = writeln!(said, "{}: nichts gefunden", c.name);

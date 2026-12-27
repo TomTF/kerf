@@ -12,6 +12,7 @@ import type { Sketch } from '../sketch/model';
 import { sketch } from '../sketch/sketch.svelte';
 import { pictureOf, readPixels, type Pixels } from './read';
 import { beside, type Ask, type Found, type Reader } from './reader';
+import { guided, smoothed, stepped } from './smooth';
 import { boxOf, extent, FINE, groups, HALF, planOf, reading, sketchOf, type Edge, type Look, type Part } from './shapes';
 
 /** The printed sheet across, outside at its marks (mm). */
@@ -24,6 +25,8 @@ const KEY = 'kerf.photosheet';
 /** Half the line of each pen (mm): so far its middle lies from the part. */
 export const PENS = { pencil: 0.4, ballpoint: 0.6, felt: 1.2 } as const;
 export type Pen = keyof typeof PENS;
+/** What the photo shows: a part, the line of a pen round one, or something drawn. */
+export type Kind = 'part' | 'round' | 'drawing';
 
 /** Most places shown as unsure at once. */
 const MOST = 8;
@@ -48,6 +51,7 @@ export interface Unsure {
   size: number;
 }
 const keyOf = (u: Unsure) => `${u.hole} ${u.x} ${u.y}`;
+const placeOf = (u: Unsure) => `${u.at}`;
 
 export interface Flat {
   url: string;
@@ -95,6 +99,15 @@ export function unsure(part: Part, off: ReadonlySet<number>, also: readonly numb
   return out.slice(0, MOST);
 }
 
+/** The places where a line of a drawing was open, all of them: each is one of its own. */
+export function gaps(part: Part, off: ReadonlySet<number>): Unsure[] {
+  const box = boxOf(part.shapes[0]!.edge);
+  return part.spots.filter((s) => !off.has(s.shape)).map((s) => {
+    const [u, v] = [(s.at[0] - box.minX) / (box.maxX - box.minX), (s.at[1] - box.minY) / (box.maxY - box.minY)];
+    return { shape: s.shape, hole: s.shape > 0, x: third(u), y: third(v), at: s.at, size: s.len };
+  });
+}
+
 /** Nothing narrower than this on average is a part to be cut (mm): it is a line drawn round one. */
 const LINE = 3;
 export function drawn(part: Part): boolean {
@@ -131,17 +144,20 @@ export class PhotoPart {
   /** The photo as it came, while there is no part to show. */
   raw = $state.raw<string | null>(null);
   found = $state.raw<Found | null>(null);
-  part = $state.raw<Part | null>(null);
+  /** As the reader traced it. */
+  traced = $state.raw<Part | null>(null);
+  /** What the photo shows; null: a line, and only the operator knows whether a part lay there. */
+  kind = $state<Kind | null>('part');
   flat = $state.raw<Flat | null>(null);
   /** Traced anew after a change. */
   busy = $state(false);
   thick = $state<number | null>(null);
   wider = $state(0);
-  pen = $state<Pen | null>(null);
-  /** Kerf saw by itself that it is a line. */
-  seen = $state(false);
+  /** Drawn round the part with it. */
+  pen = $state<Pen>('ballpoint');
   /** Cutouts left out. */
   off = $state.raw<ReadonlySet<number>>(new Set());
+  /** "Auf halbe mm runden", of a drawing "Glätten". */
   half = $state(true);
   /** All sizes times this: one was measured on the part, and is another. */
   factor = $state(1);
@@ -151,17 +167,34 @@ export class PhotoPart {
   mending = $state(false);
   #passed = $state.raw<ReadonlySet<string>>(new Set());
 
-  step = $derived(this.half ? HALF : FINE);
+  /** The width asked for a drawing is finer than half a mm: then all of it is. */
+  #odd = $state(false);
+  /** A line taken in its middle: a drawing, or not yet said what. */
+  line = $derived(this.kind === 'drawing' || this.kind === null);
+  step = $derived(this.half && !(this.line && this.#odd) ? HALF : FINE);
+  #meant = $derived(this.traced && this.line && this.half ? smoothed(this.traced) : this.traced);
+  part = $derived(this.#meant && this.line && this.half ? stepped(this.#meant, this.factor, this.step) : this.#meant);
   read = $derived(this.part ? reading(this.part, this.factor, this.step) : null);
   /** As measured, for "gemessen 160,1 × 109,9". */
   fine = $derived(this.part ? reading(this.part, this.factor, FINE) : null);
   groups = $derived(this.read ? groups(this.read.found) : []);
-  spots = $derived(this.part ? unsure(this.part, this.off, odd(this.part, this.read!.found)) : []);
-  left = $derived(this.spots.filter((s) => !this.#passed.has(keyOf(s))));
+  spots = $derived(!this.part || this.kind === null ? [] : this.line ? gaps(this.part, this.off) : unsure(this.part, this.off, odd(this.part, this.read!.found)));
+  left = $derived(this.spots.filter((s) => !this.passed(s)));
+  /** Lines of a drawing that go round nothing: not in the sketch. */
+  loose = $derived(this.kind === 'drawing' ? (this.part?.open ?? []) : []);
+  /** What the picture has to show: the outline, and every line that goes round nothing. */
+  around = $derived.by(() => {
+    const b = boxOf(this.traced!.shapes[0]!.edge);
+    for (const [x, y] of this.line ? (this.traced!.open ?? []).flat() : []) {
+      [b.minX, b.maxX] = [Math.min(b.minX, x), Math.max(b.maxX, x)];
+      [b.minY, b.maxY] = [Math.min(b.minY, y), Math.max(b.maxY, y)];
+    }
+    return b;
+  });
   shadow = $derived((this.part?.guessed ?? 0) > SHADOW);
   wavy = $derived((this.found?.uneven ?? 0) > WAVY);
   /** What is still to do before the sketch. */
-  open = $derived<'thick' | 'spots' | null>(this.thick === null && !this.pen ? 'thick' : this.left.length ? 'spots' : null);
+  open = $derived<'kind' | 'thick' | 'spots' | null>(this.kind === null ? 'kind' : this.thick === null && this.kind === 'part' ? 'thick' : this.left.length ? 'spots' : null);
 
   /** Zeichnen › Foto is on the screen. */
   #watched = false;
@@ -231,10 +264,13 @@ export class PhotoPart {
   }
 
   passed(s: Unsure): boolean {
-    return this.#passed.has(keyOf(s));
+    return this.#passed.has(this.#name(s));
   }
   pass(s: Unsure) {
-    this.#passed = new Set([...this.#passed, keyOf(s)]);
+    this.#passed = new Set([...this.#passed, this.#name(s)]);
+  }
+  #name(s: Unsure): string {
+    return this.kind === 'drawing' ? placeOf(s) : keyOf(s);
   }
 
   /** Looks for sheet and part in a photo; the part before goes. */
@@ -266,15 +302,15 @@ export class PhotoPart {
       let part = await this.#reader.trace(this.#ask());
       if (!still()) return;
       if (!part || drawn(part)) {
-        const line = await this.#reader.trace({ ...this.#ask(), pen: PENS.ballpoint });
+        const line = await this.#reader.trace({ ...this.#ask(), drawing: true });
         if (!still()) return;
         // What the reader holds is what it traced last.
-        if (line) [part, this.pen, this.seen] = [line, 'ballpoint', true];
+        if (line?.shapes.length) [part, this.kind] = [line, guided(line) ? null : 'drawing'];
         else if (part) part = await this.#reader.trace(this.#ask());
         if (!still()) return;
       }
       if (!part?.shapes.length) return fail('part');
-      this.part = part;
+      this.traced = part;
       await this.#look(still);
       if (still()) this.phase = 'part';
     } catch {
@@ -283,12 +319,12 @@ export class PhotoPart {
   }
 
   #ask(): Ask {
-    return { thick: this.pen ? 0 : (this.thick ?? 0) / this.#late, wider: this.wider, pen: this.pen && PENS[this.pen] / this.#late };
+    return { thick: this.kind === 'part' ? (this.thick ?? 0) / this.#late : 0, wider: this.wider, pen: this.kind === 'round' ? PENS[this.pen] / this.#late : null, drawing: this.line };
   }
 
   /** The picture from straight above, around the part. */
   async #look(still: () => boolean) {
-    const b = boxOf(this.part!.shapes[0]!.edge);
+    const b = this.around;
     let [w, h] = [b.maxX - b.minX + 2 * ROOM, b.maxY - b.minY + 2 * ROOM];
     // As wide as the place it is shown in, so it fills it.
     [w, h] = [Math.max(w, h * 1.4), Math.max(h, w / 1.4)];
@@ -301,7 +337,7 @@ export class PhotoPart {
 
   /** Traces it anew after a change of what to look for. False: nothing found that way, all stays. */
   async #again(change: () => void): Promise<boolean> {
-    const before = { thick: this.thick, wider: this.wider, pen: this.pen };
+    const before = { thick: this.thick, wider: this.wider, pen: this.pen, kind: this.kind };
     const old = this.part;
     if (!old) return false;
     change();
@@ -315,7 +351,7 @@ export class PhotoPart {
       // What was left out stays so, wherever it stands in the list now.
       const gone = [...this.off].map((i) => mid(old.shapes[i]!.edge));
       this.off = new Set(part.shapes.flatMap((s, i) => (i > 0 && gone.some((g) => Math.hypot(g.x - mid(s.edge).x, g.y - mid(s.edge).y) < 4) ? [i] : [])));
-      this.part = part;
+      this.traced = part;
       await this.#look(still);
       return true;
     } catch {
@@ -344,14 +380,25 @@ export class PhotoPart {
     this.#passed = new Set();
     this.#refit(across);
   }
-  async setPen(pen: Pen | null) {
-    if (pen === this.pen) return;
-    const had = this.pen;
-    if (!(await this.#again(() => (this.pen = pen)))) {
-      notice.show(pen ? m().photo.noLine : m().photo.noPart, null, 'warn');
+  async setPen(pen: Pen) {
+    if (pen !== this.pen) await this.#again(() => (this.pen = pen));
+  }
+  async setKind(kind: Kind) {
+    if (kind === this.kind) return;
+    // Told what it is, it stays as traced.
+    if (kind === 'drawing' && this.line) {
+      this.kind = kind;
       return;
     }
-    if (!pen !== !had) this.seen = false;
+    // A size measured on a part is none asked for, and the other way round.
+    const line = this.line;
+    if (!(await this.#again(() => ([this.kind, this.wider] = [kind, 0])))) {
+      notice.show(kind === 'part' ? m().photo.noPart : m().photo.noLine, null, 'warn');
+      return;
+    }
+    this.#passed = new Set();
+    if (line === this.line) return;
+    [this.firm, this.factor, this.half, this.#odd] = [false, this.#late, true, false];
   }
 
   /** Overall width as it goes into the sketch (mm); of a round part its diameter. */
@@ -366,11 +413,13 @@ export class PhotoPart {
   /** "Ist anders": every size in the same ratio. */
   measure(mm: number) {
     if (!this.part) return;
-    const b = boxOf(this.part.shapes[0]!.edge);
+    const b = boxOf(this.#meant!.shapes[0]!.edge);
     this.factor = mm / (b.maxX - b.minX);
     this.firm = true;
     // Rounded to half mm it would no longer be the size measured.
-    if (Math.abs(mm / HALF - Math.round(mm / HALF)) > 1e-6) this.half = false;
+    const odd = Math.abs(mm / HALF - Math.round(mm / HALF)) > 1e-6;
+    if (this.line) this.#odd = odd;
+    else if (odd) this.half = false;
   }
 
   toggle(of: number[]) {
@@ -384,8 +433,10 @@ export class PhotoPart {
     this.waiting = null;
     this.#reader.close();
     this.phase = 'start';
-    this.why = this.raw = this.found = this.part = this.flat = this.thick = this.pen = null;
-    this.large = this.busy = this.seen = this.firm = this.mending = false;
+    this.why = this.raw = this.found = this.traced = this.flat = this.thick = null;
+    this.kind = 'part';
+    this.pen = 'ballpoint';
+    this.large = this.busy = this.firm = this.mending = this.#odd = false;
     this.wider = 0;
     this.factor = this.#late = 1;
     this.half = true;
@@ -399,7 +450,7 @@ export class PhotoPart {
     for (const step of [this.step, FINE]) {
       const r = step === this.step ? this.read : this.fine!;
       try {
-        const s = sketchOf(planOf(r.found, this.off, step), this.firm ? 'w' : null);
+        const s = sketchOf(planOf(r.found, this.off, step), this.kind === 'drawing' ? 'all' : this.firm ? 'w' : null);
         if (solve(s).ok) return s;
       } catch {
         // Tried finer, then given up.

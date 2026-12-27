@@ -13,9 +13,11 @@ export type Seg = { kind: 'line'; a: Pair; b: Pair } | { kind: 'arc'; a: Pair; b
 export type Edge = { kind: 'circle'; c: Pair; r: number } | { kind: 'path'; segs: Seg[] };
 /** As `Part` in crates/kerf-trace/src/photo.rs: mm, the lower left of the largest outline at 0, 0. */
 export interface Part {
-  shapes: { hole: boolean; edge: Edge }[];
+  shapes: { hole: boolean; edge: Edge; /** Of a line drawn by hand: its points, and its edge without the shake. */ drawn?: { points: Pair[]; calm: Edge } }[];
   spots: { shape: number; at: Pair; len: number }[];
   guessed: number;
+  /** Lines drawn by hand that go round nothing, and are left out. */
+  open?: Pair[][];
   lo: Pair;
   hi: Pair;
 }
@@ -23,6 +25,7 @@ export interface Part {
 /** Steps sizes are rounded to (mm): "Auf halbe mm runden", or as fine as the photo tells. */
 export const HALF = 0.5;
 export const FINE = 0.1;
+const EXACT = 0.01;
 
 /** A side this close to level or upright is meant so (radians); a short one shows it less well. */
 const LEVEL = (1.5 * Math.PI) / 180;
@@ -107,7 +110,8 @@ export function cornersOf(segs: Seg[], k = 1, step = HALF): Corner[] {
   const free = raw.some((s, i) => s.kind === 'arc' && !smooth[i]);
   // Beside an arc nothing is rounded coarsely: it would no longer meet its neighbours. Nor where all lies askew.
   const askew = raw.every((s) => s.kind !== 'line' || straighten(s, step) === s);
-  const fine = free || askew ? FINE : step;
+  // All bows: its sizes are those across, and stay as exact as they came.
+  const fine = free && askew ? EXACT : free || askew ? FINE : step;
   const ss = raw.map((s) => (s.kind === 'line' ? straighten(s, fine) : s));
   const out: Corner[] = [];
   const bulge = (s: Line | Arc) => (s.kind === 'arc' ? Math.tan(s.sweep / 4) : 0);
@@ -363,9 +367,10 @@ const patternKeys = (p: Pattern): NonNullable<Pattern['from']> => (p.kind === 'c
 
 /**
  * The sketch: every size set and marked as coming from the photo, equal rounds held equal by one
- * size. `firm`: the overall width or height measured on the part itself.
+ * size. `firm`: the overall width or height measured on the part itself; all of them, when it is a
+ * drawing: no part has other ones.
  */
-export function sketchOf(plan: Plan, firm: 'w' | 'h' | null = null): Sketch {
+export function sketchOf(plan: Plan, firm: 'w' | 'h' | 'all' | null = null): Sketch {
   const { sketch: s, ents } = build(plan);
   const radius = (e: Ent) => s.cons.find((c): c is Con & { kind: 'radius'; value: number } => c.kind === 'radius' && c.e === e.id);
   const hold = (es: Ent[]) => {
@@ -381,6 +386,7 @@ export function sketchOf(plan: Plan, firm: 'w' | 'h' | null = null): Sketch {
   const of = (list: number[]) => list.map((id) => entity(s, id)!);
   hold(of(ents[0]!));
   hold(ents.slice(1).flatMap((l) => (l.length === 1 ? of(l) : [])));
+  if (firm === 'all') return s;
   for (const c of s.cons) if ('value' in c) c.from = 'photo';
   for (const e of s.ents) if (e.kind === 'path') e.from = 'photo';
   for (const p of s.pats) p.from = patternKeys(p);

@@ -49,15 +49,19 @@
     if (phone.open) return null;
     if (photo.phase === 'start') return photo.large ? t.big : null;
     if (photo.phase !== 'part') return null;
-    if (photo.mending) return photo.spots.length ? t.look : t.lookNone;
+    if (photo.kind === null) return t.which;
+    if (photo.mending) return photo.kind === 'drawing' ? (photo.spots.length ? t.lookGap : t.lookLine) : photo.spots.length ? t.look : t.lookNone;
+    if (photo.kind === 'drawing') return photo.half ? t.drawnEven : t.drawn;
     if (photo.open === 'thick') return t.found;
     if (photo.firm) return t.checked;
-    return photo.pen ? t.line : t.checkOne;
+    return photo.kind === 'round' ? t.line : t.checkOne;
   });
   const failed = $derived(photo.phase !== 'failed' ? null : photo.why === 'file' ? t.noFile : photo.why === 'sheet' ? t.noSheet : t.noPartFound);
   /** Places to look at, once the thickness is known: before it they may still change. */
   const warns = $derived(photo.phase === 'part' && !photo.mending && photo.open === 'spots');
   const wavy = $derived(photo.phase === 'part' && photo.wavy && !photo.mending && !warns);
+  /** Lines that go round nothing are left out: said, not done in silence. */
+  const loose = $derived(photo.phase === 'part' && !photo.mending && !warns ? photo.loose.length : 0);
   const showing = $derived(photo.phase === 'part' && !phone.open);
 </script>
 
@@ -113,7 +117,9 @@
       {:else if failed}
         <div class="note warn"><p>{failed}</p></div>
       {:else if warns}
-        <div class="note warn"><p>{t.unsure(photo.left.length, photo.shadow)}</p></div>
+        <div class="note warn"><p>{photo.kind === 'drawing' ? t.closed(photo.left.length) : t.unsure(photo.left.length, photo.shadow)}</p></div>
+      {:else if loose}
+        <div class="note warn"><p>{t.loose(loose)}</p></div>
       {:else if wavy}
         <div class="note warn"><p>{t.wavy}</p></div>
       {:else if photo.phase === 'reading'}

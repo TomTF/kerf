@@ -3,6 +3,7 @@
 use crate::P2;
 use crate::camera::Fit;
 use crate::cut::{GROOVE, Is, View, cut, distance};
+use crate::drawing;
 use crate::marks::{Mark, cross, dist2, edge_at, sub};
 use crate::picture::{Area, Areas, Picture, Plane, areas, border};
 use crate::sheet;
@@ -37,6 +38,8 @@ pub struct Ask {
     pub wider: i32,
     /// Not the part but a line drawn around it: how far the line's middle lies off the edge (mm).
     pub pen: Option<f64>,
+    /// Drawn by hand: the line itself is the edge.
+    pub drawing: bool,
 }
 
 /// Most points of the flattened picture that is searched.
@@ -143,15 +146,17 @@ pub struct Found {
     pub level: f64,
     /// Size of a pixel on the table (mm).
     pub fine: f64,
+    /// Lines drawn by hand that go round nothing.
+    pub open: Vec<Vec<P2>>,
 }
 
 /// The table from straight above: how different each spot is from paper (negative: not in the photo).
-struct Field {
-    lo: P2,
-    step: f64,
-    w: usize,
-    h: usize,
-    off: Vec<f32>,
+pub(crate) struct Field {
+    pub(crate) lo: P2,
+    pub(crate) step: f64,
+    pub(crate) w: usize,
+    pub(crate) h: usize,
+    pub(crate) off: Vec<f32>,
     /// Red and blue against green, 0 as on paper.
     tint: [Vec<f32>; 2],
 }
@@ -301,7 +306,7 @@ fn on_mark(fit: &Fit, list: &[([f64; 3], P2)], p: P2) -> bool {
 }
 
 /// A point of a border: where it is and which way is out of the area it goes round.
-fn walk(raw: &[P2]) -> Vec<(P2, P2)> {
+pub(crate) fn walk(raw: &[P2]) -> Vec<(P2, P2)> {
     let n = raw.len();
     // Rounds off the stairs of the pixels, for the direction of the edge.
     let soft: Vec<P2> = (0..n)
@@ -419,6 +424,9 @@ pub fn trace(pic: &Picture, fit: &Fit, marks: &[Mark], ask: Ask) -> Option<Found
         &paper,
         fine * (0.6 / crisp).powi(2).clamp(1.0, 3.0),
     );
+    if ask.drawing {
+        return Some(drawing::lines(fit, &field, fine, ask.wider));
+    }
     match ask.pen {
         Some(beside) => Some(line_around(
             pic, fit, &paper, &field, fine, ask.wider, beside,
@@ -797,7 +805,12 @@ fn part(
             }
         }
     }
-    Some(Found { loops, level, fine })
+    Some(Found {
+        loops,
+        level,
+        fine,
+        open: Vec::new(),
+    })
 }
 
 /// Sorts the points of an edge into a loop, unless too few of them are any good.
@@ -940,7 +953,12 @@ fn line_around(
         }
         finish(&mut loops, &pts, hole);
     }
-    Found { loops, level, fine }
+    Found {
+        loops,
+        level,
+        fine,
+        open: Vec::new(),
+    }
 }
 
 /// Whether a point lies in a closed line.

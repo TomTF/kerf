@@ -2,7 +2,7 @@
 
 use crate::P2;
 use crate::camera::{self, Fit};
-use crate::fit::{Edge, Seg, edge};
+use crate::fit::{Edge, Seg, calm, edge};
 use crate::marks::{self, Mark, dist2, sub};
 use crate::outline::{self, Ask, reach};
 use crate::picture::Picture;
@@ -30,6 +30,16 @@ pub struct Photo {
 pub struct Shape {
     pub hole: bool,
     pub edge: Edge,
+    /// Of a line drawn by hand: its points, and its edge without the shake.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<Drawn>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Drawn {
+    pub points: Vec<P2>,
+    pub calm: Edge,
 }
 
 /// A place where the edge is a guess, for the operator to look at.
@@ -49,6 +59,8 @@ pub struct Part {
     pub spots: Vec<Spot>,
     /// How much of the edges is a guess (0 … 1).
     pub guessed: f64,
+    /// Lines drawn by hand that go round nothing, and are left out.
+    pub open: Vec<Vec<P2>>,
     /// What the photo shows of the table: lower left and upper right.
     pub lo: P2,
     pub hi: P2,
@@ -160,11 +172,11 @@ impl Photo {
     pub fn trace(&self, ask: Ask) -> Option<Part> {
         // A drawn line is thin: there every pixel counts.
         let (pic, fit) = match &self.coarse {
-            Some((pic, fit)) if ask.pen.is_none() => (pic, fit),
+            Some((pic, fit)) if ask.pen.is_none() && !ask.drawing => (pic, fit),
             _ => (&self.pic, &self.fit),
         };
         let found = outline::trace(pic, fit, &self.marks, ask)?;
-        let mut list: Vec<(f64, bool, Edge, Vec<outline::Weak>, f64)> = found
+        let mut list: Vec<(f64, bool, Edge, &outline::Loop, f64)> = found
             .loops
             .iter()
             .map(|l| {
@@ -173,7 +185,7 @@ impl Photo {
                     .map(|i| dist2(l.pts[i], l.pts[(i + 1) % n]).sqrt())
                     .sum();
                 let size = outline::area(&l.pts).abs();
-                (size, l.hole, edge(&l.pts), l.weak.clone(), round)
+                (size, l.hole, edge(&l.pts), l, round)
             })
             .collect();
         list.sort_by(|a, b| a.1.cmp(&b.1).then(b.0.total_cmp(&a.0)));
@@ -181,14 +193,20 @@ impl Photo {
         let most = first.0;
         // Crumbs beside the part.
         list.retain(|l| l.1 || l.0 > most * 0.02);
-        let frame = frame(&list[0].2);
+        // A drawing lies as the sheet does: a stroke that is a little off says nothing else.
+        let frame = if ask.drawing {
+            let from = low(&list[0].2);
+            Frame { turn: 0.0, from }
+        } else {
+            frame(&list[0].2)
+        };
 
         let mut spots = Vec::new();
         let (mut bad, mut all) = (0.0, 0.0);
-        for (i, (_, _, e, weak, round)) in list.iter().enumerate() {
+        for (i, (_, _, e, own, round)) in list.iter().enumerate() {
             all += round;
-            for w in weak {
-                if (w.covered && carried(e, w.from, w.to)) || turned(e, w) {
+            for w in &own.weak {
+                if !ask.drawing && ((w.covered && carried(e, w.from, w.to)) || turned(e, w)) {
                     continue;
                 }
                 bad += w.len.min(*round);
@@ -203,20 +221,29 @@ impl Photo {
 
         let (lo, hi) = reach(&self.fit);
         let corners = [lo, [hi[0], lo[1]], hi, [lo[0], hi[1]]].map(|p| frame.own(p));
-        let low = |i: usize| corners.iter().map(|p| p[i]).fold(f64::MAX, f64::min);
-        let high = |i: usize| corners.iter().map(|p| p[i]).fold(f64::MIN, f64::max);
+        let least = |i: usize| corners.iter().map(|p| p[i]).fold(f64::MAX, f64::min);
+        let most = |i: usize| corners.iter().map(|p| p[i]).fold(f64::MIN, f64::max);
         Some(Part {
             shapes: list
                 .iter()
                 .map(|l| Shape {
                     hole: l.1,
                     edge: frame.edge(&l.2),
+                    drawn: ask.drawing.then(|| Drawn {
+                        points: apart(&l.3.pts).into_iter().map(|p| frame.own(p)).collect(),
+                        calm: frame.edge(&calm(&l.3.pts)),
+                    }),
                 })
                 .collect(),
             spots,
             guessed: bad / f64::max(all, 1.0),
-            lo: [low(0), low(1)],
-            hi: [high(0), high(1)],
+            open: found
+                .open
+                .iter()
+                .map(|l| apart(l).into_iter().map(|p| frame.own(p)).collect())
+                .collect(),
+            lo: [least(0), least(1)],
+            hi: [most(0), most(1)],
             frame,
         })
     }
@@ -286,17 +313,23 @@ fn frame(e: &Edge) -> Frame {
         turn,
         from: [0.0; 2],
     };
+    f.from = low(&f.edge(e));
+    f
+}
+
+/// The lower left of what an edge covers.
+fn low(e: &Edge) -> P2 {
     let mut lo = [f64::MAX; 2];
     let mut take = |p: P2| {
         for i in 0..2 {
             lo[i] = lo[i].min(p[i]);
         }
     };
-    match f.edge(e) {
+    match *e {
         Edge::Circle { c, r, .. } => take([c[0] - r, c[1] - r]),
-        Edge::Path { segs, .. } => {
+        Edge::Path { ref segs, .. } => {
             for s in segs {
-                match s {
+                match *s {
                     Seg::Line { a, b } => {
                         take(a);
                         take(b);
@@ -320,8 +353,18 @@ fn frame(e: &Edge) -> Frame {
             }
         }
     }
-    f.from = lo;
-    f
+    lo
+}
+
+/// Points a third of a millimetre apart, enough to say what was meant.
+fn apart(p: &[P2]) -> Vec<P2> {
+    let mut out: Vec<P2> = Vec::new();
+    for q in p {
+        if out.last().is_none_or(|l| dist2(*l, *q) >= 0.1) {
+            out.push(*q);
+        }
+    }
+    out
 }
 
 /// Whether a short stretch only goes round a corner between two clear edges, or along one of them:

@@ -33,7 +33,7 @@ test('photo, thickness, one size checked: a sketch with its sizes, and undo brin
   await page.keyboard.press('Enter');
   await expect(page.getByText('160 × 110', { exact: true })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /4 Löcher.*14/ })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: /1 Langloch.*42 × 12/ })).toBeVisible();
+  await expect(page.locator('button[role=checkbox]', { hasText: /Langloch.*42 × 12/ })).toBeVisible();
   await button(page, '160 stimmt').click();
   await button(page, 'In die Skizze').click();
 
@@ -81,10 +81,36 @@ test('a shadow is pointed at, place by place; a pen line is seen by itself', asy
   await button(page, '‹ Zurück').click();
   await button(page, 'Anderes Foto').click();
   await open(page, 'pen');
-  await expect(page.getByText('Stiftlinie erkannt.')).toBeVisible();
+  // Straight and square: only the operator knows whether a part lay there.
+  await expect(page.getByText('Eine Linie erkannt.')).toBeVisible();
+  await expect(button(page, /In die Skizze.*Teil oder Zeichnung/)).toBeVisible();
+  await button(page, /In die Skizze.*Teil oder Zeichnung/).click();
+  await button(page, 'Um ein Teil gezogen').click();
+  await expect(page.getByText('Kerf nimmt den Rand')).toBeVisible();
   await expect(page.getByText('160 × 110', { exact: true })).toBeVisible();
   await button(page, 'In die Skizze').click();
   await expect(button(page, /Maße aus dem Foto/)).toBeVisible();
+});
+
+test('a drawing is seen by itself; a gap closed is looked at, and its sizes are nothing to check', async ({ page }) => {
+  await photoPage(page);
+  await open(page, 'smiley');
+  await expect(page.getByText('Eine Linie war offen. Kerf hat die Lücke geschlossen.')).toBeVisible();
+  await expect(button(page, 'Zeichnung')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('checkbox', { name: 'Loch links' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Ausschnitt.*Lücke/ })).toBeVisible();
+  await button(page, /^In die Skizze.*1 Stelle ansehen/).click();
+  await button(page, 'Passt').click();
+  await button(page, '‹ Zurück').click();
+  await expect(page.getByText('Zeichnung erkannt.')).toBeVisible();
+  // The width is a wish: all of it follows.
+  await enter(page, /^Breite/, '100');
+  await expect(page.getByText(/^100 × 8\d(,5)?$/)).toBeVisible();
+  const glaetten = page.getByRole('switch', { name: /Glätten/ });
+  await expect(glaetten).toBeChecked();
+  await button(page, 'In die Skizze').click();
+  await expect(page.getByText('Foto dahinter')).toBeVisible();
+  await expect(page.getByText(/aus dem Foto$/)).toHaveCount(0);
 });
 
 test('without the sheet Kerf says why, and a hole can be left out', async ({ page }) => {

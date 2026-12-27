@@ -30,6 +30,8 @@ pub enum Edge {
 
 /// How far points may lie off (mm), and over what length errors hang together.
 const LOOSE: f64 = 0.15;
+/// The same where a hand drew the line and its shake is not meant.
+const CALM: f64 = 0.45;
 const TIED: f64 = 4.0;
 /// What one more line or arc costs.
 const LINE: f64 = 12.0;
@@ -92,6 +94,18 @@ impl Sums {
 }
 
 pub fn edge(pts: &[P2]) -> Edge {
+    fitted(pts, LOOSE)
+}
+
+/// The same with the shake of a hand taken out: fewer and longer lines and arcs.
+pub fn calm(pts: &[P2]) -> Edge {
+    let n = pts.len();
+    let round: f64 = (0..n).map(|i| dist2(pts[i], pts[(i + 1) % n]).sqrt()).sum();
+    // In something small less of it is shake.
+    fitted(pts, (0.006 * round).clamp(LOOSE, CALM))
+}
+
+fn fitted(pts: &[P2], loose: f64) -> Edge {
     let n = pts.len();
     let mid = [
         pts.iter().map(|p| p[0]).sum::<f64>() / n as f64,
@@ -114,11 +128,11 @@ pub fn edge(pts: &[P2]) -> Edge {
         }
     }
     // A first round from anywhere, then again from a joint it found.
-    let first = split(&p);
+    let first = split(&p, loose);
     let from = first.first().map_or(0, |s| s.1);
     let mut q = p[from..].to_vec();
     q.extend_from_slice(&p[..from]);
-    let runs = split(&q);
+    let runs = split(&q, loose);
     let sums = Sums::new(&q);
     let (segs, off) = join(&q, &sums, &runs);
     let back = |a: P2| [a[0] + mid[0], a[1] + mid[1]];
@@ -144,14 +158,14 @@ pub fn edge(pts: &[P2]) -> Edge {
 }
 
 /// Fewest and best lines and arcs through the points: from, to, arc.
-fn split(p: &[P2]) -> Vec<(usize, usize, bool)> {
+fn split(p: &[P2], loose: f64) -> Vec<(usize, usize, bool)> {
     let n = p.len();
     let sums = Sums::new(p);
     let per = (n / 420).max(1);
     let mut node: Vec<usize> = (0..n).step_by(per).collect();
     node.push(n);
     let len: f64 = (0..n).map(|i| dist2(p[i], p[(i + 1) % n]).sqrt()).sum();
-    let weight = len / n as f64 / TIED / (LOOSE * LOOSE);
+    let weight = len / n as f64 / TIED / (loose * loose);
     let m = node.len();
     let mut best = vec![(f64::MAX, 0usize, false); m];
     best[0].0 = 0.0;

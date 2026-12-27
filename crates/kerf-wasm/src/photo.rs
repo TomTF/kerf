@@ -32,6 +32,8 @@ struct TraceIn {
     wider: i32,
     #[serde(default)]
     pen: Option<f64>,
+    #[serde(default)]
+    drawing: bool,
 }
 
 #[wasm_bindgen]
@@ -61,7 +63,7 @@ impl PhotoReader {
         .to_string()
     }
 
-    /// `{thick, wider, pen}` → the part, or `null` when there is none on the sheet.
+    /// `{thick, wider, pen, drawing}` → the part, or `null` when there is none on the sheet.
     pub fn trace(&mut self, input: &str) -> String {
         crate::run(input, |t: TraceIn| {
             let part = self.photo.as_ref().and_then(|p| {
@@ -69,6 +71,7 @@ impl PhotoReader {
                     thick: t.thick,
                     wider: t.wider,
                     pen: t.pen,
+                    drawing: t.drawing,
                 })
             });
             self.thick = t.thick;

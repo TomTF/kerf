@@ -1,5 +1,5 @@
 //! A real photo through the tracer, for a look at what it makes of it. The picture as binary PPM.
-//! `cargo run --release -p kerf-trace --example photo -- <photo.ppm> [thickness in mm] [wider] [lens]`
+//! `cargo run --release -p kerf-trace --example photo -- <photo.ppm> [thickness in mm] [wider] [lens] [drawing]`
 //! `lens`: focal length against the longer side, as the photo names it.
 //! Prints the shapes, the unsure places and the frame as JSON.
 
@@ -33,6 +33,7 @@ fn main() -> Result<(), String> {
         .trace(Ask {
             thick: arg(2).and_then(|t| t.parse().ok()).unwrap_or(0.0),
             wider: arg(3).and_then(|t| t.parse().ok()).unwrap_or(0),
+            drawing: arg(5).is_some(),
             ..Ask::default()
         })
         .ok_or("no part")?;
