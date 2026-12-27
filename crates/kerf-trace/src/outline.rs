@@ -237,7 +237,7 @@ impl Field {
         out
     }
 
-    fn cell(&self, p: P2) -> Option<usize> {
+    pub(crate) fn cell(&self, p: P2) -> Option<usize> {
         let (x, y) = (
             (p[0] - self.lo[0]) / self.step,
             (p[1] - self.lo[1]) / self.step,

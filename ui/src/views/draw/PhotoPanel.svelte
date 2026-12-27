@@ -50,7 +50,7 @@
     if (photo.phase === 'start') return photo.large ? t.big : null;
     if (photo.phase !== 'part') return null;
     if (photo.kind === null) return t.which;
-    if (photo.mending) return photo.kind === 'drawing' ? (photo.spots.length ? t.lookGap : t.lookLine) : photo.spots.length ? t.look : t.lookNone;
+    if (photo.mending) return photo.kind === 'drawing' ? (photo.spots.length ? t.lookGap(photo.spots.length) : t.lookLine) : photo.spots.length ? t.look : t.lookNone;
     if (photo.kind === 'drawing') return photo.half ? t.drawnEven : t.drawn;
     if (photo.open === 'thick') return t.found;
     if (photo.firm) return t.checked;

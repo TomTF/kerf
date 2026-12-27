@@ -60,7 +60,7 @@ export const photo: Pick<Messages, 'photo'> = {
     drawn: { lead: 'Drawing recognised.', rest: 'The line lies in the middle of the stroke.' },
     drawnEven: { lead: 'Drawing recognised.', rest: 'The line follows the stroke and is smoothed.' },
     which: { lead: 'Line recognised.', rest: 'Was it drawn around a part, or freehand?' },
-    lookGap: { lead: 'Look at the gaps.', rest: 'Should the line be closed there?' },
+    lookGap: (n) => ({ lead: n === 1 ? 'Look at the gap.' : 'Look at the gaps.', rest: 'Should the line be closed there?' }),
     lookLine: { lead: 'The blue line belongs on the stroke.', rest: 'If a piece is missing, Kerf did not see it.' },
     closed: (n) => (n === 1 ? 'One line was open. Kerf closed the gap.' : `${n} lines were open. Kerf closed the gaps.`),
     loose: (n) => (n === 1 ? 'One line is open and missing in the sketch. Close it on the sheet if you want it.' : `${n} lines are open and missing in the sketch. Close them on the sheet if you want them.`),
@@ -107,7 +107,7 @@ export const photo: Pick<Messages, 'photo'> = {
     noFit: 'This outline does not make a sketch. Try “Outline is not right” or another photo.',
 
     placesTitle: 'Unsure places',
-    gapsTitle: 'Closed gaps',
+    gapsTitle: (n) => (n === 1 ? 'Closed gap' : 'Closed gaps'),
     adjustTitle: 'Adjust the outline',
     adjustLine: 'Line is not right',
     lineHint: 'Straightened too much? Turn “Smooth” off. Kerf only takes lines that go round something. If one is missing, draw over it more strongly on the sheet and take the photo again.',

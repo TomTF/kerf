@@ -59,7 +59,7 @@ export const photo = {
     drawn: { lead: 'Zeichnung erkannt.', rest: 'Die Linie liegt in der Mitte vom Strich.' },
     drawnEven: { lead: 'Zeichnung erkannt.', rest: 'Die Linie folgt dem Strich und ist geglättet.' },
     which: { lead: 'Eine Linie erkannt.', rest: 'Ist sie um ein Teil gezogen oder frei gezeichnet?' },
-    lookGap: { lead: 'Sieh dir die Lücken an.', rest: 'Soll die Linie dort geschlossen sein?' },
+    lookGap: (n: number) => ({ lead: n === 1 ? 'Sieh dir die Lücke an.' : 'Sieh dir die Lücken an.', rest: 'Soll die Linie dort geschlossen sein?' }),
     lookLine: { lead: 'Die blaue Linie gehört auf den Strich.', rest: 'Fehlt ein Stück, hat Kerf es nicht erkannt.' },
     closed: (n: number) => (n === 1 ? 'Eine Linie war offen. Kerf hat die Lücke geschlossen.' : `${n} Linien waren offen. Kerf hat die Lücken geschlossen.`),
     loose: (n: number) => (n === 1 ? 'Eine Linie ist offen und fehlt in der Skizze. Soll sie mit, zieh sie auf dem Blatt zu.' : `${n} Linien sind offen und fehlen in der Skizze. Sollen sie mit, zieh sie auf dem Blatt zu.`),
@@ -106,7 +106,7 @@ export const photo = {
     noFit: 'Aus diesem Umriss wird keine Skizze. Nimm „Umriss stimmt nicht“ oder ein anderes Foto.',
 
     placesTitle: 'Unsichere Stellen',
-    gapsTitle: 'Geschlossene Lücken',
+    gapsTitle: (n: number): string => (n === 1 ? 'Geschlossene Lücke' : 'Geschlossene Lücken'),
     adjustTitle: 'Umriss anpassen',
     adjustLine: 'Linie stimmt nicht',
     lineHint: 'Zu stark begradigt? Dann „Glätten“ ausschalten. Kerf nimmt nur Linien, die etwas umschließen. Fehlt eine, zieh sie auf dem Blatt kräftiger nach und fotografiere neu.',

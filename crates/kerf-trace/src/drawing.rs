@@ -130,6 +130,40 @@ impl Thin {
         }
     }
 
+    /// Two lines that meet at a corner may hold a speck of paper between them, up to so many
+    /// pixels: with that filled in they are one line up to the very corner.
+    fn filled(self, most: usize) -> Thin {
+        let (w, h) = (self.w, self.on.len() / self.w);
+        let ground = areas(w, h, |k| !self.on[k]);
+        let (label, strokes) = self.strokes();
+        let speck: Vec<bool> = ground
+            .list
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                if a.n > most || a.x0 == 0 || a.y0 == 0 {
+                    return false;
+                }
+                // A small ring on its own is no corner.
+                let first = (a.x0..=a.x1)
+                    .map(|x| a.y0 * w + x)
+                    .find(|k| ground.label[*k] == i as u32 + 1);
+                let round = 2 * (a.x1 - a.x0 + a.y1 - a.y0 + 4);
+                first.is_some_and(|k| {
+                    let of = label[k - w] as usize;
+                    of > 0 && strokes[of - 1].len() > 2 * round
+                })
+            })
+            .collect();
+        if !speck.contains(&true) {
+            return self;
+        }
+        let on = (0..w * h)
+            .map(|k| self.on[k] || speck[ground.label[k] as usize - 1])
+            .collect();
+        Thin::of(w, on)
+    }
+
     /// Takes away side shoots up to so many pixels. The blunt end of a stroke splits in two, and
     /// would be no end any more.
     fn trim(&mut self, most: usize) {
@@ -272,6 +306,7 @@ fn at_level(fit: &Fit, covers: &[Cover], field: &Field, fine: f64, level: f64) -
     half.sort_unstable();
     let half = f64::from(half[half.len() / 2]) / 3.0 * step;
 
+    thin = thin.filled((LEAST / step / step) as usize);
     thin.trim((half * 1.3 / step) as usize);
     let gaps = join(&mut thin, step, half, &place);
     let rings = thin.rings();
@@ -315,7 +350,11 @@ fn at_level(fit: &Fit, covers: &[Cover], field: &Field, fine: f64, level: f64) -
                 // The border goes along the outside of the pixels, half a one off their middle.
                 .map(|(p, out)| [p[0] - out[0] * step / 2.0, p[1] - out[1] * step / 2.0])
                 .collect();
-            let ring = pointed(ring, half);
+            let ring = pointed(ring, half, &|p| {
+                field
+                    .cell(p)
+                    .map_or(0.0, |k| f64::from(deep[k]) / 3.0 * step)
+            });
             let a = area(&ring).abs();
             (ring, a)
         })
@@ -625,8 +664,8 @@ fn outside(own: &[usize], w: usize, step: f64, lo: P2) -> Vec<Vec<P2>> {
 
 /// Gives sharp corners their point back: before two strokes meet there they run into one, and
 /// thinned that is short of the corner. Both sides are carried on, as bowed as they are, to where
-/// they cross.
-fn pointed(ring: Vec<P2>, half: f64) -> Vec<P2> {
+/// they cross. `deep`: how far a place lies within the ink.
+fn pointed(ring: Vec<P2>, half: f64, deep: &dyn Fn(P2) -> f64) -> Vec<P2> {
     let n = ring.len();
     let round: f64 = (0..n)
         .map(|i| dist2(ring[i], ring[(i + 1) % n]).sqrt())
@@ -694,7 +733,33 @@ fn pointed(ring: Vec<P2>, half: f64) -> Vec<P2> {
         // A corner rounded on purpose stays round.
         let open = (std::f64::consts::PI - turns[i]) / 2.0;
         let most = (half * 0.5 / open.sin().powi(2)).min(5.0 * half);
-        if dist2(tip, ring[i]).sqrt() > most.max(0.5) {
+        let far_off = dist2(tip, ring[i]).sqrt();
+        if far_off > most.max(0.5) {
+            // Or the sides are too bowed to say: then the pen was as far out as its ink reaches.
+            let on = |l: f64| {
+                let f = l / far_off;
+                [0, 1].map(|c| ring[i][c] + (tip[c] - ring[i][c]) * f)
+            };
+            let out_to = (0..=(far_off / 0.1) as usize)
+                .map(|j| 0.1 * j as f64)
+                .take_while(|l| deep(on(*l)) > 0.7 * half)
+                .last()
+                .unwrap_or(0.0);
+            // Only a corner of less than 90 degrees hides its point that far.
+            if turns[i] < 1.6 || out_to < 0.5 * half {
+                continue;
+            }
+            let tip = on(out_to);
+            let (from, to) = (ring[go(i, -near)], ring[go(i, near)]);
+            let line = |a: P2, b: P2| {
+                let n = (dist2(a, b).sqrt() / 0.1).ceil().max(1.0) as usize;
+                (0..n).map(move |j| {
+                    let f = j as f64 / n as f64;
+                    [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+                })
+            };
+            let new = line(from, tip).chain(line(tip, to)).collect();
+            out.push((go(i, -near), go(i, near), new));
             continue;
         }
         let new = a[..j].iter().chain(b[..=k].iter().rev()).copied().collect();
@@ -793,6 +858,31 @@ mod tests {
     }
 
     #[test]
+    fn a_corner_with_a_speck_in_it_stays_sharp() {
+        // Two sides cross just before the corner and meet once more in it.
+        let s = [
+            [20.0, 20.0, 100.0, 44.0],
+            [20.0, 70.0, 100.0, 46.0],
+            [100.0, 44.0, 108.0, 52.0],
+            [100.0, 46.0, 108.0, 38.0],
+            [108.0, 38.0, 108.0, 52.0],
+            [20.0, 20.0, 20.0, 70.0],
+        ];
+        let t = drawn(&s);
+        assert!(areas(120, 90, |k| !t.on[k]).list.len() > 2);
+        let t = t.filled(200);
+        assert_eq!(areas(120, 90, |k| !t.on[k]).list.len(), 2);
+        // A small ring alone is left as it is.
+        let ring = drawn(&[
+            [40.0, 40.0, 48.0, 40.0],
+            [48.0, 40.0, 44.0, 48.0],
+            [44.0, 48.0, 40.0, 40.0],
+        ]);
+        let n = ring.on.iter().filter(|v| **v).count();
+        assert_eq!(ring.filled(200).on.iter().filter(|v| **v).count(), n);
+    }
+
+    #[test]
     fn the_split_end_of_a_stroke_is_one_end() {
         let mut t = drawn(&[
             [20.0, 40.0, 90.0, 40.0],
@@ -801,5 +891,29 @@ mod tests {
         ]);
         t.trim(9);
         assert_eq!((0..t.on.len()).filter(|k| t.is_end(*k)).count(), 2);
+    }
+
+    #[test]
+    fn a_tip_is_as_far_out_as_its_ink() {
+        // A blunt end of two sides 40 degrees apart: carried on they would cross far outside.
+        let side = |s: f64| {
+            (0..=300).map(move |j| {
+                let l = f64::from(j) * 0.1;
+                [50.0 - l * 0.94, s * (1.6 + l * 0.34)]
+            })
+        };
+        let back: Vec<P2> = side(-1.0).collect();
+        let mut ring: Vec<P2> = back.into_iter().rev().collect();
+        ring.extend((1..32).map(|j| [50.0, -1.6 + 0.1 * f64::from(j)]));
+        ring.extend(side(1.0));
+        let (x, y) = (ring[0][0], ring[0][1]);
+        ring.extend((1..(-2.0 * y / 0.1) as usize).map(|j| [x, -y - 0.1 * j as f64]));
+        let far = |ink: f64| {
+            let out = pointed(ring.clone(), 1.0, &|p| (ink - p[0]).clamp(0.0, 1.0));
+            out.iter().map(|p| p[0]).fold(f64::MIN, f64::max)
+        };
+        // The ink ends 3 mm further on, or right there.
+        assert!((far(53.0) - 52.25).abs() < 0.2, "{}", far(53.0));
+        assert!((far(51.0) - 50.0).abs() < 0.2, "{}", far(51.0));
     }
 }

@@ -100,8 +100,8 @@ test('a drawing is seen by itself; a gap closed is looked at, and its sizes are 
   await expect(page.getByRole('checkbox', { name: 'Loch links' })).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Ausschnitt.*Lücke/ })).toBeVisible();
   await button(page, /^In die Skizze.*1 Stelle ansehen/).click();
+  // It was the only one: back to the drawing by itself.
   await button(page, 'Passt').click();
-  await button(page, '‹ Zurück').click();
   await expect(page.getByText('Zeichnung erkannt.')).toBeVisible();
   // The width is a wish: all of it follows.
   await enter(page, /^Breite/, '100');

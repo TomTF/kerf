@@ -73,6 +73,11 @@
   function pass(s: Unsure) {
     photo.pass(s);
     zoom = null;
+    done();
+  }
+  /** After the last gap of a drawing there is nothing more to do here. */
+  function done() {
+    if (drawing && !photo.left.length) photo.mending = false;
   }
   const PEN = Object.keys(PENS) as Pen[];
   const KIND: Kind[] = ['part', 'round', 'drawing'];
@@ -89,7 +94,7 @@
 
 {#if photo.mending}
   <header>
-    <h2>{photo.spots.length ? (drawing ? t.gapsTitle : t.placesTitle) : drawing ? t.adjustLine : t.adjustTitle}</h2>
+    <h2>{photo.spots.length ? (drawing ? t.gapsTitle(photo.spots.length) : t.placesTitle) : drawing ? t.adjustLine : t.adjustTitle}</h2>
     <Button variant="text" onclick={() => ((photo.mending = false), (zoom = null))}>‹ {t.back}</Button>
   </header>
 {/if}
@@ -106,7 +111,7 @@
             {#if photo.passed(s)}<span class="tick">{t.ok} ✓</span>{:else if choice}
               <div class="pair">
                 <Button onclick={() => pass(s)}>{t.ok}</Button>
-                <Button onclick={() => (photo.toggle([s.shape]), (zoom = null))}>{t.leave}</Button>
+                <Button onclick={() => (photo.toggle([s.shape]), (zoom = null), done())}>{t.leave}</Button>
               </div>
             {:else}<Button onclick={() => pass(s)}>{t.ok}</Button>{/if}
           </li>
@@ -275,15 +280,13 @@
   .which {
     display: grid;
     gap: var(--space-2);
-    border-radius: var(--radius-m);
   }
   .which p + :global(.btn) {
     margin-top: var(--space-3);
   }
-  .which.asked {
-    outline: 1.5px solid var(--warn);
-    outline-offset: -1.5px;
-    padding: var(--space-2);
+  /* Within the buttons, so nothing moves. */
+  .which.asked :global(.btn) {
+    box-shadow: inset 0 0 0 1.5px var(--warn);
   }
   .choice {
     flex-wrap: wrap;
