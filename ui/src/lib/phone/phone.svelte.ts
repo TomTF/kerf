@@ -1,11 +1,14 @@
 /**
- * "Vom Handy": what a phone sent, until "Teil beschreiben" takes it. It never changes the view and
- * never takes the place of something by itself; the operator may be cutting.
+ * "Vom Handy": what a phone sent. A photo with the photo sheet in it goes to Zeichnen › Foto, with AI
+ * support or without; any other, and words, wait here until "Teil beschreiben" takes them. It never
+ * changes the view and never takes the place of something by itself; the operator may be cutting.
  */
 import { describe, joinWords } from '../assist/describe.svelte';
 import { readPhoto, type Photo } from '../assist/photo';
+import { assist } from '../assist/settings.svelte';
 import { m } from '../i18n/i18n.svelte';
 import { notice, undoAction } from '../notice.svelte';
+import { marked, photo as traced } from '../photo/photo.svelte';
 import { phoneBackend, type Link, type PhoneEvent } from './backend';
 
 /** No phone came after this (ms): what may be in the way. */
@@ -39,7 +42,6 @@ class PhoneLink {
   /** Came and not used yet; a newer photo takes the place of the one before, words are added. */
   waiting = $state.raw<Arrival | null>(null);
 
-  #usable = false;
   #shown = 0;
   #reading: Promise<void> = Promise.resolve();
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -49,16 +51,10 @@ class PhoneLink {
     phoneBackend?.listen((e) => (this.#reading = this.#reading.then(() => this.#on(e))));
   }
 
-  /** Follows "KI-Unterstützung": the only use for it so far. Off, nothing is served. */
-  async follow(usable: boolean) {
-    this.#usable = usable;
-    if (!phoneBackend) return;
+  /** Once Kerf is up: serves the page if a phone knows it. */
+  async start() {
     try {
-      if (usable) this.paired = await phoneBackend.resume();
-      else {
-        this.waiting = null;
-        await phoneBackend.stop();
-      }
+      this.paired = (await phoneBackend?.resume()) ?? false;
     } catch {
       // The code says so when it is asked for.
     }
@@ -101,18 +97,24 @@ class PhoneLink {
   }
 
   async #on(e: PhoneEvent) {
-    if (!this.#usable) return;
     this.paired = this.here = true;
     this.lost = false;
     if (e.kind === 'seen') return;
+    const file = e.photo ? blobOf(e.photo) : null;
+    if (file && (traced.watched || !assist.usable || (await marked(file)))) {
+      this.open = false;
+      traced.accept(file);
+      if (!e.text || !assist.usable) return;
+      e = { ...e, photo: null };
+    }
+    if (!assist.usable) return notice.show(m().photo.wordsOnly, null, 'warn');
     let photo: Photo | null = null;
     let unreadable = false;
     try {
-      if (e.photo) photo = await readPhoto(blobOf(e.photo));
+      if (file && e.photo) photo = await readPhoto(file);
     } catch {
       unreadable = true;
     }
-    if (!this.#usable) return;
     const t = m().assist.phone;
     if (photo || e.text) this.waiting = { photo: photo ?? this.waiting?.photo ?? null, text: joinWords(this.waiting?.text ?? '', e.text) };
     if (unreadable) return notice.show(t.unreadable, null, 'warn');

@@ -14,12 +14,16 @@
   import SwitchRow from '../../lib/components/SwitchRow.svelte';
   import ScrollArea from '../../lib/components/ScrollArea.svelte';
   import SketchCanvas from '../../lib/components/SketchCanvas.svelte';
+  import AroundPanel from './AroundPanel.svelte';
   import CopyPanel from './CopyPanel.svelte';
+  import CornerPanel from './CornerPanel.svelte';
   import DescribePanel from './DescribePanel.svelte';
   import PhoneLink from './PhoneLink.svelte';
   import ProposalPanel from './ProposalPanel.svelte';
   import DrawFoot from './DrawFoot.svelte';
+  import MirrorPanel from './MirrorPanel.svelte';
   import PatternPanel from './PatternPanel.svelte';
+  import ScrewPanel from './ScrewPanel.svelte';
   import { assist } from '../../lib/assist/settings.svelte';
   import { describe as describing } from '../../lib/assist/describe.svelte';
   import { phone } from '../../lib/phone/phone.svelte';
@@ -30,15 +34,24 @@
   import { plate } from '../../lib/cam/plate.svelte';
   import { cam } from '../../lib/cam/wasm';
   import { tooClose } from '../../lib/cam/layout';
-  import { between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type PatternKind, type Sketch } from '../../lib/sketch/model';
-  import { check, cutSegments, loops, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
+  import type { ImportedPart, Template } from '../../lib/cam/types';
+  import { alike, between, entity, gap, legs, length, possible, radius, slope, sweep, type Con, type ConKind, type Ent, type GapKind, type Sketch } from '../../lib/sketch/model';
+  import { check, cutSegments, expand, loops, markPoints, mirrorOf, patternOf, repeatable, WEB, type Finding } from '../../lib/sketch/pattern';
   import { patternLine } from '../../lib/sketch/pattern-text';
   import { distanceSide, elementKind, hasSize, looseEnds, openOrder } from '../../lib/sketch/hints';
   import { sketch, type SizeField, type SizeTap, type Tool } from '../../lib/sketch/sketch.svelte';
+  import { aroundTarget } from '../../lib/sketch/around';
+  import { mirrorable } from '../../lib/sketch/mirror';
+  import { screwOf, tooSmall } from '../../lib/sketch/screw';
+  import { silent } from '../../lib/sketch/trim';
+  import { marksOn } from '../../lib/sketch/marks';
   import { enclosing, holePattern, looksLikeDiscs, reference } from '../../lib/sketch/holes';
   import { isHelp, point } from '../../lib/sketch/model';
   import { roundings } from '../../lib/sketch/contour';
   import { quiet } from '../../lib/sketch/quiet';
+  import { places, slotMore, unchecked, type Size } from '../../lib/sketch/sizes';
+  import { walk } from '../../lib/sketch/walk.svelte';
+  import SizeWalk from './SizeWalk.svelte';
   import { boxAround, hardCorners, canFree, placeIn, tangled } from '../../lib/sketch/free';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -54,7 +67,14 @@
   /** The size fields, to open one when its size is tapped on the canvas. */
   const fields = $state<Partial<Record<SizeField, NumberField>>>({});
 
+  let cornerPanel: CornerPanel | undefined = $state();
   async function tapSize(tap: SizeTap) {
+    if (tap.field === 'cut' && tap.corner !== undefined) {
+      sketch.pickJoint(tap.corner);
+      await tick();
+      cornerPanel?.open();
+      return;
+    }
     // A corner is chosen already, its fields are open.
     if (tap.corner === undefined) sketch.pick(tap.ids);
     await tick();
@@ -67,8 +87,7 @@
     origin.sketch = null;
   }
 
-  const TOOLS: Tool[] = ['select', 'line', 'rect', 'circle', 'arc', 'path', 'dim'];
-  const KINDS: PatternKind[] = ['row', 'grid', 'circle'];
+  const TOOLS: Tool[] = ['select', 'free', 'line', 'rect', 'circle', 'arc', 'path', 'dim', 'trim'];
   const t = $derived(m().draw.sketch);
 
   const ta = $derived(m().assist);
@@ -93,6 +112,21 @@
     if (describing.proposal && describing.phase === 'write') describing.shown = true;
   }
 
+  /** "Doch anders ▾" is open. */
+  let other = $state(false);
+  $effect(() => {
+    void sketch.stroke;
+    other = false;
+  });
+
+  function pickTool(tool: Tool) {
+    sketch.trial = null;
+    sketch.stroke = null;
+    sketch.tool = tool;
+    // "Kürzen" and "Freihand" say at the right how it goes: nothing chosen stands in its place.
+    if (tool === 'trim' || tool === 'free') sketch.pick([]);
+  }
+
   type Made = { result: ReturnType<typeof cam.sketch> } | { error: string } | null;
   let lastMade: Made = null;
   // Copies of patterns go to the CAM core as contours of their own, left-out ones not at all.
@@ -101,7 +135,8 @@
     if (sketch.dragging) return lastMade;
     if (!plate.ready || sketch.s.ents.length === 0) return (lastMade = null);
     try {
-      return (lastMade = { result: cam.sketch(cutSegments(sketch.s)) });
+      // A change being tried shows what it would give.
+      return (lastMade = { result: cam.sketch(cutSegments(sketch.draft?.s ?? sketch.s)) });
     } catch (e) {
       return (lastMade = { error: e instanceof Error ? e.message : String(e) });
     }
@@ -119,8 +154,6 @@
   const pattern = $derived(holes && result ? holePattern(name, $state.snapshot(sketch.s) as Sketch, result.parts, ref) : null);
   /** "Nur Löcher" with an outline drawn around holes: it would be cut out as one more hole. */
   const around = $derived(holes ? enclosing(sketch.s) : []);
-  /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
-  const discs = $derived(!!result && looksLikeDiscs(sketch.s, result.parts));
 
   /** Least material between holes and to the edge: 5 mm, at least the sheet thickness. */
   const web = $derived(Math.max(WEB, plate.thickness));
@@ -139,8 +172,18 @@
   /** The open element the note and the "? mm" point at: the chosen one if it is open, else the first. */
   const target = $derived(sketch.sel.length === 1 && order.includes(sketch.sel[0]!) ? sketch.sel[0]! : (order[0] ?? null));
   const targetEnt = $derived(target === null ? undefined : entity(sketch.s, target));
-  /** Loose ends while the CAM core finds no closed shape. */
-  const ends = $derived(why ? looseEnds(sketch.s) : null);
+  /** Loose ends of what is drawn. */
+  const loose = $derived.by(() => {
+    // A half is closed by its mirrored one: counted with it, but only what was drawn can be shown.
+    const all = looseEnds(sketch.s.pats.length ? expand(sketch.s, false).s : sketch.s);
+    return { pts: all.pts.filter((id) => sketch.s.pts.some((p) => p.id === id)), ents: all.ents.filter((id) => entity(sketch.s, id)) };
+  });
+  /** Two loose ends of one half: its counterpart would close it. */
+  const half = $derived(!holes && loose.pts.length === 2 && !!mirrorable(sketch.s, loose.ents)?.half);
+  /** Those that matter: the CAM core finds no closed shape, or only the holes in the half drawn so far. */
+  const ends = $derived(why || half ? loose : null);
+  /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
+  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
 
   $effect(() => {
     void sketch.s;
@@ -163,18 +206,26 @@
     sketch.pick(ends.ents);
   }
 
+  /** Sizes from a photo, neither typed nor confirmed since. */
+  const photo = $derived(sketch.dragging ? [] : unchecked(sketch.s));
+  /** That of the chosen elements for this field; a size held equal is everybody's. */
+  function fromPhoto(field: SizeField): Size | undefined {
+    const own = field === 'length' || field === 'diameter' || field === 'radius';
+    return photo.find((z) => z.field === field && (own ? alike(sketch.s, sketch.sel[0]!).includes(z.ids[0]!) : z.ids.length === sketch.sel.length && z.ids.every((id) => sketch.sel.includes(id))));
+  }
+
   /** "Aufs Blech" (rule 1): locked without a closed shape, open while a pattern or a size is open. */
   const next = $derived.by((): NextButton => {
     if (!plate.ready) return { state: 'locked', why: m().cut.blocker.loading };
     if (!sketch.s.ents.length) return { state: 'locked', why: t.lockEmpty };
     if (crossing) return { state: 'open', why: t.contour.crossedShort };
-    if (!result) return { state: 'locked', why: t.lockOpen };
+    if (!result || half) return ends?.pts.length ? { state: 'open', why: t.endsShow(ends.pts.length) } : { state: 'locked', why: t.lockOpen };
     if (findings.length) return { state: 'open', why: t.pattern.check };
     // A missing reference is one more open thing: named with the sizes.
     if (sketch.open > 0) return { state: 'open', why: holes && !ref ? th.openAndRef(sketch.open) : t.openShort(sketch.open) };
     if (holes && around.length) return { state: 'open', why: th.aroundOpen };
     if (holes && !ref) return { state: 'open', why: th.refOpen };
-    return { state: 'ready', why: null };
+    return { state: 'ready', why: photo.length ? m().photo.only(photo.length) : null };
   });
 
   function onnext() {
@@ -182,8 +233,11 @@
       if (holes) toCut();
       else add();
     } else if (crossing) showContour();
+    else if (!result || half) showEnds();
     else if (findings[0]) sketch.openPattern(findings[0].pat);
-    else if (sketch.open > 0) showFree();
+    else if (sketch.open > 0) {
+      if (!walk.start('ask')) showFree();
+    }
     else if (holes && around.length) showAround();
     else if (holes && !ref && !sketch.refFor) sketch.pickRef();
   }
@@ -225,6 +279,8 @@
     const g = sel.length === 2 && e && f ? gap(sketch.s, e, f) : null;
     return g && e && f ? { e, f, ...g } : null;
   });
+  /** The straight side of a slot, or its two rounds: asked for as the whole slot. */
+  const slot = $derived(one || dist ? slotMore(sketch.s, sketch.sel) : 0);
   /** What a distance condition measures, by the kinds of its elements. */
   function gapName(c: Con): string {
     const e = entity(sketch.s, c.e);
@@ -271,10 +327,12 @@
   const onSel = $derived(sketch.s.cons.filter((c) => sketch.sel.includes(c.e) || ('f' in c && sketch.sel.includes(c.f))));
   /** Those not already shown as a pressed button. */
   /** With two elements chosen, only what is between them; the single-line ones show when one is chosen. */
-  const listed = $derived(onSel.filter((c) => !(can.includes(c.kind) && covered(c)) && (sel.length < 2 || ('f' in c && covered(c)))));
+  const listed = $derived(onSel.filter((c) => !silent(sketch.s, c) && !(can.includes(c.kind) && covered(c)) && (sel.length < 2 || ('f' in c && covered(c)))));
   const covered = (c: Con) => sketch.sel.includes(c.e) && (!('f' in c) || sketch.sel.includes(c.f));
 
   function describe(c: Con): string {
+    const more = c.kind === 'length' ? slotMore(sketch.s, [c.e]) : c.kind === 'distance' ? slotMore(sketch.s, [c.e, c.f]) : 0;
+    if (more && 'value' in c) return t.distanceIs(t.walk.name.slotLong, fmt(c.value + more));
     if (c.kind === 'length') return t.lengthIs(fmt(c.value));
     if (c.kind === 'radius') {
       const e = entity(sketch.s, c.e);
@@ -299,19 +357,36 @@
   const openPat = $derived(sketch.s.pats.find((p) => p.id === sketch.panel));
   /** The chosen elements as a template for "Wiederholen", or the pattern they already are the template of. */
   const template = $derived(repeatable(sketch.s, sketch.sel));
-  const ofPattern = $derived(sel.length ? patternOf(sketch.s, sel[0]!.id) : undefined);
+  const ofPattern = $derived.by(() => {
+    const p = sel.length ? patternOf(sketch.s, sel[0]!.id) : undefined;
+    return p?.kind === 'mirror' ? undefined : p;
+  });
+  /** The mirror the chosen elements belong to already, or whether they can be mirrored. */
+  const mirrored = $derived(sel.length ? mirrorOf(sketch.s, sel[0]!.id) : undefined);
+  const canMirror = $derived(sel.length > 0 && !!mirrorable(sketch.s, sketch.sel));
+  const allRound = $derived(sel.length ? aroundTarget(sketch.s, sketch.sel) : null);
   const title = $derived(
     contour?.corner ? t.contour.corner : one ? t.element[elementKind(sketch.s, one)] : sel.length === 0 ? t.titleNone : sel.length === 2 ? t.titleTwo : t.titleMany(sel.length),
   );
   /** The note over the canvas: an open outline first, then a pattern that does not fit, then open sizes. */
   const note = $derived.by(() => {
+    if (sketch.trial) return null;
     if (crossing) return { kind: 'crossing' as const };
-    if (why) return { kind: 'closed' as const };
+    // In the middle of trimming ends are loose for a moment.
+    if (sketch.tool === 'trim' && (why || half)) return null;
+    if (why || half) return { kind: half ? ('half' as const) : ('closed' as const) };
     const f = findings.find((x) => x.pat !== sketch.panel);
     if (f) return { kind: 'pattern' as const, f };
-    if (sketch.open > 0 && targetEnt) return { kind: 'open' as const };
+    if (sketch.open > 0 && targetEnt) return { kind: 'open' as const, beside: !holes && !sel.length && !openPat && !copyPat && sketch.joint === null && sketch.tool !== 'trim' };
+    if (photo.length) return { kind: 'photo' as const };
     return null;
   });
+
+  /** A made part with the holes in it that are only marked. */
+  function templateOf(p: ImportedPart): Template {
+    const marks = marksOn(p, markPoints(sketch.s));
+    return { kind: 'custom', shape: p.shape, ...(marks.length ? { marks } : {}) };
+  }
 
   function add() {
     if (!result) return;
@@ -320,16 +395,16 @@
     const apart = parts.length > 1 && tooClose(parts, plate.clearance);
     if (apart) {
       let placed = 0;
-      parts.forEach((p, i) => (placed += sketchOut.count - plate.add({ kind: 'custom', shape: p.shape }, `${name} ${i + 1}`, sketchOut.count)));
+      parts.forEach((p, i) => (placed += sketchOut.count - plate.add(templateOf(p), `${name} ${i + 1}`, sketchOut.count)));
       const wanted = parts.length * sketchOut.count;
       showPlaced(`${placedNote(placed, wanted)} ${t.apart(fmt(plate.clearance))}`, placed === wanted, onopensheet);
       return;
     }
     const missing =
       parts.length === 1
-        ? plate.add({ kind: 'custom', shape: parts[0]!.shape }, name, sketchOut.count)
+        ? plate.add(templateOf(parts[0]!), name, sketchOut.count)
         : plate.addGroup(
-            parts.map((p, i) => ({ template: { kind: 'custom', shape: p.shape }, name: `${name} ${i + 1}`, x: p.x, y: p.y })),
+            parts.map((p, i) => ({ template: templateOf(p), name: `${name} ${i + 1}`, x: p.x, y: p.y })),
             sketchOut.count,
           );
     const text =
@@ -347,8 +422,8 @@
     if (!result) return [];
     // A hole pattern as made (its holes around the reference), with its sketch: the library opens it again.
     if (holes) return pattern ? [{ name, template: { kind: 'custom', shape: $state.snapshot(pattern.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }] : [];
-    if (result.parts.length !== 1) return result.parts.map((p, i) => ({ name: `${name} ${i + 1}`, template: { kind: 'custom', shape: $state.snapshot(p.shape) } }));
-    return [{ name, template: { kind: 'custom', shape: $state.snapshot(result.parts[0]!.shape) }, source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
+    if (result.parts.length !== 1) return result.parts.map((p, i) => ({ name: `${name} ${i + 1}`, template: templateOf($state.snapshot(p)) }));
+    return [{ name, template: templateOf($state.snapshot(result.parts[0]!)), source: { kind: 'sketch', sketch: $state.snapshot(sketch.s) as Sketch } }];
   }
 
   /** Saving waits for a pattern that does not fit: the panel opens on it with the reason. */
@@ -397,9 +472,35 @@
     } else if (e.key === 'Escape') {
       sketch.lineFor = null;
       sketch.refFor = false;
+      sketch.trial = null;
     }
   }
 </script>
+
+{#snippet fits(field: SizeField)}
+  {@const z = fromPhoto(field)}
+  {#if z}
+    {@const n = field === 'diameter' || field === 'radius' ? places(sketch.s, z.ids[0]!) : 1}
+    <Button onclick={() => sketch.confirm(z.key)}>{m().photo.fits(`${fmt(z.value)}${z.name === 'angle' ? '°' : ''}`)}</Button>
+    {#if n > 1}<p class="hint">{field === 'diameter' ? m().photo.sameHoles(n) : m().photo.sameRounds(n)}</p>{/if}
+  {/if}
+{/snippet}
+
+<!-- One more thing to do with what is chosen: a quiet line, not a button of its own weight. -->
+{#snippet row(name: string, go: (() => void) | null, sub = '')}
+  <button type="button" class="morerow" disabled={!go} onclick={() => go?.()}>
+    <span><strong>{name}</strong>{#if sub}<small>{sub}</small>{/if}</span>{#if go}<span class="go" aria-hidden="true">›</span>{/if}
+  </button>
+{/snippet}
+
+<!-- The next thing to do while sizes are open: the one blue button. -->
+{#snippet enter()}
+  {#if sketch.open > 0 && note?.kind === 'open'}<Button variant="primary" stacked why={t.walk.open(sketch.open)} onclick={() => walk.start('ask') || showFree()}>{t.walk.start}</Button>{/if}
+{/snippet}
+
+{#snippet behind()}
+  {#if sketch.behind}<SwitchRow plain label={m().photo.behind} on={sketch.shows} onchange={(on) => (sketch.shows = on)} />{/if}
+{/snippet}
 
 {#snippet toDescribe()}
   {#if assist.usable}
@@ -414,7 +515,12 @@
   {/if}
 {/snippet}
 
-<svelte:window onkeydown={key} />
+<svelte:window
+  onkeydown={(e) => (other && e.key === 'Escape' ? (other = false) : key(e))}
+  onpointerdown={(e) => {
+    if (other && !(e.target as Element).closest('.note.read')) other = false;
+  }}
+/>
 
 <div class="draw-grid side-foot sketch">
   <section class="board" aria-label={t.label}>
@@ -422,7 +528,7 @@
          gets the height a bar above it would take, and nothing lies over it. -->
     <div class="rail" role="group" aria-label={t.toolLabel}>
       {#each TOOLS as tool (tool)}
-        <button type="button" class="tool" disabled={masked} class:sel={sketch.tool === tool && !masked} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => (sketch.tool = tool)}>
+        <button type="button" class="tool" disabled={masked} class:sel={sketch.tool === tool && !masked} aria-pressed={sketch.tool === tool} title={t.tool[tool]} onclick={() => pickTool(tool)}>
           <Icon name={tool} size={22} /><span>{t.tool[tool]}</span>
         </button>
       {/each}
@@ -439,6 +545,24 @@
       <p class="hintline"><strong>{ta.proposal}</strong> · {ta.notYet}</p>
     {:else if phone.open}
       <p class="hintline">{ta.phone.title}</p>
+    {:else if walk.at}
+      <p class="hintline" role="status"><strong>{t.walk.at(walk.number, walk.total)}</strong> {t.walk.blue(t.walk.name[walk.at.name])}</p>
+    {:else if sketch.stroke && sketch.tool === 'free'}
+      {@const k = sketch.stroke}
+      <!-- Read, not asked: another meaning is one tap away. -->
+      <div class="note read" role="status">
+        <p>{t.free.read} <strong>{t.free.as[k.reads[k.at]!.kind]}</strong></p>
+        {#if k.reads.length > 1}
+          <button type="button" class="act go" aria-haspopup="menu" aria-expanded={other} onclick={() => (other = !other)}>{t.free.other} <span aria-hidden="true">▾</span></button>
+        {/if}
+        {#if other}
+          <div class="others" role="menu" aria-label={t.free.other}>
+            {#each k.reads as r, i (r.kind)}
+              <button type="button" role="menuitemradio" aria-checked={i === k.at} class:sel={i === k.at} onclick={() => ((other = false), sketch.readAs(i))}>{t.free.as[r.kind]}</button>
+            {/each}
+          </div>
+        {/if}
+      </div>
     {:else if note?.kind === 'crossing'}
       <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
@@ -449,15 +573,28 @@
         {/if}
         {#if ends?.ents.length}<Button variant="quiet" onclick={showEnds}>{t.showEnds}</Button>{/if}
       </div>
+    {:else if note?.kind === 'half' && ends}
+      <!-- Half a part drawn so far: a line closes it, or its mirrored half does. -->
+      <div class="note half" role="status">
+        <p>{t.endsOpen(2)}</p>
+        <button type="button" class="act" onclick={() => sketch.closeGap(ends.pts[0]!, ends.pts[1]!)}><span class="long">{t.closeWith[0]}</span><span class="short">{t.closeWith[1]}</span></button>
+        <button type="button" class="act go" onclick={() => sketch.mirror(ends.ents)}><span class="long">{t.mirrorHalf[0]}</span><span class="short">{t.mirrorHalf[1]}</span></button>
+      </div>
     {:else if note?.kind === 'pattern'}
       {@const f = note.f}
       <button type="button" class="note warn" onclick={() => sketch.openPattern(f.pat)}>
         <span>{f.out.length ? t.pattern.out(f.out.length) : t.pattern.tight(f.tight.length)}</span>
         <span class="go">{t.pattern.check}</span>
       </button>
-    {:else if note?.kind === 'open' && targetEnt}
-      <button type="button" class="note" onclick={showFree}>
-        <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open, t.elementIn[elementKind(sketch.s, targetEnt)], sketch.sel.includes(targetEnt.id))}</span>
+    {:else if note?.kind === 'open' && targetEnt && !note.beside}
+      <button type="button" class="note ends" onclick={() => walk.start('ask') || showFree()}>
+        <span><span class="dot" aria-hidden="true">●</span> {t.openAt(sketch.open)}</span>
+        <span class="go">{t.walk.start}</span>
+      </button>
+    {:else if note?.kind === 'photo' && !sketch.sel.length && sketch.tool === 'select'}
+      <button type="button" class="note ends" onclick={() => walk.start()}>
+        <span><span class="dot" aria-hidden="true">●</span> {m().photo.sizes(photo.length)}</span>
+        <span class="go">{m().photo.check}</span>
       </button>
     {:else}
       <p class="hintline">{hint}</p>
@@ -494,7 +631,9 @@
         bind:hint
         parts={result?.parts ?? []}
         {findings}
-        ask={targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' ? targetEnt.id : null}
+        ask={walk.at ? (walk.kind === 'ask' ? walk.at.ids : null) : targetEnt && !hasSize(sketch.s, targetEnt) && note?.kind === 'open' && !note.beside && sketch.tool !== 'free' ? [targetEnt.id] : null}
+        asked={walk.at?.key ?? null}
+        walking={!!walk.at}
         onsize={tapSize}
         onpattern={(id) => sketch.openPattern(id)}
       />
@@ -513,11 +652,32 @@
       <DescribePanel />
     {:else if proposal}
       <ProposalPanel />
+    {:else if sketch.trial?.kind === 'around'}
+      <AroundPanel t={sketch.trial} />
+    {:else if sketch.trial?.kind === 'screw'}
+      <ScrewPanel t={sketch.trial} />
+    {:else if walk.at}
+      <SizeWalk />
     {:else}
     {#if copyPat && sketch.copy}
       <CopyPanel p={copyPat} index={sketch.copy.index} />
+    {:else if openPat?.kind === 'mirror'}
+      <MirrorPanel p={openPat} />
     {:else if openPat}
       <PatternPanel p={openPat} finding={findings.find((f) => f.pat === openPat.id)} {web} />
+    {:else if sketch.joint !== null}
+      <CornerPanel bind:this={cornerPanel} p={sketch.joint} />
+    {:else if sketch.tool === 'trim' && sel.length === 0}
+      <Card title={t.tool.trim}>
+        <p class="hint">{t.trim.touch}</p>
+        <p class="hint">{t.trim.sizes}</p>
+      </Card>
+    {:else if sketch.tool === 'free' && sel.length === 0}
+      <Card title={t.tool.free}>
+        <p class="hint">{t.free.what}</p>
+        <p class="hint">{t.free.kinds}</p>
+        {@render enter()}
+      </Card>
     {:else if assist.usable && describing.open && sel.length === 0}
       <DescribePanel />
     {:else}
@@ -538,7 +698,7 @@
               <p class="hint">{th.helpWhat}</p>
             </div>
             <span class="moretoggle"><Button variant="quiet" onclick={() => (more = !more)}>{more ? th.less : th.more}</Button></span>
-            {#if result?.warnings.length}
+            {#if result?.warnings.length && !half}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
           </ScrollArea>
@@ -552,8 +712,10 @@
             {:else}
               <p class="hint">{t.help}</p>
             {/if}
+            {@render enter()}
+            {@render behind()}
             {@render toDescribe()}
-            {#if result?.warnings.length}
+            {#if result?.warnings.length && !half}
               <ul class="draw-warnings">{#each result.warnings as w (w)}<li>{w}</li>{/each}</ul>
             {/if}
           </ScrollArea>
@@ -569,13 +731,21 @@
               {#if isHelp(one)}<p class="hint">{th.isHelp}</p>{/if}
             {/if}
             {#if one?.kind === 'line'}
-              <NumberField bind:this={fields.length} label={t.length} ask={ask(one)} value={length(sketch.s, one)} min={0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v)} />
-              <NumberField bind:this={fields.slope} label={t.slope} unit="°" value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              <NumberField bind:this={fields.length} label={slot ? t.walk.name.slotLong : t.length} ask={ask(one)} about={!!fromPhoto('length')} value={length(sketch.s, one) + slot} min={slot + 0.1} max={5000} onchange={(v) => sketch.setSize(one.id, 'length', v - slot)} />
+              {@render fits('length')}
+              <NumberField bind:this={fields.slope} label={t.slope} unit="°" about={!!fromPhoto('slope')} value={slope(sketch.s, one).value} min={0} max={90} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              {@render fits('slope')}
             {:else if one?.kind === 'circle'}
-              <NumberField bind:this={fields.diameter} label={t.diameter} ask={ask(one)} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+              <NumberField bind:this={fields.diameter} label={t.diameter} ask={ask(one)} about={!!fromPhoto('diameter')} value={radius(sketch.s, one) * 2} min={0.2} max={5000} onchange={(v) => sketch.setSize(one.id, 'radius', v / 2)} />
+              {@render fits('diameter')}
+              {#if !holes && (one.mark || tooSmall(one.r * 2, plate.thickness))}
+                <SwitchRow label={t.screw.mark} hint={one.mark ? t.screw.markHint : t.screw.small(fmt(plate.thickness))} on={!!one.mark} onchange={(on) => sketch.setMark(one.id, on)} />
+              {/if}
             {:else if one?.kind === 'arc'}
-              <NumberField bind:this={fields.radius} label={t.radius} ask={ask(one)} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
-              <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              <NumberField bind:this={fields.radius} label={t.radius} ask={ask(one)} about={!!fromPhoto('radius')} value={radius(sketch.s, one)} min={0.1} max={2500} onchange={(v) => sketch.setSize(one.id, 'radius', v)} />
+              {@render fits('radius')}
+              <NumberField bind:this={fields.sweep} label={t.sweep} unit="°" value={sweep(sketch.s, one) / (Math.PI / 180)} min={1} max={359} about={!!fromPhoto('sweep')} onchange={(v) => sketch.setAngle(one.id, undefined, v)} />
+              {@render fits('sweep')}
             {:else if pair}
               <NumberField
                 bind:this={fields.between}
@@ -584,18 +754,22 @@
                 value={pair.value}
                 min={0}
                 max={180}
+                about={!!fromPhoto('between')}
                 onchange={(v) => sketch.setAngle(pair.e.id, pair.f.id, v)}
               />
+              {@render fits('between')}
             {/if}
             {#if dist}
               <NumberField
                 bind:this={fields.distance}
-                label={t.gap[dist.kind]}
-                value={dist.value}
-                min={dist.kind === 'centre-line' ? 0 : 0.1}
+                label={slot ? t.walk.name.slotLong : t.gap[dist.kind]}
+                value={dist.value + slot}
+                min={dist.kind === 'centre-line' ? 0 : slot + 0.1}
                 max={5000}
-                onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v)}
+                about={!!fromPhoto('distance')}
+                onchange={(v) => sketch.setDistance(dist.e.id, dist.f.id, v - slot)}
               />
+              {@render fits('distance')}
             {/if}
             {#if contour?.corner}
               {@const c = contour.corner}
@@ -613,8 +787,9 @@
               <NumberField bind:this={fields.bottom} label={t.contour.bottom} value={c.y} min={-5000} max={5000} onchange={(v) => sketch.setCorner({ y: contour.box.minY + v })} />
               <p class="hint">{t.contour.cornerHint}</p>
             {:else if contour}
-              <NumberField bind:this={fields.width} label={t.contour.width} value={contour.box.maxX - contour.box.minX} min={1} max={5000} onchange={(w) => sketch.setExtent({ w })} />
-              <NumberField bind:this={fields.height} label={t.contour.height} value={contour.box.maxY - contour.box.minY} min={1} max={5000} onchange={(h) => sketch.setExtent({ h })} />
+              <NumberField bind:this={fields.width} label={t.contour.width} about={!!contour.e.from} value={contour.box.maxX - contour.box.minX} min={1} max={5000} onchange={(w) => sketch.setExtent({ w })} />
+              <NumberField bind:this={fields.height} label={t.contour.height} about={!!contour.e.from} value={contour.box.maxY - contour.box.minY} min={1} max={5000} onchange={(h) => sketch.setExtent({ h })} />
+              {@render fits('width')}
               <p class="hint">{t.contour.sizeHint}</p>
               {#if softens}
                 <Button onclick={() => sketch.soften()}>{t.contour.soften}</Button>
@@ -640,7 +815,7 @@
                 {#each listed as c (c.id)}
                   <li>
                     <span>{describe(c)}</span>
-                    <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{t.release}</button>
+                    <button type="button" class="x" aria-label={t.releaseLabel(describe(c))} onclick={() => sketch.removeCon(c.id)}>{'value' in c ? t.release : t.releaseCon}</button>
                   </li>
                 {/each}
               </ul>
@@ -651,20 +826,17 @@
                 <span>{patternLine(sketch.s, ofPattern)}</span>
                 <span class="edit">{t.pattern.edit}</span>
               </button>
-            {:else if template}
-              <h3>{t.pattern.repeat}</h3>
-              <div class="kinds">
-                {#each KINDS as k (k)}
-                  <Button onclick={() => sketch.repeat(k)}>{t.pattern.kind[k]}</Button>
-                {/each}
-              </div>
-              <p class="hint">{one?.kind === 'circle' ? t.pattern.repeatHint.circle : sel.length > 1 && template.length > 1 ? t.pattern.repeatHint.many : t.pattern.repeatHint.shape}</p>
             {/if}
-            {#if freeable}
-              <h3>{t.element.path}</h3>
-              <Button onclick={() => sketch.makeContour()}>{t.contour.make}</Button>
-              <p class="hint">{t.contour.makeHint}</p>
-            {/if}
+            <div class="more">
+              {#if one?.kind === 'circle'}{@render row(t.screw.open, () => sketch.tryScrew(one.id, screwOf(one.r * 2) ?? { use: 'through', m: null }))}{/if}
+              {#if mirrored}{@render row(t.mirror.title, () => sketch.openPattern(mirrored.id))}
+              {:else if canMirror}{@render row(t.mirror.make, () => sketch.mirror())}{/if}
+              {#if allRound === 'open'}{@render row(t.around.title, null, t.around.closeFirst)}
+              {:else if allRound}{@render row(t.around.title, () => sketch.tryAround(allRound))}{/if}
+              {#if template && !ofPattern}{@render row(t.pattern.repeat, () => sketch.repeat('row'))}{/if}
+              {#if freeable}{@render row(t.contour.make, () => sketch.makeContour(), t.contour.makeHint)}{/if}
+            </div>
+            {@render behind()}
           </ScrollArea>
           <!-- Pinned below the part that scrolls: always in reach. -->
           <Button variant="quiet" disabled={!!contour?.corner && contour.e.v.length <= 3} onclick={() => sketch.removeSelected()}>{contour?.corner ? t.contour.remove : sel.length === 1 ? t.deleteOne : t.deleteMany}</Button>
@@ -737,6 +909,16 @@
       background-color 150ms var(--ease-out),
       border-color 150ms var(--ease-out),
       color 150ms var(--ease-out);
+  }
+  /* Low: every tool still in view without scrolling. */
+  @media (max-height: 820px) {
+    .rail {
+      gap: 2px;
+    }
+    .tool {
+      min-height: 48px;
+      padding: 2px 0;
+    }
   }
   /* The chosen tool: a surface without a blue rim (12.2 rule 4). */
   .tool.sel {
@@ -924,6 +1106,7 @@
     min-height: var(--touch);
     display: flex;
     align-items: center;
+    gap: var(--space-2);
     min-width: 0;
   }
   /* Two lines at most beside the symbols at the right; the row keeps its height. */
@@ -955,6 +1138,9 @@
     font: inherit;
     font-size: 14px;
     text-align: left;
+  }
+  .note.ends {
+    justify-content: space-between;
   }
   .note.warn {
     border-color: var(--warn);
@@ -997,15 +1183,10 @@
     font-size: 14px;
     line-height: 1.4;
   }
-  .conds,
-  .kinds {
+  .conds {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
-  }
-  .kinds > :global(*) {
-    flex: 1;
-    padding: 0 var(--space-2);
   }
   .cond {
     flex: 1;
@@ -1022,6 +1203,114 @@
   .cond.on {
     background: var(--accent-bg);
     border-color: var(--accent);
+  }
+  .more {
+    display: flex;
+    flex-direction: column;
+  }
+  .morerow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    min-height: var(--touch);
+    padding: var(--space-1) 0;
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .morerow strong {
+    display: block;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .morerow small {
+    display: block;
+    font-size: 13px;
+    line-height: 1.35;
+    color: var(--text-muted);
+  }
+  .morerow:disabled {
+    cursor: default;
+  }
+  .morerow:disabled strong {
+    color: var(--text-muted);
+  }
+  .note.half {
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    padding-block: 0;
+    padding-right: var(--space-2);
+  }
+  .note.half p {
+    flex: 1;
+  }
+  .act {
+    flex: none;
+    min-height: var(--touch);
+    padding: 0 var(--space-2);
+    background: none;
+    border: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .act.go {
+    color: var(--accent);
+  }
+  .note.read {
+    position: relative;
+    justify-content: space-between;
+    padding-block: 0;
+    padding-right: var(--space-2);
+  }
+  .others {
+    position: absolute;
+    top: calc(100% + var(--space-1));
+    right: 0;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    min-width: 240px;
+    padding: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-m);
+    box-shadow: var(--shadow);
+  }
+  .others button {
+    min-height: var(--touch);
+    padding: 0 var(--space-3);
+    background: none;
+    border: none;
+    border-radius: var(--radius-s);
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .others button.sel {
+    background: var(--surface-2);
+    font-weight: 700;
+  }
+  .note .act:focus-visible {
+    outline-offset: -4px;
+    border-radius: var(--radius-m);
+  }
+  .act .short {
+    display: none;
+  }
+  @media (max-width: 1200px) {
+    .act .long {
+      display: none;
+    }
+    .act .short {
+      display: inline;
+    }
   }
   .pline {
     display: flex;

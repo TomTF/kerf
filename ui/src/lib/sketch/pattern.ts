@@ -5,7 +5,8 @@
  */
 import type { SketchSeg } from '../cam/types';
 import { contourTrace } from './contour';
-import { DEG, addCon, addEnt, addPoint, gapValue, isHelp, pointsOf, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sized, type Sketch, total } from './model';
+import { shaped } from './corners';
+import { DEG, addCon, addEnt, addPoint, between, gapValue, isHelp, pointsOf, slope, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sized, type Sketch, total } from './model';
 export { total } from './model';
 import { closed, inside, solve } from './solve';
 
@@ -28,6 +29,8 @@ export interface Expanded {
   copies: Copy[];
   /** The copy an entity of the expanded sketch belongs to. */
   byEnt: Map<number, Copy>;
+  /** Arcs and slants made at corners: the corner's point. */
+  byCorner: Map<number, number>;
 }
 
 /** Chords stand this far inside a curve at most (mm); checks allow for it. */
@@ -37,9 +40,14 @@ type Points = Map<number, XY>;
 const pointMap = (s: Sketch): Points => new Map(s.pts.map((p) => [p.id, p]));
 const clone = (s: Sketch): Sketch => JSON.parse(JSON.stringify(s)) as Sketch;
 
-/** The pattern whose template holds this entity. */
+/** The pattern whose template holds this entity (a mirror only when no other does). */
 export function patternOf(s: Sketch, ent: number): Pattern | undefined {
-  return s.pats.find((p) => p.of.includes(ent));
+  return s.pats.find((p) => p.kind !== 'mirror' && p.of.includes(ent)) ?? mirrorOf(s, ent);
+}
+
+export type Mirror = Extract<Pattern, { kind: 'mirror' }>;
+export function mirrorOf(s: Sketch, ent: number): Mirror | undefined {
+  return s.pats.find((p): p is Mirror => p.kind === 'mirror' && p.of.includes(ent));
 }
 
 /** Points along an entity: the ends of a line, an arc or circle in chords at most 0.02 mm off the curve. */
@@ -143,13 +151,34 @@ export function sizeOf(s: Sketch, of: number[]): { w: number; h: number } {
  * The smallest closed shape around the template (not part of it). With `outer`, a template
  * outside every shape gets the largest closed shape of the sketch: the part it should lie in.
  */
-export function outline(s: Sketch, of: number[], P: Points = pointMap(s), ls: Loop[] = loops(s, P), outer = false): Loop | null {
+export function outline(s: Sketch, of: number[], P: Points = pointMap(s), ls: Loop[] = whole(s, P), outer = false): Loop | null {
   const m = middleOf(s, of, P);
   const area = (l: Loop) => (l.box.maxX - l.box.minX) * (l.box.maxY - l.box.minY);
   const shapes = ls.filter((l) => l.closed && !l.ents.some((e) => of.includes(e.id)));
   const around = shapes.filter((l) => inside(m, l.traces)).sort((a, b) => area(a) - area(b))[0];
   return around ?? (outer ? (shapes.sort((a, b) => area(b) - area(a))[0] ?? null) : null);
 }
+
+/** The shapes of a sketch, those closed by their mirrored half too. */
+export function whole(s: Sketch, P: Points = pointMap(s)): Loop[] {
+  const halves = s.pats.filter((p) => p.kind === 'mirror');
+  return halves.length ? loops(expand({ ...s, pats: halves }).s) : loops(s, P);
+}
+
+/** The axis of a mirror: a point on it and its direction. */
+export function axisOf(s: Sketch, p: Mirror, P: Points = pointMap(s)): { at: XY; u: XY } {
+  const e = typeof p.axis === 'number' ? s.ents.find((x) => x.id === p.axis) : undefined;
+  if (e?.kind === 'line') {
+    const [a, b] = [P.get(e.a)!, P.get(e.b)!];
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l > 1e-9) return { at: { x: a.x, y: a.y }, u: { x: (b.x - a.x) / l, y: (b.y - a.y) / l } };
+  }
+  const o = outline(s, p.of, P, loops(s, P));
+  return { at: o ? mid(o.box) : p.at, u: p.axis === 'h' ? { x: 1, y: 0 } : { x: 0, y: 1 } };
+}
+
+/** How far `q` lies from the axis, positive on its left. */
+export const offAxis = (x: { at: XY; u: XY }, q: XY) => x.u.x * (q.y - x.at.y) - x.u.y * (q.x - x.at.x);
 
 /** A shape that can be repeated (Design-Konzept 6a): a circle, a four-sided shape or a slot. */
 function cutout(l: Loop): boolean {
@@ -172,7 +201,7 @@ export function repeatable(s: Sketch, sel: number[]): number[] | null {
   const chosen = ls.filter((l) => l.ents.some((e) => sel.includes(e.id)));
   if (!chosen.length || !chosen.every(cutout)) return null;
   const ids = new Set(chosen.flatMap((l) => l.ents.map((e) => e.id)));
-  if (s.pats.some((p) => p.of.some((id) => ids.has(id)))) return null;
+  if (s.pats.some((p) => p.kind !== 'mirror' && p.of.some((id) => ids.has(id)))) return null;
   const others = ls.filter((l) => !chosen.includes(l));
   if (chosen.some((l) => others.some((o) => inside(mid(o.box), l.traces)))) return null;
   return s.ents.filter((e) => ids.has(e.id)).map((e) => e.id);
@@ -267,6 +296,10 @@ export function transforms(s: Sketch, p: Pattern, P: Points = pointMap(s)): ((q:
     }
     return out;
   }
+  if (p.kind === 'mirror') {
+    const x = axisOf(s, p, P);
+    return [(q) => q, (q) => ({ x: q.x + 2 * offAxis(x, q) * x.u.y, y: q.y - 2 * offAxis(x, q) * x.u.x })];
+  }
   const c = centreOf(s, p, P);
   const step = circleStep(p);
   return Array.from({ length: p.n }, (_, k) => {
@@ -278,11 +311,15 @@ export function transforms(s: Sketch, p: Pattern, P: Points = pointMap(s)): ((q:
   });
 }
 
-/** Adds the copies of `p`, measured in `from`, to `to` as plain entities. */
-function addCopies(to: Sketch, from: Sketch, p: Pattern, keepSkipped: boolean, P: Points): Copy[] {
-  const es = p.of.map((id) => from.ents.find((e) => e.id === id)).filter((e): e is Ent => !!e);
+/**
+ * Adds the copies of `es` as `p` places them (measured in `s`) to `to`, as plain entities. A point
+ * on the axis of a mirror is the same on both sides: there the halves are joined. `points`: which
+ * point became which, one map for each copy.
+ */
+function addCopies(to: Sketch, s: Sketch, p: Pattern, es: Ent[], P: Points, keepSkipped: boolean, points: Map<number, number>[] = []): Copy[] {
   const out: Copy[] = [];
-  transforms(from, p, P).forEach((f, index) => {
+  const turned = p.kind === 'mirror';
+  transforms(s, p).forEach((f, index) => {
     if (index === 0) return;
     const skipped = p.skip.includes(index);
     if (skipped && !keepSkipped) return;
@@ -290,34 +327,68 @@ function addCopies(to: Sketch, from: Sketch, p: Pattern, keepSkipped: boolean, P
     const pt = (id: number) => {
       let n = ids.get(id);
       if (n === undefined) {
-        const q = f(P.get(id)!);
-        n = addPoint(to, q.x, q.y);
+        const was = P.get(id)!;
+        const q = f(was);
+        n = turned && Math.hypot(q.x - was.x, q.y - was.y) < ON_AXIS ? id : addPoint(to, q.x, q.y);
         ids.set(id, n);
       }
       return n;
     };
     const ents = es.map((e) =>
-      addEnt(to, e.kind === 'path' ? { kind: 'path', v: e.v.map(pt), r: [...e.r], b: [...e.b] } : e.kind === 'line' ? { kind: 'line', a: pt(e.a), b: pt(e.b) } : e.kind === 'arc' ? { kind: 'arc', c: pt(e.c), a: pt(e.a), b: pt(e.b) } : { kind: 'circle', c: pt(e.c), r: e.r }),
+      addEnt(to, e.kind === 'path' ? { kind: 'path', v: e.v.map(pt), r: [...e.r], b: e.b.map((b) => (turned ? -b : b)) } : e.kind === 'line' ? { kind: 'line', a: pt(e.a), b: pt(e.b) } : e.kind === 'arc' ? { kind: 'arc', c: pt(e.c), a: pt(turned ? e.b : e.a), b: pt(turned ? e.a : e.b) } : { kind: 'circle', c: pt(e.c), r: e.r, ...(e.mark ? { mark: true as const } : {}) }),
     );
+    points.push(ids);
     out.push({ pat: p.id, index, skipped, ents });
   });
   return out;
 }
 
+/** Points closer to the axis than this lie on it (mm). */
+const ON_AXIS = 1e-6;
+
+/** Elements of the shapes whose middle lies on the axis: they are their own counterpart. */
+function selfMirrored(ls: Loop[], x: { at: XY; u: XY }): Set<number> {
+  return new Set(ls.filter((l) => l.closed && Math.abs(offAxis(x, mid(l.box))) < ON_AXIS).flatMap((l) => l.ents.map((e) => e.id)));
+}
+
 /** The sketch with every copy as plain entities; without `keepSkipped` the left-out ones are absent. */
 export function expand(s: Sketch, keepSkipped = true): Expanded {
-  const x: Sketch = { pts: [...s.pts], ents: [...s.ents], cons: s.cons, pats: s.pats, next: s.next };
-  const P = pointMap(s);
-  const copies = s.pats.flatMap((p) => addCopies(x, s, p, keepSkipped, P));
+  const { s: base, made: byCorner } = shaped(s);
+  const x: Sketch = { pts: [...base.pts], ents: [...base.ents], cons: s.cons, pats: s.pats, next: base.next };
+  const ents = new Map(base.ents.map((e) => [e.id, e]));
+  const P = pointMap(base);
+  /** The template as drawn, with what stands at its corners. */
+  const own = (p: Pattern) => {
+    const of = new Set(p.of);
+    const at = [...byCorner].filter(([, pt]) => s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && (e.a === pt || e.b === pt)).every((e) => of.has(e.id)));
+    return [...p.of, ...at.map(([id]) => id)].flatMap((id) => ents.get(id) ?? []);
+  };
+  const copies = s.pats.flatMap((p) => (p.kind === 'mirror' ? [] : addCopies(x, s, p, own(p), P, keepSkipped)));
+  const ls = s.pats.some((p) => p.kind === 'mirror') ? loops(x) : [];
+  for (const p of s.pats) {
+    if (p.kind !== 'mirror') continue;
+    // What a pattern on this side made is on the other side too.
+    const inside = new Set(s.pats.filter((q) => q.kind !== 'mirror' && q.of.every((id) => p.of.includes(id))).map((q) => q.id));
+    const more = new Set(copies.filter((c) => inside.has(c.pat) && !c.skipped).flatMap((c) => c.ents));
+    const self = selfMirrored(ls, axisOf(s, p));
+    copies.push(...addCopies(x, s, p, [...own(p), ...x.ents.filter((e) => more.has(e.id))].filter((e) => !self.has(e.id)), pointMap(x), keepSkipped));
+  }
   const byEnt = new Map<number, Copy>();
   for (const c of copies) for (const id of c.ents) byEnt.set(id, c);
-  return { s: x, copies, byEnt };
+  return { s: x, copies, byEnt, byCorner };
 }
 
 /** Segments for the CAM core: every copy a contour of its own, left-out copies absent. */
 export function cutSegments(s: Sketch): SketchSeg[] {
   const x = expand(s, false).s;
-  return toSegments({ ...x, ents: x.ents.filter((e) => !isHelp(e)) });
+  return toSegments({ ...x, ents: x.ents.filter((e) => !isHelp(e) && !(e.kind === 'circle' && e.mark && !s.holes)) });
+}
+
+/** Middles of the holes that are only marked, copies too; "Nur Löcher" cuts all of them. */
+export function markPoints(s: Sketch): XY[] {
+  if (s.holes) return [];
+  const x = expand(s, false).s;
+  return x.ents.flatMap((e) => (e.kind === 'circle' && e.mark ? [x.pts.find((q) => q.id === e.c)!] : [])).map(({ x, y }) => ({ x, y }));
 }
 
 /**
@@ -330,11 +401,22 @@ export function cutSegments(s: Sketch): SketchSeg[] {
 export function dissolve(s: Sketch, id: number) {
   const p = s.pats.find((x) => x.id === id);
   if (!p) return;
+  if (p.kind === 'mirror') {
+    // A pattern on this side: its copies become elements first, so the other side gets them.
+    for (const q of s.pats.filter((q) => q.kind !== 'mirror' && q.of.every((e) => p.of.includes(e)))) dissolve(s, q.id);
+    const self = selfMirrored(loops(s), axisOf(s, p));
+    p.of = p.of.filter((e) => !self.has(e));
+  }
   const own = new Set(p.of);
   const es = p.of.map((e) => s.ents.find((x) => x.id === e)).filter((e): e is Ent => !!e);
   const held = s.cons.filter((c) => own.has(c.e) || ('f' in c && own.has(c.f)));
-  const copies = addCopies(s, s, p, false, pointMap(s));
+  const points: Map<number, number>[] = [];
+  const level = p.kind !== 'mirror' || Math.min(Math.abs(axisOf(s, p).u.x), Math.abs(axisOf(s, p).u.y)) < 1e-9;
+  const copies = addCopies(s, s, p, es, pointMap(s), false, points);
   s.pats = s.pats.filter((x) => x.id !== id);
+  for (const q of s.pats) if (q.kind === 'mirror' && p.of.every((e) => q.of.includes(e))) q.of.push(...copies.flatMap((c) => c.ents));
+  const corners = (s.corners ?? []).flatMap((c) => points.flatMap((to) => (to.has(c.p) && to.get(c.p) !== c.p ? [{ ...c, p: to.get(c.p)! }] : [])));
+  if (corners.length) s.corners = [...s.corners!, ...corners];
   const P = pointMap(s);
   // Only what takes sizes comes here: a free contour is never the template of a pattern with any.
   const ent = (e: number) => s.ents.find((x) => x.id === e) as Sized;
@@ -342,13 +424,27 @@ export function dissolve(s: Sketch, id: number) {
     const g = gapValue((q) => P.get(q)!, ent(e), ent(f));
     return { kind: 'distance', e, f, value: Math.abs(g.d), side: g.d < 0 ? -1 : 1 };
   };
+  /** Directions seen in the mirror, measured again; true when that took care of the condition. */
+  const mirrored = (k: Con, map: (e: number) => number): boolean => {
+    const e = ent(map(k.e));
+    if (e.kind !== 'line') return false;
+    if (k.kind === 'between') {
+      const f = ent(map(k.f));
+      if (f.kind === 'line') addCon(s, { kind: 'between', e: e.id, f: f.id, ...between(s, e, f) });
+      return true;
+    }
+    if (k.kind !== 'angle' && (level || (k.kind !== 'horizontal' && k.kind !== 'vertical'))) return false;
+    addCon(s, { kind: 'angle', e: e.id, ...slope(s, e) });
+    return true;
+  };
   let before = es.map((e) => e.id);
   for (const c of copies) {
     const to = new Map(es.map((e, i) => [e.id, c.ents[i]!]));
     const map = (e: number) => to.get(e) ?? e;
     for (const k of held) {
       if (k.kind === 'length' || k.kind === 'radius') addCon(s, { kind: 'equal', e: k.e, f: map(k.e) });
-      else if (k.kind === 'distance' && !(own.has(k.e) && own.has(k.f))) addCon(s, measured(map(k.e), map(k.f)));
+      else if (k.kind === 'distance' && (p.kind === 'mirror' || !(own.has(k.e) && own.has(k.f)))) addCon(s, measured(map(k.e), map(k.f)));
+      else if (p.kind === 'mirror' && mirrored(k, map)) continue;
       else addCon(s, { ...k, e: map(k.e), ...('f' in k ? { f: map(k.f) } : {}) } as New<Con>);
     }
     const [a, b] = [ent(before[0]!), ent(c.ents[0]!)];
@@ -405,9 +501,9 @@ export function placeAtEdge(s: Sketch, p: Extract<Pattern, { kind: 'row' }>, edg
 
 /** Moves the template so the pattern sits in the middle of the outline (rows and grids). */
 export function centre(s: Sketch, p: Pattern) {
-  if (p.kind === 'circle') return;
+  if (p.kind === 'circle' || p.kind === 'mirror') return;
   const P = pointMap(s);
-  const ls = loops(s, P);
+  const ls = whole(s, P);
   const shift = (u: XY, span: number) => {
     const r = reach(s, p.of, u, P, ls);
     return r ? (r.near + r.far) / 2 - (r.at + span / 2) : 0;
@@ -427,9 +523,9 @@ export function centre(s: Sketch, p: Pattern) {
  * A new pattern for the template `of`, in a size that fits: the copies go towards the far side of
  * the outline, spread edge to edge (row) or about three template sizes apart.
  */
-export function makePattern(s: Sketch, of: number[], kind: PatternKind, id: number): Pattern {
+export function makePattern(s: Sketch, of: number[], kind: Exclude<PatternKind, 'mirror'>, id: number): Pattern {
   const P = pointMap(s);
-  const ls = loops(s, P);
+  const ls = whole(s, P);
   const { w, h } = sizeOf(s, of);
   const size = Math.max(w, h, 1);
   const t = middleOf(s, of, P);
@@ -570,7 +666,7 @@ export function check(s: Sketch, web = WEB, only?: number): Finding[] {
   const pats = s.pats.filter((p) => only === undefined || p.id === only);
   if (!pats.length) return [];
   const base = pointMap(s);
-  const baseLoops = loops(s, base);
+  const baseLoops = whole(s, base);
   const ex = expand(s, false);
   const P = pointMap(ex.s);
   const ls = loops(ex.s, P);
@@ -580,7 +676,26 @@ export function check(s: Sketch, web = WEB, only?: number): Finding[] {
   const cells = new Cells(Math.max((sizes[sizes.length >> 1] ?? 1) + web, 1));
   for (const l of ls) cells.add(l);
   const limit = web - 2 * SAG;
+  /** What a mirror put beside the axis: over the edge of the part its template lies in, or too close to something. */
+  const reflected = (p: Mirror): Finding[] => {
+    const src = new Set(p.of);
+    const own = new Set(ex.copies.filter((c) => c.pat === p.id).flatMap((c) => c.ents));
+    let [out, tight] = [false, false];
+    for (const l of ls) {
+      // A half that closes the shape is part of it.
+      if (!l.closed || !l.ents.every((e) => own.has(e.id))) continue;
+      const around = ls.filter((o) => o.closed && o !== l && !o.ents.some((e) => own.has(e.id) || src.has(e.id)) && p.of.some((id) => inside(nudge(mid(loopOf.get(id)?.box ?? l.box)), o.traces)));
+      const m = nudge(mid(l.box));
+      for (const o of around) if (!inside(m, o.traces) || closer(l.traces, o.traces, limit, l.box)) out = true;
+      for (const o of cells.near(l.box, web)) {
+        if (o === l || around.includes(o) || !near(o.box, l.box, web)) continue;
+        if (closer(l.traces, o.traces, limit, l.box)) tight = true;
+      }
+    }
+    return out || tight ? [{ pat: p.id, out: out ? [1] : [], tight: tight ? [1] : [] }] : [];
+  };
   return pats.flatMap((p) => {
+    if (p.kind === 'mirror') return reflected(p);
     const o = outline(s, p.of, base, baseLoops, true);
     const around = o ? loopOf.get(o.ents[0]!.id) : undefined;
     const own = new Set(p.of);
@@ -666,7 +781,7 @@ export function applyFix(s: Sketch, id: number, fix: Fix) {
   const p = s.pats.find((x) => x.id === id);
   if (!p) return;
   const before = { ...p, skip: [...p.skip] } as Pattern;
-  if (fix.kind === 'fewer' && p.kind !== 'grid') p.n = fix.n;
+  if (fix.kind === 'fewer' && p.kind !== 'grid' && p.kind !== 'mirror') p.n = fix.n;
   else if (fix.kind === 'fewerGrid' && p.kind === 'grid') {
     p.nx = fix.nx;
     p.ny = fix.ny;
@@ -717,7 +832,7 @@ function search(lo: number, hi: number, good: (v: number) => boolean | null, sma
  */
 export function fixes(s: Sketch, f: Finding, web = WEB, budget = FIX_BUDGET): Fix[] {
   const p = s.pats.find((x) => x.id === f.pat);
-  if (!p) return [];
+  if (!p || p.kind === 'mirror') return [];
   const end = performance.now() + budget;
   const tried = new Map<string, Finding | null | 'bad'>();
   /** The finding after `fix` (null: fits), 'bad' when the sketch cannot be solved then; undefined when time is up. */
@@ -860,6 +975,7 @@ export function patternDims(
     const at = circleAt(s, p, P);
     return { lines: [], circle: { c: at.c, r: at.r, start: at.start, step: circleStep(p) } };
   }
+  if (p.kind === 'mirror') return { lines: [], circle: null };
   /** How far the lane lies from the template's middle along `n`: past the outline, else past the copies. */
   const lane = (n: XY, half: number) => {
     const r = reach(s, p.of, n, P);

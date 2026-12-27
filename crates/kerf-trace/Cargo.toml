@@ -1,0 +1,16 @@
+[package]
+name = "kerf-trace"
+description = "A flat part from a photo: finds the printed sheet, takes out the perspective, traces the outline in mm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

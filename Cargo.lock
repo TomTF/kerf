@@ -1936,6 +1936,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kerf-trace"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kerf-wasm"
 version = "0.1.0"
 dependencies = [
@@ -1945,6 +1953,7 @@ dependencies = [
  "kerf-onshape",
  "kerf-sim",
  "kerf-step",
+ "kerf-trace",
  "serde",
  "serde_json",
  "wasm-bindgen",

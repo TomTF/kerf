@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 /// Where the page is served, the first that is free. Far apart: WSL in mirrored mode takes a block of
 /// 4096 ports, elsewhere after every start, and no list of open ports shows it.
 const PORTS: [u16; 6] = [47_815, 37_815, 27_815, 17_815, 47_816, 37_816];
-/// Largest message taken (bytes). The page makes a photo about 1 MB.
+/// Largest message taken (bytes). The page makes a photo 1 to 3 MB.
 const MAX_BODY: usize = 12 << 20;
 /// Longest text taken (characters), as the field in Kerf.
 const MAX_TEXT: usize = 2000;

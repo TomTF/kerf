@@ -4,7 +4,7 @@
  * checks and can be changed there afterwards.
  */
 import { addCon, addEnt, addPoint, emptySketch, entity, gap, length, mergePoints, point, slope, type Ent, type New, type Con, type Pattern, type Sketch } from '../sketch/model';
-import { freedom } from '../sketch/solve';
+import { freedom, solve } from '../sketch/solve';
 import { fill } from '../sketch/free';
 import { isFree, shape, SOFT, type Plan, type Shape } from './plan';
 
@@ -19,24 +19,34 @@ type LineEnt = Extract<Ent, { kind: 'line' }>;
 type ArcEnt = Extract<Ent, { kind: 'arc' }>;
 
 /** The corners of a shape that is not a circle, turned and in place, counter-clockwise. */
-function corners(s: Shape, name: string): (XY & { r: number })[] {
+function corners(s: Shape, name: string): (XY & { r: number; b?: number })[] {
   const r = s.kind === 'slot' ? Math.min(s.width, s.height) / 2 : s.corner;
   const [w, h] = [s.width / 2, s.height / 2];
-  const own = s.kind === 'polygon' ? s.points : [{ x: -w, y: -h, r }, { x: w, y: -h, r }, { x: w, y: h, r }, { x: -w, y: h, r }];
+  const own: (XY & { r: number; b?: number })[] = s.kind === 'polygon' ? s.points : [{ x: -w, y: -h, r }, { x: w, y: -h, r }, { x: w, y: h, r }, { x: -w, y: h, r }];
   const t = s.angle * DEG;
   // Exact for quarter turns, so sides stay level and upright.
   const quarter = Number.isInteger(s.angle / 90);
   const c = quarter ? Math.round(Math.cos(t)) : Math.cos(t);
   const d = quarter ? Math.round(Math.sin(t)) : Math.sin(t);
-  const all = own.map((p) => ({ x: s.x + p.x * c - p.y * d, y: s.y + p.x * d + p.y * c, r: p.r }));
+  const all = own.map((p) => ({ x: s.x + p.x * c - p.y * d, y: s.y + p.x * d + p.y * c, r: p.r, b: p.b }));
   const out = all.filter((p, i) => Math.hypot(p.x - all[(i + 1) % all.length]!.x, p.y - all[(i + 1) % all.length]!.y) > EPS);
   let area = 0;
   out.forEach((p, i) => {
     const q = out[(i + 1) % out.length]!;
     area += p.x * q.y - q.x * p.y;
+    if (p.b) area += bowed(p, q, p.b);
   });
-  if (out.length < 3 || Math.abs(area) < EPS) throw new BuildError(`${name} encloses no area.`);
-  return area > 0 ? out : out.reverse();
+  if (out.length < (out.some((p) => p.b) ? 2 : 3) || Math.abs(area) < EPS) throw new BuildError(`${name} encloses no area.`);
+  if (area > 0) return out;
+  // The other way round an arc belongs to the corner at its other end.
+  return out.map((p, i) => ({ ...p, b: out[(i + out.length - 1) % out.length]!.b })).reverse().map((p) => ({ ...p, b: p.b && -p.b }));
+}
+
+/** Twice the area between an arc of bulge `b` and its chord. */
+function bowed(p: XY, q: XY, b: number): number {
+  const sweep = 4 * Math.atan(b);
+  const r = (Math.hypot(q.x - p.x, q.y - p.y) * (1 + b * b)) / (4 * Math.abs(b));
+  return r * r * (sweep - Math.sin(sweep));
 }
 
 type Piece = { from: XY; to: XY; c?: XY; ccw?: boolean };
@@ -53,7 +63,7 @@ function pieces(s: Shape, name: string): Piece[] {
     const u = { x: (p.x - a.x) / la, y: (p.y - a.y) / la };
     const w = { x: (b.x - p.x) / lb, y: (b.y - p.y) / lb };
     const turn = Math.atan2(u.x * w.y - u.y * w.x, u.x * w.x + u.y * w.y);
-    if (p.r < EPS || Math.abs(turn) < 1e-6) return { in: p, out: p, t: 0 };
+    if (p.r < EPS || Math.abs(turn) < 1e-6 || p.b || a.b) return { in: p, out: p, t: 0 };
     const t = p.r * Math.tan(Math.abs(turn) / 2);
     const side = Math.sign(turn);
     const from = { x: p.x - u.x * t, y: p.y - u.y * t };
@@ -72,7 +82,10 @@ function pieces(s: Shape, name: string): Piece[] {
     const b = v[(i + 1) % n]!;
     const l = Math.hypot(b.x - a.x, b.y - a.y);
     if (f.t + next.t > l + EPS) throw new BuildError(`${name}: a corner radius is too large for its sides.`);
-    if (l - f.t - next.t > EPS) out.push({ from: f.out, to: next.in });
+    if (a.b) {
+      const k = (1 - a.b * a.b) / (4 * a.b);
+      out.push({ from: a, to: b, c: { x: (a.x + b.x) / 2 - (b.y - a.y) * k, y: (a.y + b.y) / 2 + (b.x - a.x) * k }, ccw: a.b > 0 });
+    } else if (l - f.t - next.t > EPS) out.push({ from: f.out, to: next.in });
   });
   // The last arc may run on into the first one.
   const first = out[0]!;
@@ -85,9 +98,18 @@ function pieces(s: Shape, name: string): Piece[] {
 }
 
 /** A free contour, its finished width and height as planned. */
-function freeContour(k: Sketch, v: (XY & { r: number })[]) {
+function freeContour(k: Sketch, seen: (XY & { r: number; b?: number })[]) {
+  // A contour has three corners or more: of two arcs each gets one in its middle.
+  const v = seen.length > 2 ? seen : seen.flatMap((p, i) => {
+    const q = seen[(i + 1) % seen.length]!;
+    if (!p.b) return [p];
+    const b = Math.tan(Math.atan(p.b) / 2);
+    return [{ ...p, b }, { x: (p.x + q.x + p.b * (q.y - p.y)) / 2, y: (p.y + q.y - p.b * (q.x - p.x)) / 2, r: 0, b }];
+  });
   const pts = v.map((p) => addPoint(k, p.x, p.y));
-  const e = entity(k, addEnt(k, { kind: 'path', v: pts, r: v.map((p) => (p.r === SOFT ? 'soft' : p.r)), b: v.map(() => 0) })) as Path;
+  const e = entity(k, addEnt(k, { kind: 'path', v: pts, r: v.map((p) => (p.r === SOFT ? 'soft' : p.r)), b: v.map((p) => p.b ?? 0) })) as Path;
+  // Traced from a photo: its corners lie where they were seen.
+  if (v.some((p) => p.b)) return;
   const [xs, ys] = [v.map((p) => p.x), v.map((p) => p.y)];
   fill(k, e, { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) });
 }
@@ -102,11 +124,13 @@ function drawn(s: Shape, name: string): Sketch {
   }
   const ps = pieces(s, name);
   if (ps.every((p) => p.c) && ps.length === 1) return drawn({ ...s, kind: 'circle', diameter: Math.min(s.width, s.height) }, name);
-  if (isFree(s)) {
-    // Its radii fit: `pieces` has checked them against the sides.
-    freeContour(k, corners(s, name));
-    return k;
-  }
+  // Its radii fit: `pieces` has checked them against the sides.
+  const free = () => {
+    const f = emptySketch();
+    freeContour(f, corners(s, name));
+    return f;
+  };
+  if (isFree(s) || isBowed(s)) return free();
   const at = ps.map((p) => addPoint(k, p.from.x, p.from.y));
   const lines: LineEnt[] = [];
   const arcs: ArcEnt[] = [];
@@ -136,17 +160,34 @@ function drawn(s: Shape, name: string): Sketch {
   if (!straight.length && lean.length) wish.push(angle(lean.shift()!));
   const turns = wish.length ? 1 : 0;
   const size = (e: LineEnt): New<Con> => ({ kind: 'length', e: e.id, value: length(k, e) });
-  for (const [e, f] of touch) if (e.kind === 'line' && f.kind === 'arc') wish.push({ kind: 'tangent', e: e.id, f: f.id });
+  // A side may also meet an arc at a corner: held smooth there, all of the shape would be bent.
+  const smooth = (e: LineEnt, f: ArcEnt) => {
+    const [a, b, c] = [P(e.a), P(e.b), P(f.c)];
+    const off = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / length(k, e);
+    return Math.abs(Math.abs(off) - Math.hypot(P(f.a).x - c.x, P(f.a).y - c.y)) < 1e-4;
+  };
+  for (const [e, f] of touch) if (e.kind === 'line' && f.kind === 'arc' && smooth(e, f)) wish.push({ kind: 'tangent', e: e.id, f: f.id });
   for (const e of arcs) wish.push({ kind: 'radius', e: e.id, value: Math.hypot(P(e.a).x - P(e.c).x, P(e.a).y - P(e.c).y) });
   if (arcs.length) {
-    // Rounded corners shorten the sides: the size meant is the one across.
-    for (const list of [straight.filter(upright), straight.filter(level)]) {
+    // Rounded corners shorten the sides: the size meant is the one across. First all across, then
+    // sides between sharp corners by their own length (a notch), those alike held equal, then the rest.
+    const across = [straight.filter(upright), straight.filter(level)].map((list) => {
       const by = [...list].sort((e, f) => P(e.a).x + P(e.a).y - P(f.a).x - P(f.a).y);
-      for (const f of by.slice(1)) {
+      return by.slice(1).flatMap((f): { c: New<Con>; value: number }[] => {
         const g = gap(k, by[0]!, f);
-        if (g && g.value > EPS) wish.push({ kind: 'distance', e: by[0]!.id, f: f.id, value: g.value, side: g.side });
-      }
+        return g && g.value > EPS ? [{ c: { kind: 'distance', e: by[0]!.id, f: f.id, value: g.value, side: g.side }, value: g.value }] : [];
+      });
+    });
+    for (const list of across) {
+      const far = list.reduce<(typeof list)[0] | null>((a, b) => (a && a.value >= b.value ? a : b), null);
+      if (far) wish.push(far.c);
     }
+    const sharp = straight.filter((e) => !touch.some(([a, b]) => a === e || b === e));
+    sharp.forEach((e, i) => {
+      const f = sharp.slice(0, i).find((x) => upright(x) === upright(e) && Math.abs(length(k, x) - length(k, e)) < EPS);
+      wish.push(f ? { kind: 'equal', e: f.id, f: e.id } : size(e));
+    });
+    wish.push(...across.flat().map((x) => x.c));
     for (const f of arcs.slice(1)) {
       const g = gap(k, arcs[0]!, f)!;
       if (g.value > EPS) wish.push({ kind: 'distance', e: arcs[0]!.id, f: f.id, value: g.value, side: 1 });
@@ -164,7 +205,21 @@ function drawn(s: Shape, name: string): Sketch {
     if (now < open) open = now;
     else k.cons = k.cons.filter((x) => x.id !== id);
   }
-  return k;
+  // Whatever its conditions: a shape goes into the sketch as it was planned.
+  const held = JSON.parse(JSON.stringify(k)) as Sketch;
+  const stays = solve(held, { count: false }).ok && held.pts.every((p, i) => Math.hypot(p.x - k.pts[i]!.x, p.y - k.pts[i]!.y) < 0.01);
+  return stays || s.kind !== 'polygon' ? k : free();
+}
+
+/** Mostly arcs, traced from a photo: sizes of arcs and between their centres would tell nothing, its corners do. */
+function isBowed(s: Shape): boolean {
+  if (s.kind !== 'polygon') return false;
+  const bows = s.points.filter((p) => p.b).length;
+  const straight = s.points.filter((p, i) => {
+    const q = s.points[(i + 1) % s.points.length]!;
+    return !p.b && (Math.abs(p.x - q.x) < EPS || Math.abs(p.y - q.y) < EPS);
+  }).length;
+  return bows > 0 && (s.points.length > 12 || bows > straight);
 }
 
 function sweepOf(k: Sketch, e: ArcEnt): number {

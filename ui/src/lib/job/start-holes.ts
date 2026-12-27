@@ -7,8 +7,13 @@ const LINE = /^\((?:Startbohrung|Start hole) \d+: X(-?[\d.,]+) Y(-?[\d.,]+)\)$/;
 /** Dots on the bend lines of a sheet, listed the same way: `(Biegepunkt 1: X50 Y25,5)`. */
 const BEND = /^\((?:Biegepunkt|Bend point) \d+: X(-?[\d.,]+) Y(-?[\d.,]+)\)$/;
 
+/** Holes of a part that are drilled later, only marked: `(Bohrpunkt 1: X60 Y60)`. */
+const MARK = /^\((?:Bohrpunkt|Drill point) \d+: X(-?[\d.,]+) Y(-?[\d.,]+)\)$/;
+
 /** The start holes listed in the header of `lines`, in their order (work mm). */
 export const startHoles = (lines: readonly string[]) => listed(lines, LINE);
+/** The middles of holes to be drilled later, likewise. */
+export const markPoints = (lines: readonly string[]) => listed(lines, MARK);
 /** The places on bend lines to be marked before the cut, likewise. */
 export const bendPoints = (lines: readonly string[]) => listed(lines, BEND);
 

@@ -2,7 +2,7 @@
  * The flow of "Bohrpunkte markieren" (Entwurf M11) in the step "Blech": optional, it locks
  * nothing and counts in no step. Plasma puts a dot on every start hole in one run; the laser
  * crosshair goes from point to point and the operator punches. The rules and the G-code are in
- * drill-marks.ts. The dots on the bend lines of a bent sheet (Design-Konzept 19) go the same way.
+ * drill-marks.ts. Holes of a part that are drilled later and the dots on the bend lines of a bent sheet (Design-Konzept 19) go the same way.
  */
 import { isTauri } from './backend';
 import { kindOf } from './cam/cut-overrides';
@@ -11,7 +11,7 @@ import type { Fitting } from './i18n/fitting';
 import { m } from './i18n/i18n.svelte';
 import { job } from './job/job.svelte';
 import { zeroState } from './job/preflight';
-import { bendPoints, startHoles } from './job/start-holes';
+import { bendPoints, markPoints, startHoles } from './job/start-holes';
 import { machine } from './machine.svelte';
 import { hasLaser, moveZ, TRAVEL } from './machine-limits';
 import { profiles } from './profile/profile.svelte';
@@ -43,21 +43,26 @@ function loadWay(): DrillWay {
   }
 }
 
-/** The texts, for start holes or for bend lines. */
+/** The texts, for start holes, holes drilled later or bend lines. */
 export function drillText() {
   const t = m().machine.drills;
-  return drillMarks.onlyBends ? { ...t, ...t.bends } : t;
+  return drillMarks.onlyBends ? { ...t, ...t.bends } : drillMarks.starts ? t : { ...t, ...t.later };
 }
 
 class DrillMarks {
   #holes = $derived(job.program ? startHoles(job.program.lines) : []);
   #bends = $derived(job.program ? bendPoints(job.program.lines) : []);
-  /** The start holes of the loaded job, then the dots on bend lines, turned like the job (work mm), B1 … */
-  points = $derived.by((): Pt[] => turned([...this.#holes, ...this.#bends], job.rotation));
+  #later = $derived(job.program ? markPoints(job.program.lines) : []);
+  /** The start holes of the loaded job, the holes drilled later, then the dots on bend lines, turned like the job (work mm), B1 … */
+  points = $derived.by((): Pt[] => turned([...this.#holes, ...this.#later, ...this.#bends], job.rotation));
+  /** Some are start holes: they have to be drilled before the cut. */
+  starts = $derived(this.#holes.length > 0);
+  /** Holes drilled later that are not marked so far. */
+  marksLeft = $derived.by(() => (this.marked ? 0 : this.#later.filter((_, i) => !this.punched.includes(this.#holes.length + i)).length));
   /** Dots on bend lines not marked so far; the holes come first in the row. */
-  bendsLeft = $derived.by(() => (this.marked ? 0 : this.#bends.filter((_, i) => !this.punched.includes(this.#holes.length + i)).length));
+  bendsLeft = $derived.by(() => (this.marked ? 0 : this.#bends.filter((_, i) => !this.punched.includes(this.#holes.length + this.#later.length + i)).length));
   /** No hole to drill, only bend lines to mark: the words are others. */
-  onlyBends = $derived(this.#bends.length > 0 && !this.#holes.length);
+  onlyBends = $derived(this.#bends.length > 0 && !this.#holes.length && !this.#later.length);
   /** How the plasma source marks; null when it cannot. */
   marks = $derived(profiles.active.plasma.marking);
   /** The row is offered: the job has start holes, and the machine a way to show them. */

@@ -17,7 +17,6 @@ export function createMockPhone(): PhoneBackend {
     link: async () => (how === 'offline' ? null : { address: '192.168.0.20:47815', qr: QR }),
     resume: async () => paired,
     hide: async () => {},
-    stop: async () => {},
     async forget() {
       paired = false;
     },

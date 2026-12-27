@@ -13,7 +13,7 @@
    * missing) at its right in blue; `locked` is dashed, with a lock and `why` (the reason), and
    * cannot be tapped (without `why` only the lock, the reason stands beside the button).
    * `stacked` puts `why` on a second line under the label, for a fixed-width button that must
-   * never wrap its label ("Aufs Blech"); with no `why` it is a plain button (a lock alone stays beside the label).
+   * never wrap its label ("Aufs Blech"), in every state; with no `why` it is a plain button (a lock alone stays beside the label).
    */
   type Variant = 'primary' | 'secondary' | 'ok' | 'warn' | 'danger' | 'danger-rim' | 'sim' | 'quiet' | 'text' | 'link';
   let {
@@ -69,7 +69,7 @@
 >
   {@render children()}
   <!-- The label left, what is missing or why it is locked right (locked without `why`: the lock alone). -->
-  {#if (why && state !== 'ready') || state === 'locked'}
+  {#if (why && (state !== 'ready' || stacked)) || state === 'locked'}
     <span class="why" class:warns>{#if state === 'locked'}<span class="lock"><Icon name="lock" size={16} /></span>{/if}{why ?? ''}</span>
   {/if}
 </button>
@@ -255,6 +255,10 @@
   }
   .btn.stacked:not(.open):not(.locked) {
     align-items: center;
+  }
+  /* Ready all the same: something to know, in the middle under the label. */
+  .btn.stacked:not(.open):not(.locked) .why {
+    margin: 0;
   }
   /* The large one is the main button of its column: it keeps its shape and its label its place in
      all three states. Locked without a surface it was two loose lines where a button belongs. */

@@ -4,6 +4,7 @@
 //! `setLanguage` (German until then). `planJob` speaks the language of its CAM options
 //! (`options.lang`), like the program it writes.
 
+mod photo;
 mod sim;
 
 use kerf_cam::cam::{CamOptions, plan};

@@ -30,6 +30,10 @@
     rect: 'M4 6h16v12H4z',
     circle: 'M4 12a8 8 0 1 0 16 0 8 8 0 1 0-16 0',
     arc: 'M4 17a8 8 0 0 1 16 0M4 17h.01M20 17h.01',
+    /** "Freihand": the line of a finger. */
+    free: 'M4 17c2-7 5-10 7-8s-3 7 0 8 5-9 9-10',
+    /** "Kürzen": scissors. */
+    trim: 'M6 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12',
     /** Free contour: an outline with its corners. */
     path: 'M5 18 8 6l6 4 6-5-1 13zM5 18h.01M8 6h.01M14 10h.01M20 5h.01M19 18h.01',
     /** A dimension: two ticks and the arrow between them ("Bemaßen"). */

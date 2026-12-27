@@ -43,8 +43,11 @@ export interface Shape {
   corner: number;
   /** Degrees, counter-clockwise. */
   angle: number;
-  /** Corners of a polygon in order, `r` rounds one: a radius, 0 for sharp, or SOFT. */
-  points: { x: number; y: number; r: number }[];
+  /**
+   * Corners of a polygon in order, `r` rounds one: a radius, 0 for sharp, or SOFT. `b` (only from a
+   * photo): the side after it is an arc, tan(sweep / 4), positive counter-clockwise.
+   */
+  points: { x: number; y: number; r: number; b?: number }[];
   repeat: Repeat;
 }
 

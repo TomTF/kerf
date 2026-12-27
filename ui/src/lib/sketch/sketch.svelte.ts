@@ -2,23 +2,42 @@
  * The sketch being drawn, with undo and redo. Every change goes through `change()`: it is
  * applied to a copy, solved, and kept only if all conditions can still hold.
  */
-import { addCon, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, slope, mergePoints, point, possible, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type PatternKind, type Path, type RowDir, type Sketch } from './model';
-import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
+import { addCon, alike, carrier, overCap, roomFor, addEnt, addPoint, between, emptySketch, entity, gap, length, slope, gapEnds, mergePoints, point, pointsOf, possible, type Sized, radius, removeEnt, repair, type ConKind, type New, type Con, type Pattern, type CornerCut, type PatternKind as AnyKind, type Path, type RowDir, type Sketch } from './model';
+import { applyFix, circleAt, loops, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
+import { fits, likeCorners, setCorner, sidesAt } from './corners';
+import { dropMirror, makeMirror, mirrorable, type Axis } from './mirror';
+import { settle, typed } from './sizes';
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
 import type { Round } from './contour';
+import { put, scale } from './hand';
+import type { Read } from './stroke';
+import { draftOf, mark, type Trial } from './trial';
+import { trim, type Piece } from './trim';
 import { addCorner, contourAt, makeFree, placeAt, removeCorner, resize, soften } from './free';
 
-/** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). */
-export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim';
+/** `path`: a free contour, corner by corner. `dim`: "Bemaßen", a size of one element or between two (dim.ts). `trim`: "Kürzen" (trim.ts). `free`: "Freihand" (stroke.ts). */
+export type Tool = 'select' | 'line' | 'rect' | 'circle' | 'arc' | 'path' | 'dim' | 'trim' | 'free';
+
+/** What "Wiederholen" makes; a mirror is none of them. */
+type PatternKind = Exclude<AnyKind, 'mirror'>;
 
 /** A size field of the side panel; a size tapped on the canvas opens it for these entities. */
-export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance' | 'left' | 'bottom' | 'width' | 'height';
+export type SizeField = 'length' | 'slope' | 'diameter' | 'radius' | 'sweep' | 'between' | 'distance' | 'left' | 'bottom' | 'width' | 'height' | 'cut';
 export interface SizeTap {
   ids: number[];
   field: SizeField;
-  /** A corner of a free contour: the size is its own. */
+  /** A corner of a free contour, or one between two lines (`cut`): the size is its own. */
   corner?: number;
+}
+
+/** A photo behind the sketch, true to size: its lower left, width and height (mm). */
+export interface Behind {
+  url: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 const KEY = 'kerf.sketch';
@@ -43,6 +62,23 @@ function load(): Sketch {
 
 const clone = <T>(s: T): T => JSON.parse(JSON.stringify(s)) as T;
 
+/** A hole measured from a line outside it moves to its place itself: the solver would push the outline as well. */
+function bring(s: Sketch, e: Sized, f: Sized, value: number) {
+  const [line, hole] = e.kind === 'line' ? [e, f] : [f, e];
+  if (line.kind !== 'line' || hole.kind === 'line') return;
+  const own = loops(s).find((l) => l.ents.some((x) => x.id === hole.id));
+  if (!own || own.ents.some((x) => x.id === line.id)) return;
+  const { from, to } = gapEnds(s, e, f);
+  const now = Math.hypot(from.x - to.x, from.y - to.y);
+  if (now < 1e-6) return;
+  const k = (value - now) / now;
+  for (const id of new Set(own.ents.flatMap(pointsOf))) {
+    const p = point(s, id);
+    p.x += (from.x - to.x) * k;
+    p.y += (from.y - to.y) * k;
+  }
+}
+
 export class SketchStore {
   s = $state<Sketch>(emptySketch());
   tool = $state<Tool>('line');
@@ -61,6 +97,16 @@ export class SketchStore {
   /** In a free contour: the corner chosen, or the spot on a side where one can be added. */
   #corner = $state<number | null>(null);
   #spot = $state<{ x: number; y: number } | null>(null);
+  /** The chosen corner between two lines, to be cut round or slanted. */
+  #joint = $state<number | null>(null);
+  /** A change shown before it is made ("Rundum größer oder kleiner", "Loch für Schraube"). */
+  trial = $state<Trial | null>(null);
+  draft = $derived(this.trial ? draftOf(this.s, this.trial) : null);
+  /** The last stroke of "Freihand": what it may be, what it was taken for, its elements and the line of the finger (mm). */
+  stroke = $state.raw<{ reads: Read[]; at: number; reach: number; ids: number[]; ink: { x: number; y: number }[] } | null>(null);
+  /** The sizes used last: of a corner, and all round. */
+  #cut = { round: 10, cut: 10 };
+  #around = { dir: -1 as 1 | -1, d: 10, as: 'frame' as 'frame' | 'part' };
   /** Values still open (position of the whole sketch not counted). */
   open = $state(0);
   /** Entities not fully defined yet, in drawing order (drawn dashed). */
@@ -76,6 +122,10 @@ export class SketchStore {
   dragging = $state(false);
   /** Counts changes that call for fitting the view again (a sketch opened, a pattern made or grown). */
   refits = $state(0);
+  /** The photo the sketch was taken from; not kept when Kerf is closed. */
+  behind = $state.raw<Behind | null>(null);
+  /** "Foto dahinter". */
+  shows = $state(true);
   canUndo = $state(false);
   canRedo = $state(false);
   /** Counts jumps of the whole sketch (undo, redo, clearing): a tool in progress starts over. */
@@ -152,6 +202,8 @@ export class SketchStore {
       return false;
     }
     this.message = null;
+    this.trial = null;
+    this.stroke = null;
     this.#push(before);
     this.s = draft;
     this.sel = this.sel.filter((id) => entity(draft, id));
@@ -240,6 +292,8 @@ export class SketchStore {
     this.canUndo = this.#undo.length > 0;
     this.canRedo = this.#redo.length > 0;
     this.sel = this.sel.filter((id) => entity(this.s, id));
+    this.trial = null;
+    this.stroke = null;
     this.#tidy();
     this.message = null;
     this.jumps++;
@@ -257,17 +311,26 @@ export class SketchStore {
   #loaded: string | null = null;
 
   /** Replaces the whole sketch (opened from the library); undo brings the old one back. */
-  load(next: Sketch, jump?: { back: () => void; again: () => void }) {
+  load(next: Sketch, jump?: { back: () => void; again: () => void }, behind: Behind | null = null) {
     const copy = repair(clone(next));
+    const was = this.behind;
     this.change((s) => {
       // What only the old sketch had ("Nur Löcher", a reference point) goes with it.
       delete s.holes;
       delete s.ref;
       delete s.discs;
+      delete s.corners;
+      delete s.rough;
       Object.assign(s, copy);
     }, true);
     this.refits++;
-    this.#mark = jump ? { depth: this.#undo.length, out: false, ...jump } : null;
+    const put = (b: Behind | null, then?: () => void) => () => {
+      this.behind = b;
+      then?.();
+    };
+    this.#mark = jump || was || behind ? { depth: this.#undo.length, out: false, back: put(was, jump?.back), again: put(behind, jump?.again) } : null;
+    this.behind = behind;
+    this.shows = true;
     this.#loaded = JSON.stringify(this.#snapshot());
     this.sel = [];
     this.jumps++;
@@ -281,12 +344,165 @@ export class SketchStore {
 
   /** Selects exactly these entities (a size tapped, "Zeigen"). */
   pick(ids: number[]) {
+    this.trial = null;
+    this.stroke = null;
+    this.#joint = null;
     this.#corner = null;
     this.#spot = null;
     this.sel = ids.filter((id) => entity(this.s, id)).slice(this.multi ? -MANY : -2);
     this.copy = null;
     this.panel = null;
     this.message = null;
+  }
+
+  /** The chosen corner between two lines, while nothing else is. */
+  get joint(): number | null {
+    return this.#joint !== null && !this.sel.length && !this.copy && this.panel === null && sidesAt(this.s, this.#joint) ? this.#joint : null;
+  }
+
+  /** A tap on a corner between two lines. */
+  pickJoint(p: number) {
+    this.pick([]);
+    this.#joint = p;
+  }
+
+  /** "Scharf · Rund · Schräg" and the size of the chosen corner; a kind chosen anew starts with the size used last, as far as there is room. */
+  setJoint(kind: CornerCut['kind'] | null, v?: number): boolean {
+    const p = this.joint;
+    if (p === null) return false;
+    if (kind && v !== undefined) this.#cut[kind] = v;
+    let to = v ?? (kind ? this.#cut[kind] : 0);
+    if (kind && v === undefined) {
+      // The next corner may take part of the same side: smaller until both have room.
+      const s = this.#snapshot();
+      for (let i = 0; i < 20; i++) {
+        setCorner(s, p, { kind, v: to });
+        const k = fits(s).get(p)?.k ?? 1;
+        if (k > 1 - 1e-6 || to <= 0.5) break;
+        to = Math.max(0.5, Math.min(to - 0.5, Math.floor(to * k)));
+      }
+    }
+    return this.change((s) => setCorner(s, p, kind ? { kind, v: to } : null), true);
+  }
+
+  /** "Alle äußeren Ecken so". */
+  sameJoints(): boolean {
+    const p = this.joint;
+    if (p === null) return false;
+    return this.change((s) => {
+      const c = s.corners?.find((x) => x.p === p);
+      for (const q of likeCorners(s, p).all) setCorner(s, q, c ? { kind: c.kind, v: c.v } : null);
+    }, true);
+  }
+
+  /** "Spiegeln": the chosen shapes (or `of`) with their counterpart, its settings open. */
+  mirror(of: number[] = this.sel): boolean {
+    const own = $state.snapshot(of);
+    if (!mirrorable(this.s, own)) return false;
+    let id: number | null = null;
+    // An axis nearly upright is held upright, unless the sizes say otherwise.
+    const ok = this.change((s) => void (id = makeMirror(s, own))) || this.change((s) => void (id = makeMirror(s, own, false)));
+    if (ok && id !== null) {
+      this.tool = 'select';
+      this.openPattern(id);
+      this.refits++;
+    }
+    return ok;
+  }
+
+  /** "Achse": upright, level, or a line of the sketch. A side of the mirrored shape itself opens it there: the two become one. */
+  setAxis(id: number, axis: Axis): boolean {
+    const ok = this.change((s) => {
+      const p = s.pats.find((x) => x.id === id);
+      if (p?.kind !== 'mirror') return;
+      p.axis = axis;
+      const e = typeof axis === 'number' ? entity(s, axis) : undefined;
+      if (e?.kind !== 'line' || !p.of.includes(e.id)) return;
+      e.help = true;
+      p.of = p.of.filter((x) => x !== e.id);
+    });
+    if (ok) this.refits++;
+    return ok;
+  }
+
+  /** "Spiegelung entfernen": the counterpart goes. */
+  dropMirror(id: number) {
+    this.change((s) => dropMirror(s, id), true);
+    this.panel = null;
+  }
+
+  /**
+   * A stroke of "Freihand" goes in as `reads[at]`; `reach`: how near a loose end is joined (mm).
+   * On an empty sketch it has no size yet: see `rough`.
+   */
+  addStroke(reads: Read[], ink: { x: number; y: number }[], reach: number, at = 0) {
+    const r = reads[at];
+    if (!r) return;
+    let ids: number[] = [];
+    const go = (auto: boolean) => (s: Sketch) => {
+      if (!s.ents.length) s.rough = true;
+      ids = put(s, r, reach, auto);
+    };
+    if (!this.change(go(true))) this.change(go(false), true);
+    this.sel = [];
+    this.stroke = { reads, at, reach, ids, ink };
+  }
+
+  /** "Doch anders": the same stroke taken for something else, still one step to undo. */
+  readAs(at: number) {
+    const k = this.stroke;
+    if (!k || at === k.at) return;
+    this.undo();
+    this.addStroke(k.reads, k.ink, k.reach, at);
+  }
+
+  /** The first size typed in a rough sketch: everything grows with it, so the shape stays. Returns whether it did. */
+  #grow(s: Sketch, now: number, value: number): boolean {
+    if (!s.rough) return false;
+    delete s.rough;
+    if (!(now > 0) || !(value > 0) || s.cons.some((c) => c.kind === 'length' || c.kind === 'radius' || c.kind === 'distance')) return false;
+    scale(s, value / now);
+    return true;
+  }
+
+  /** "Kürzen": the piece goes, with the sizes that were its own. */
+  trim(p: Piece) {
+    this.change((s) => trim(s, p), true);
+  }
+
+  /** "Rundum größer oder kleiner" on the chosen outline. */
+  tryAround(of: number[]) {
+    this.trial = { kind: 'around', of, ...this.#around };
+  }
+
+  /** "Für Schraube" on a circle. */
+  tryScrew(id: number, to: { use: 'through' | 'thread'; m: number | null }) {
+    const e = entity(this.s, id);
+    this.trial = { kind: 'screw', id, ...to, mark: e?.kind === 'circle' && !!e.mark };
+  }
+
+  /** "Übernehmen". */
+  takeTrial(): boolean {
+    const [t, d] = [this.trial, this.draft];
+    if (!t || !d) return false;
+    const next = $state.snapshot(d.s) as Sketch;
+    if (t.kind === 'around') this.#around = { dir: t.dir, d: t.d, as: t.as };
+    const ents = [...d.ents];
+    const ok = this.change((s) => {
+      delete s.corners;
+      delete s.rough;
+      Object.assign(s, next);
+    });
+    if (ok && t.kind === 'around') {
+      this.sel = [];
+      if (t.dir > 0) this.refits++;
+    } else if (ok) this.sel = ents.slice(0, 1);
+    return ok;
+  }
+
+  /** "Nur anzeichnen" on a circle, with those held equal to it. */
+  setMark(id: number, on: boolean) {
+    this.change((s) => mark(s, alike(s, id), on), true);
   }
 
   /** The free contour chosen, when it alone is. */
@@ -374,7 +590,11 @@ export class SketchStore {
   /** Overall width or height of the chosen contour. */
   setExtent(to: { w?: number; h?: number }) {
     const e = this.contour;
-    if (e) this.change((s) => resize(s, e.id, to), true);
+    if (!e) return;
+    this.change((s) => {
+      resize(s, e.id, to);
+      settle(s, `e${e.id}`);
+    }, true);
   }
 
   /** The place of a shape in a free contour, its middle from the left and the bottom. */
@@ -399,7 +619,8 @@ export class SketchStore {
       const p = this.lineFor;
       this.lineFor = null;
       if (id !== null && entity(this.s, id)?.kind === 'line') {
-        this.setDir(p, id);
+        if (this.s.pats.find((x) => x.id === p)?.kind === 'mirror') this.setAxis(p, id);
+        else this.setDir(p, id);
         return;
       }
     }
@@ -407,6 +628,7 @@ export class SketchStore {
     this.panel = null;
     this.#corner = null;
     this.#spot = null;
+    this.#joint = null;
     if (id === null) this.sel = [];
     else if (this.sel.includes(id)) this.sel = this.sel.filter((x) => x !== id);
     else this.sel = this.multi ? [...this.sel, id].slice(-MANY) : [id];
@@ -431,8 +653,10 @@ export class SketchStore {
   openPattern(id: number) {
     const p = this.s.pats.find((x) => x.id === id);
     if (!p) return;
-    this.sel = [...p.of];
+    // A mirrored half shows as it is drawn: the axis says what follows what.
+    this.sel = p.kind === 'mirror' ? [] : [...p.of];
     this.copy = null;
+    this.trial = null;
     this.panel = id;
     this.message = null;
   }
@@ -484,16 +708,17 @@ export class SketchStore {
     return this.change((s) => {
       const i = s.pats.findIndex((x) => x.id === id);
       const p = s.pats[i];
-      if (p && p.kind !== kind) s.pats[i] = makePattern(s, p.of, kind, id);
+      if (p && p.kind !== 'mirror' && p.kind !== kind) s.pats[i] = makePattern(s, p.of, kind, id);
     }) && ++this.refits > 0;
   }
 
   /** Plain numbers of a pattern (counts, steps, the range of a bolt circle …). */
   setPattern(id: number, values: Partial<{ n: number; step: number; nx: number; ny: number; dx: number; dy: number; stagger: boolean; whole: boolean; span: number }>): boolean {
     return this.#edit(id, (p) => {
+      typed(p, (['step', 'dx', 'dy'] as const).filter((k) => values[k] !== undefined));
       if (p.kind === 'row') Object.assign(p, pickKeys(values, ['n', 'step']));
       else if (p.kind === 'grid') Object.assign(p, pickKeys(values, ['nx', 'ny', 'dx', 'dy', 'stagger']));
-      else Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
+      else if (p.kind === 'circle') Object.assign(p, pickKeys(values, ['n', 'whole', 'span']));
     });
   }
 
@@ -521,6 +746,7 @@ export class SketchStore {
       if (r && spread === 'edges') p.edge = Math.round((r.at - r.near) * 10) / 10;
       if (r && spread === 'step' && p.n > 1) p.step = Math.round(((r.far - p.edge - r.at) / (p.n - 1)) * 10) / 10;
       p.spread = spread;
+      typed(p, ['step']);
     });
   }
 
@@ -537,6 +763,7 @@ export class SketchStore {
   setCircle(id: number, at: { d?: number; start?: number }): boolean {
     return this.#edit(id, (p, s) => {
       if (p.kind !== 'circle') return;
+      if (at.d !== undefined) typed(p, ['d']);
       const now = circleAt(s, p);
       placeOnCircle(s, p, (at.d ?? now.r * 2) / 2, at.start ?? now.start);
     });
@@ -570,7 +797,11 @@ export class SketchStore {
 
   /** One of the computed ways out of a pattern finding. */
   fix(id: number, fix: Fix): boolean {
-    return this.change((s) => applyFix(s, id, fix));
+    return this.change((s) => {
+      applyFix(s, id, fix);
+      const p = s.pats.find((x) => x.id === id);
+      if (p) typed(p, ['step', 'dx', 'dy', 'd']);
+    });
   }
 
   /** Closes an open outline with a line between its two loose ends. */
@@ -641,6 +872,8 @@ export class SketchStore {
       const holes = s.holes;
       delete s.ref;
       delete s.discs;
+      delete s.corners;
+      delete s.rough;
       Object.assign(s, emptySketch(), holes ? { holes } : {});
     }, true);
     this.refFor = false;
@@ -650,12 +883,23 @@ export class SketchStore {
     this.jumps++;
   }
 
-  /** Sets a line's length or a round's radius (replacing an earlier one). */
+  /** Sets a line's length or a round's radius (replacing an earlier one, also one it has through an element held equal). */
   setSize(e: number, kind: 'length' | 'radius', value: number): boolean {
-    return this.change((s) => {
-      s.cons = s.cons.filter((c) => !(c.kind === kind && c.e === e));
-      addCon(s, { kind, e, value });
+    let grown = false;
+    const ok = this.change((s) => {
+      const own = entity(s, e);
+      if (own) grown = this.#grow(s, kind === 'length' ? length(s, own) : radius(s, own), value);
+      const old = carrier(s, e, kind);
+      s.cons = s.cons.filter((c) => c !== old);
+      addCon(s, { kind, e: old?.e ?? e, value });
     });
+    if (ok && grown) this.refits++;
+    return ok;
+  }
+
+  /** "14 stimmt": a size from the photo is right as it is. */
+  confirm(key: string): boolean {
+    return this.change((s) => settle(s, key));
   }
 
   /**
@@ -686,14 +930,19 @@ export class SketchStore {
 
   /** Distance between two elements (see `gap`), replacing an earlier one between them. */
   setDistance(e: number, f: number, value: number): boolean {
-    return this.change((s) => {
+    let grown = false;
+    const ok = this.change((s) => {
       const E = entity(s, e);
       const F = entity(s, f);
       const g = E && F ? gap(s, E, F) : null;
       if (!g) return;
+      grown = this.#grow(s, g.value, value);
       s.cons = s.cons.filter((c) => !(c.kind === 'distance' && ((c.e === e && c.f === f) || (c.e === f && c.f === e))));
+      if (E?.kind !== 'path' && F?.kind !== 'path') bring(s, E!, F!, value);
       addCon(s, { kind: 'distance', e, f, value, side: g.side });
     });
+    if (ok && grown) this.refits++;
+    return ok;
   }
 
   /** The condition of this kind between exactly the selected elements (either order), if any. */

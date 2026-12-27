@@ -46,7 +46,11 @@ export interface Ref {
 }
 
 type Line = Extract<Ent, { kind: 'line' }>;
-const helpLines = (s: Sketch): Line[] => s.ents.filter((e): e is Line => e.kind === 'line' && isHelp(e));
+/** The axis a half is mirrored about is no edge of the part. */
+const helpLines = (s: Sketch): Line[] => {
+  const axes = new Set(s.pats.flatMap((p) => (p.kind === 'mirror' ? [p.axis] : [])));
+  return s.ents.filter((e): e is Line => e.kind === 'line' && isHelp(e) && !axes.has(e.id));
+};
 
 /**
  * Where two helper lines meet at a shared point and are not parallel: the corner of the part.

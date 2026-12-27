@@ -20,6 +20,7 @@ export const draw = {
       label: 'Art der Zeichnung',
       template: 'Vorlage',
       sketch: 'Skizze',
+      photo: 'Foto',
       text: 'Text',
       file: 'Datei',
     },
@@ -98,6 +99,8 @@ export const draw = {
         arc: 'Bogen',
         path: 'Kontur',
         dim: 'Bemaßen',
+        trim: 'Kürzen',
+        free: 'Freihand',
       },
       redo: 'Wiederherstellen',
       /** The switch: a tap adds to the selection instead of replacing it. */
@@ -116,14 +119,6 @@ export const draw = {
         circle: 'Kreis',
         arc: 'Bogen',
         path: 'Freie Kontur',
-      },
-      elementIn: {
-        line: 'Linie',
-        horizontal: 'waagrechte Linie',
-        vertical: 'senkrechte Linie',
-        circle: 'Kreis',
-        arc: 'Bogen',
-        path: 'freie Kontur',
       },
       /** A free contour: held by its corners, no sizes or conditions. */
       contour: {
@@ -155,15 +150,34 @@ export const draw = {
         make: 'In freie Kontur umwandeln',
         makeHint: 'Der Umriss bleibt, wie er ist, und wird danach an seinen Ecken geändert. Seine Maße und Bedingungen entfallen.',
       },
+      /** Sizes gone through one by one, the keypad beside the drawing. */
+      walk: {
+        at: (k: number, n: number) => `Maß ${k} von ${n}:`,
+        blue: (what: string) => `${what}, blau in der Zeichnung`,
+        name: { width: 'Breite', height: 'Höhe', length: 'Länge', diameter: 'Durchmesser', radius: 'Radius', angle: 'Winkel', centres: 'Abstand der Mitten', apart: 'Abstand', left: 'Abstand von links', right: 'Abstand von rechts', bottom: 'Abstand von unten', top: 'Abstand von oben', slotWide: 'Breite des Langlochs', slotLong: 'Ganze Länge des Langlochs', slotRound: 'Radius am Langloch', rounds: 'Radius der Rundungen', slotLeft: 'Mitte der Rundung von links', slotBottom: 'Mitte der Rundung von unten', rectWide: 'Breite des Rechtecks', rectHigh: 'Höhe des Rechtecks', hole: 'Durchmesser des Lochs', holes: 'Durchmesser der Löcher', holeLeft: 'Lochmitte von links', holeBottom: 'Lochmitte von unten', step: 'Abstand der Löcher', dx: 'Abstand der Löcher waagrecht', dy: 'Abstand der Löcher senkrecht', d: 'Teilkreis' },
+        drawn: (v: string) => `gezeichnet ≈ ${v}`,
+        /** The way in: all open sizes one after the other. */
+        start: 'Maße eingeben ›',
+        open: (n: number) => `${n} offen`,
+        photo: (v: string) => `aus dem Foto ≈ ${v}`,
+        skip: 'Überspringen',
+        next: 'Weiter',
+        later: 'Rest später',
+      },
       conditions: 'Bedingungen',
       /** A size not set yet, in its field and on the canvas. */
       askSize: 'antippen und eingeben',
       unknownSize: '? mm',
       /** The note over the canvas: which size is open; a tap shows it. */
-      openAt: (n: number, what: string, chosen: boolean) => `Noch ${n === 1 ? '1 Maß' : `${n} Maße`} offen: ${what}${chosen ? ' (gewählt)' : ''}`,
+      openAt: (n: number) => `Noch ${n === 1 ? '1 Maß' : `${n} Maße`} offen`,
       /** "Aufs Blech" while sizes are open (rule 1, state open). */
       openShort: (n: number) => (n === 1 ? '1 Maß offen ›' : `${n} Maße offen ›`),
       /** An outline whose lines do not meet (rule 3: the fix in the same box). */
+      endsOpen: (n: number) => (n === 1 ? '1 Ende offen' : `${n} Enden offen`),
+      endsShow: (n: number) => (n === 1 ? '1 Ende offen ›' : `${n} Enden offen ›`),
+      /** The two ways to close it, long and short (narrow). */
+      closeWith: ['Mit Linie schließen', 'Schließen'],
+      mirrorHalf: ['Andere Hälfte spiegeln ›', 'Spiegeln ›'],
       notClosed: (n: number) => `Form nicht geschlossen: ${n === 1 ? '1 offenes Ende' : `${n} offene Enden`}.`,
       closeLine: 'Mit einer Linie schließen',
       showEnds: 'Offene Enden zeigen',
@@ -254,6 +268,7 @@ export const draw = {
       distanceFrom: (side: 'left' | 'right' | 'bottom' | 'top', mm: string) => `Abstand ${{ left: 'von links', right: 'von rechts', bottom: 'von unten', top: 'von oben' }[side]} ${mm} mm`,
       setList: 'Gesetzt',
       release: 'Maß aufheben',
+      releaseCon: 'Aufheben',
       releaseLabel: (what: string) => `${what} aufheben`,
       deleteOne: 'Element entfernen',
       deleteMany: 'Elemente entfernen',
@@ -280,23 +295,89 @@ export const draw = {
         pathStart: 'Erste Ecke antippen',
         pathNext: 'Nächste Ecke antippen',
         pathClose: 'Nächste Ecke antippen · an der ersten Ecke schließen',
+        trim: 'Auf das Stück tippen, das weg soll. Es reicht bis zur nächsten Kreuzung.',
+        free: 'Zwei Finger verschieben und zoomen.',
         dimFirst: 'Element antippen, das ein Maß bekommt',
         dimSecond: 'Noch einmal antippen: sein eigenes Maß · ein zweites Element: das Maß dazwischen',
         dimNone: 'Zwischen diesen beiden gibt es kein Maß · ein anderes Element antippen',
       },
-      grid: (mm: string) => `Raster ${mm} mm`,
+      grid: (mm: string) => `Raster ${mm}\u00a0mm`,
       canvas: (n: number) => `Skizze, ${n} Elemente`,
       endLine: 'Linie beenden',
+
+      /** A corner between two lines (Design-Konzept 20b). */
+      joint: {
+        title: 'Ecke',
+        kind: { sharp: 'Scharf', round: 'Rund', cut: 'Schräg' },
+        width: 'Breite der Schräge',
+        same: (outer: boolean): string => (outer ? 'Alle äußeren Ecken so' : 'Alle inneren Ecken so'),
+        keeps: 'Die Maße bis zur Ecke bleiben, wie sie sind.',
+        tight: (mm: string) => `Hier ist nur Platz für ${mm} mm.`,
+        say: 'Ecke gewählt. Rechts steht, wie sie aussehen soll.',
+      },
+      /** "Freihand" (Design-Konzept 20c). */
+      free: {
+        read: 'Verstanden:',
+        other: 'Doch anders',
+        as: { line: 'Linie', chain: 'Linienzug', arc: 'Bogen', circle: 'Kreis', rect: 'Rechteck', round: 'Rechteck, runde Ecken', slot: 'Langloch', poly: 'Vieleck', free: 'Freie Kontur, wie gezeichnet' },
+        what: 'Zeichne grob, wie auf Papier. Maße kommen danach.',
+        kinds: 'Geht: Linie, Linienzug, Bogen, Kreis, Rechteck, Langloch.',
+      },
+      mirror: {
+        title: 'Spiegelung',
+        make: 'Spiegeln',
+        axis: 'Achse',
+        line: 'Linie …',
+        pickLine: 'Linie antippen, an der gespiegelt wird',
+        /** `from`: the side that is drawn. */
+        follows: (from: 'left' | 'right' | 'bottom' | 'top' | null) =>
+          from
+            ? `Was du ${{ left: 'links', right: 'rechts', bottom: 'unten', top: 'oben' }[from]} änderst, ändert sich ${{ left: 'rechts', right: 'links', bottom: 'oben', top: 'unten' }[from]} mit. Maße gehören zur ${{ left: 'linken', right: 'rechten', bottom: 'unteren', top: 'oberen' }[from]} Hälfte.`
+            : 'Was du änderst, ändert sich auf der anderen Seite mit. Maße gehören zu der Seite, die du gezeichnet hast.',
+        say: (from: 'left' | 'right' | 'bottom' | 'top' | null) =>
+          from ? `Die ${{ left: 'rechte', right: 'linke', bottom: 'obere', top: 'untere' }[from]} Hälfte folgt der ${{ left: 'linken', right: 'rechten', bottom: 'unteren', top: 'oberen' }[from]}.` : 'Die andere Seite folgt der gezeichneten.',
+        dissolve: 'In einzelne Elemente auflösen',
+        dissolveHint: 'Danach sind beide Hälften unabhängig.',
+        drop: 'Spiegelung entfernen',
+        total: (mm: string) => `gesamt ${mm}`,
+      },
+      around: {
+        title: 'Rundum größer oder kleiner',
+        closeFirst: 'erst den Umriss schließen',
+        bigger: 'Größer',
+        smaller: 'Kleiner',
+        by: 'Abstand',
+        gives: 'Ergibt',
+        frame: 'Rahmen',
+        part: 'Neues Teil',
+        hint: (mm: string, smaller: boolean) => `Rahmen: der alte Umriss bleibt, ${mm} mm breit rundum. Neues Teil: nur die blaue Linie, etwa ein Deckel, der ${smaller ? 'hineinpasst' : 'übersteht'}.`,
+        say: 'Umriss gewählt. Die blaue Linie zeigt den neuen.',
+        upTo: (mm: string) => `Geht hier nur bis ${mm} mm, sonst bleibt von einer Kante nichts übrig.`,
+        never: 'Bei dieser Form geht das nicht.',
+      },
+      screw: {
+        open: 'Für Schraube',
+        title: 'Loch für Schraube',
+        use: { through: 'Durchstecken', thread: 'Gewinde' },
+        say: 'Schraube wählen, das Loch bekommt die passende Größe.',
+        through: (m: number, mm: string) => `M${m} zum Durchstecken: ${mm} mm.`,
+        thread: (m: number, mm: string) => `Gewinde M${m}: Kernloch ${mm} mm.`,
+        same: (n: number) => `Gilt für alle ${n} gleich großen Löcher.`,
+        small: (sheet: string) => `Kleiner, als das Blech dick ist (${sheet} mm): Plasma schneidet das nicht rund.`,
+        how: 'Dieses Loch',
+        cut: 'Schneiden',
+        mark: 'Nur anzeichnen',
+        markHint: 'Kerf schneidet es nicht. Vor dem Schneiden markiert die Maschine die Mitte, gebohrt wird danach.',
+      },
+      trim: {
+        touch: 'Beim Berühren leuchtet das Stück auf, beim Loslassen ist es weg. Zieh den Finger weg, wenn es das falsche ist.',
+        sizes: 'Maße, die zu dem Stück gehören, fallen mit weg. Rückgängig holt alles zurück.',
+      },
 
       /** Patterns (Design-Konzept 6a): rows, grids and bolt circles of copies of a template. */
       pattern: {
         repeat: 'Wiederholen',
         kind: { row: 'Reihe', grid: 'Raster', circle: 'Lochkreis' },
-        repeatHint: {
-          circle: 'Macht Kopien dieses Kreises. Sie folgen ihm, wenn du ihn änderst.',
-          shape: 'Macht Kopien dieser Form. Sie folgen ihr, wenn du sie änderst.',
-          many: 'Macht Kopien der gewählten Formen. Sie folgen ihnen, wenn du sie änderst.',
-        },
         /** What the template is; mm come formatted. */
         look: {
           hole: (d: string) => `Loch ⌀ ${d}`,
@@ -342,7 +423,7 @@ export const draw = {
         /** One line about a pattern: "Reihe · 7 · Rand 20". */
         rowEdges: (n: number, mm: string) => `Reihe · ${n} · Rand ${mm}`,
         rowStep: (n: number, mm: string) => `Reihe · ${n} · Abstand ${mm}`,
-        grid: (nx: number, ny: number, dx: string, dy: string) => `Raster · ${nx} × ${ny} · Abstand ${dx} × ${dy}`,
+        grid: (nx: number, ny: number, dx: string, dy: string) => `Raster · ${nx} × ${ny} · Abstand ${dx}\u00a0×\u00a0${dy}`,
         circle: (n: number, d: string) => `Lochkreis · ${n} · ⌀ ${d}`,
         /** On the canvas. */
         template: 'Vorlage',

@@ -87,6 +87,8 @@ export interface CamOptions {
   avoid?: [number, number, number, number][];
   /** Places on bend lines to be marked before the cut (sheet coordinates); the program only lists them. Set per plan. */
   bendPoints?: [number, number][];
+  /** Middles of holes to be drilled later, marked before the cut the same way. */
+  markPoints?: [number, number][];
 }
 
 /** Holes in a sheet too thick to pierce: from drilled start holes, or not cut (outline only). */
@@ -144,7 +146,7 @@ export type Template =
   | { kind: 'gusset'; a: number; b: number; c: number }
   | { kind: 'angle'; a: number; b: number; t: number }
   /** A drawn or imported shape (DXF, SVG), or a bent sheet laid flat, which knows its bends. */
-  | { kind: 'custom'; shape: Shape; bent?: BentInfo };
+  | { kind: 'custom'; shape: Shape; bent?: BentInfo; /** Middles of holes that are only marked, to be drilled later. */ marks?: [number, number][] };
 
 /** The built-in templates (not imported shapes). */
 export type TemplateKind = Exclude<Template['kind'], 'custom'>;

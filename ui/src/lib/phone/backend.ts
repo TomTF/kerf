@@ -26,7 +26,6 @@ export interface PhoneBackend {
   resume(): Promise<boolean>;
   /** The QR code is put away: without a paired phone the page goes too. */
   hide(): Promise<void>;
-  stop(): Promise<void>;
   forget(): Promise<void>;
   listen(on: (e: PhoneEvent) => void): void;
 }
@@ -35,7 +34,6 @@ const core: PhoneBackend = {
   link: () => invoke('phone_link'),
   resume: () => invoke('phone_resume'),
   hide: () => invoke('phone_hide'),
-  stop: () => invoke('phone_stop'),
   forget: () => invoke('phone_forget'),
   listen: (on) => void listen<PhoneEvent>('phone://event', (e) => on(e.payload)),
 };

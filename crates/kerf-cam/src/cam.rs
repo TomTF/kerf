@@ -100,6 +100,8 @@ pub struct CamOptions {
     /// Places on bend lines (work coordinates) to be marked before the cut: the program only lists
     /// them.
     pub bend_points: Vec<(f64, f64)>,
+    /// Middles of holes to be drilled later (work coordinates), marked before the cut the same way.
+    pub mark_points: Vec<(f64, f64)>,
 }
 
 /// Holes in a sheet too thick to pierce (Entwurf Kanten-Anschnitt, decided 21.12.2026).
@@ -153,6 +155,7 @@ impl Default for CamOptions {
             slat_spacing: 60.0,
             machine: Machine::default(),
             bend_points: Vec::new(),
+            mark_points: Vec::new(),
         }
     }
 }
