@@ -94,6 +94,18 @@ fn main() {
             ..base("400 x 270 auf vier Blättern")
         },
         Case {
+            top: [0.26, 0.29, 0.28],
+            tones: [0.6, 1.35],
+            close: 0.85,
+            ..base("Kunststoff in drei Tönen, Schatten dunkler")
+        },
+        Case {
+            top: [0.27, 0.27, 0.27],
+            tones: [0.6, 1.35],
+            close: 0.85,
+            ..base("Grau in drei Tönen, Schatten dunkler")
+        },
+        Case {
             pen: Some((0.5, 0.4, [0.35, 0.35, 0.36])),
             ..base("Bleistift")
         },
@@ -210,6 +222,29 @@ fn main() {
                 what = format!("{lines} Linien, {arcs} Bögen{what}, Abw. {off:.2}");
             }
             worst = (worst.0.max(size), worst.1.max(dia), worst.2.max(place));
+            // Every point of the edges against the truth.
+            let mut away: Vec<(f64, P2)> = out
+                .loops
+                .iter()
+                .flat_map(|l| &l.pts)
+                .map(|p| (c.part.off(*p), c.part.own(*p)))
+                .collect();
+            away.sort_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+            if let (Some(mid), Some(most), Some(last)) = (
+                away.get(away.len() / 2),
+                away.get(away.len() * 95 / 100),
+                away.last(),
+            ) {
+                let _ = writeln!(
+                    said,
+                    "   Punkte neben der wahren Kante: Mitte {:.2}, 95 % unter {:.2}, größter {:.2} mm bei {:.0},{:.0}",
+                    mid.0.abs(),
+                    most.0.abs(),
+                    last.0,
+                    last.1[0],
+                    last.1[1]
+                );
+            }
             let weak: Vec<String> = out
                 .loops
                 .iter()

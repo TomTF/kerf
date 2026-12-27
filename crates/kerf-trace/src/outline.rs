@@ -2,6 +2,7 @@
 
 use crate::P2;
 use crate::camera::Fit;
+use crate::cut::{Is, View, cut};
 use crate::marks::{Mark, cross, dist2, edge_at, sub};
 use crate::picture::{Area, Areas, Picture, Plane, areas, border};
 use crate::sheet;
@@ -151,6 +152,8 @@ struct Field {
     w: usize,
     h: usize,
     off: Vec<f32>,
+    /// Red and blue against green, 0 as on paper.
+    tint: [Vec<f32>; 2],
 }
 
 impl Field {
@@ -162,6 +165,7 @@ impl Field {
             ((hi[1] - lo[1]) / step) as usize,
         );
         let mut off = vec![-1f32; w * h];
+        let mut tint = [vec![0f32; w * h], vec![0f32; w * h]];
         for y in 0..h {
             for x in 0..w {
                 let p = [
@@ -171,6 +175,12 @@ impl Field {
                 let q = fit.camera.project([p[0], p[1], 0.0]);
                 if let Some(c) = pic.at(q[0], q[1]) {
                     off[y * w + x] = paper.off(p, c) as f32;
+                    let l = paper.at(p);
+                    let r: [f64; 3] = std::array::from_fn(|i| f64::from(c[i]) / l[i]);
+                    let gray = ((r[0] + r[1] + r[2]) / 3.0).max(0.01);
+                    for (t, i) in tint.iter_mut().zip([0, 2]) {
+                        t[y * w + x] = ((r[i] - r[1]) / gray) as f32;
+                    }
                 }
             }
         }
@@ -180,7 +190,46 @@ impl Field {
             w,
             h,
             off,
+            tint,
         }
+    }
+
+    /// What of an area and right around it is part (cut.rs), over the whole field.
+    fn cut(&self, list: &Areas, id: usize, low: f64, light: f64) -> Vec<Is> {
+        let a = list.list[id];
+        let more = (8.0 / self.step) as usize;
+        let (x0, x1) = (a.x0.saturating_sub(more), (a.x1 + more).min(self.w - 1));
+        let (y0, y1) = (a.y0.saturating_sub(more), (a.y1 + more).min(self.h - 1));
+        let (w, h) = (x1 - x0 + 1, y1 - y0 + 1);
+        fn clip<T: Copy>(all: &[T], wide: usize, x: (usize, usize), y: (usize, usize)) -> Vec<T> {
+            (y.0..=y.1)
+                .flat_map(|r| all[r * wide + x.0..=r * wide + x.1].iter().copied())
+                .collect()
+        }
+        let off = clip(&self.off, self.w, (x0, x1), (y0, y1));
+        let label = clip(&list.label, self.w, (x0, x1), (y0, y1));
+        let tint = self
+            .tint
+            .each_ref()
+            .map(|t| clip(t, self.w, (x0, x1), (y0, y1)));
+        let id = id as u32 + 1;
+        let own = cut(
+            &View {
+                w,
+                h,
+                step: self.step,
+                off: &off,
+                tint: tint.each_ref().map(Vec::as_slice),
+                light: light as f32,
+            },
+            |k| f64::from(off[k]) < low || (label[k] != 0 && label[k] != id),
+        );
+        let mut out = vec![Is::Paper; self.w * self.h];
+        for (y, row) in own.chunks(w).enumerate() {
+            let from = (y + y0) * self.w + x0;
+            out[from..from + w].copy_from_slice(row);
+        }
+        out
     }
 
     fn cell(&self, p: P2) -> Option<usize> {
@@ -345,24 +394,136 @@ fn weak(raw: &[(P2, Sure)]) -> Vec<Weak> {
 pub fn trace(pic: &Picture, fit: &Fit, marks: &[Mark], ask: Ask) -> Option<Found> {
     let paper = Paper::read(pic, fit, marks)?;
     let fine = fit.camera.place()[2] / fit.camera.f;
-    let field = Field::read(pic, fit, &paper, fine);
+    let crisp = crisp(pic, fit, marks, fine);
+    // Out of focus, finer pixels show no more.
+    let field = Field::read(
+        pic,
+        fit,
+        &paper,
+        fine * (0.6 / crisp).powi(2).clamp(1.0, 3.0),
+    );
     match ask.pen {
         Some(beside) => Some(line_around(
             pic, fit, &paper, &field, fine, ask.wider, beside,
         )),
-        None => part(pic, fit, marks, &paper, field, fine, ask),
+        None => part(pic, fit, marks, &paper, field, (fine, crisp), ask),
     }
 }
 
 /// Least step of an edge against the part's own level, and least sharpness against that of the
 /// marks, for it to be a clear one.
 const FAINT: f64 = 0.2;
-const SOFT: f64 = 0.6;
+const SOFT: f64 = 0.55;
+/// Least step from the darkest line of a shadow to the part.
+const RIDGE: f64 = 0.045;
 
 /// The step at an edge (in 2.5 px to each side), and how much of it is done in the innermost part.
 fn rise(at: impl Fn(f64) -> f64, s: f64) -> (f64, f64) {
     let jump = at(s + 2.5) - at(s - 2.5);
     (jump, (at(s + 0.75) - at(s - 0.75)) / jump.max(1.0))
+}
+
+/// A step in a profile across an edge.
+struct Step {
+    at: f64,
+    jump: f64,
+    /// How much of it is done in the innermost part.
+    sharp: f64,
+    /// On the part's side of the darkest line of a shadow.
+    ridge: bool,
+    /// Where a shadow that gets darker towards the part goes over into an even area: the best
+    /// guess where both are equally dark.
+    bend: Option<f64>,
+}
+
+/// The step near the middle of a profile, up or down: beside the part a shadow may be darker than
+/// the part. What rises steadily on both sides of it is not counted.
+fn step_at(at: impl Fn(f64) -> f64) -> Option<Step> {
+    const FINE: f64 = 0.25;
+    const REACH: i64 = 40;
+    let v: Vec<f64> = (-REACH..=REACH).map(|i| at(i as f64 * FINE)).collect();
+    let jump = |k: usize, near: usize| {
+        let far = 18;
+        let (before, after) = (v[k - near] - v[k - far], v[k + far] - v[k + near]);
+        let run = if before * after > 0.0 {
+            before.abs().min(after.abs()).copysign(after) * (2 * near) as f64 / (far - near) as f64
+        } else {
+            0.0
+        };
+        v[k + near] - v[k - near] - run
+    };
+    let mid = REACH as usize;
+    if let Some(s) = ridge(&v, mid) {
+        return Some(Step {
+            at: (s.at - mid as f64) * FINE,
+            ..s
+        });
+    }
+    let k = (mid - 20..=mid + 20).max_by(|a, b| {
+        let good = |k: usize| jump(k, 4).abs() * (1.0 - k.abs_diff(mid) as f64 / 50.0);
+        good(*a).total_cmp(&good(*b))
+    })?;
+    let all = jump(k, 10);
+    if all.abs() < 8.0 {
+        return None;
+    }
+    let up = all.signum();
+    let half = (v[k - 8] + v[k + 8]) / 2.0;
+    let i = (k - 8..k + 8)
+        .filter(|i| (v[*i] - half) * up <= 0.0 && (v[*i + 1] - half) * up > 0.0)
+        .min_by_key(|i| i.abs_diff(k))?;
+    Some(Step {
+        at: (i as f64 + (half - v[i]) / (v[i + 1] - v[i]) - mid as f64) * FINE,
+        jump: all.abs(),
+        sharp: jump(k, 3) / all,
+        ridge: false,
+        bend: bend(&v, mid).map(|i| (i as f64 - mid as f64) * FINE),
+    })
+}
+
+/// A shadow gets darker up to the part and ends there. If it ends darker than the part, the edge is
+/// on the part's side of its darkest line, however steep it is on the other side. `v`: 4 values a
+/// pixel, from the paper into the part; the place found counts in values.
+fn ridge(v: &[f64], mid: usize) -> Option<Step> {
+    let top = (mid - 16..=mid + 16).max_by(|a, b| v[*a].total_cmp(&v[*b]))?;
+    if top == mid - 16 || top == mid + 16 {
+        return None;
+    }
+    // The part's own level a little further in, and how the dark begins on the paper.
+    let inner = v[top + 8..=top + 16].iter().sum::<f64>() / 9.0;
+    let jump = v[top] - inner;
+    let before = v[top - 14];
+    if jump < 8.0 || before < 0.3 * v[top] || v[top] - before < 4.0 {
+        return None;
+    }
+    // A sharp edge right before it: that is the side of the part, darker than its top.
+    let steep = (top - 12..top)
+        .map(|k| {
+            let run = (v[k - 3] - v[k - 9]).max(0.0);
+            v[k + 3] - v[k - 3] - run
+        })
+        .fold(0f64, f64::max);
+    if steep > 1.5 * jump {
+        return None;
+    }
+    let half = v[top] - jump / 2.0;
+    let i = (top..top + 16).find(|i| v[*i] >= half && v[*i + 1] < half)?;
+    Some(Step {
+        at: i as f64 + (v[i] - half) / (v[i] - v[i + 1]),
+        jump,
+        sharp: ((v[i.saturating_sub(3)] - v[i + 3]) / jump).min(1.0),
+        ridge: true,
+        bend: None,
+    })
+}
+
+fn bend(v: &[f64], mid: usize) -> Option<usize> {
+    let level = v[mid + 16..=mid + 24].iter().sum::<f64>() / 9.0;
+    let shade = v[mid - 16];
+    if shade < 0.3 * level || level - shade < 8.0 {
+        return None;
+    }
+    (mid - 16..=mid + 16).find(|i| v[*i] >= level - 4.0)
 }
 
 /// How sharp the edges of the marks are in the photo.
@@ -411,7 +572,7 @@ fn part(
     marks: &[Mark],
     paper: &Paper,
     mut field: Field,
-    fine: f64,
+    (fine, crisp): (f64, f64),
     ask: Ask,
 ) -> Option<Found> {
     let cam = &fit.camera;
@@ -495,40 +656,25 @@ fn part(
     let found = areas(w, h, |k| off[k] >= level as f32 || off[k] < 0.0);
     let inner = |a: &Area| a.x0 > 0 && a.y0 > 0 && a.x1 + 1 < w && a.y1 + 1 < h;
     let mm2 = step * step;
-    let crisp = crisp(pic, fit, marks, fine);
     let mut loops = Vec::new();
     let look = |s: P2| {
         let q = cam.project([s[0], s[1], 0.0]);
         pic.at(q[0], q[1]).map_or(0.0, |c| paper.off(s, c)) * 255.0
     };
-    let mut take = |list: &Areas, id: usize, hole: bool, own: f64| {
+    let mut take = |list: &Areas, id: usize, hole: bool, own: f64, is: &[Is]| {
         let raw = field.around(list, id);
-        let mut pts: Vec<(P2, Sure)> = Vec::with_capacity(raw.len());
+        // Each point of the border, the way out of the material there, and how far inwards from it
+        // the edge lies (pixels of the photo).
+        let mut seen: Vec<(P2, P2, Option<f64>, Sure)> = Vec::with_capacity(raw.len());
         for (at, out) in walk(&raw) {
-            // Out of the material.
             let out = if hole { [-out[0], -out[1]] } else { out };
             let into = |s: f64| [at[0] - out[0] * s * fine, at[1] - out[1] * s * fine];
-            // The upper edge is nearer to the camera; where the side of the part shows, its foot
-            // on the paper is the edge seen.
-            let lift = |e: P2| {
-                let to_eye = sub([eye[0], eye[1]], e);
-                if to_eye[0] * out[0] + to_eye[1] * out[1] > 0.0 {
-                    return e;
-                }
-                let k = (eye[2] - ask.thick) / eye[2];
-                [eye[0] - to_eye[0] * k, eye[1] - to_eye[1] * k]
-            };
             if on_mark(fit, &blind, at) {
-                pts.push((lift(at), Sure::Covered));
+                seen.push((at, out, None, Sure::Covered));
                 continue;
             }
-            // From paper into the material, in pixels of the photo.
-            let Some(s) = edge_at(|s| look(into(s)), 6.0) else {
-                pts.push((lift(at), Sure::No));
-                continue;
-            };
-            // A part's edge is as sharp as the photo; the rim of a shadow is not.
-            // Over a little of its length, against the grain of the photo.
+            // From paper into the material, in pixels of the photo, each value over a little of
+            // the edge's length, against the grain of the photo.
             let mean = |s: f64| {
                 let q = into(s);
                 (-2..=2)
@@ -539,15 +685,53 @@ fn part(
                     .sum::<f64>()
                     / 5.0
             };
-            let (jump, sharp) = rise(mean, s);
-            pts.push((
-                lift(into(s)),
-                if jump < FAINT * own * 255.0 || sharp < SOFT * crisp {
-                    Sure::No
-                } else {
-                    Sure::Yes
-                },
-            ));
+            let Some(e) = step_at(mean) else {
+                seen.push((at, out, None, Sure::No));
+                continue;
+            };
+            // A part's edge is as sharp as the photo; the rim of a shadow is not.
+            // Nor is it certain where something beside it was hard to tell from the part.
+            let maybe = (1..=4).any(|k| {
+                let s = f64::from(k) * 0.3;
+                field
+                    .cell([at[0] + out[0] * s, at[1] + out[1] * s])
+                    .is_some_and(|k| is[k] == Is::Maybe)
+            });
+            let clear = if e.ridge {
+                e.jump >= RIDGE * 255.0
+            } else {
+                !maybe && e.jump >= FAINT * own * 255.0
+            } && e.sharp >= SOFT * crisp;
+            let s = if clear { e.at } else { e.bend.unwrap_or(e.at) };
+            seen.push((at, out, Some(s), if clear { Sure::Yes } else { Sure::No }));
+        }
+        let n = seen.len();
+        let mut pts: Vec<(P2, Sure)> = Vec::with_capacity(n);
+        for (i, &(at, out, own, sure)) in seen.iter().enumerate() {
+            // The upper edge is nearer to the camera; where the side of the part shows, its foot
+            // on the paper is the edge seen.
+            let lift = |e: P2| {
+                let to_eye = sub([eye[0], eye[1]], e);
+                if to_eye[0] * out[0] + to_eye[1] * out[1] > 0.0 {
+                    return e;
+                }
+                let k = (eye[2] - ask.thick) / eye[2];
+                [eye[0] - to_eye[0] * k, eye[1] - to_eye[1] * k]
+            };
+            // Right at a corner a profile may catch the other side of it: one that is far from
+            // its neighbours goes with them.
+            let mut near: Vec<f64> = (0..9)
+                .filter_map(|k| seen[(i + n * 4 + k - 4) % n].2)
+                .collect();
+            near.sort_by(f64::total_cmp);
+            let mid = near.get(near.len() / 2).copied().unwrap_or(0.0);
+            let s = match own {
+                Some(s) if (s - mid).abs() < 1.0 => s,
+                _ if sure == Sure::Covered => 0.0,
+                _ => mid,
+            };
+            let edge = [at[0] - out[0] * s * fine, at[1] - out[1] * s * fine];
+            pts.push((lift(edge), sure));
         }
         finish(&mut loops, &pts, hole);
     };
@@ -555,33 +739,36 @@ fn part(
         if !inner(a) || (a.n as f64) * mm2 < 80.0 {
             continue;
         }
-        // A shadow beside the part is darker than paper but lighter than a dark part: what
-        // belongs to it is near the part's own level.
-        let id = i as u32 + 1;
-        let mut own: Vec<f32> = (0..w * h)
-            .filter(|k| found.label[*k] == id)
-            .map(|k| off[k])
-            .collect();
-        let mid = own.len() / 2;
-        let m = *own.select_nth_unstable_by(mid, f32::total_cmp).1;
-        let lev = (0.72 * nudge as f32 * m).max(level as f32);
-        let body = areas(w, h, |k| found.label[k] == id && off[k] >= lev);
-        let Some(big) = (0..body.list.len()).max_by_key(|k| body.list[*k].n) else {
-            continue;
-        };
-        take(&body, big, false, f64::from(m));
-        let b = body.list[big];
-        let ground = areas(w, h, |k| body.label[k] != big as u32 + 1);
-        for (k, g) in ground.list.iter().enumerate() {
-            // Light spots in the part, not joined to the paper around it.
-            if inner(g)
-                && g.x0 > b.x0
-                && g.x1 < b.x1
-                && g.y0 > b.y0
-                && g.y1 < b.y1
-                && g.n as f64 * mm2 > 3.0
-            {
-                take(&ground, k, true, f64::from(m));
+        let part = field.cut(
+            &found,
+            i,
+            (level * 0.5).clamp(0.05, 0.12) * nudge,
+            0.55 * nudge,
+        );
+        let body = areas(w, h, |k| part[k] == Is::Part);
+        for (big, b) in body.list.iter().enumerate() {
+            if (b.n as f64) * mm2 < 80.0 {
+                continue;
+            }
+            let mut own: Vec<f32> = (0..w * h)
+                .filter(|k| body.label[*k] == big as u32 + 1)
+                .map(|k| off[k])
+                .collect();
+            let mid = own.len() / 2;
+            let m = *own.select_nth_unstable_by(mid, f32::total_cmp).1;
+            take(&body, big, false, f64::from(m), &part);
+            let ground = areas(w, h, |k| body.label[k] != big as u32 + 1);
+            for (k, g) in ground.list.iter().enumerate() {
+                // Light spots in the part, not joined to the paper around it.
+                if inner(g)
+                    && g.x0 > b.x0
+                    && g.x1 < b.x1
+                    && g.y0 > b.y0
+                    && g.y1 < b.y1
+                    && g.n as f64 * mm2 > 3.0
+                {
+                    take(&ground, k, true, f64::from(m), &part);
+                }
             }
         }
     }

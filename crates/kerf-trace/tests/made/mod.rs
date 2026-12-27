@@ -34,7 +34,7 @@ impl Part {
         [d[0] * c + d[1] * s, -d[0] * s + d[1] * c]
     }
     /// How far outside of the part's edge a place lies (mm), negative in the part.
-    fn off(&self, p: P2) -> f64 {
+    pub fn off(&self, p: P2) -> f64 {
         let [x, y] = self.own(p);
         let (w, h) = (self.w / 2.0, self.h / 2.0);
         let (cx, cy) = (x.abs() - (w - 10.0), y.abs() - (h - 10.0));
@@ -60,6 +60,10 @@ pub struct Case {
     pub focal: f64,
     pub shadow: f64,
     pub top: [f64; 3],
+    /// A band across the part and one end of it, this much darker and lighter than the rest.
+    pub tones: [f64; 2],
+    /// How dark the paper gets right beside the part, fading out within a few mm.
+    pub close: f64,
     pub part: Part,
     pub sheets: Vec<(usize, [f64; 3])>,
     /// Bow of the paper (mm in the middle).
@@ -83,6 +87,8 @@ pub fn usual(name: &'static str) -> Case {
         focal: 1.0,
         shadow: 0.0,
         top: STEEL,
+        tones: [1.0; 2],
+        close: 0.0,
         part: Part {
             w: 160.0,
             h: 110.0,
@@ -152,7 +158,13 @@ pub fn shoot(c: &Case, rng: &mut Rng) -> Picture {
         };
         let sun = 1.0 - 0.12 * (g[0] / 263.0) - 0.08 * (g[1] / 194.0);
         if c.pen.is_none() && c.part.inside(at(c.thick)) {
-            return c.top.map(|v| v * sun);
+            let [x, _] = c.part.own(at(c.thick));
+            let tone = match x / c.part.w {
+                x if x < -0.3 => c.tones[1],
+                x if x > 0.1 && x < 0.3 => c.tones[0],
+                _ => 1.0,
+            };
+            return c.top.map(|v| v * tone * sun);
         }
         if c.pen.is_none() && c.thick > 0.0 {
             for i in 0..12 {
@@ -204,7 +216,8 @@ pub fn shoot(c: &Case, rng: &mut Rng) -> Picture {
         } else {
             1.0
         };
-        base.map(|v| v * sun * shade)
+        let near = 1.0 - c.close * (-c.part.off(g).max(0.0) / 2.5).exp();
+        base.map(|v| v * sun * shade * near)
     };
     let mut rgb = Vec::with_capacity(w * h * 3);
     let rows: Vec<Vec<u8>> = std::thread::scope(|s| {

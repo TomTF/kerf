@@ -124,6 +124,21 @@ fn a_shadow_as_dark_as_the_part_is_a_guess() {
 }
 
 #[test]
+fn a_light_part_in_three_tones_with_a_darker_shadow_beside_it() {
+    // As in a room with light from all sides: right beside the part the paper is darker than the
+    // part, a little further on it is light again.
+    let c = Case {
+        top: [0.26, 0.29, 0.28],
+        tones: [0.8, 1.35],
+        close: 0.85,
+        ..usual("")
+    };
+    let p = read(&c, 1.0).trace(Ask::default()).unwrap();
+    right(&p, 1.0, 0.5);
+    assert!(p.guessed < 0.1, "guessed {}", p.guessed);
+}
+
+#[test]
 fn a_line_drawn_around_the_part() {
     let c = Case {
         pen: Some((0.5, 0.6, [0.1, 0.12, 0.45])),

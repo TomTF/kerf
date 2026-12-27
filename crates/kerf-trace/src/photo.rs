@@ -176,7 +176,7 @@ impl Photo {
         for (i, (_, _, e, weak, round)) in list.iter().enumerate() {
             all += round;
             for w in weak {
-                if w.covered && carried(e, w.from, w.to) {
+                if (w.covered && carried(e, w.from, w.to)) || turned(e, w) {
                     continue;
                 }
                 bad += w.len.min(*round);
@@ -312,23 +312,54 @@ fn frame(e: &Edge) -> Frame {
     f
 }
 
+/// Whether a short stretch only goes round a corner between two clear edges, or along one of them:
+/// right at a corner no profile across the edge is clean.
+fn turned(e: &Edge, w: &outline::Weak) -> bool {
+    const SHORT: f64 = 8.0;
+    if w.len > SHORT {
+        return false;
+    }
+    let Edge::Path { segs, .. } = e else {
+        return true;
+    };
+    let on = |s: &Seg, p: P2| off(s, p) < 0.5;
+    // Clear for longer than the stretch in question.
+    let long = |s: &Seg| {
+        let (Seg::Line { a, b } | Seg::Arc { a, b, .. }) = s;
+        dist2(*a, *b).sqrt() > 1.5 * w.len
+    };
+    let n = segs.len();
+    (0..n).any(|i| {
+        let (a, b) = (&segs[i], &segs[(i + 1) % n]);
+        (long(a) && on(a, w.from) && on(a, w.to))
+            || (long(a)
+                && long(b)
+                && ((on(a, w.from) && on(b, w.to)) || (on(b, w.from) && on(a, w.to))))
+    })
+}
+
+/// How far a place lies from a line or arc.
+fn off(s: &Seg, p: P2) -> f64 {
+    match s {
+        Seg::Line { a, b } => {
+            let d = sub(*b, *a);
+            let l2 = d[0] * d[0] + d[1] * d[1];
+            let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2.max(1e-9);
+            let t = t.clamp(0.0, 1.0);
+            dist2(p, [a[0] + d[0] * t, a[1] + d[1] * t]).sqrt()
+        }
+        Seg::Arc { c, r, .. } => (dist2(p, *c).sqrt() - r).abs(),
+    }
+}
+
 /// Whether one line or arc leads from one place to the other: a covered stretch between them needs
 /// no guess.
 fn carried(e: &Edge, a: P2, b: P2) -> bool {
     const NEAR: f64 = 0.5;
     match e {
         Edge::Circle { .. } => true,
-        Edge::Path { segs, .. } => segs.iter().any(|s| {
-            [a, b].iter().all(|p| match s {
-                Seg::Line { a, b } => {
-                    let d = sub(*b, *a);
-                    let l2 = d[0] * d[0] + d[1] * d[1];
-                    let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / l2.max(1e-9);
-                    let t = t.clamp(0.0, 1.0);
-                    dist2(*p, [a[0] + d[0] * t, a[1] + d[1] * t]).sqrt() < NEAR
-                }
-                Seg::Arc { c, r, .. } => (dist2(*p, *c).sqrt() - r).abs() < NEAR,
-            })
-        }),
+        Edge::Path { segs, .. } => segs
+            .iter()
+            .any(|s| [a, b].iter().all(|p| off(s, *p) < NEAR)),
     }
 }

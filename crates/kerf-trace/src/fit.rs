@@ -299,7 +299,11 @@ fn join(p: &[P2], sums: &Sums, runs: &[(usize, usize, bool)]) -> (Vec<Seg>, f64)
             let (a, b) = (at[i], at[(i + 1) % n]);
             match shapes[i] {
                 Shape::Line(..) => Seg::Line { a, b },
-                Shape::Circle(c, r, ccw) => Seg::Arc { a, b, c, r, ccw },
+                Shape::Circle(c, r, ccw) => {
+                    let (i, k, _) = runs[i];
+                    let (c, r, ccw) = through(a, b, p[(i + k) / 2], (c, r, ccw));
+                    Seg::Arc { a, b, c, r, ccw }
+                }
             }
         })
         .collect();
@@ -320,34 +324,109 @@ fn foot(p: P2, m: P2, d: P2) -> P2 {
     [m[0] + d[0] * t, m[1] + d[1] * t]
 }
 
+/// The circle of an arc whose ends are moved: through both of them, and past the points between.
+fn through(a: P2, b: P2, by: P2, was: (P2, f64, bool)) -> (P2, f64, bool) {
+    let (c, r, _) = was;
+    let off = |q: P2| (dist2(q, c).sqrt() - r).abs();
+    if off(a).max(off(b)) < 0.01 {
+        return was;
+    }
+    let v = sub(by, c);
+    let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-9);
+    let m = [c[0] + v[0] / l * r, c[1] + v[1] / l * r];
+    let (u, w) = (sub(b, a), sub(m, a));
+    let d = 2.0 * cross(u, w);
+    if d.abs() < 1e-6 {
+        return was;
+    }
+    let (uu, ww) = (u[0] * u[0] + u[1] * u[1], w[0] * w[0] + w[1] * w[1]);
+    let x = [(w[1] * uu - u[1] * ww) / d, (u[0] * ww - w[0] * uu) / d];
+    (
+        [a[0] + x[0], a[1] + x[1]],
+        (x[0] * x[0] + x[1] * x[1]).sqrt(),
+        d < 0.0,
+    )
+}
+
+fn on_circle(p: P2, c: P2, r: f64) -> P2 {
+    let v = sub(p, c);
+    let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-9);
+    [c[0] + v[0] / l * r, c[1] + v[1] / l * r]
+}
+
+fn between(a: P2, b: P2) -> P2 {
+    [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0]
+}
+
+/// How far from the points two pieces may meet (mm). Two that run nearly the same way cross
+/// anywhere: there it has to be close.
+const FAR: f64 = 2.5;
+const CLOSE: f64 = 0.8;
+
 /// Where two pieces meet, near the place the points say.
 fn corner(a: Shape, b: Shape, near: P2) -> P2 {
     match (a, b) {
-        (Shape::Line(p, d), Shape::Line(q, e)) => cross_at(p, d, q, e)
-            .filter(|x| dist2(*x, near) < 100.0)
-            .unwrap_or(near),
+        (Shape::Line(p, d), Shape::Line(q, e)) => {
+            let far = if cross(d, e).abs() > 0.35 { FAR } else { CLOSE };
+            cross_at(p, d, q, e)
+                .filter(|x| dist2(*x, near) < far * far)
+                .unwrap_or_else(|| between(foot(near, p, d), foot(near, q, e)))
+        }
         (Shape::Line(m, d), Shape::Circle(c, r, _))
         | (Shape::Circle(c, r, _), Shape::Line(m, d)) => {
             let f = foot(c, m, d);
             let h = dist2(f, c).sqrt();
+            let close = |x: P2| {
+                if dist2(x, near) < FAR * FAR {
+                    x
+                } else {
+                    between(foot(near, m, d), on_circle(near, c, r))
+                }
+            };
             if h >= r * 0.995 {
-                return f;
+                return close(f);
             }
             let l = (r * r - h * h).sqrt();
             let (x, y) = (
                 [f[0] + d[0] * l, f[1] + d[1] * l],
                 [f[0] - d[0] * l, f[1] - d[1] * l],
             );
-            if dist2(x, near) < dist2(y, near) {
+            close(if dist2(x, near) < dist2(y, near) {
                 x
             } else {
                 y
-            }
+            })
         }
-        (Shape::Circle(c, r, _), Shape::Circle(..)) => {
-            let v = sub(near, c);
-            let l = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-9);
-            [c[0] + v[0] / l * r, c[1] + v[1] / l * r]
+        (Shape::Circle(c, r, _), Shape::Circle(e, s, _)) => {
+            between(on_circle(near, c, r), on_circle(near, e, s))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moved_arc_goes_through_its_ends_the_same_way_round() {
+        // A quarter around the origin, one end pushed 0.5 mm outwards.
+        let (a, b, by) = ([10.0, 0.0], [0.0, 10.5], [7.1, 7.1]);
+        let (c, r, ccw) = through(a, b, by, ([0.0; 2], 10.0, true));
+        assert!(ccw);
+        for q in [a, b] {
+            assert!((dist2(q, c).sqrt() - r).abs() < 1e-9);
+        }
+        let (c, r, ccw) = through(b, a, by, ([0.0; 2], 10.0, false));
+        assert!(!ccw && (dist2(a, c).sqrt() - r).abs() < 1e-9);
+    }
+
+    #[test]
+    fn nearly_parallel_lines_meet_where_the_points_are() {
+        let (a, b) = (
+            Shape::Line([0.0, 0.0], [1.0, 0.0]),
+            Shape::Line([10.0, 0.3], [0.9988, 0.05]),
+        );
+        let near = [9.0, 0.1];
+        assert!(dist2(corner(a, b, near), near).sqrt() < CLOSE);
     }
 }
