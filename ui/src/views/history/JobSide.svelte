@@ -36,7 +36,7 @@
   const doneCount = $derived(j.parts.filter((p) => p.done).length);
   /** What was cut in which time and how it was, or where it stopped. */
   const how = $derived.by(() => {
-    if (j.end === 'running') return t.running;
+    if (j.end === 'running') return t.running.charAt(0).toUpperCase() + t.running.slice(1);
     if (j.end === 'unseen') return t.unseenNote;
     if (j.end === 'stopped') {
       const at = t.stoppedIn(Math.min(j.cutTo + 1, j.contours), j.contours);
@@ -240,6 +240,8 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
+    /* As high without its button, while the job runs or waits. */
+    min-height: var(--touch);
     margin: -10px 0 -6px;
   }
   .head > :global(.btn),
@@ -394,6 +396,11 @@
     margin-top: auto;
     display: grid;
     gap: var(--space-2);
+  }
+  /* Locked it keeps its shape under the main button. */
+  .foot > :global(.btn.stacked.locked:disabled) {
+    align-items: center;
+    background: var(--button-quiet);
   }
   .two {
     display: grid;

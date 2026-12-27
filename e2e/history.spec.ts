@@ -4,6 +4,12 @@ import { addPart, bar, button, connectAndHome, expect, firstStart, home, pass, p
 
 const done = (page: Page) => page.getByRole('region', { name: 'Fertig' });
 const sheet = (page: Page, parts: number) => page.getByRole('img', { name: `Blech 1500 × 1000 mm mit ${parts} Teilen` });
+/** The day and time over a job stand whole in their column, with and without the button beside them. */
+const headStands = async (page: Page) => {
+  const side = page.locator('section.side');
+  const [head, all] = [await side.locator('h2').boundingBox(), await side.boundingBox()];
+  expect(head!.y).toBeGreaterThanOrEqual(all!.y);
+};
 const past = async (page: Page) => {
   await view(page, 'Bibliothek');
   await button(page, 'Verlauf').click();
@@ -48,12 +54,17 @@ test.describe('after a job', () => {
 
   test('stopped: it waits at the machine, then only what is missing comes again, once', async ({ page }) => {
     await until(page, page.getByText('Kontur 3 von 4'), 30);
+    await past(page);
+    await expect(page.locator('section.side').getByText('Läuft gerade')).toBeVisible();
+    await headStands(page);
+    await view(page, 'Maschine');
     await pass(page, 2);
     await bar(page, 'Stopp').click();
     await until(page, page.getByText('2 Konturen sind geschnitten, 2 fehlen noch.'), 5);
     await past(page);
     await expect(page.getByText('1 von 2 Teilen fertig, gestoppt in Kontur 3 von 4')).toBeVisible();
     await expect(page.getByText('Wartet an der Maschine')).toBeVisible();
+    await headStands(page);
     await button(page, 'Zur Maschine ›').click();
     await home(page, 'Unterbrochen');
     await button(page, 'Job beenden …').click();
