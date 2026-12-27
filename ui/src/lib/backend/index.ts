@@ -1,11 +1,11 @@
+import { isTauri } from '../in-app';
 import { createMockBackend, type MockRun } from './mock';
 import { createMockThc } from './mock-thc';
 import { createSimBackend } from './sim';
 import { tauriBackend, tauriThc } from './tauri';
 import type { MachineBackend, ThcBackend } from './types';
 
-/** Tauri injects `__TAURI_INTERNALS__`; without it we run in a plain browser (preview, screenshots). */
-export const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+export { isTauri };
 
 /** Preview URL params; none outside a browser (unit tests). */
 const params = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);

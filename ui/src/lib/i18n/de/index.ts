@@ -6,6 +6,8 @@ import { assist } from './assist';
 import { models } from './models';
 import { onshape } from './onshape';
 import { photo } from './photo';
+import { history } from './history';
+import { backup } from './backup';
 
 /**
  * German texts: the source. The English ones (en/) have the same shape (type `Messages`), so TypeScript reports a
@@ -21,6 +23,9 @@ export const de = {
   ...models,
   ...onshape,
   ...photo,
+  ...history,
+  ...backup,
+  days: { today: 'Heute', yesterday: 'Gestern' },
   common: {
     cancel: 'Abbrechen',
     apply: 'Übernehmen',
@@ -68,6 +73,7 @@ export const de = {
       probe: { title: 'Antasten', text: 'Wie der Brenner die Höhe des Blechs findet.' },
       thc: { title: 'THC', text: 'Höhenregelung mit WLAN, die Kerf anzeigt und einstellt.' },
       laser: { title: 'Laserkreuz', text: 'Zeigt am Blech, wo der Brenner steht.' },
+      backup: { title: 'Sicherung', text: 'Bibliothek, Verlauf, Maschinen und Schnittwerte in einer Datei.' },
       theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
       language: { title: 'Sprache', text: 'Gilt sofort, auch für die Kommentare im G-Code.' },
       assist: { title: 'KI-Unterstützung', text: 'Zeichnet Vorschläge aus deiner Beschreibung. Fährt nie die Maschine.' },

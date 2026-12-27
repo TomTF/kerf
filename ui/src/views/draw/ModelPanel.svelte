@@ -13,7 +13,8 @@
   import SaveChoice from '../../lib/components/SaveChoice.svelte';
   import ModelCut from './ModelCut.svelte';
   import ModelPicture from './ModelPicture.svelte';
-  import { fmt, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { fmt, past, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
+  import { onTable } from '../../lib/history/on-table.svelte';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { shapeView } from '../../lib/cam/layout';
   import { plate } from '../../lib/cam/plate.svelte';
@@ -102,11 +103,12 @@
   /** Each cut is a part of its own; with several of one they are numbered. */
   const cutsOf = (i: Item) => i.cuts.map((cut, k) => ({ cut, name: i.cuts.length > 1 ? `${i.name} ${k + 1}` : i.name }));
 
-  function add() {
+  const add = () => onTable.start(place, past.want);
+  function place() {
     let placed = 0;
     for (const i of studio.ticked) {
       const n = studio.counts[i.id]!;
-      for (const { cut, name } of cutsOf(i)) placed += n - plate.add(templateOf(cut), name, n);
+      for (const { cut, name } of cutsOf(i)) placed += n - plate.add(templateOf(cut), name, n, 0, sourceOf(structuredClone(from), i.id, cut));
     }
     studio.touched = false;
     showPlaced(placedNote(placed, studio.pieces), placed === studio.pieces, onopensheet);

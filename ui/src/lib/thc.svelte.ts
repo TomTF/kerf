@@ -8,6 +8,7 @@ import { hasThc } from './machine-limits';
 import { profiles } from './profile/profile.svelte';
 import { RestWatch } from './rest-watch';
 import { reloadPageOnHotUpdate } from './hot-reload';
+import { kept } from './store/kept';
 
 /** The address the machine profile suggests; '' if it knows none. */
 export const defaultThcUrl = () => profiles.active.equipment.thcUrl;
@@ -27,7 +28,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function readUrl(): string {
   try {
-    return localStorage.getItem(urlKey()) || defaultThcUrl();
+    return kept.getItem(urlKey()) || defaultThcUrl();
   } catch {
     return defaultThcUrl();
   }
@@ -102,7 +103,7 @@ class ThcStore {
   setUrl(url: string) {
     this.url = url.trim() || defaultThcUrl();
     try {
-      localStorage.setItem(urlKey(), this.url);
+      kept.setItem(urlKey(), this.url);
     } catch {
       // Private mode: the address is just not remembered.
     }

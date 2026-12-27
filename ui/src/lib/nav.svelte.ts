@@ -15,7 +15,7 @@ export interface CutHelp {
  * by SettingsView:
  * - `settings`: open Einstellungen, taken by SettingsView: `address` from the chip menu (the machine
  *   connection on the controller), `laser` from "Ändern" beside the laser offset, `plasma` or `axes`
- *   after the first start (what is left to enter), `assist` from "Schlüssel prüfen", `interfaces` from the way to Onshape without a key;
+ *   after the first start (what is left to enter), `assist` from "Schlüssel prüfen", `interfaces` from the way to Onshape without a key, `backup` when something is wrong with it;
  * By MachineView:
  * - `jobTab`: the job progress in the status bar asks for the job tab of Maschine. App opens
  *   the machine view for it (and closes the preview);
@@ -24,5 +24,6 @@ export interface CutHelp {
  *   are closed again.
  * By App alone:
  * - `sketch`: something waits in Zeichnen (a proposal for the sketch, parts from Onshape): open it.
+ * - `past`: back to the history in Bibliothek, from a part changed in Zeichnen.
  */
-export const nav = $state({ settings: null as 'address' | 'laser' | 'plasma' | 'axes' | 'assist' | 'interfaces' | null, jobTab: false, cutHelp: null as CutHelp | null, sketch: false });
+export const nav = $state({ settings: null as 'address' | 'laser' | 'plasma' | 'axes' | 'assist' | 'interfaces' | 'backup' | null, jobTab: false, cutHelp: null as CutHelp | null, sketch: false, past: false });

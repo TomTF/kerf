@@ -30,7 +30,9 @@
    */
   function apply() {
     const before = phase.sheetChanged();
+    const back = plate.uncut();
     freeAllWithUndo(() => {
+      back();
       if (before) phase.restoreChoice(before);
     });
     if (way === 'rect') sheetForm.useRect(w, h);

@@ -10,6 +10,7 @@ import { m } from '../i18n/i18n.svelte';
 import { model, ModelParts, pageOf, type Fetched, type Item, type Page, type Wanted } from '../models/parts.svelte';
 import { obj, parseLink, samePlace, validOrigin, type Origin } from './link';
 import { Pictures } from './pictures.svelte';
+import { kept } from '../store/kept';
 
 const KEY = 'kerf.onshape';
 /** Calls a year with a free account (December 2026). */
@@ -45,7 +46,7 @@ export function readSaved(text: string | null): Saved {
 
 function storage(): string | null {
   try {
-    return localStorage.getItem(KEY);
+    return kept.getItem(KEY);
   } catch {
     return null;
   }
@@ -121,7 +122,7 @@ export class OnshapeParts {
 
   #save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.#s));
+      kept.setItem(KEY, JSON.stringify(this.#s));
     } catch {
       // Only the count and the last ones are lost.
     }

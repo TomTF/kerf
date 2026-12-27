@@ -7,6 +7,7 @@
   import ThemePicker from '../lib/components/ThemePicker.svelte';
   import AssistAway from '../lib/components/settings/AssistAway.svelte';
   import AssistSettings from '../lib/components/settings/AssistSettings.svelte';
+  import BackupSettings from '../lib/components/settings/BackupSettings.svelte';
   import AxesSettings from '../lib/components/settings/AxesSettings.svelte';
   import { edit } from '../lib/components/settings/edit';
   import { inView } from '../lib/when-seen';
@@ -16,6 +17,8 @@
   import ProfileSettings from '../lib/components/settings/ProfileSettings.svelte';
   import ThcSettings from '../lib/components/settings/ThcSettings.svelte';
   import { assist } from '../lib/assist/settings.svelte';
+  import { backup } from '../lib/backup/backup.svelte';
+  import { momentText } from '../lib/i18n/moment';
   import { chipLabel } from '../lib/connection';
   import { num } from '../lib/i18n/format';
   import { language, m } from '../lib/i18n/i18n.svelte';
@@ -77,8 +80,17 @@
     if (onshape.refused) return now.refused;
     return onshape.hint ? now.on : now.off;
   });
+  void backup.look();
+  /** What is wrong stands in yellow. */
+  const backupNow = $derived.by((): { now: string; warns?: boolean } => {
+    const b = m().backup;
+    if (!backup.byItself) return { now: b.byHand };
+    if (backup.folder?.instead) return { now: b.folderGone, warns: true };
+    if (backup.failed) return { now: b.failedShort, warns: true };
+    return { now: backup.folder?.last ? momentText(backup.folder.last.at) : b.never };
+  });
   /** The list in its groups: the connection, the machine, the app. */
-  const groups = $derived<{ id: Topic; now: string }[][]>([
+  const groups = $derived<{ id: Topic; now: string; warns?: boolean }[][]>([
     [{ id: 'connection', now: chipLabel(machine).text }],
     [
       { id: 'profile', now: profileName(p) },
@@ -89,6 +101,7 @@
       { id: 'laser', now: !p.equipment.laser ? t.none : sheetForm.laserSet ? `X ${num(sheetForm.laser.x)} · Y ${num(sheetForm.laser.y)} mm` : t.noOffset },
     ],
     [
+      { id: 'backup', ...backupNow },
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
       { id: 'language', now: language().name },
       { id: 'interfaces', now: onshapeNow },
@@ -99,7 +112,7 @@
    * The topics whose values belong to the machine profile: nothing changes while connected. Not
    * probing: its contacts are checked and measured at the connected machine.
    */
-  const ofProfile = $derived(topic !== 'connection' && topic !== 'probe' && topic !== 'theme' && topic !== 'language' && topic !== 'interfaces' && topic !== 'assist');
+  const ofProfile = $derived(topic !== 'connection' && topic !== 'probe' && topic !== 'backup' && topic !== 'theme' && topic !== 'language' && topic !== 'interfaces' && topic !== 'assist');
 </script>
 
 <div class="settings">
@@ -108,7 +121,7 @@
       <div class="group">
         {#each g as x (x.id)}
           <button type="button" class:sel={topic === x.id} use:inView={topic === x.id} aria-current={topic === x.id ? 'page' : undefined} onclick={() => (topic = x.id)}>
-            <strong>{t.topics[x.id].title}</strong><span>{x.now}</span>
+            <strong>{t.topics[x.id].title}</strong><span class:warns={x.warns}>{x.now}</span>
           </button>
         {/each}
       </div>
@@ -139,6 +152,8 @@
             <SwitchRow label={t.profile.laser} hint={t.profile.laserHint} on={p.equipment.laser} disabled={block !== null} onchange={(v) => edit((d) => (d.equipment.laser = v))} />
           </section>
           {#if p.equipment.laser}<section><LaserSettings /></section>{/if}
+        {:else if topic === 'backup'}
+          <BackupSettings />
         {:else if topic === 'theme'}
           <ThemePicker />
         {:else if topic === 'interfaces'}
@@ -161,6 +176,7 @@
   }
   nav {
     overflow-y: auto;
+    scrollbar-color: var(--border-strong) transparent;
     padding: var(--space-5) var(--space-4);
     border-right: 1px solid var(--border);
     display: flex;
@@ -207,8 +223,13 @@
     font-size: 13px;
     color: var(--text-muted);
   }
+  nav span.warns {
+    font-weight: 600;
+    color: var(--warn);
+  }
   .scroll {
     overflow-y: auto;
+    scrollbar-color: var(--border-strong) transparent;
     padding: var(--space-6);
   }
   .topic {

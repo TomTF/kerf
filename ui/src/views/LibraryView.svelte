@@ -9,17 +9,20 @@
   import { storedPattern, type HolePattern } from '../lib/sketch/holes';
   import { templateInfo, templateSize } from '../lib/cam/catalog';
   import { shapeView } from '../lib/cam/layout';
-  import { editable, library, type LibraryItem } from '../lib/cam/library.svelte';
+  import { editable, library, type LibraryItem, type PartSource } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
   import { sameSheet } from '../lib/models/names';
   import { cam } from '../lib/cam/wasm';
   import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
+  import { onTable } from '../lib/history/on-table.svelte';
+  import { pastView } from '../lib/history/view.svelte';
+  import PastPage from './history/PastPage.svelte';
   import { notice, undoAction } from '../lib/notice.svelte';
   import { unchecked } from '../lib/sketch/sizes';
   import { m } from '../lib/i18n/i18n.svelte';
   import { num } from '../lib/i18n/format';
 
-  let { onopensheet, ondraw }: { onopensheet: () => void; ondraw: () => void } = $props();
+  let { onopensheet, ondraw, onmachine }: { onopensheet: () => void; ondraw: () => void; onmachine: () => void } = $props();
 
   const t = $derived(m().library);
 
@@ -96,8 +99,13 @@
       notice.show(t.holesNoRef, null, 'warn');
       return;
     }
-    const missing = plate.add($state.snapshot(sel.template), sel.name, count);
-    showPlaced(placedNote(count - missing, count), !missing, onopensheet, t.goToSheet);
+    const { template, name } = sel;
+    const source = $state.snapshot(sel.source) as PartSource | undefined;
+    const n = count;
+    onTable.start(() => {
+      const missing = plate.add($state.snapshot(template), name, n, 0, source);
+      showPlaced(placedNote(n - missing, n), !missing, onopensheet, t.goToSheet, false);
+    });
   }
 
   function edit() {
@@ -127,6 +135,14 @@
   }
 </script>
 
+<div class="seg tabs" role="group" aria-label={m().history.tabs.label}>
+  {#each ['saved', 'past'] as const as tab (tab)}
+    <button type="button" class:sel={pastView.tab === tab} aria-pressed={pastView.tab === tab} onclick={() => (pastView.tab = tab)}>{m().history.tabs[tab]}</button>
+  {/each}
+</div>
+{#if pastView.tab === 'past'}
+  <PastPage {ondraw} {onopensheet} {onmachine} />
+{:else}
 <div class="grid">
   <section class="list" aria-label={t.label}>
     {#if library.items.length === 0}
@@ -219,8 +235,19 @@
     </Card>
   {/if}
 </div>
+{/if}
 
 <style>
+  .tabs {
+    flex: none;
+    align-self: flex-start;
+    margin: var(--space-3) var(--space-6) 0;
+  }
+  .tabs button {
+    flex: 0 0 auto;
+    min-width: 0;
+    padding: 0 var(--space-3);
+  }
   .grid {
     flex: 1;
     min-height: 0;

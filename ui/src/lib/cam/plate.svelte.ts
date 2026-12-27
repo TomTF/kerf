@@ -1,6 +1,6 @@
 /**
  * The sheet being prepared: parts with their templates and positions, sheet size, cut data and
- * CAM options. Kept in localStorage so a restart does not lose the layout.
+ * CAM options. Kept (store/kept), so a restart does not lose the layout.
  */
 import { contourBox, contourPoints, freeSpot, inside, overlap, roomIn, shapePath, type Box } from './layout';
 import { templateInfo } from './catalog';
@@ -19,6 +19,9 @@ import { CAM_KEYS, HOME_ID, OWN_TORCH, templateOf } from '../profile/profile';
 import { profiles } from '../profile/profile.svelte';
 import { estimateRows, withIgnition } from '../profile/estimate';
 import { sourceOf } from '../profile/sources';
+import { kept } from '../store/kept';
+import { hashText } from './fingerprint';
+import { validSource, type PartSource } from './library.svelte';
 
 export interface Part {
   id: number;
@@ -27,6 +30,8 @@ export interface Part {
   x: number;
   y: number;
   rot: number;
+  /** What it was drawn from, by its key in `plate.sources`; absent for a template, or when nobody knows. */
+  src?: string;
 }
 
 /** The own values of one cut table entry before a change, for "Rückgängig". */
@@ -74,6 +79,8 @@ export const DEFAULT_OPTIONS: CamOptions = {
 };
 
 const KEY = 'kerf.plate';
+/** Beside it, as they change with a new part only and not with every move. */
+const SOURCES_KEY = 'kerf.plate-sources';
 /** The operator's own cut values, apart from the sheet: they hold for every sheet cut on this machine. */
 const cutsKey = () => profiles.cutsKey;
 /** A full sheet on the table (X to the right, Y to the back). */
@@ -106,13 +113,25 @@ interface Saved {
   holes?: HolePattern | null;
   /** Holes of a sheet too thick to pierce; absent in data saved before: start holes. */
   edgeHoles?: EdgeHoles;
+  /** The entry in the history that cut the parts; absent when none did. */
+  cutJob?: string | null;
 }
 
 /** The stored layout; anything but an object (also `null`, a list or a number) counts as none. */
 function read(): Partial<Saved> {
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as unknown;
+    const raw = JSON.parse(kept.getItem(KEY) ?? '{}') as unknown;
     return raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Partial<Saved>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function readSources(): Record<string, PartSource> {
+  try {
+    const raw = JSON.parse(kept.getItem(SOURCES_KEY) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => (validSource(v) ? [[k, v as PartSource]] : [])));
   } catch {
     return {};
   }
@@ -120,7 +139,7 @@ function read(): Partial<Saved> {
 
 function readCuts(): CutOverrides {
   try {
-    return readOverrides(JSON.parse(localStorage.getItem(cutsKey()) ?? '{}'));
+    return readOverrides(JSON.parse(kept.getItem(cutsKey()) ?? '{}'));
   } catch {
     return {};
   }
@@ -201,10 +220,15 @@ class Plate {
    * rest sheet; the parts on the sheet wait.
    */
   holes = $state<HolePattern | null>(null);
+  /** The entry in the history that cut the parts here, or some of them (history/on-table); null: none of them. */
+  cutJob = $state<string | null>(null);
   /** The hole pattern the last add replaced, for the undo in its notice (takeReplaced). */
   #replaced: HolePattern | null = null;
 
   #nextId = 1;
+
+  /** The sketch, text or file the parts came from (`Part.src`), each once. Never changed in place. */
+  sources: Readonly<Record<string, PartSource>> = {};
 
   constructor() {
     // Stored data may come from an older version: take only what is complete.
@@ -226,12 +250,35 @@ class Plate {
     if (finite(s.thickness)) this.thickness = s.thickness;
     this.used = readUsed(s.used);
     this.holes = readHolePattern(s.holes);
+    if (typeof s.cutJob === 'string') this.cutJob = s.cutJob;
     if (s.edgeHoles === 'skip') this.edgeHoles = 'skip';
     if (s.options) {
       const merged = { ...DEFAULT_OPTIONS, ...s.options };
       this.#options = Object.values(merged).every(finite) ? merged : { ...DEFAULT_OPTIONS };
     }
     this.#nextId = this.parts.length + 1;
+    const used = new Set(this.parts.map((p) => p.src));
+    this.sources = Object.fromEntries(Object.entries(readSources()).filter(([k]) => used.has(k)));
+  }
+
+  /** What part `p` was drawn from: opens in Zeichnen again. */
+  sourceOf(p: Pick<Part, 'src'>): PartSource | undefined {
+    return p.src === undefined ? undefined : this.sources[p.src];
+  }
+
+  #source(s: PartSource | undefined): { src?: string } {
+    if (!s) return {};
+    const text = JSON.stringify(s);
+    const src = hashText(text);
+    if (!this.sources[src]) {
+      this.sources = { ...this.sources, [src]: JSON.parse(text) as PartSource };
+      try {
+        kept.setItem(SOURCES_KEY, JSON.stringify(this.sources));
+      } catch {
+        // Full: known until Kerf is closed.
+      }
+    }
+    return { src };
   }
 
   async load() {
@@ -260,7 +307,7 @@ class Plate {
       edgeHoles: this.edgeHoles,
     };
     try {
-      localStorage.setItem(KEY, JSON.stringify(s));
+      kept.setItem(KEY, JSON.stringify(s));
     } catch {
       // Private mode: the layout is just not remembered.
     }
@@ -539,8 +586,9 @@ class Plate {
   }
 
   /** Puts `count` parts (turned by `rot`) on the first free spots. Returns how many did not fit. */
-  add(template: Template, name: string, count: number, rot = 0): number {
+  add(template: Template, name: string, count: number, rot = 0, source?: PartSource): number {
     const shape = cam.shape(template);
+    const src = this.#source(source);
     this.#dropHoles();
     const box = contourBox(cam.placed({ shape, x: 0, y: 0, rot, name }).outer);
     const w = box.maxX - box.minX;
@@ -555,7 +603,7 @@ class Plate {
       }
       taken.push({ minX: spot.x, minY: spot.y, maxX: spot.x + w, maxY: spot.y + h });
       const id = this.#nextId++;
-      this.parts.push({ id, name: name || (template.kind === 'custom' ? m().cut.shapeName : templateInfo(template.kind).name), template, x: spot.x, y: spot.y, rot });
+      this.parts.push({ id, name: name || (template.kind === 'custom' ? m().cut.shapeName : templateInfo(template.kind).name), template, x: spot.x, y: spot.y, rot, ...src });
       this.selected = id;
     }
     this.save();
@@ -567,8 +615,9 @@ class Plate {
    * at the first free spot, keeping the parts where they are to each other. Returns how many
    * copies did not fit.
    */
-  addGroup(items: { template: Template; name: string; x: number; y: number }[], count: number): number {
+  addGroup(items: { template: Template; name: string; x: number; y: number }[], count: number, source?: PartSource): number {
     if (items.length === 0) return count;
+    const src = this.#source(source);
     this.#dropHoles();
     const boxes = items.map((i) => {
       const b = contourBox(cam.shape(i.template).outer);
@@ -592,7 +641,7 @@ class Plate {
       items.forEach((i, k) => {
         const id = this.#nextId++;
         const b = boxes[k]!;
-        this.parts.push({ id, name: i.name, template: i.template, x: spot.x + b.minX - g.minX, y: spot.y + b.minY - g.minY, rot: 0 });
+        this.parts.push({ id, name: i.name, template: i.template, x: spot.x + b.minX - g.minX, y: spot.y + b.minY - g.minY, rot: 0, ...src });
         this.selected = id;
       });
     }
@@ -620,7 +669,7 @@ class Plate {
     const p = this.parts.find((q) => q.id === id);
     if (!p) return false;
     try {
-      return this.add($state.snapshot(p.template), p.name, 1, p.rot) === 0;
+      return this.add($state.snapshot(p.template), p.name, 1, p.rot, this.sourceOf(p)) === 0;
     } catch {
       return false;
     }
@@ -674,6 +723,53 @@ class Plate {
     this.selected = null;
     this.save();
     return removed;
+  }
+
+  /** Everything on the sheet and what it is set to, to put it back (`putState`). */
+  state() {
+    return $state.snapshot({
+      parts: this.parts,
+      sheet: this.sheet,
+      used: this.used,
+      holes: this.holes,
+      torch: this.torch,
+      cartridge: this.cartridge,
+      material: this.material,
+      thickness: this.thickness,
+      cutJob: this.cutJob,
+    });
+  }
+  putState(s: ReturnType<Plate['state']>) {
+    Object.assign(this, s);
+    this.selected = null;
+    this.save();
+  }
+
+  /** A sheet as it was once, with every part where it lay; nothing of it is cut. */
+  putSheet(sheet: { w: number; h: number }, parts: { template: Template; name: string; x: number; y: number; rot: number; source?: PartSource }[]) {
+    this.sheet = { w: sheet.w, h: sheet.h, margin: this.sheet.margin, gap: this.sheet.gap };
+    this.parts = parts.map(({ source, ...p }) => ({ id: this.#nextId++, ...p, ...this.#source(source) }));
+    this.used = [];
+    this.holes = null;
+    this.cutJob = null;
+    this.selected = null;
+    this.save();
+  }
+
+  setCutJob(id: string | null) {
+    this.cutJob = id;
+    this.save();
+  }
+  /** The parts here are to be cut, again too: another sheet. Returns the undo. */
+  uncut(): () => void {
+    const id = this.cutJob;
+    this.setCutJob(null);
+    return () => this.setCutJob(id);
+  }
+
+  /** The row of the cut table for exactly this; null when there is none. */
+  rowFor(c: { torch: string; cartridge: string; material: string; thickness: number }): CutParams | null {
+    return this.table.find((r) => r.torch === c.torch && cartridgeOf(r) === c.cartridge && r.material === c.material && r.thickness === c.thickness) ?? null;
   }
 
   /** Where every part stands now, for the undo of "Anordnen". */
@@ -797,7 +893,7 @@ class Plate {
     else delete next[key];
     this.overrides = next;
     try {
-      localStorage.setItem(cutsKey(), JSON.stringify(next));
+      kept.setItem(cutsKey(), JSON.stringify(next));
     } catch {
       // Private mode: the own values are just not remembered.
     }

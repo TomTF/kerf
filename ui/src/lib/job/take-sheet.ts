@@ -8,6 +8,11 @@ import type { PlannedJob } from '../cam/types';
 import { job } from './job.svelte';
 import { takeReason, takeStep, type JobOrigin, type TakeStep } from './sheet-job';
 
+/** Told when the sheet goes to the machine: it may change in Schneiden before it is cut. */
+const taken: ((p: PlannedJob) => void)[] = [];
+export const onSheetTaken = (fn: (p: PlannedJob) => void) => void taken.push(fn);
+export const sheetTaken = (p: PlannedJob) => taken.forEach((fn) => fn(p));
+
 /** The planned job for the sheet, or null (nothing to plan, or the planner failed). */
 export function sheetPlan(): PlannedJob | null {
   const p = plate.planned;
@@ -58,5 +63,7 @@ export function sheetOrigin(): JobOrigin {
 export function takeSheet(end = false): boolean {
   const p = sheetPlan();
   if (!p || sheetReason()) return false;
-  return job.load(`${plate.jobName}.nc`, p.gcode, sheetOrigin(), end);
+  if (!job.load(`${plate.jobName}.nc`, p.gcode, sheetOrigin(), end)) return false;
+  sheetTaken(p);
+  return true;
 }

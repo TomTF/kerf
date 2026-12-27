@@ -5,17 +5,20 @@
 //! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
 //! Parts from Onshape are fetched in `onshape.rs`, each time the operator asks for some.
 //! A page for the phone is served in the own network by `phone.rs`, for photos and words only.
+//! What the operator made lies in files (`store.rs`), with a second copy elsewhere (`backup.rs`).
 //! `dictate.rs` opens the voice typing of Windows for a text field.
 //! The THC has its own connection and `thc://event` (see `thc.rs`).
 //! Texts for the operator follow the language set with `set_language` (German until then).
 
 mod ai;
+mod backup;
 mod dictate;
 mod fonts;
 mod kept;
 mod machine;
 mod onshape;
 mod phone;
+mod store;
 mod thc;
 
 /// Language of the messages from here on, by its code: `{ lang: "de" }`.
@@ -68,6 +71,17 @@ pub fn run() {
             phone::phone_hide,
             phone::phone_forget,
             dictate::dictate,
+            store::store_load,
+            store::store_adopt,
+            store::store_write,
+            store::store_remove,
+            store::store_read,
+            backup::backup_state,
+            backup::backup_make,
+            backup::backup_places,
+            backup::backup_move,
+            backup::backup_list,
+            backup::backup_read,
             set_language,
         ])
         .setup(|app| {
@@ -99,6 +113,7 @@ pub fn run() {
                 use tauri::Manager;
                 let state = app.state::<machine::MachineState>();
                 tauri::async_runtime::block_on(machine::shutdown(&state));
+                backup::closing(app);
             }
         });
 }

@@ -43,9 +43,9 @@ export function errorText(e: unknown): string {
 /** `kerf-meine-maschine.json` */
 export const fileName = (p: MachineProfile) => `kerf-${freeId(p.name, [])}.json`;
 
-/** Saves `text` as a file, where the browser or WebView keeps its downloads. */
-export function saveFile(name: string, text: string) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+/** Saves `content` as a file, where the browser or WebView keeps its downloads. */
+export function saveFile(name: string, content: string | Blob) {
+  const url = URL.createObjectURL(typeof content === 'string' ? new Blob([content], { type: 'application/json' }) : content);
   const a = document.createElement('a');
   a.href = url;
   a.download = name;
