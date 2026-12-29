@@ -165,10 +165,15 @@
       </div>
     {/if}
   </ScrollArea>
-  <div class="ends">
-    <Button variant="quiet" onclick={() => sketch.endPattern(p.id, 'dissolve')}>{t.dissolve}</Button>
-    <Button variant="quiet" onclick={() => sketch.endPattern(p.id, 'first')}>{t.first}</Button>
-  </div>
+  <!-- Opened by its number in "Bemaßen": back to the tool. -->
+  {#if sketch.tool === 'dim'}
+    <Button onclick={() => sketch.pick([])}>{m().draw.sketch.dim.close}</Button>
+  {:else}
+    <div class="ends">
+      <Button variant="quiet" onclick={() => sketch.endPattern(p.id, 'dissolve')}>{t.dissolve}</Button>
+      <Button variant="quiet" onclick={() => sketch.endPattern(p.id, 'first')}>{t.first}</Button>
+    </div>
+  {/if}
 </Card>
 
 <style>

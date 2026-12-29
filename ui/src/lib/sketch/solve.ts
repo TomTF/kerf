@@ -4,7 +4,7 @@
  * differences) but sparse: a change of one value only re-evaluates the conditions on it.
  */
 import { contourTrace } from './contour';
-import { DEG, contourPoints, gapValue, isHelp, legs, pointsOf, sweep as arcSweep, turn, type Con, type Ent, type Pt, type Sized, type Sketch } from './model';
+import { DEG, contourPoints, gapValue, isHelp, legs, pointsOf, spanValue, sweep as arcSweep, turn, type Con, type End, type Ent, type New, type Pt, type Sized, type Sketch } from './model';
 
 export interface Solved {
   /** All conditions hold (to 1e-6 mm). */
@@ -43,9 +43,10 @@ interface System {
 
 type Circle = Extract<Ent, { kind: 'circle' }>;
 
+/** `fixed`: points, and circles whose radius stays. */
 function system(s: Sketch, fixed: Set<number>): System {
   const movable = s.pts.filter((p) => !fixed.has(p.id));
-  const circles = s.ents.filter((e): e is Circle => e.kind === 'circle');
+  const circles = s.ents.filter((e): e is Circle => e.kind === 'circle' && !fixed.has(e.id));
   const coords = 2 * movable.length;
   const at = new Map(movable.map((p, i) => [p.id, 2 * i]));
   const rad = new Map(circles.map((c, i) => [c.id, coords + i]));
@@ -69,11 +70,16 @@ function system(s: Sketch, fixed: Set<number>): System {
     return r === undefined ? out : [...out, r];
   };
   const ents = new Map(s.ents.map((e) => [e.id, e]));
+  /** Of a condition's end: an element, or a corner by its point. */
+  const varsAt = (id: number): number[] => {
+    const j = at.get(id);
+    return j === undefined ? varsOf(ents.get(id)) : [j, j + 1];
+  };
   const res = residuals(s);
   const rows: Row[] = [];
   for (const e of s.ents) if (e.kind === 'arc') rows.push({ f: () => res.arc(e), vars: varsOf(e) });
   for (const c of s.cons) {
-    const vars = [...new Set([...varsOf(ents.get(c.e)), ...('f' in c ? varsOf(ents.get(c.f)) : [])])];
+    const vars = [...new Set([...varsAt(c.e), ...('f' in c ? varsAt(c.f) : [])])];
     const period = c.kind === 'between' ? 2 * Math.PI : c.kind === 'angle' ? (ents.get(c.e)?.kind === 'line' ? Math.PI : 2 * Math.PI) : undefined;
     rows.push({ f: () => res.con(c), vars, period });
   }
@@ -120,7 +126,21 @@ function residuals(s: Sketch) {
     return Math.hypot(P(e.a).x - c.x, P(e.a).y - c.y) - Math.hypot(P(e.b).x - c.x, P(e.b).y - c.y);
   }
 
+  const end = (id: number): End | null => {
+    const p = pts.get(id);
+    if (p) return { at: p, r: 0 };
+    const e = ents.get(id);
+    if (!e || e.kind === 'path') return null;
+    return e.kind === 'line' ? { line: [P(e.a), P(e.b)] } : { at: P(e.c), r: rad(e) };
+  };
+
   function con(c: Con): number {
+    if (c.kind === 'span') {
+      const [a, b] = [end(c.e), end(c.f)];
+      if (!a || !b) return 0;
+      const g = spanValue(a, b, c.dir);
+      return c.side * g.d - (c.rim ? g.off : 0) - c.value;
+    }
     const e = ents.get(c.e);
     const f = 'f' in c ? ents.get(c.f) : undefined;
     if (!e) return 0;
@@ -332,7 +352,7 @@ function sparseDot(a: Float64Array, b: Float64Array, on: number[]): number {
 }
 
 export interface SolveOptions {
-  /** Points that do not move (the point being dragged). */
+  /** Points that do not move (the point being dragged), and circles that keep their radius. */
   fixed?: Set<number>;
   /** Count the open values (the slow part); default true. */
   count?: boolean;
@@ -491,7 +511,8 @@ export function pieces(s: Sketch): Ent[][] {
       else join(e.id, other);
     }
   }
-  for (const c of s.cons) if ('f' in c) join(c.e, c.f);
+  const owner = (id: number) => (up.has(id) ? id : (byPoint.get(id) ?? id));
+  for (const c of s.cons) if ('f' in c) join(owner(c.e), owner(c.f));
   const groups = (): Ent[][] => {
     const g = new Map<number, Ent[]>();
     for (const e of s.ents) {
@@ -655,6 +676,48 @@ export function freedom(s: Sketch): Freedom {
   });
   const free = s.ents.filter((e) => sys.varsOf(e).some((j) => !held[j])).map((e) => e.id);
   return { open: n - piv.length, free };
+}
+
+/**
+ * The conditions that already say what `con` would ("ergibt sich schon"), by their ids; null when
+ * it would hold something new. Its row of the Jacobian is then a sum of theirs: those with a share
+ * in it are the ones without which it would be open. Measured on the sketch as it is.
+ */
+export function impliedBy(s: Sketch, con: New<Con>): number[] | null {
+  const sys = system({ ...s, cons: [...s.cons, { ...con, id: -1 } as Con] }, contourPoints(s));
+  const n = sys.n;
+  const m = sys.rows.length - 1;
+  if (n === 0) return [];
+  const { h, noise } = differences(s);
+  const tol = threshold(noise);
+  // Each row with its own share behind it, scaled to 1.
+  const rows = jacobian(sys, sys.get(), h).map((J, i) => {
+    const row = new Float64Array(n + m);
+    const top = J.reduce((a, x) => Math.max(a, Math.abs(x)), 0) || 1;
+    J.forEach((x, k) => (row[k] = x / top));
+    if (i < m) row[n + i] = 1;
+    return row;
+  });
+  const own = rows.pop()!;
+  const minus = (a: Float64Array, b: Float64Array, c: number) => {
+    const f = a[c]! / b[c]!;
+    if (f === 0) return;
+    for (let k = 0; k < n + m; k++) a[k] = a[k]! - f * b[k]!;
+    a[c] = 0;
+  };
+  let left = rows;
+  for (let c = 0; c < n; c++) {
+    const best = left.reduce<Float64Array | null>((a, r) => (Math.abs(r[c]!) > Math.max(tol, a ? Math.abs(a[c]!) : 0) ? r : a), null);
+    if (!best) {
+      if (Math.abs(own[c]!) > tol) return null;
+      continue;
+    }
+    left = left.filter((r) => r !== best);
+    for (const r of left) minus(r, best, c);
+    minus(own, best, c);
+  }
+  const arcs = m - s.cons.length;
+  return s.cons.filter((_, i) => Math.abs(own[n + arcs + i]!) > 1e-6).map((c) => c.id);
 }
 
 /**

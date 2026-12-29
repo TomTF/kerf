@@ -100,6 +100,11 @@
     overflow-y: auto;
   }
   h2 {
+    /* Field and keys at the same place as with "Bemaßen". */
+    display: flex;
+    align-items: center;
+    flex: none;
+    min-height: 28px;
     margin: 0;
     font-size: 14px;
     font-weight: 700;
