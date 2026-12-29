@@ -194,7 +194,7 @@
   /** Those that matter: the CAM core finds no closed shape, or only the holes in the half drawn so far. */
   const ends = $derived(why || half ? loose : null);
   /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
-  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
+  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && !(sketch.tool === 'dim' && dimming.active) && looksLikeDiscs(sketch.s, result.parts));
 
   $effect(() => {
     void sketch.s;

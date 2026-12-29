@@ -26,12 +26,20 @@ function plate() {
   return { pts, ents, cons, pats: [], next: 40 };
 }
 
-async function open(page: Page, tool: string) {
+/** Drawn on the grid, no size yet: a gusset 65 × 50 with a hole. */
+function drawn() {
+  const pts = [[0, 0], [65, 0], [50, 30], [50, 50], [20, 50], [0, 40], [20, 30]].map(([x, y], i) => ({ id: i + 1, x, y }));
+  const ents = [1, 2, 3, 4, 5, 6].map((a) => ({ id: 10 + a, kind: 'line', a, b: (a % 6) + 1 }) as object);
+  const cons = [11, 14].map((e, i) => ({ id: 21 + i, kind: 'horizontal', e })).concat([13, 16].map((e, i) => ({ id: 23 + i, kind: 'vertical', e })));
+  return { pts, ents: [...ents, { id: 17, kind: 'circle', c: 7, r: 7 }], cons, pats: [], next: 40 };
+}
+
+async function open(page: Page, tool: string, s: object = plate()) {
   await page.addInitScript((s) => {
     if (sessionStorage.getItem('seeded')) return;
     sessionStorage.setItem('seeded', '1');
     localStorage.setItem('kerf.sketch', JSON.stringify(s));
-  }, plate());
+  }, s);
   await page.goto('/?view=draw&lang=de');
   await page.getByRole('button', { name: 'Skizze', exact: true }).click();
   await expect(page.locator('svg.canvas > g[transform]').first()).toBeVisible();
@@ -165,4 +173,46 @@ test('a number is moved to the other side and back, and deleted', async ({ page 
   await button(page, 'Maß löschen').click();
   await expect(page.getByText('160 gelöscht')).toBeVisible();
   await expect.poll(async () => (await cons(page)).some((c) => c.id === 25)).toBe(false);
+});
+
+test('the first size takes the whole sketch along, the next one leaves it', async ({ page }) => {
+  await open(page, 'Bemaßen', drawn());
+  await tap(page, 0, 20);
+  await page.keyboard.type('200');
+  await button(page, 'Übernehmen').click();
+  await expect(page.getByText('Beim ersten Maß ändert sich die ganze Skizze mit.')).toBeVisible();
+  await expect(number(page, '200')).toBeVisible();
+  await expect.poll(async () => (await point(page, 4)).x).toBeCloseTo(250);
+  expect((await point(page, 2)).x).toBeCloseTo(325);
+  await tap(page, 100, 0);
+  await page.keyboard.type('300');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await point(page, 2)).x).toBeCloseTo(300);
+  expect((await point(page, 6)).y).toBeCloseTo(200);
+  expect((await point(page, 4)).x).toBeCloseTo(250);
+});
+
+test('undo of the first size brings the sketch back into view', async ({ page }) => {
+  await open(page, 'Bemaßen', drawn());
+  const wide = async () => (await page.locator('svg.canvas > g[transform]').first().boundingBox())!.width;
+  await tap(page, 0, 20);
+  await expect(page.getByText('Erstes Maß: Alles ändert sich mit.')).toBeVisible();
+  const before = await wide();
+  await page.keyboard.type('200');
+  await page.keyboard.press('Enter');
+  await expect.poll(async () => (await point(page, 6)).y).toBeCloseTo(200);
+  await button(page, 'Rückgängig').first().click();
+  await expect.poll(async () => (await point(page, 6)).y).toBeCloseTo(40);
+  await expect.poll(async () => Math.abs((await wide()) / before - 1)).toBeLessThan(0.1);
+});
+
+test('a number typed over one that did not go is the one that is set', async ({ page }) => {
+  await open(page, 'Bemaßen');
+  await tap(page, 160, 20);
+  await page.keyboard.type('95');
+  await button(page, 'Übernehmen').click();
+  await expect(page.getByText('95 geht nicht zusammen mit:')).toBeVisible();
+  await page.keyboard.type('60');
+  await button(page, 'Übernehmen').click();
+  await expect.poll(async () => (await cons(page)).find((c) => c.id === 27)?.value).toBe(60);
 });

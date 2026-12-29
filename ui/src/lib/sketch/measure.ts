@@ -37,6 +37,35 @@ export interface Choice {
   outer: boolean;
 }
 
+/** A round inside the part, or one of a sketch of holes only: its size says nothing about the rest. */
+export function isHole(s: Sketch, id: number): boolean {
+  if (entity(s, id)?.kind !== 'circle') return false;
+  if (s.holes) return true;
+  const ls = loops(s);
+  const own = shapeOf(ls, id);
+  return !!own && ls.some((l) => l !== own && l.closed && within(own, l) && !within(l, own));
+}
+
+/**
+ * No size in mm so far that says how large the part is: a hole's own diameter does not. Patterns
+ * have steps, and a free contour (from a photo or a file) is as large as it was made. `own`: a size
+ * not to count.
+ */
+export function unsized(s: Sketch, own?: number): boolean {
+  if (s.ents.some((e) => e.kind === 'path') || s.pats.some((p) => p.kind === 'row' || p.kind === 'grid')) return false;
+  return !s.cons.some((c) => c.id !== own && (c.kind === 'length' || c.kind === 'distance' || c.kind === 'span' || (c.kind === 'radius' && !isHole(s, c.e))));
+}
+
+/**
+ * Whether the sketch grows as a whole with this size: it is the only one so far, also when it is
+ * changed. Drawn roughly by hand any size counts, that of a hole as well.
+ */
+export function leads(s: Sketch, g: Gauge, id?: number): boolean {
+  if (g.kind === 'angle' || g.kind === 'between') return false;
+  if (s.rough) return !s.cons.some((c) => c.kind === 'length' || c.kind === 'radius' || c.kind === 'distance' || c.kind === 'span');
+  return !(g.kind === 'radius' && isHole(s, g.e)) && unsized(s, id ?? existing(s, g)?.id);
+}
+
 /** What can be measured between two targets. */
 export interface Pair {
   e: number;
@@ -240,8 +269,71 @@ function turnedOver(s: Sketch, g: Gauge): () => number[] {
   });
 }
 
-/** Solves `s` with a size just put between two targets: what is fixed stays, and only one of the two moves where that is possible. */
-export function settle(s: Sketch, g: Gauge): boolean {
+/**
+ * Starts for a value from which the sides keep their ways: the shape the size belongs to, with what
+ * lies in it, is stretched between the ends of the size and moved along beyond them. A slant can grow
+ * its own way, or only upright or level. What has a size is pulled back by solving. `from` is the end
+ * that stays; none where that says nothing (a round, an angle, two shapes).
+ */
+function stretches(s: Sketch, g: Gauge): { from: number; go: (s: Sketch) => void }[] {
+  if (g.kind === 'radius' || g.kind === 'angle' || g.kind === 'between') return [];
+  const to = existing(s, g)?.value ?? 0;
+  const ls = loops(s);
+  const l = shapeOf(ls, g.e);
+  if (!l || !(to > 0) || ('f' in g && shapeOf(ls, g.f) !== l)) return [];
+  const e = entity(s, g.e);
+  const first = (id: number) => { const x = entity(s, id); return x ? pointsOf(x)[0]! : id; };
+  let from = first(g.e);
+  let end = from;
+  if ('f' in g) end = first(g.f);
+  else if (e?.kind === 'line') {
+    from = still(s, g)[0]!.at(-1)!;
+    end = from === e.a ? e.b : e.a;
+  }
+  const [a, b] = [point(s, from), point(s, end)];
+  const v = { x: b.x - a.x, y: b.y - a.y };
+  const ways: { x: number; y: number }[] = [];
+  const now = Math.hypot(v.x, v.y);
+  const [level, upright] = [Math.abs(v.x) > 1e-6, Math.abs(v.y) > 1e-6];
+  if (g.kind === 'distance' || (g.kind === 'span' && g.dir !== 'd')) {
+    const q = e?.kind === 'line' ? point(s, e.b) : null;
+    const flat = g.kind === 'span' ? g.dir === 'y' : !!q && Math.abs(q.y - a.y) < 1e-6;
+    if (!flat && q && g.kind === 'distance' && Math.abs(q.x - a.x) > 1e-6) return [];
+    ways.push(flat ? { x: v.x, y: Math.sign(v.y) * to } : { x: Math.sign(v.x) * to, y: v.y });
+  } else if (now > 0.05) {
+    ways.push({ x: (v.x * to) / now, y: (v.y * to) / now });
+    if (level && upright) {
+      const only = [
+        { x: v.x, y: Math.sign(v.y) * Math.sqrt(to * to - v.x * v.x) },
+        { x: Math.sign(v.x) * Math.sqrt(to * to - v.y * v.y), y: v.y },
+      ].filter((w) => Number.isFinite(w.x) && Number.isFinite(w.y));
+      ways.push(...(Math.abs(v.y) >= Math.abs(v.x) ? only : only.reverse()));
+    }
+  }
+  const ids = [...new Set([l, ...ls.filter((x) => x !== l && within(x, l))].flatMap(allOf))];
+  // Along one axis: before the end that stays nothing moves, beyond the other all moves alike.
+  const along = (t: number, o: number, was: number, next: number) => {
+    const k = (t - o) * Math.sign(was);
+    const w = Math.abs(was);
+    return w < 1e-6 || k <= 0 ? t : k >= w ? t + next - was : o + ((t - o) * next) / was;
+  };
+  return ways.map((w) => ({
+    from,
+    go: (to) => {
+      for (const id of ids) {
+        const p = point(to, id);
+        [p.x, p.y] = [along(p.x, a.x, v.x, w.x), along(p.y, a.y, v.y, w.y)];
+      }
+    },
+  }));
+}
+
+/**
+ * Solves `s` with a size just put between two targets: what is fixed stays, and only one of the two
+ * moves where that is possible. Where a side would turn round, the shape is stretched instead;
+ * `loose`: it may turn round, nothing stands against it.
+ */
+export function settle(s: Sketch, g: Gauge, loose = false): boolean {
   const apart = g.kind === 'distance' || g.kind === 'span';
   const rounds = apart ? s.ents.filter((e) => e.kind === 'circle').map((e) => e.id) : [];
   const was = clone({ pts: s.pts, ents: s.ents });
@@ -251,7 +343,15 @@ export function settle(s: Sketch, g: Gauge): boolean {
     if (solve(s, { fixed: new Set([...stay, ...rounds]), count: false }).ok && !turned().length) return true;
     Object.assign(s, clone(was));
   }
-  return solve(s, { count: false }).ok && !turned().length;
+  const free = (fixed: number[], start?: (s: Sketch) => void) => {
+    start?.(s);
+    if (solve(s, { fixed: new Set(fixed), count: false }).ok && !turned().length) return true;
+    Object.assign(s, clone(was));
+    return false;
+  };
+  const starts = stretches(s, g);
+  if (starts.some((x) => free([x.from, ...rounds], x.go)) || free([]) || starts.some((x) => free([], x.go))) return true;
+  return loose && solve(s, { count: false }).ok;
 }
 
 /** Which of the two targets a new value would move; null when it cannot be told (both, or none). */
@@ -309,7 +409,8 @@ export function against(now: Sketch, g: Gauge, value: number, id?: number): numb
     return out;
   };
   const sizes = tried(rest.cons.filter(isSize));
-  if (sizes.length) return sizes;
+  // Where a side would turn round, all it follows from is in the way.
+  if (sizes.length) return sizesFirst(now, [...new Set([...folding(now, g, value, own), ...sizes])], NAMED);
   const cons = tried(rest.cons.filter((c) => !isSize(c) && touches(c)));
   return cons.length ? cons : folding(now, g, value, own);
 }

@@ -23,6 +23,7 @@ export class Walk {
 
   /** False when there is nothing to go through. */
   start(kind: 'check' | 'ask' = 'check'): boolean {
+    sketch.grew = false;
     // "Rückgängig" there was about what came before.
     notice.dismiss();
     this.kind = kind;

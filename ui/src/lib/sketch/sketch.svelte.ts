@@ -6,7 +6,7 @@ import { addCon, alike, overCap, roomFor, addEnt, addPoint, between, emptySketch
 import { applyFix, circleAt, dissolve, keepFirst, makePattern, placeAtEdge, placeOnCircle, remapSkip, repeatable, reach, rowAxis, total, type Fix } from './pattern';
 import { fits, likeCorners, setCorner, sidesAt } from './corners';
 import { dropMirror, makeMirror, mirrorable, type Axis } from './mirror';
-import { putGauge, same, settle as settleGauge, type Gauge } from './measure';
+import { leads, putGauge, same, settle as settleGauge, type Gauge } from './measure';
 import { settle, typed } from './sizes';
 import { freedom, solve } from './solve';
 import { refOf } from './holes';
@@ -171,6 +171,7 @@ export class SketchStore {
    */
   change(fn: (s: Sketch) => void, force = false, settled?: (s: Sketch) => boolean): boolean {
     this.dragEnd();
+    this.grew = false;
     const before = this.#snapshot();
     const draft = clone(before);
     fn(draft);
@@ -234,12 +235,23 @@ export class SketchStore {
     this.#store();
   }
 
+  /** Another state of the sketch; much larger or smaller than this one (a first size taken back) it is fitted anew. */
+  #swap(to: Sketch) {
+    const wide = (s: Sketch) => {
+      const [x, y] = [s.pts.map((p) => p.x), s.pts.map((p) => p.y)];
+      return s.pts.length < 2 ? 0 : Math.hypot(Math.max(...x) - Math.min(...x), Math.max(...y) - Math.min(...y));
+    };
+    const [a, b] = [wide(this.s), wide(to)];
+    this.s = to;
+    if (a > 0 && b > 0 && Math.max(a / b, b / a) > 1.5) this.refits++;
+  }
+
   undo() {
     this.dragEnd();
     const prev = this.#undo.pop();
     if (!prev) return;
     this.#redo.push(this.#snapshot());
-    this.s = prev;
+    this.#swap(prev);
     const m = this.#mark;
     if (m && !m.out && this.#undo.length < m.depth) {
       m.out = true;
@@ -253,7 +265,7 @@ export class SketchStore {
     const next = this.#redo.pop();
     if (!next) return;
     this.#undo.push(this.#snapshot());
-    this.s = next;
+    this.#swap(next);
     const m = this.#mark;
     if (m?.out && this.#undo.length >= m.depth) {
       m.out = false;
@@ -441,12 +453,31 @@ export class SketchStore {
     this.addStroke(k.reads, k.ink, k.reach, at);
   }
 
-  /** The first size typed in a rough sketch: everything grows with it, so the shape stays. Returns whether it did. */
-  #grow(s: Sketch, now: number, value: number): boolean {
-    if (!s.rough) return false;
+  /** The last size set was the first one: everything went with it. */
+  grew = $state(false);
+
+  /** The first size typed in a sketch (see `leads`): everything grows with it, so the shape stays. Returns whether it did. */
+  #grow(s: Sketch, g: Gauge, value: number, id?: number): boolean {
+    const [rough, all] = [!!s.rough, leads(s, g, id)];
+    const now = g.value;
     delete s.rough;
-    if (!(now > 0) || !(value > 0) || s.cons.some((c) => c.kind === 'length' || c.kind === 'radius' || c.kind === 'distance' || c.kind === 'span')) return false;
+    if (!all || !(now > 0) || !(value > 0) || Math.abs(value - now) < 1e-9) return false;
+    if (rough) {
+      scale(s, value / now);
+      return true;
+    }
+    // Holes and corners that have their number keep it.
+    const holes = s.cons.flatMap((c) => (c.kind === 'radius' ? [{ c, r: c.value, all: alike(s, c.e) }] : []));
+    const rounds = s.corners?.map((c) => c.v);
     scale(s, value / now);
+    for (const h of holes) {
+      h.c.value = h.r;
+      for (const id of h.all) {
+        const x = entity(s, id);
+        if (x?.kind === 'circle') x.r = h.r;
+      }
+    }
+    s.corners?.forEach((c, i) => (c.v = rounds![i]!));
     return true;
   }
 
@@ -872,14 +903,10 @@ export class SketchStore {
 
   /** Sets a line's length or a round's radius (replacing an earlier one, also one it has through an element held equal). */
   setSize(e: number, kind: 'length' | 'radius', value: number): boolean {
-    let grown = false;
-    const ok = this.change((s) => {
-      const own = entity(s, e);
-      if (own) grown = this.#grow(s, kind === 'length' ? length(s, own) : radius(s, own), value);
-      putGauge(s, { kind, e, value }, value);
-    });
-    if (ok && grown) this.refits++;
-    return ok;
+    const own = entity(this.s, e);
+    if (!own) return false;
+    const g: Gauge = { kind, e, value: kind === 'length' ? length(this.s, own) : radius(this.s, own) };
+    return this.setGauge(g, value) || this.setGauge(g, value, undefined, true);
   }
 
   /** "14 stimmt": a size from the photo is right as it is. */
@@ -907,15 +934,16 @@ export class SketchStore {
     return !g || this.setGauge({ kind: 'distance', e, f, value: g.value, side: g.side }, value);
   }
 
-  /** Gives a size of "Bemaßen" the value `v`, in place of the size `id` if there is one. */
-  setGauge(g: Gauge, value: number, id?: number): boolean {
+  /** Gives a size of "Bemaßen" the value `v`, in place of the size `id` if there is one; `loose`: see `settle`. */
+  setGauge(g: Gauge, value: number, id?: number, loose = false): boolean {
     let grown = false;
     const go = (s: Sketch) => {
-      if (g.kind !== 'between' && g.kind !== 'angle') grown = this.#grow(s, g.value, value);
+      grown = this.#grow(s, g, value, id);
       putGauge(s, g, value, id);
     };
-    const ok = this.change(go, false, (s) => settleGauge(s, g));
-    if (ok && grown) this.refits++;
+    const ok = this.change(go, false, (s) => settleGauge(s, g, loose));
+    this.grew = ok && grown;
+    if (this.grew) this.refits++;
     return ok;
   }
 

@@ -9,7 +9,7 @@ import { decimalSign, num } from '../i18n/format';
 import { m } from '../i18n/i18n.svelte';
 import { against, anyBetween, choiceOf, existing, firstChoice, follows, isPoint, keptValue, mayBeZero, measured, mover, ownGauge, pairGauge, pairOf, same, shown, type Choice, type Gauge, type Pair, type SizeCon } from './measure';
 import { alike, entity, isHelp, type Con, type Sketch } from './model';
-import { cornerName, cornerWhich, known, lineName, nameOf } from './measure';
+import { cornerName, cornerWhich, known, leads, lineName, nameOf } from './measure';
 import { sketch } from './sketch.svelte';
 import type { Asked } from './dimscene';
 
@@ -94,6 +94,10 @@ export class Dimming {
 
   /** What stands against the number, as conditions of the sketch. */
   failed = $derived<Con[] | null>(this.#failed && this.#failed.flatMap((id) => sketch.s.cons.find((c) => c.id === id) ?? []));
+  /** The only size so far: the whole sketch changes with it. */
+  leads = $derived(!!this.gauge && !this.derived && leads(this.#s, this.gauge, this.id ?? undefined));
+  /** It went only with a side turned round. */
+  #turned = $state(false);
   /** A number is remembered while something in its way is changed. */
   waiting = $derived(this.#waiting !== null && this.#failed === null);
 
@@ -129,9 +133,11 @@ export class Dimming {
     if (!this.typed) return true;
     if (!this.good) return !this.entry.text;
     const g = this.gauge!;
+    const t = m().draw.sketch.dim;
     const text = this.open!.asked.text;
     if (!this.apply()) return false;
-    notice.show(m().draw.sketch.dim.taken(g.kind === 'radius' ? text : `${text}${this.degrees ? '' : ' mm'}`), undoAction(() => sketch.undo()));
+    const what = g.kind === 'radius' ? text : `${text}${this.degrees ? '' : ' mm'}`;
+    notice.show(this.#turned ? t.takenTurned(what) : sketch.grew ? t.takenAll(what) : t.taken(what), undoAction(() => sketch.undo()));
     return true;
   }
 
@@ -178,7 +184,8 @@ export class Dimming {
     if (!this.gauge) return t.second(this.name(this.targets[0]!));
     if (this.typed) return this.good ? t.typed : this.value > 1 ? t.tooMuch : t.tooLittle;
     if (this.opened) return t.edit;
-    if (this.done && this.id !== null) return t.next;
+    if (this.done && this.id !== null) return this.#turned ? t.turned : sketch.grew ? t.grew : t.next;
+    if (this.leads) return this.targets.length === 1 && !this.done ? t.firstOwn : t.first;
     const w = this.mover;
     const g = this.gauge;
     if (w === null || !('f' in g)) return this.targets.length === 1 ? t.own : t.enter;
@@ -278,7 +285,11 @@ export class Dimming {
 
   key(k: Key) {
     if (this.derived || this.overlap || !this.gauge) return;
+    // After a number that did not go a digit starts a new one, ⌫ still takes back one at a time.
+    if (this.#failed && k !== 'del') this.entry = FRESH;
     this.#failed = null;
+    // Another number for the same size: the one that did not go is given up.
+    if (this.#waiting && same(this.#waiting.g, this.gauge)) this.#waiting = null;
     this.moved = null;
     sketch.message = null;
     this.entry = press(this.entry, k, { int: false, signed: false, sep: decimalSign() });
@@ -290,6 +301,7 @@ export class Dimming {
     if (!g || !this.good) return false;
     notice.dismiss();
     const typed = this.value;
+    this.#turned = false;
     if (!this.#put(g, typed, this.id)) return false;
     this.entry = FRESH;
     this.done = true;
@@ -308,7 +320,15 @@ export class Dimming {
     }
     if (sketch.message === 'conflict') {
       sketch.message = null;
-      this.#failed = against(this.#s, g, v, id ?? undefined);
+      const by = against(this.#s, g, v, id ?? undefined);
+      // Nothing stands against it: then it goes, even if a side turns round.
+      if (!by.length && sketch.setGauge(g, v, id ?? undefined, true)) {
+        this.#turned = true;
+        this.#failed = null;
+        return true;
+      }
+      sketch.message = null;
+      this.#failed = by;
       this.#waiting = { g, id, typed };
     }
     return false;
