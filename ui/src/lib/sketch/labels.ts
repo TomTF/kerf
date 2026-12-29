@@ -26,6 +26,8 @@ export interface Label {
   h: number;
   /** Unit direction to move away in (out of the drawing); without one, a spiral around the spot. */
   dir?: XY;
+  /** Spots to try first, in this order. */
+  tries?: XY[];
   /** Unit direction it may slide along (a size along its dimension line), instead of moving out. */
   along?: XY;
   /** Length of that line (px): a value longer than its line goes beside it first. */
@@ -140,15 +142,16 @@ function candidates(l: Label): XY[] {
 /**
  * Places `labels` in order inside `view`, around `obstacles` (keyed ones are skipped for the
  * label that owns them). A label with no free spot takes the one with the fewest overlaps (no
- * other label if at all possible); an optional one is left out then.
+ * other label if at all possible); an optional one is left out then. `numbers`: labels that
+ * stand already.
  */
-export function place(labels: Label[], obstacles: (Obstacle & { key?: string })[], view: Rect): Map<string, Placed> {
+export function place(labels: Label[], obstacles: (Obstacle & { key?: string })[], view: Rect, numbers: Rect[] = []): Map<string, Placed> {
   const done = new Map<string, Placed>();
-  const taken: Rect[] = [];
+  const taken: Rect[] = [...numbers];
   const boxes = obstacles.map(bounds);
   for (const l of labels) {
     let best: { p: XY; n: number } | null = null;
-    const spots = candidates(l);
+    const spots = [...(l.tries ?? []), ...candidates(l)];
     // Only what lies near any of the spots is tested: a thousand copies cost one box test each.
     const reach = spots.reduce((r, p) => ({ x0: Math.min(r.x0, p.x - l.w), y0: Math.min(r.y0, p.y - l.h), x1: Math.max(r.x1, p.x + l.w), y1: Math.max(r.y1, p.y + l.h) }), { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
     const near = obstacles.filter((_, i) => overlaps(boxes[i]!, reach));

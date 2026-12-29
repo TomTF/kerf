@@ -108,7 +108,7 @@ export function scale(s: Sketch, k: number) {
     else if (e.kind === 'path') e.r = e.r.map((r) => (r === 'soft' ? r : r * k));
   // No one draws a rounding to a tenth.
   for (const c of s.corners ?? []) c.v = Math.max(0.5, Math.round(c.v * k));
-  for (const c of s.cons) if (c.kind === 'length' || c.kind === 'radius' || c.kind === 'distance') c.value *= k;
+  for (const c of s.cons) if (c.kind === 'length' || c.kind === 'radius' || c.kind === 'distance' || c.kind === 'span') c.value *= k;
   for (const p of s.pats) {
     if (p.kind === 'row') {
       p.step *= k;

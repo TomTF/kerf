@@ -1,22 +1,24 @@
 <script lang="ts">
-  import { dimTap } from '../sketch/dim';
   import { shapePath } from '../cam/layout';
   import type { ImportedPart } from '../cam/types';
-  import { DEG, addCon, addEnt, addPoint, alike, bounds, distance, gap, gapEnds, isHelp, legs, length as lengthOf, middle, point, type Con, type Ent, type Pattern, type Pt, type Sketch } from '../sketch/model';
+  import { DEG, addCon, addEnt, addPoint, alike, bounds, distance, gap, isHelp, length as lengthOf, middle, point, type Ent, type Lay, type Pattern, type PatternSize, type Sketch } from '../sketch/model';
   import { contourSegs, legsOf, roundings, segPoints, segReach } from '../sketch/contour';
   import { boxAround, contourAt, placeIn } from '../sketch/free';
   import { quiet, shownSizes } from '../sketch/quiet';
   import { edgeOf, reference } from '../sketch/holes';
   import { fits, opening, sidesAt } from '../sketch/corners';
   import { axisLines, axisSpan, sideOf, span } from '../sketch/mirror';
-  import { expand, loops, patternDims, total, whole, type Finding, type XY } from '../sketch/pattern';
-  import { slotMore } from '../sketch/sizes';
+  import { circleAt, circleStep, expand, loops, total, type Finding, type XY } from '../sketch/pattern';
+  import { dimming } from '../sketch/dimming.svelte';
+  import { dimsOf, overallDims, partBox, type Eye, type Meta, type SceneIn } from '../sketch/dimscene';
+  import { dragged, extent, layout, widthOf, type Dim, type Drawn, type Env, type LineDim } from '../sketch/dims';
+  import { corners as measurable, existing, ownGauge, type Gauge } from '../sketch/measure';
   import { mapped, readings } from '../sketch/stroke';
-  import { pieceAt, pieceTrace, silent, type Piece } from '../sketch/trim';
+  import { pieceAt, pieceTrace, type Piece } from '../sketch/trim';
   import { place, type Obstacle, type Rect } from '../sketch/labels';
   import type { Seek } from '../assist/find';
   import { sketch, type SketchStore, type SizeTap } from '../sketch/sketch.svelte';
-  import { fitView, LABEL_ROOM, PATTERN_ROOM } from '../sketch/view';
+  import { fitView, LABEL_ROOM, PATTERN_ROOM, type Room } from '../sketch/view';
   import { untrack } from 'svelte';
   import Button from './Button.svelte';
   import { m } from '../i18n/i18n.svelte';
@@ -70,6 +72,7 @@
   /** Only to look at, or a change is being tried: it moves and zooms, nothing in it can be tapped. */
   const still = $derived(readonly || store.trial !== null);
 
+  type Snap = { x: number; y: number; pt?: number };
   let el: SVGSVGElement | undefined = $state();
   // 0 until the canvas is measured; fitting waits for the real size.
   let w = $state(0);
@@ -88,28 +91,99 @@
     return () => ro.disconnect();
   });
 
-  /** Fits the drawing into the view (or a 200 mm area when empty), with room for the pattern lanes. */
+  /** The view that shows the drawing with all its sizes (or a 200 mm area when empty). */
+  function fitted(): typeof view {
+    const box = bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 };
+    // "Nur Löcher" names its helper lines and the reference outside the drawing.
+    const least = store.s.holes ? PATTERN_ROOM : LABEL_ROOM;
+    // Left and below there is always room for one size more: the next one does not move the picture.
+    const room: Room = readonly ? { l: least, r: least, t: least, b: least } : { l: Math.max(least, 76), r: least, t: least, b: Math.max(least, 56) };
+    let v = fitView(box, w, h, room);
+    // The sizes keep their distance in px, whatever the scale: what they need is known after a round or two.
+    for (let i = 0; i < 3; i++) {
+      const eye = eyeAt(v);
+      const part = partBox(ex.s, eye);
+      const all = part && extent(measure(eye, true).drawn);
+      if (!part || !all) break;
+      const most = 0.4;
+      const next: Room = {
+        l: Math.min(w * most, Math.max(room.l, part.x0 - all.x0 + 10)),
+        r: Math.min(w * most, Math.max(least, all.x1 - part.x1 + 10)),
+        t: Math.min(h * most, Math.max(least, part.y0 - all.y0 + 10)),
+        b: Math.min(h * most, Math.max(room.b, all.y1 - part.y1 + 10)),
+      };
+      v = fitView(box, w, h, next);
+    }
+    return v;
+  }
+  /** Fits the drawing with its sizes into the view. */
   export function fit() {
-    // Rows and grids put their sizes in a lane outside the part; a bolt circle keeps them inside.
-    const lanes = store.s.pats.some((p) => p.kind === 'row' || p.kind === 'grid');
-    // "Nur Löcher" names its helper lines and the reference outside the drawing: room as for lanes.
-    view = fitView(bounds(ex.s) ?? { minX: 0, minY: 0, maxX: 200, maxY: 120 }, w, h, lanes || store.s.holes || overall.length ? PATTERN_ROOM : LABEL_ROOM);
+    cancelAnimationFrame(gliding);
+    view = fitted();
+    fittedFor = { w, h };
     untouched = true;
   }
+  /** The same, but the drawing moves there: it was in use, a jump would lose the place. */
+  let gliding = 0;
+  function glide() {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return fit();
+    cancelAnimationFrame(gliding);
+    const [from, to, t0] = [{ ...view }, fitted(), performance.now()];
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / 260);
+      const k = 1 - (1 - t) ** 3;
+      view = { cx: from.cx + (to.cx - from.cx) * k, cy: from.cy + (to.cy - from.cy) * k, k: from.k * (to.k / from.k) ** k };
+      if (t < 1) gliding = requestAnimationFrame(step);
+      else untouched = true;
+    };
+    gliding = requestAnimationFrame(step);
+  }
+  $effect(() => () => cancelAnimationFrame(gliding));
+
   /** No pan or zoom by hand since the last fit: a new canvas size fits again. */
   let untouched = true;
+  /** Taps of the tool so far, and where the finger is now. */
+  let pending = $state<Snap[]>([]);
+  let hover = $state<Snap | null>(null);
+  /** Between two points of a shape the scale stays: the next point is aimed at already. */
+  const drawing = $derived(pending.length > 0);
+  let fittedFor = { w: 0, h: 0 };
   $effect(() => {
-    // The canvas resized (or measured for the first time) while not moved by hand.
-    if (w > 0 && h > 0 && untouched) untrack(fit);
+    // The canvas resized (or measured for the first time) while not moved by hand; a pixel or two, when the line above changes, is nothing.
+    if (w > 0 && h > 0 && !drawing && untouched && (Math.abs(w - fittedFor.w) > 8 || Math.abs(h - fittedFor.h) > 8)) untrack(fit);
   });
   $effect(() => {
     // A sketch opened, a pattern made or grown.
     void store.refits;
     untrack(() => w > 0 && h > 0 && fit());
   });
+  $effect(() => {
+    // A size entered, or one asked for: what left the picture by that is brought back.
+    void store.s;
+    void open?.asked.look;
+    void dimming.choice;
+    void dimming.targets;
+    if (store.dragging || (store.tool !== 'select' && store.tool !== 'dim')) return;
+    untrack(() => {
+      const part = w > 0 && h > 0 ? partBox(ex.s, eyeAt(view)) : null;
+      if (!part || gesture) return;
+      const all = untouched ? (extent(measures.drawn) ?? part) : part;
+      const [x0, y0, x1, y1] = [Math.min(part.x0, all.x0), Math.min(part.y0, all.y0), Math.max(part.x1, all.x1), Math.max(part.y1, all.y1)];
+      if (x0 < -1 || y0 < -1 || x1 > w + 1 || y1 > h + 1) glide();
+    });
+  });
+  $effect(() => {
+    // Sizes named in the side column have to be seen.
+    const named = [...(dimming.failed ?? []).map((c) => c.id), ...(dimming.derived ?? [])];
+    if (!named.length || !own) return;
+    untrack(() => {
+      if (measures.drawn.some((d) => named.some((id) => d.key === `s:${id}`) && (d.x < 0 || d.y < 0 || d.x > w || d.y > h))) glide();
+    });
+  });
 
   const sx = (x: number) => w / 2 + (x - view.cx) * view.k;
   const sy = (y: number) => h / 2 - (y - view.cy) * view.k;
+  const eyeAt = (v: typeof view): Eye => ({ x: (x) => w / 2 + (x - v.cx) * v.k, y: (y) => h / 2 - (y - v.cy) * v.k, k: v.k });
   function world(e: PointerEvent | WheelEvent): { x: number; y: number } {
     const r = el!.getBoundingClientRect();
     return { x: view.cx + (e.clientX - r.left - w / 2) / view.k, y: view.cy - (e.clientY - r.top - h / 2) / view.k };
@@ -140,7 +214,6 @@
     return store.s.pts.filter((p) => !hidden.has(p.id));
   });
 
-  type Snap = { x: number; y: number; pt?: number };
   /**
    * Nearest point within 24 px (other than `skip`), else the grid. Corners of free contours are
    * no points to join: they lie close together, and one dragged there would swallow the next.
@@ -167,22 +240,31 @@
     return best ?? { x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid };
   }
 
-  /** Taps of the tool so far, and where the finger is now. */
-  let pending = $state<Snap[]>([]);
-  let hover = $state<Snap | null>(null);
-  /** "Bemaßen": the element waiting for a second tap, the one under the pressed finger, and whether the last pair had no size. */
-  let dimFirst = $state<number | null>(null);
-  let press = $state<number | null>(null);
-  let dimNone = $state(false);
+  /** "Bemaßen" is in hand, or a size was opened by its number. */
+  const own = $derived(!readonly && store === sketch);
+  const measuring = $derived(own && (store.tool === 'dim' || dimming.active));
+  /** What is under the pressed finger with "Bemaßen": a number, one target, or two equally near. */
+  type Aim = { key?: string; ids: number[] };
+  let aim = $state.raw<Aim | null>(null);
+  /** A size being moved: where its line would go, and the finger. */
+  let moving = $state.raw<{ key: string; lay: Lay; at: XY } | null>(null);
   $effect(() => {
     // A new tool, or the sketch jumped (undo, clearing): start over.
     void store.tool;
     void store.jumps;
     pending = [];
-    dimFirst = null;
-    dimNone = false;
     piece = null;
     ink = [];
+    aim = null;
+    moving = null;
+  });
+  $effect(() => {
+    void store.tool;
+    if (own) untrack(() => dimming.reset());
+  });
+  $effect(() => {
+    void store.s;
+    if (own) untrack(() => dimming.check());
   });
   /** "Freihand": the line of the finger so far (screen). */
   let ink = $state<XY[]>([]);
@@ -206,17 +288,54 @@
     const e = id === null ? undefined : store.s.ents.find((x) => x.id === id);
     return e && !isHelp(e) ? pieceAt(store.s, e.id, at) : null;
   }
-  /** An element of the sketch itself under the finger (a pattern copy carries no sizes of its own). */
-  const dimHit = (at: { x: number; y: number }) => {
-    const id = hitEnt(at);
-    return id !== null && !ex.byEnt.has(id) && !ex.byCorner.has(id) ? id : null;
-  };
+  /** Points a size can go to: corners and line ends. */
+  const spots = $derived(measuring ? measurable(store.s) : []);
+  const px = (p: XY, at: XY) => Math.hypot(p.x - at.x, p.y - at.y) * view.k;
+  /** How far around a corner a tap means it (px): less on short sides, so that these can be tapped as well. */
+  function reachOf(id: number): number {
+    const sides = store.s.ents.flatMap((e) => (e.kind === 'line' && (e.a === id || e.b === id) ? [lengthOf(store.s, e) * view.k] : []));
+    return Math.min(14, ...sides.map((l) => l / 3.5));
+  }
+  /**
+   * What the finger means with "Bemaßen" (Design-Konzept 22a, 3): a number before a corner, a
+   * corner before a hole or line. A hole is one target, its rim, its area and its middle.
+   */
+  function aimAt(at: XY): Aim {
+    const s = store.s;
+    const ents: { id: number; px: number }[] = [];
+    const whole = bounds(ex.s);
+    for (const e of s.ents) {
+      if (e.kind === 'path') continue;
+      let d = distance(s, e, at.x, at.y) * view.k;
+      if (e.kind === 'circle' && d > 0) {
+        const outline = whole && Math.abs(2 * e.r - (whole.maxX - whole.minX)) < 1e-6;
+        const c = point(s, e.c);
+        const inside = Math.hypot(c.x - at.x, c.y - at.y) < e.r;
+        // The area of a hole counts as the hole; of the outline only its middle does.
+        if (inside && !outline) d = Math.min(d, 6 + (e.r * view.k) / 100);
+        else if (px(c, at) < 14) d = Math.min(d, px(c, at));
+      }
+      if (d < 18) ents.push({ id: e.id, px: d });
+    }
+    ents.sort((a, b) => a.px - b.px);
+    const pts = spots.map((id) => ({ id, px: px(point(s, id), at) })).filter((p) => p.px < 18).sort((a, b) => a.px - b.px);
+    const nearest = Math.min(ents[0]?.px ?? Infinity, pts[0]?.px ?? Infinity);
+    const num = tapAt({ x: sx(at.x), y: sy(at.y) }, nearest);
+    if (num?.dim) return { key: num.key, ids: [] };
+    const [p, p2] = pts;
+    if (p && p.px <= reachOf(p.id)) return { ids: p2 && p2.px - p.px < 4 && p2.px <= reachOf(p2.id) ? [p.id, p2.id] : [p.id] };
+    const [e, f] = ents;
+    if (!e) return { ids: [] };
+    if (!f || f.px - e.px >= 4) return { ids: [e.id] };
+    // Two lines equally near just outside the corner they share: that corner is meant.
+    const ends = (id: number) => { const x = s.ents.find((y) => y.id === id); return x?.kind === 'line' || x?.kind === 'arc' ? [x.a, x.b] : []; };
+    const shared = ends(e.id).find((q) => ends(f.id).includes(q));
+    return { ids: shared === undefined ? [e.id, f.id] : [shared] };
+  }
 
   /** Ends a line chain (Fertig / Escape). */
   export function finish() {
     pending = [];
-    dimFirst = null;
-    dimNone = false;
   }
 
   /** The tapped point if it still exists, else a new one there. */
@@ -324,10 +443,13 @@
   const pointers = new Map<number, { x: number; y: number }>();
   let gesture: {
     /** `label`: on a size label; a tap opens it, moving pans. `badge`: on the "7×" of a pattern. */
-    kind: 'pan' | 'point' | 'pinch' | 'label' | 'badge' | 'dim' | 'trim' | 'stroke';
+    kind: 'pan' | 'point' | 'pinch' | 'label' | 'number' | 'badge' | 'dim' | 'trim' | 'stroke';
     tap?: SizeTap;
     pat?: number;
     id?: number;
+    /** A size on the drawing: a tap opens it, moving takes its line along; where its number stood. */
+    key?: string;
+    from?: XY;
     x0: number;
     y0: number;
     view0: typeof view;
@@ -406,7 +528,8 @@
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pointers.size === 2) {
       if (gesture?.kind === 'point') stopDrag();
-      press = null;
+      aim = null;
+      moving = null;
       piece = null;
       ink = [];
       const [p, q] = [...pointers.values()] as [{ x: number; y: number }, { x: number; y: number }];
@@ -425,8 +548,9 @@
     const at = world(e);
     // "Bemaßen": what is under the finger lights up; sliding the finger moves it; letting go takes it.
     if (store.tool === 'dim') {
-      press = dimHit(at);
-      gesture = { kind: 'dim', x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+      aim = aimAt(at);
+      const d = measures.drawn.find((x) => x.key === aim?.key);
+      gesture = { kind: d ? 'number' : 'dim', key: d?.key, from: d && { x: d.x, y: d.y }, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
     // "Kürzen" goes the same way: off the element nothing happens.
@@ -437,28 +561,21 @@
     }
     let pt = store.tool === 'select' ? hitPoint(at) : null;
     // Sizes are tapped with "Auswählen" only; the drawing tools put points there.
-    const label = store.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-tap]') : null;
-    const hit = label ? taps[Number(label.getAttribute('data-tap'))] : undefined;
-    let tap = hit?.tap;
-    if (hit && tap) {
-      const r = el!.getBoundingClientRect();
-      const toLabel = Math.hypot(e.clientX - r.left - (hit.x + hit.w / 2), e.clientY - r.top - (hit.y + 24));
-      const near = nearEnt(at);
-      // Closer to a line than to the label's text: the line is meant.
-      if (near && near.px < toLabel) tap = undefined;
-      // A label wins over a point, unless the finger is right on the point.
-      if (tap && pt !== null) {
-        const p = point(store.s, pt);
-        if (Math.hypot(p.x - at.x, p.y - at.y) * view.k > 12) pt = null;
-      }
+    const near = nearEnt(at);
+    let hit = store.tool === 'select' ? tapAt({ x: sx(at.x), y: sy(at.y) }, near?.px ?? Infinity) : null;
+    // A label wins over a point, unless the finger is right on the point.
+    if (hit && pt !== null) {
+      if (px(point(store.s, pt), at) > 12) pt = null;
+      else hit = null;
     }
     const badge = store.tool === 'select' ? (e.target as Element | null)?.closest?.('[data-pat]') : null;
-    if (badge && pt === null) {
+    if (badge && pt === null && !hit) {
       gesture = { kind: 'badge', pat: Number(badge.getAttribute('data-pat')), x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
       return;
     }
-    const kind = pt !== null ? 'point' : tap ? 'label' : 'pan';
-    gesture = { kind, id: pt ?? undefined, tap: kind === 'label' ? tap : undefined, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
+    const kind = pt !== null ? 'point' : hit?.dim ? 'number' : hit ? 'label' : 'pan';
+    const d = hit?.dim ? measures.drawn.find((x) => x.key === hit.key) : undefined;
+    gesture = { kind, id: pt ?? undefined, tap: hit?.tap, key: d?.key, from: d && { x: d.x, y: d.y }, x0: e.clientX, y0: e.clientY, view0: { ...view }, moved: false };
   }
 
   function move(e: PointerEvent) {
@@ -477,7 +594,7 @@
       return;
     }
     if (gesture.kind === 'dim') {
-      press = dimHit(at);
+      aim = aimAt(at);
       return;
     }
     if (gesture.kind === 'pinch' && pointers.size === 2) {
@@ -501,12 +618,19 @@
     const taken = !gesture.moved && gesture.kind === 'point' && gesture.id !== undefined ? contourAt(store.s, gesture.id) : undefined;
     if (taken && !store.multi && !store.refFor && store.lineFor === null) store.pickContour(taken.id, { corner: gesture.id! });
     gesture.moved = true;
+    if (gesture.kind === 'number' && gesture.key && gesture.from && movable(gesture.key)) {
+      aim = null;
+      const d = measures.dims.find((x) => x.key === gesture!.key);
+      const r = el!.getBoundingClientRect();
+      if (d) moving = { key: d.key, lay: dragged(d, { x: gesture.from.x + dx, y: gesture.from.y + dy }, measures.env, measures.drawn), at: { x: e.clientX - r.left, y: e.clientY - r.top } };
+      return;
+    }
     if (gesture.kind === 'point' && gesture.id !== undefined) {
       const s = snap(at, gesture.id);
       gesture.onto = s.pt;
       dragTo = { id: gesture.id, x: s.x, y: s.y };
       frame ||= requestAnimationFrame(dragFrame);
-    } else if (gesture.kind === 'pan' || gesture.kind === 'label' || gesture.kind === 'badge') {
+    } else if (gesture.kind === 'pan' || gesture.kind === 'label' || gesture.kind === 'badge' || gesture.kind === 'number') {
       view = { ...view, cx: gesture.view0.cx - dx / view.k, cy: gesture.view0.cy + dy / view.k };
       untouched = false;
     }
@@ -519,12 +643,22 @@
     gesture = null;
     if (!g) return;
     if (g.kind === 'dim') {
-      const step = dimTap(store.s, dimFirst, press);
-      press = null;
-      dimFirst = step.first;
-      dimNone = step.none;
-      store.pick(step.select);
-      if (step.open) onsize?.(step.open);
+      const a = aim;
+      aim = null;
+      if (a?.key) numberTapped(a.key);
+      else {
+        store.pick([]);
+        if (a?.ids.length && store.panel !== null) store.pick([]);
+        dimming.tap(a?.ids ?? []);
+      }
+      return;
+    }
+    if (g.kind === 'number') {
+      const m = moving;
+      aim = null;
+      moving = null;
+      if (m) layDown(m.key, m.lay);
+      else if (!g.moved && g.key) numberTapped(g.key);
       return;
     }
     if (g.kind === 'stroke') return strokeDone();
@@ -549,8 +683,41 @@
       return;
     }
     const at = world(e);
-    if (store.tool === 'select') tapEnt(at);
-    else tap(snap(at));
+    if (store.tool === 'select') {
+      // A size open by its number: the tap elsewhere takes over what was typed, then means what it hits.
+      if (!own || dimming.close()) tapEnt(at);
+    } else tap(snap(at));
+  }
+
+  /** What a size of the drawing belongs to: a condition, or a size of a pattern. */
+  function owner(key: string): { id: number; pat?: PatternSize | 'n' } | null {
+    const { con, pat } = measures.meta.get(key) ?? {};
+    return pat ? { id: pat.id, pat: pat.which } : con ? { id: con.id } : null;
+  }
+  const movable = (key: string) => own && !still && !key.startsWith('p:') ? !!owner(key) : own && !still && !/:e\d+$/.test(key);
+  function layDown(key: string, lay: Lay) {
+    const o = owner(key);
+    if (!o) return;
+    store.setLay(o.id, lay, o.pat);
+    dimming.moved = o;
+  }
+  /** A number tapped: a size opens in the side column, one of a pattern opens the pattern. */
+  /** The size of a pattern that was tapped to open it. */
+  let patKey = $state<string | null>(null);
+  function numberTapped(key: string) {
+    const m = measures.meta.get(key);
+    const tap = measures.taps.get(key);
+    if (tap) return dimming.close() ? sizeTapped(tap) : undefined;
+    if (m?.pat) {
+      if (!dimming.close()) return;
+      patKey = key;
+      return onpattern?.(m.pat.id);
+    }
+    if (dimming.open?.id === m?.con?.id && dimming.active) return;
+    store.pick([]);
+    if (m?.con && 'value' in m.con) dimming.show(m.con);
+    // "? mm": the open size the note points at.
+    else if (ask?.length && !dimming.active) for (const id of ask) dimming.take(id);
   }
 
   /**
@@ -649,38 +816,34 @@
 
   type Tone = 'accent' | 'warn' | 'muted';
   /**
-   * A label of the canvas before it is placed: what it says, where it wants to be and how it may
-   * move (`dir`: out, `along`: on its own line `own`). A tag moved off its `anchor` gets a leader.
+   * A label of the canvas before it is placed: what it says, where it wants to be and which way it
+   * may move (`dir`: out). A tag moved off its `anchor` gets a leader.
    */
   type Item = {
     key: string;
+    /** Always with a line to its anchor. */
+    led?: boolean;
     x: number;
     y: number;
     text: string;
-    kind: 'size' | 'mark' | 'tag' | 'sub' | 'ask' | 'help' | 'ref';
+    kind: 'size' | 'mark' | 'tag' | 'help' | 'ref';
     tone?: Tone;
     on?: boolean;
     tap?: SizeTap;
     pat?: number;
     anchor?: XY;
     dir?: XY;
-    along?: XY;
-    span?: number;
-    own?: string[];
+    /** Spots to try first. */
+    tries?: XY[];
     optional?: boolean;
   };
-  /** A drawn helper line: a dimension line (in the way of other labels), an angle arc, a dashed reference. */
-  type Stroke = { key: string; d: string; kind: 'dim' | 'angle' | 'ref'; on?: boolean; seg?: [XY, XY] };
-
   /** Size of a label's pill (px), by its kind and text. */
   function boxOf(i: Pick<Item, 'kind' | 'text'>): { w: number; h: number } {
     if (i.kind === 'tag') return { w: i.text.length * 7.6 + 22, h: 26 };
-    if (i.kind === 'ask') return { w: 68, h: 30 };
     if (i.kind === 'mark') return { w: i.text.length * 9 + 8, h: 22 };
-    if (i.kind === 'sub') return { w: i.text.length * 7 + 8, h: 18 };
     if (i.kind === 'help') return { w: i.text.length * 7.2 + 8, h: 18 };
     if (i.kind === 'ref') return { w: i.text.length * 8 + 8, h: 18 };
-    return { w: i.text.length * 8.4 + 14, h: 22 };
+    return { w: widthOf(i.text), h: 30 };
   }
 
   /** Unit vector from a to b on the screen. */
@@ -689,8 +852,8 @@
     return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
   };
 
-  /** Marks of the patterns: "Vorlage" or "7×", their sizes in a lane outside the part, the bolt circle, and what is left out or does not fit. */
-  function patternScene(items: Item[], strokes: Stroke[], rings: { key: string; cx: number; cy: number; r: number }[], bands: Rect[]) {
+  /** Marks of the patterns: "Vorlage" or "7×", the bolt circle, and what is left out or does not fit. */
+  function patternScene(items: Item[], rings: { key: string; cx: number; cy: number; r: number }[]) {
     const t = say.pattern;
     for (const p of store.s.pats) {
       if (p.kind === 'mirror') continue;
@@ -700,7 +863,8 @@
       const on = readonly || active.has(p.id);
       const top = { x: (tb.x0 + tb.x1) / 2, y: tb.y0 };
       if (on && !readonly) items.push({ key: `t:v${p.id}`, x: top.x, y: tb.y0 - 20, text: t.template, kind: 'tag', tone: 'accent', anchor: top });
-      else {
+      // "6 × ⌀18" or "5 × 40 = 200" says it already, and opens the pattern.
+      else if (![...measures.meta.values()].some((x) => x.pat?.id === p.id)) {
         const text = t.times(total(p) - p.skip.length);
         const w = boxOf({ kind: 'tag', text }).w;
         items.push({ key: `t:n${p.id}`, x: tb.x1 + 4 + w / 2, y: tb.y0 - 10, text, kind: 'tag', tone: 'accent', pat: p.id, anchor: { x: tb.x1, y: tb.y0 } });
@@ -712,82 +876,38 @@
         const b = screenBox(first.ents);
         const text = f.out.length ? t.outside(f.out.length) : t.tooClose(f.tight.length);
         const w = boxOf({ kind: 'tag', text }).w;
-        items.push({ key: `t:f${p.id}`, x: b.x1 + 10 + w / 2, y: (b.y0 + b.y1) / 2, text, kind: 'tag', tone: 'warn', anchor: { x: b.x1, y: (b.y0 + b.y1) / 2 } });
+        items.push({ key: `t:f${p.id}`, x: b.x1 + 10 + w / 2, y: (b.y0 + b.y1) / 2, text, kind: 'tag', tone: 'warn', anchor: { x: b.x1, y: (b.y0 + b.y1) / 2 }, tries: [{ x: b.x1 + 10 + w / 2, y: (b.y0 + b.y1) / 2 }, { x: b.x0 - w / 2, y: b.y0 - 22 }, { x: b.x0 - w / 2, y: b.y1 + 22 }] });
+      }
+      if (p.kind === 'circle') {
+        const c = circleAt(store.s, p);
+        const [cx, cy, r] = [sx(c.c.x), sy(c.c.y), c.r * view.k];
+        rings.push({ key: `r${p.id}`, cx, cy, r });
+        // All round the count says it.
+        if (on && !p.whole) {
+          // The step between the template and the next copy, inside the circle.
+          const step = circleStep(p);
+          const ang = (c.start + step / 2) * DEG;
+          const rr = Math.max(r - Math.max(tb.x1 - tb.x0, tb.y1 - tb.y0) / 2 - 26, r * 0.5);
+          items.push({ key: `g:a${p.id}`, x: cx + rr * Math.sin(ang), y: cy - rr * Math.cos(ang), text: `${n(step)}°`, kind: 'size' });
+        }
       }
       if (!on) continue;
       const left = own.find((c) => c.skipped);
       if (left) {
         const b = screenBox(left.ents);
-        items.push({ key: `t:s${p.id}`, x: (b.x0 + b.x1) / 2, y: b.y1 + 18, text: t.skippedTag, kind: 'tag', tone: 'muted', anchor: { x: (b.x0 + b.x1) / 2, y: b.y1 } });
+        // On a circle away from its middle, else below.
+        const c = p.kind === 'circle' ? circleAt(store.s, p).c : null;
+        const at = { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2 };
+        const dir = c ? unit(at, { x: sx(c.x), y: sy(c.y) }) : { x: 0, y: -1 };
+        const size = boxOf({ kind: 'tag', text: t.skippedTag });
+        items.push({ key: `t:s${p.id}`, x: at.x - dir.x * ((b.x1 - b.x0) / 2 + size.w / 2 + 8), y: at.y - dir.y * ((b.y1 - b.y0) / 2 + 18), dir: { x: -dir.x, y: -dir.y }, text: t.skippedTag, kind: 'tag', tone: 'muted', anchor: { x: (b.x0 + b.x1) / 2, y: b.y1 } });
       }
       const picked = own.find((c) => store.copy?.pat === p.id && store.copy.index === c.index);
       if (picked) {
         const b = screenBox(picked.ents);
         items.push({ key: `t:c${p.id}`, x: (b.x0 + b.x1) / 2, y: b.y1 + 22, text: t.copyTagAt(picked.index + 1), kind: 'tag', tone: 'accent', anchor: { x: (b.x0 + b.x1) / 2, y: b.y1 } });
       }
-      const d = patternDims(store.s, p, LANE / view.k);
-      d.lines.forEach((l, i) => {
-        const a = { x: sx(l.from.x), y: sy(l.from.y) };
-        const z = { x: sx(l.to.x), y: sy(l.to.y) };
-        const u = unit(a, z);
-        // Short ticks across the line at both ends.
-        const [nx, ny] = [-u.y * 6, u.x * 6];
-        const key = `m:${p.id}-${i}`;
-        strokes.push({ key, kind: 'dim', d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
-        const which = p.kind === 'row' ? 'step' : l.n.x ? 'dy' : 'dx';
-        const text = near(l.kind === 'span' && p.from?.includes(which), l.kind === 'edge' || l.count === 1 ? n(l.step) : `${l.count} × ${n(l.step)} = ${n(l.count * l.step)}`);
-        const mid = { x: (a.x + z.x) / 2, y: (a.y + z.y) / 2 };
-        items.push({ key: `m:${key}`, ...mid, text, kind: 'size', on: asked === `p${p.id}:${which}`, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key, 'lane'] });
-        // Out of the part on the screen: the lane's side.
-        const out = { x: l.n.x, y: -l.n.y };
-        if (l.kind === 'span' && p.kind === 'row' && p.spread === 'edges') items.push({ key: `u:${key}`, x: mid.x + out.x * 22, y: mid.y + out.y * 22, text: t.follows, kind: 'sub', dir: out, own: ['lane'], optional: true });
-        // The lane between the part and this line is kept for pattern sizes: overall sizes go further out.
-        const xs = [a.x, z.x, a.x - out.x * LANE, z.x - out.x * LANE];
-        const ys = [a.y, z.y, a.y - out.y * LANE, z.y - out.y * LANE];
-        bands.push({ x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) });
-      });
-      if (d.circle) {
-        const c = d.circle;
-        const cx = sx(c.c.x);
-        const cy = sy(c.c.y);
-        const r = c.r * view.k;
-        rings.push({ key: `r${p.id}`, cx, cy, r });
-        const hole = Math.max(tb.x1 - tb.x0, tb.y1 - tb.y0) / 2;
-        items.push({ key: `t:p${p.id}`, x: cx, y: cy + r + hole + 20, text: near(p.from?.includes('d'), t.pcdTag(n(c.r * 2))), kind: 'tag', tone: 'accent', anchor: { x: cx, y: cy + r } });
-        // The step between the template and the next copy, inside the circle.
-        const ang = (c.start + c.step / 2) * DEG;
-        const rr = Math.max(r - hole - 22, r * 0.5);
-        items.push({ key: `g:a${p.id}`, x: cx + rr * Math.sin(ang), y: cy - rr * Math.cos(ang), text: `${n(c.step)}°`, kind: 'size' });
-      }
     }
-  }
-
-  /** The open size the note points at, as a dashed "? mm" at its element; a tap opens its field. */
-  function askScene(items: Item[], strokes: Stroke[]) {
-    const [e, f] = (ask ?? []).map((id) => store.s.ents.find((x) => x.id === id));
-    if (!e) return;
-    if (f) {
-      if (e.kind === 'path' || f.kind === 'path') return;
-      const corner = e.kind === 'line' && f.kind === 'line' && !gap(store.s, e, f) ? [e.a, e.b].find((p) => p === f.a || p === f.b) : undefined;
-      if (corner !== undefined) {
-        const q = point(store.s, corner);
-        items.push({ key: 'a:ask', x: sx(q.x), y: sy(q.y) + 26, text: '? °', kind: 'ask', dir: { x: 0, y: 1 } });
-        return;
-      }
-      const { from, to } = gapEnds(store.s, e, f);
-      const [a, z] = [from, to].map((q) => ({ x: sx(q.x), y: sy(q.y) })) as [XY, XY];
-      strokes.push({ key: 'a:ask', kind: 'dim', on: true, d: `M${a.x} ${a.y}L${z.x} ${z.y}`, seg: [a, z] });
-      items.push({ key: 'a:ask', x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: say.unknownSize, kind: 'ask', along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: ['a:ask'] });
-      return;
-    }
-    let mid = middle(store.s, e);
-    let dir: XY = { x: 0, y: -1 };
-    if (e.kind === 'line') {
-      const nn = away(store.s, e, hub);
-      dir = nn;
-    } else if (e.kind === 'circle') mid = { x: point(store.s, e.c).x, y: point(store.s, e.c).y + e.r };
-    const field = e.kind === 'line' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
-    items.push({ key: 'a:ask', x: sx(mid.x) + dir.x * 26, y: sy(mid.y) + dir.y * 24, text: say.unknownSize, kind: 'ask', dir, tap: { ids: [e.id], field } as SizeTap });
   }
 
   /** With a mirrored half the middle of both: sizes go out from there. */
@@ -813,211 +933,93 @@
     return { x: nx, y: -ny };
   }
 
-  /** Sizes (outside the drawing, moving out past the pattern lanes) and, on the chosen elements, their conditions. */
-  function sizeScene(items: Item[]) {
+  /** On the chosen element the signs of its conditions. */
+  function markScene(items: Item[]) {
     const s = store.s;
-    const marks = new Map<number, string[]>();
-    const mark = (e: number, t: string) => marks.set(e, [...(marks.get(e) ?? []), t]);
-    // Lines of a pattern's template: their sizes stay beside the template, not out at the part's edge.
-    const home = new Map<number, XY>();
-    for (const p of s.pats) {
-      if (p.kind === 'mirror') continue;
-      const pts = p.of.flatMap((id) => {
-        const e = s.ents.find((x) => x.id === id);
-        return e ? [middle(s, e)] : [];
-      });
-      const c = { x: pts.reduce((a, q) => a + q.x, 0) / (pts.length || 1), y: pts.reduce((a, q) => a + q.y, 0) / (pts.length || 1) };
-      for (const id of p.of) home.set(id, c);
-    }
-    // Signs only for the one chosen element: on a whole template they would crowd it.
-    const one = store.sel.length === 1 && !walking && !store.trial ? store.sel[0] : undefined;
+    // Only for the one chosen: on a whole template they would crowd it.
+    const one = store.sel.length === 1 && !walking && !measuring && !store.trial ? store.sel[0] : undefined;
+    const e = s.ents.find((x) => x.id === one);
+    if (!e) return;
+    // ↔ horizontal, ↕ vertical, = equal, ∥ parallel, ⊥ perpendicular, ⌒ tangent.
+    // U+FE0E: draw the arrows as text, not as coloured emoji.
+    const sym: Record<string, string> = { horizontal: '↔\uFE0E', vertical: '↕\uFE0E', equal: '=', parallel: '∥', perpendicular: '⊥', tangent: '⌒' };
+    const syms = s.cons.flatMap((c) => (c.kind in sym && (c.e === one || ('f' in c && c.f === one)) ? [sym[c.kind]!] : []));
+    if (!syms.length) return;
+    const mid = middle(s, e);
+    const dir = e.kind === 'line' ? away(s, e, hub) : { x: 0, y: 1 };
+    // Inside the drawing, beside the line.
+    items.push({ key: `k:${one}`, x: sx(mid.x) - dir.x * 16, y: sy(mid.y) - dir.y * 16, text: syms.join(' '), kind: 'mark', dir: { x: -dir.x, y: -dir.y }, optional: true });
+  }
+
+  /** The conditions whose sizes are drawn: with many of them those that matter now. */
+  const sizes = $derived.by(() => {
+    const s = store.s;
+    const said = own ? [...(dimming.failed ?? []).map((c) => c.id), ...(dimming.derived ?? []), ...(dimming.id === null ? [] : [dimming.id])] : [];
+    const some = shownSizes(s, seek ? seek.ents : own && dimming.active ? dimming.targets : store.sel);
+    const all = said.length ? [...some, ...s.cons.filter((c) => said.includes(c.id) && !some.includes(c))] : some;
     // The hole gets a new size: the old one beside it would only confuse.
     const trial = store.trial?.kind === 'screw' && store.trial.m !== null ? alike(s, store.trial.id) : [];
-    for (const c of sizes) {
-      const e = s.ents.find((x) => x.id === c.e);
-      if (!e) continue;
-      if (c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance') continue;
-      if (c.kind === 'radius' && trial.includes(c.e)) continue;
-      if (c.kind === 'length' && !readonly && slotMore(s, [c.e])) continue;
-      if (c.kind === 'length' || c.kind === 'radius') {
-        // Lines: beside the middle, outwards; arcs and circles: above the top.
-        let mid = middle(s, e);
-        if (e.kind === 'circle') mid = { x: point(s, e.c).x, y: point(s, e.c).y + e.r };
-        const own = home.get(e.id);
-        const dir = e.kind === 'line' ? away(s, e, own ?? hub) : { x: 0, y: -1 };
-        const text = near(c.from, c.kind === 'length' ? n(c.value) : e.kind === 'circle' ? `Ø${n(c.value * 2)}` : `R${n(c.value)}`);
-        const field = c.kind === 'length' ? 'length' : e.kind === 'circle' ? 'diameter' : 'radius';
-        // A template's size looks for room around the template (no direction out).
-        items.push({ key: `s:${c.id}`, x: sx(mid.x) + dir.x * 18, y: sy(mid.y) + dir.y * 16, text, kind: 'size', on: asked === `c${c.id}`, dir: own ? undefined : dir, tap: { ids: [e.id], field } });
-      } else {
-        // Signs on the chosen elements only: ↔ horizontal, ↕ vertical, = equal, ∥ parallel, ⊥ perpendicular, ⌒ tangent.
-        // U+FE0E: draw the arrows as text, not as coloured emoji.
-        const sym = { horizontal: '↔\uFE0E', vertical: '↕\uFE0E', equal: '=', parallel: '∥', perpendicular: '⊥', tangent: '⌒' }[c.kind];
-        if (c.e === one) mark(c.e, sym);
-        if ('f' in c && c.f === one) mark(c.f, sym);
-      }
-    }
-    for (const [id, syms] of marks) {
-      const e = s.ents.find((x) => x.id === id);
-      if (!e) continue;
-      const mid = middle(s, e);
-      const dir = e.kind === 'line' ? away(s, e, hub) : { x: 0, y: 1 };
-      // Inside the drawing, beside the line.
-      items.push({ key: `k:${id}`, x: sx(mid.x) - dir.x * 16, y: sy(mid.y) - dir.y * 16, text: syms.join(' '), kind: 'mark', dir: { x: -dir.x, y: -dir.y }, optional: true });
-    }
-  }
+    return trial.length ? all.filter((c) => !(c.kind === 'radius' && trial.includes(c.e))) : all;
+  });
 
-  /**
-   * Set angles: an arc between the two legs and the value beside it. A line against the
-   * horizontal gets a short dashed reference from its left end.
-   */
-  function angleScene(items: Item[], strokes: Stroke[]) {
-    const s = store.s;
-    const big = w > 1100 ? 50 : 34;
-    let on = false;
-    let from: string | undefined;
-    let tap: SizeTap = { ids: [], field: 'slope' };
-    /** Arc of `r` px at screen point (px, py) from model direction u to model direction v. */
-    const arc = (key: number, px: number, py: number, u: number, v: number, r: number, value: number, ref = '') => {
-      const th = Math.atan2(Math.sin(v - u), Math.cos(v - u));
-      const at = (t: number, k: number) => [px + k * Math.cos(t), py - k * Math.sin(t)] as const;
-      const [x0, y0] = at(u, r);
-      const [x1, y1] = at(v, r);
-      const [lx, ly] = at(u + th / 2, r + 24);
-      // Model counter-clockwise is sweep flag 0 on the mirrored screen.
-      strokes.push({ key: `g:${key}`, kind: 'angle', on, d: `M${x0} ${y0}A${r} ${r} 0 0 ${th > 0 ? 0 : 1} ${x1} ${y1}` });
-      if (ref) strokes.push({ key: `r:${key}`, kind: 'ref', on, d: ref });
-      items.push({ key: `g:${key}`, x: lx, y: ly, text: near(from, `${n(value)}°`), kind: 'size', on, tap });
+  /** The open size the note points at ("? mm"), while no other is open. */
+  const askGauge = $derived.by((): Gauge | null => {
+    const [e, f] = (ask ?? []).map((id) => store.s.ents.find((x) => x.id === id));
+    if (!e) return null;
+    if (!f) return ownGauge(store.s, e.id);
+    const g = gap(store.s, e, f);
+    if (g) return { kind: 'distance', e: e.id, f: f.id, value: g.value, side: g.side };
+    return e.kind === 'line' && f.kind === 'line' ? { kind: 'between', e: e.id, f: f.id, value: 0, side: 1 } : null;
+  });
+  /** The size open now, as it is typed. */
+  const open = $derived.by((): SceneIn['open'] => {
+    if (own && dimming.active) return dimming.open;
+    const g = askGauge;
+    return g ? { id: existing(store.s, g)?.id ?? null, asked: { g, text: g.kind === 'between' ? '? °' : say.unknownSize, look: 'ask' } } : null;
+  });
+  const lookOf = $derived.by(() => {
+    const bad = new Set(own ? (dimming.failed ?? []).map((c) => c.id) : []);
+    const part = new Set(own ? (dimming.derived ?? []) : []);
+    const both = store.sel.length === 2 ? store.sel : [];
+    return (c: { id: number; e: number; f?: number }) => (bad.has(c.id) ? 'bad' : part.has(c.id) ? 'part' : asked === `c${c.id}` || (c.f !== undefined && both.includes(c.e) && both.includes(c.f)) ? 'chosen' : undefined);
+  });
+
+  /** All sizes as dimension lines, for a view: where they stand and what a tap on each means. */
+  function measure(eye: Eye, fitting = false): { drawn: Drawn[]; dims: Dim[]; meta: Map<string, Meta>; taps: Map<string, SizeTap>; env: Env } {
+    const { dims, meta } = dimsOf({
+      s: store.s,
+      all: ex.s,
+      eye,
+      sizes,
+      open,
+      look: lookOf,
+      lay: moving,
+      pats: calm && !readonly ? store.s.pats.filter((p) => active.has(p.id)) : store.s.pats,
+      asRead: readonly,
+      brief: w < 640,
+      n,
+      ring: say.pattern.pcdTag,
+    });
+    const taps = new Map<string, SizeTap>();
+    const extra = (d: LineDim, tap?: SizeTap) => {
+      dims.push(d);
+      meta.set(d.key, { look: d.on ? 'chosen' : undefined });
+      if (tap) taps.set(d.key, tap);
     };
-    for (const c of sizes) {
-      const e = s.ents.find((x) => x.id === c.e);
-      on = store.sel.includes(c.e) || ('f' in c && store.sel.includes(c.f));
-      from = c.from;
-      tap = c.kind === 'between' ? { ids: [c.e, c.f], field: 'between' } : { ids: [c.e], field: e?.kind === 'arc' ? 'sweep' : 'slope' };
-      if (c.kind === 'angle' && e?.kind === 'arc') {
-        const mid = middle(s, e);
-        const o = point(s, e.c);
-        const l = Math.hypot(mid.x - o.x, mid.y - o.y) || 1;
-        items.push({ key: `g:${c.id}`, x: sx(mid.x) - ((mid.x - o.x) / l) * 18, y: sy(mid.y) + ((mid.y - o.y) / l) * 18, text: near(from, `${n(c.value)}°`), kind: 'size', on, tap });
-      } else if (c.kind === 'angle' && e?.kind === 'line') {
-        let a = point(s, e.a);
-        let b = point(s, e.b);
-        if (b.x < a.x) [a, b] = [b, a];
-        const len = Math.hypot(b.x - a.x, b.y - a.y) * view.k;
-        const r = Math.max(18, Math.min(big, len * 0.4));
-        arc(c.id, sx(a.x), sy(a.y), 0, Math.atan2(b.y - a.y, b.x - a.x), r, c.value, `M${sx(a.x)} ${sy(a.y)}h${r + 14}`);
-      } else if (c.kind === 'between') {
-        const f = s.ents.find((x) => x.id === c.f);
-        if (e?.kind !== 'line' || f?.kind !== 'line') continue;
-        const ids = legs(e, f);
-        const [p, q, r0, t] = ids.map((id) => point(s, id)) as [Pt, Pt, Pt, Pt];
-        const u = Math.atan2(q.y - p.y, q.x - p.x);
-        const v = Math.atan2(t.y - r0.y, t.x - r0.x);
-        if (ids[0] === ids[2]) {
-          const short = Math.min(Math.hypot(q.x - p.x, q.y - p.y), Math.hypot(t.x - p.x, t.y - p.y)) * view.k;
-          arc(c.id, sx(p.x), sy(p.y), u, v, Math.max(18, Math.min(big, short * 0.4)), c.value);
-        } else {
-          // Lines apart: only the value, between their middles.
-          const a = middle(s, e);
-          const b = middle(s, f);
-          items.push({ key: `g:${c.id}`, x: sx((a.x + b.x) / 2), y: sy((a.y + b.y) / 2), text: near(from, `∠ ${n(c.value)}°`), kind: 'size', on, tap });
-        }
+    overallScene(eye, extra);
+    if (!fitting) placeScene(eye, extra);
+    for (const [key, x] of meta) {
+      if (x.pat && (asked === `p${x.pat.id}:${x.pat.which}` || (key === patKey && store.panel === x.pat.id && store.tool === 'dim'))) {
+        x.look = 'chosen';
+        const d = dims.find((q) => q.key === key);
+        if (d) d.on = true;
       }
     }
+    const part = partBox(ex.s, eye) ?? { x0: 0, y0: 0, x1: w, y1: h };
+    const env: Env = { part, view: fitting ? { x0: -1e5, y0: -1e5, x1: 1e5, y1: 1e5 } : { x0: 2, y0: 2, x1: w - 2, y1: h - 2 }, k: eye.k, small: w < 640, shape: shapes(eye) };
+    return { drawn: layout(dims, env), dims, meta, taps, env };
   }
-
-  /**
-   * Distances: a thin line from the centre (or the middle of the other line) square onto the
-   * line, or centre to centre, with the value on it. Where the foot lies beyond the line's ends,
-   * a dashed extension of the line leads to it.
-   */
-  function distanceScene(items: Item[], strokes: Stroke[]) {
-    const s = store.s;
-    for (const c of sizes) {
-      // A proposal keeps the numbers as they were read: from middle to middle, if the drawing says so.
-      if (!readonly && (c.kind === 'length' || c.kind === 'distance') && slotScene(items, strokes, c)) continue;
-      if (c.kind !== 'distance' || silent(s, c)) continue;
-      const e = s.ents.find((x) => x.id === c.e);
-      const f = s.ents.find((x) => x.id === c.f);
-      if (!e || !f || e.kind === 'path' || f.kind === 'path') continue;
-      // Half the bolt circle, whose diameter stands there already.
-      if (readonly && s.pats.some((p) => p.kind === 'circle' && p.of.includes(c.f)) && e.kind !== 'line') continue;
-      const on = store.sel.includes(c.e) && store.sel.includes(c.f);
-      const across = e.kind === 'line' && f.kind === 'line' ? sideToSide(e, f, c.value, !!c.from) : null;
-      if (across) {
-        dimension(items, strokes, `d:${c.id}`, ...across, c.value, on, { ids: [c.e, c.f], field: 'distance' }, !!c.from);
-        continue;
-      }
-      const { from, to, foot } = gapEnds(s, e, f);
-      if (foot) {
-        const dx = foot.b.x - foot.a.x;
-        const dy = foot.b.y - foot.a.y;
-        const t = ((to.x - foot.a.x) * dx + (to.y - foot.a.y) * dy) / (dx * dx + dy * dy || 1);
-        const end = t < 0 ? foot.a : t > 1 ? foot.b : null;
-        if (end) strokes.push({ key: `x:${c.id}`, kind: 'ref', on, d: `M${sx(end.x)} ${sy(end.y)}L${sx(to.x)} ${sy(to.y)}` });
-      }
-      const a = { x: sx(from.x), y: sy(from.y) };
-      const z = { x: sx(to.x), y: sy(to.y) };
-      const key = `d:${c.id}`;
-      strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}`, seg: [a, z] });
-      items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: near(c.from, n(c.value)), kind: 'size', on, along: unit(a, z), span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap: { ids: [c.e, c.f], field: 'distance' } });
-    }
-  }
-
-  /** The length of a slot, from end to end under it. */
-  function slotScene(items: Item[], strokes: Stroke[], c: Extract<Con, { kind: 'length' | 'radius' | 'distance' }>): boolean {
-    const s = store.s;
-    const ids = c.kind === 'distance' ? [c.e, c.f] : [c.e];
-    const more = slotMore(s, ids);
-    const [e, f] = ids.map((id) => s.ents.find((x) => x.id === id));
-    if (!more || !e || e.kind === 'path') return false;
-    const [a, z] = e.kind === 'line' ? [point(s, e.a), point(s, e.b)] : f && f.kind !== 'path' ? [gapEnds(s, e, f).from, gapEnds(s, e, f).to] : [];
-    if (!a || !z) return false;
-    const [p, q] = [a, z].map((v) => ({ x: sx(v.x), y: sy(v.y) })) as [XY, XY];
-    const u = unit(p, q);
-    // Off the slot, downwards (or to the right of an upright one).
-    const out = u.x > 1e-6 || (Math.abs(u.x) <= 1e-6 && u.y < 0) ? { x: -u.y, y: u.x } : { x: u.y, y: -u.x };
-    const r = (more / 2) * view.k;
-    let off = r + 16;
-    if (e.kind === 'line') {
-      // From the side it is on past the other one, if that is the lower.
-      const all = whole(s).find((l) => l.ents.some((x) => x.id === e.id))!.ents;
-      const other = all.find((x) => x.kind === 'line' && x.id !== e.id);
-      const m = other && middle(s, other);
-      off = m && (sx(m.x) - p.x) * out.x + (sy(m.y) - p.y) * out.y > 1 ? 2 * r + 16 : 16;
-    }
-    const at = (v: XY, k: number) => ({ x: v.x + out.x * off + u.x * k, y: v.y + out.y * off + u.y * k });
-    dimension(items, strokes, `d:${c.id}`, at(p, -r), at(q, r), c.value + more, asked === `c${c.id}` || ids.every((id) => store.sel.includes(id)), { ids, field: c.kind === 'distance' ? 'distance' : 'length' }, !!c.from);
-    return true;
-  }
-
-  /** How far left of the part its height goes, so the label sits on its line and off the part. */
-  const sideRoom = (text: string) => boxOf({ kind: 'size', text }).w / 2 + 6;
-
-  /** From one side of the drawing to the other: drawn outside, under it or left of it, not across what lies between. */
-  function sideToSide(e: Extract<Ent, { kind: 'line' }>, f: Extract<Ent, { kind: 'line' }>, v: number, from: boolean): [XY, XY] | null {
-    const s = store.s;
-    const b = bounds({ ...s, ents: s.ents.filter((x) => !isHelp(x)) });
-    if (!b) return null;
-    const at = (l: typeof e) => [point(s, l.a), point(s, l.b)] as const;
-    const lane = s.pats.some((p) => p.kind === 'row' || p.kind === 'grid') ? LANE * 2 : LANE;
-    const [[a, z], [c, d]] = [at(e), at(f)];
-    const same = (p: number, q: number) => Math.abs(p - q) < 1e-3;
-    if (same(a.x, z.x) && same(c.x, d.x) && same(v, b.maxX - b.minX)) {
-      const y = sy(b.minY) + lane;
-      return [{ x: sx(b.minX), y }, { x: sx(b.maxX), y }];
-    }
-    if (same(a.y, z.y) && same(c.y, d.y) && same(v, b.maxY - b.minY)) {
-      const room = sideRoom(near(from, n(v)));
-      // Not so far out that its label would leave the view.
-      const x = Math.min(sx(b.minX) - LANE, Math.max(sx(b.minX) - Math.max(lane, room), room));
-      return [{ x, y: sy(b.maxY) }, { x, y: sy(b.minY) }];
-    }
-    return null;
-  }
-
-  /** The conditions whose sizes are drawn. */
-  const sizes = $derived(shownSizes(store.s, seek ? seek.ents : store.sel));
+  const measures = $derived(measure(eyeAt(view)));
 
   /**
    * What gets its overall width and height drawn: the whole sketch when it shows no single sizes,
@@ -1034,26 +1036,16 @@
     return out;
   });
 
-  /** A measured line between two screen points with ticks at its ends and its value on it. */
-  function dimension(items: Item[], strokes: Stroke[], key: string, a: XY, z: XY, value: number, on: boolean, tap?: SizeTap, from = false) {
-    const u = unit(a, z);
-    const [nx, ny] = [-u.y * 6, u.x * 6];
-    strokes.push({ key, kind: 'dim', on, d: `M${a.x} ${a.y}L${z.x} ${z.y}M${a.x - nx} ${a.y - ny}l${2 * nx} ${2 * ny}M${z.x - nx} ${z.y - ny}l${2 * nx} ${2 * ny}`, seg: [a, z] });
-    items.push({ key, x: (a.x + z.x) / 2, y: (a.y + z.y) / 2, text: near(from, n(value)), kind: 'size', on, along: u, span: Math.hypot(z.x - a.x, z.y - a.y), own: [key], tap });
-  }
-
-  /** Overall width under and height left of the drawing; outside the lanes of patterns. */
-  function overallScene(items: Item[], strokes: Stroke[]) {
-    const lane = store.s.pats.some((p) => p.kind === 'row' || p.kind === 'grid') ? LANE * 2 : LANE;
+  /** Overall width under and height left of the drawing. */
+  function overallScene(eye: Eye, add: (d: LineDim, tap?: SizeTap) => void) {
     for (const { id, box: b } of overall) {
-      const [x0, x1, y0, y1] = [sx(b.minX), sx(b.maxX), sy(b.minY) + lane, sx(b.minX) - lane];
       const on = id !== null && store.contour?.id === id && store.corner === null;
-      const tap = (field: 'width' | 'height'): SizeTap | undefined => (id === null ? undefined : { ids: [id], field });
       // A free contour has its own size from the photo; the overall one of a quiet sketch is that of its outline.
       const e = id === null ? undefined : store.s.ents.find((x) => x.id === id);
       const from = (v: number) => (e?.kind === 'path' ? !!e.from : store.s.cons.some((c) => c.from && 'value' in c && Math.abs(c.value - v) < 0.05));
-      dimension(items, strokes, `o:w${id}`, { x: x0, y: y0 }, { x: x1, y: y0 }, b.maxX - b.minX, on, tap('width'), from(b.maxX - b.minX));
-      dimension(items, strokes, `o:h${id}`, { x: y1, y: sy(b.maxY) }, { x: y1, y: sy(b.minY) }, b.maxY - b.minY, on, tap('height'), from(b.maxY - b.minY));
+      const [wide, high] = overallDims(String(id), b, eye, (v) => near(from(v), n(v)), on) as [LineDim, LineDim];
+      add(wide, id === null ? undefined : { ids: [id], field: 'width' });
+      add(high, id === null ? undefined : { ids: [id], field: 'height' });
     }
   }
 
@@ -1067,27 +1059,27 @@
     const p = at(pt);
     return { p: { x: sx(p.x), y: sy(p.y) }, legs: legsOf(at, e, i, w).map((q) => ({ x: sx(q.x), y: sy(q.y) })), r: w.r };
   });
-  function placeScene(items: Item[], strokes: Stroke[]) {
+  /** From the left and the bottom edge of the contour to its chosen corner, or to the middle of the chosen shape in it. */
+  function placeScene(eye: Eye, add: (d: LineDim, tap?: SizeTap) => void) {
     const [e, pt] = [store.contour, store.corner];
-    /** From the left and the bottom edge of the contour to the point. */
     const to = (p: XY, box: { minX: number; minY: number }, tap: (field: 'left' | 'bottom') => SizeTap) => {
-      const q = { x: sx(p.x), y: sy(p.y) };
+      const q = { x: eye.x(p.x), y: eye.y(p.y) };
       const [l, b] = [p.x - box.minX, p.y - box.minY];
-      if (Math.abs(l) * view.k > 12) dimension(items, strokes, 'p:x', { x: sx(box.minX), y: q.y }, q, l, true, tap('left'));
-      if (Math.abs(b) * view.k > 12) dimension(items, strokes, 'p:y', { x: q.x, y: sy(box.minY) }, q, b, true, tap('bottom'));
+      if (Math.abs(l) * eye.k > 12) add({ key: 'o:x', kind: 'h', a: { x: eye.x(box.minX), y: q.y }, b: q, at: q.y, text: n(l), on: true }, tap('left'));
+      if (Math.abs(b) * eye.k > 12) add({ key: 'o:y', kind: 'v', a: { x: q.x, y: eye.y(box.minY) }, b: q, at: q.x, text: n(b), on: true }, tap('bottom'));
     };
-    if (e && pt !== null && chosenCorner) {
-      const tap = (field: SizeTap['field']): SizeTap => ({ ids: [], field, corner: pt });
-      to(point(store.s, pt), boxAround(store.s, e), tap);
-      const r = e.r[e.v.indexOf(pt)]!;
-      // The radius of a soft corner follows from its sides: nothing to type.
-      if (r) items.push({ key: 'p:r', x: chosenCorner.p.x, y: chosenCorner.p.y - 22, text: `R${n(chosenCorner.r)}`, kind: 'size', on: true, tap: r === 'soft' ? undefined : tap('radius') });
-      return;
-    }
+    if (e && pt !== null) return to(point(store.s, pt), boxAround(store.s, e), (field) => ({ ids: [], field, corner: pt }));
     if (readonly || store.sel.length !== 1) return;
     const id = store.sel[0]!;
     const p = placeIn(store.s, id);
     if (p) to({ x: p.box.minX + p.x, y: p.box.minY + p.y }, p.box, (field) => ({ ids: [id], field }));
+  }
+  /** The radius of the chosen corner; that of a soft one follows from its sides: nothing to type. */
+  function radiusScene(items: Item[]) {
+    const [e, pt] = [store.contour, store.corner];
+    if (!e || pt === null || !chosenCorner) return;
+    const r = e.r[e.v.indexOf(pt)]!;
+    if (r) items.push({ key: 'c:r', x: chosenCorner.p.x, y: chosenCorner.p.y - 26, text: `R${n(chosenCorner.r)}`, kind: 'size', on: true, tap: r === 'soft' ? undefined : { ids: [], field: 'radius', corner: pt } });
   }
 
   /** Sizes at corners: one label for all that are alike in one outline, at the chosen one if it is among them. */
@@ -1108,7 +1100,7 @@
       const [u, v] = sides.map((e) => point(s, e.a === p ? e.b : e.a)).map((q) => unit(at, q)) as [XY, XY];
       const dir = unit({ x: u.x + v.x, y: -(u.y + v.y) }, { x: 0, y: 0 });
       const text = `${ps.length > 1 ? `${ps.length}× ` : ''}${cut.kind === 'round' ? 'R' : ''}${n(cut.v)}`;
-      items.push({ key: `c:${key}`, x: sx(at.x) + dir.x * 26, y: sy(at.y) + dir.y * 20, text, kind: 'size', on: p === store.joint, dir, tap: { ids: [], field: 'cut', corner: p } });
+      items.push({ key: `c:${key}`, x: sx(at.x) + dir.x * (18 + widthOf(text) / 2), y: sy(at.y) + dir.y * 34, text, kind: 'size', on: p === store.joint, dir, led: true, anchor: { x: sx(at.x) + dir.x * 3, y: sy(at.y) + dir.y * 3 }, tap: { ids: [], field: 'cut', corner: p } });
     }
   }
 
@@ -1180,49 +1172,25 @@
       // Between the old line and the new one, on the right half of the top edge.
       const y = b.maxY - (t.dir * t.d) / 2;
       items.push({ key: 't:by', x: sx(b.minX * 0.25 + b.maxX * 0.75), y: sy(y) + (t.d * view.k < 30 ? (t.dir < 0 ? 24 : -24) : 0), text: n(t.d), kind: 'size', on: true, dir: { x: 0, y: t.dir < 0 ? 1 : -1 } });
-    } else if (t.m !== null) items.push({ key: 't:d', x: sx((b.minX + b.maxX) / 2), y: sy(b.minY) + 22, text: `Ø${n(b.maxX - b.minX)}`, kind: 'size', on: true, dir: { x: 0, y: 1 } });
+    } else if (t.m !== null) items.push({ key: 't:d', x: sx((b.minX + b.maxX) / 2), y: sy(b.minY) + 22, text: `⌀${n(b.maxX - b.minX)}`, kind: 'size', on: true, dir: { x: 0, y: 1 } });
   }
 
-  /** Room between the part and the lane of pattern sizes (px). */
-  const LANE = 30;
-
-  /** Everything drawn over the sketch, its labels placed so none covers the drawing or another label. */
-  const scene = $derived.by(() => {
-    const items: Item[] = [];
-    const strokes: Stroke[] = [];
-    const rings: { key: string; cx: number; cy: number; r: number }[] = [];
-    const bands: Rect[] = [];
-    // In order of who gets the best spot: pattern sizes on their lane, distances on their line,
-    // overall sizes, the open size, angles, tags; last what may be left out (the note under a
-    // pattern size, the signs of the chosen element).
-    const pat: Item[] = [];
-    patternScene(pat, strokes, rings, bands);
-    items.push(...pat.filter((i) => i.kind === 'size'));
-    trialScene(items);
-    placeScene(items, strokes);
-    distanceScene(items, strokes);
-    overallScene(items, strokes);
-    sizeScene(items);
-    cornerScene(items);
-    askScene(items, strokes);
-    angleScene(items, strokes);
-    helpScene(items);
-    mirrorScene(items);
-    items.push(...pat.filter((i) => i.kind === 'tag'), ...pat.filter((i) => i.kind === 'sub'));
-    items.sort((a, b) => (a.optional ? 1 : 0) - (b.optional ? 1 : 0));
-    const obstacles: (Obstacle & { key?: string })[] = [];
+  /** The drawing itself on the screen: no number goes on it. */
+  function shapes(eye: Eye, cutOnly = false): Obstacle[] {
+    const out: Obstacle[] = [];
+    const P = (id: number) => exPts.get(id)!;
+    const S = (q: XY): XY => ({ x: eye.x(q.x), y: eye.y(q.y) });
     for (const e of ex.s.ents) {
-      const P = (id: number) => exPts.get(id)!;
-      const S = (q: XY): XY => ({ x: sx(q.x), y: sy(q.y) });
-      if (e.kind === 'line') obstacles.push({ kind: 'seg', a: S(P(e.a)), b: S(P(e.b)) });
-      else if (e.kind === 'circle') obstacles.push({ kind: 'ring', c: S(P(e.c)), r: e.r * view.k });
+      // Helper lines bound nothing.
+      if (cutOnly && isHelp(e)) continue;
+      if (e.kind === 'line') out.push({ kind: 'seg', a: S(P(e.a)), b: S(P(e.b)) });
+      else if (e.kind === 'circle') out.push({ kind: 'ring', c: S(P(e.c)), r: e.r * eye.k });
       else if (e.kind === 'path') {
         for (const g of contourSegs(P, e)) {
-          const q = segPoints(g, 1 / view.k).map(S);
-          for (let k = 1; k < q.length; k++) obstacles.push({ kind: 'seg', a: q[k - 1]!, b: q[k]! });
+          const q = segPoints(g, 1 / eye.k).map(S);
+          for (let k = 1; k < q.length; k++) out.push({ kind: 'seg', a: q[k - 1]!, b: q[k]! });
         }
-      }
-      else {
+      } else {
         const c = P(e.c);
         const a = P(e.a);
         const r = Math.hypot(a.x - c.x, a.y - c.y);
@@ -1230,19 +1198,51 @@
         let sw = Math.atan2(P(e.b).y - c.y, P(e.b).x - c.x) - a0;
         while (sw <= 1e-9) sw += 2 * Math.PI;
         const at = (k: number) => S({ x: c.x + r * Math.cos(a0 + (sw * k) / 12), y: c.y + r * Math.sin(a0 + (sw * k) / 12) });
-        for (let k = 0; k < 12; k++) obstacles.push({ kind: 'seg', a: at(k), b: at(k + 1) });
+        for (let k = 0; k < 12; k++) out.push({ kind: 'seg', a: at(k), b: at(k + 1) });
       }
     }
-    for (const st of strokes) if (st.seg) obstacles.push({ kind: 'seg', a: st.seg[0], b: st.seg[1], key: st.key });
+    return out;
+  }
+
+  /** Whether a place on the screen lies on the part: the plate of a number there has the colour of the sheet. */
+  const sheet = $derived(parts.length ? shapes(eyeAt(view), true) : []);
+  function onSheet(x: number, y: number): boolean {
+    let odd = false;
+    for (const o of sheet) {
+      if (o.kind === 'seg') {
+        if (o.a.y > y !== o.b.y > y && x < o.a.x + ((y - o.a.y) / (o.b.y - o.a.y)) * (o.b.x - o.a.x)) odd = !odd;
+      } else if (o.kind === 'ring' && Math.hypot(o.c.x - x, o.c.y - y) < o.r) odd = !odd;
+    }
+    return odd;
+  }
+
+  /** The labels over the sketch, placed so none covers the drawing, a size or another label. */
+  const scene = $derived.by(() => {
+    const items: Item[] = [];
+    const rings: { key: string; cx: number; cy: number; r: number }[] = [];
+    // In order of who gets the best spot; last what may be left out.
+    const pat: Item[] = [];
+    patternScene(pat, rings);
+    items.push(...pat.filter((i) => i.kind === 'size'));
+    trialScene(items);
+    radiusScene(items);
+    cornerScene(items);
+    helpScene(items);
+    mirrorScene(items);
+    items.push(...pat.filter((i) => i.kind === 'tag'));
+    markScene(items);
+    const obstacles: Obstacle[] = [...measures.env.shape];
+    for (const d of measures.drawn) {
+      for (const [a, b] of d.segs) obstacles.push({ kind: 'seg', a, b });
+    }
     for (const r of rings) obstacles.push({ kind: 'ring', c: { x: r.cx, y: r.cy }, r: r.r });
     // The reference cross: no size goes on it.
     if (refMark) obstacles.push({ kind: 'box', box: { x0: refMark.x - 18, y0: refMark.y - 18, x1: refMark.x + 18, y1: refMark.y + 18 } });
-    // The lanes of pattern sizes keep out everything but the pattern sizes themselves.
-    for (const box of bands) obstacles.push({ kind: 'box', box, key: 'lane' });
     const placed = place(
-      items.map((i) => ({ key: i.key, x: i.x, y: i.y, ...boxOf(i), dir: i.dir, along: i.along, span: i.span, own: i.own, optional: i.optional })),
+      items.map((i) => ({ key: i.key, x: i.x, y: i.y, ...boxOf(i), dir: i.dir, tries: i.tries, optional: i.optional })),
       obstacles,
       { x0: 0, y0: 0, x1: w, y1: h },
+      measures.drawn.map((d) => ({ x0: d.x - d.w / 2, y0: d.y - d.h / 2, x1: d.x + d.w / 2, y1: d.y + d.h / 2 })),
     );
     const shown = items.flatMap((i) => {
       const p = placed.get(i.key);
@@ -1251,42 +1251,55 @@
       const b = boxOf(i);
       // A tag moved off what it names points back at it.
       let leader = '';
-      if (i.anchor && p.moved) {
+      if (i.anchor && (p.moved || i.led)) {
         const qx = Math.max(p.x - b.w / 2, Math.min(i.anchor.x, p.x + b.w / 2));
         const qy = Math.max(p.y - b.h / 2, Math.min(i.anchor.y, p.y + b.h / 2));
         if (Math.hypot(qx - i.anchor.x, qy - i.anchor.y) > 6) leader = `M${i.anchor.x} ${i.anchor.y}L${qx} ${qy}`;
       }
       return [{ ...i, x: p.x, y: p.y, w: b.w, h: b.h, leader }];
     });
-    return { items: shown, strokes, rings };
+    return { items: shown, rings };
   });
 
-  /** The labels that carry the size looked for, and the lines these stand on. */
+  /** The labels that carry the size looked for. */
   const said = $derived.by(() => {
-    const all = scene.items.filter((i) => i.kind === 'size');
+    const all = [...measures.drawn, ...scene.items.filter((i) => i.kind === 'size')];
     const texts = seek?.labels(all.map((i) => i.text)) ?? new Set<string>();
-    const items = all.filter((i) => texts.has(i.text));
-    return new Set([...items.map((i) => i.key), ...items.flatMap((i) => i.own ?? [])]);
+    return new Set(all.filter((i) => texts.has(i.text)).map((i) => i.key));
   });
   const isOn = (x: { key: string; on?: boolean }) => (seek ? said.has(x.key) : x.on);
   /** Elements lit up: the chosen ones, or the sides as long as the size looked for; without any trace of it all it may belong to. */
   const lit = $derived.by(() => {
     if (store.trial?.kind === 'around') return [];
     if (store.stroke) return store.stroke.ids;
+    if (measuring) return dimming.lit;
     if (walking && store.sel.length === 1) return alike(store.s, store.sel[0]!);
     if (!seek) return store.sel;
     const sides = store.s.ents.filter((e) => e.kind === 'line' && !isHelp(e) && seek.side(lengthOf(store.s, e))).map((e) => e.id);
     return sides.length || said.size ? sides : seek.ents;
   });
 
-  /** Tappable sizes, each with a hit box of at least 48 × 48 px around its text. */
-  const taps = $derived(
-    scene.items.flatMap((l) => {
-      if (!l.tap) return [];
-      const bw = Math.max(48, l.w + 4);
-      return [{ key: l.key, x: l.x - bw / 2, y: l.y - 24, w: bw, tap: l.tap }];
+  /** What can be tapped: every size, and the labels at corners, each with at least 48 × 48 px around its text. */
+  type Tap = { key: string; x: number; y: number; w: number; h: number; dim?: boolean; tap?: SizeTap };
+  const taps = $derived<Tap[]>([
+    ...measures.drawn.flatMap((d) => {
+      const m = measures.meta.get(d.key);
+      return m?.con || m?.pat || measures.taps.has(d.key) || d.key === 'open' ? [{ key: d.key, x: d.x, y: d.y, w: d.w, h: d.h, dim: true }] : [];
     }),
-  );
+    ...scene.items.flatMap((l) => (l.tap ? [{ key: l.key, x: l.x, y: l.y, w: l.w, h: l.h, tap: l.tap }] : [])),
+  ]);
+  /** The number under the finger, unless something of the drawing (`near`, px) is closer to it than the plate. */
+  function tapAt(at: XY, near: number): Tap | null {
+    let best: Tap | null = null;
+    let d = Infinity;
+    for (const t of taps) {
+      const [dx, dy] = [Math.abs(at.x - t.x), Math.abs(at.y - t.y)];
+      if (dx > Math.max(24, t.w / 2 + 2) || dy > 24) continue;
+      const off = Math.hypot(Math.max(0, dx - t.w / 2), Math.max(0, dy - t.h / 2));
+      if (off < d) [best, d] = [t, off];
+    }
+    return best && (d === 0 || d < near) ? best : null;
+  }
 
   /** Templates outside the part (or joined to its outline): drawn amber like their copies. */
   const outside = $derived(new Set(findings.filter((f) => f.out.includes(0)).flatMap((f) => store.s.pats.find((p) => p.id === f.pat)?.of ?? [])));
@@ -1315,11 +1328,16 @@
       if (edge === 'left') {
         // Over its upper end, starting at the line: a long text left of it would leave the view.
         const top = a.y > b.y ? a : b;
-        items.push({ key: `h:${e.id}`, x: sx(top.x) + w / 2 - 4, y: sy(top.y) - 16, text, kind: 'help', dir: { x: 0, y: -1 } });
+        const [x, y, z] = [sx(top.x), sy(top.y), sy(Math.min(a.y, b.y))];
+        const beside = Array.from({ length: Math.max(0, Math.floor((z - y - 20) / 12)) }, (_, i) => ({ x: x + 8 + w / 2, y: y + 12 + 12 * i }));
+        items.push({ key: `h:${e.id}`, x: x + w / 2 - 4, y: y - 16, text, kind: 'help', dir: { x: 0, y: -1 }, tries: [...[0, 1, 2].map((i) => ({ x: x + w / 2 - 4, y: y - 16 - 12 * i })), ...beside] });
       } else {
         // Under the line, its text ending at the right end.
         const right = a.x > b.x ? a : b;
-        items.push({ key: `h:${e.id}`, x: sx(right.x) - w / 2, y: sy(right.y) + 16, text, kind: 'help', dir: { x: 0, y: 1 } });
+        // Under the line or on it, wherever along it nothing else runs; else beyond its end.
+        const [x, y, z] = [sx(right.x), sy(right.y), sx(Math.min(a.x, b.x))];
+        const along = Array.from({ length: Math.max(1, Math.floor((x - z - w) / 12)) }, (_, i) => x - w / 2 - 12 * i);
+        items.push({ key: `h:${e.id}`, x: x - w / 2, y: y + 16, text, kind: 'help', dir: { x: 0, y: 1 }, tries: [...[16, -14].flatMap((o) => along.map((q) => ({ x: q, y: y + o }))), { x: x + w / 2 + 10, y }] });
       }
     }
     if (refMark) items.push({ key: 'ref', x: refMark.x - 30, y: refMark.y + 30, text: t.refTag, kind: 'ref', dir: { x: -0.7, y: 0.7 } });
@@ -1344,9 +1362,16 @@
   });
 
   const say = $derived(m().draw.sketch);
+  /** What is under the finger, by its name. */
+  function aimed(): string {
+    if (aim?.key) return say.dim.onNumber;
+    return aim?.ids.length ? aim.ids.map((id) => dimming.name(id)).join(say.dim.or) : dimming.say();
+  }
   const next = $derived.by(() => {
     const h = say.hint;
     const next = pending.length > 0;
+    if (moving) return say.dim.letGo;
+    if (measuring) return aim ? aimed() : store.panel !== null && !dimming.active ? say.dim.pattern : dimming.say();
     if (store.trial) return store.trial.kind === 'around' ? (ghost?.paths.length ? say.around.say : '') : say.screw.say;
     if (store.lineFor !== null) return store.s.pats.find((p) => p.id === store.lineFor)?.kind === 'mirror' ? say.mirror.pickLine : h.pickLine;
     if (store.refFor) return say.holes.pickRef;
@@ -1367,12 +1392,12 @@
       arc: pending.length === 0 ? h.arcStart : pending.length === 1 ? h.arcEnd : h.arcThrough,
       trim: h.trim,
       free: h.free,
-      dim: dimNone ? h.dimNone : dimFirst === null ? h.dimFirst : h.dimSecond,
+      dim: '',
     }[store.tool];
   });
   $effect(() => {
     // The grid matters while points are put down or moved.
-    const plain = store.trial || store.tool === 'trim' || store.tool === 'free' || (store.tool === 'select' && (store.joint !== null || store.s.pats.some((p) => p.kind === 'mirror' && p.id === store.panel)));
+    const plain = measuring || store.trial || store.tool === 'trim' || store.tool === 'free' || (store.tool === 'select' && (store.joint !== null || store.s.pats.some((p) => p.kind === 'mirror' && p.id === store.panel)));
     hint = plain ? next : `${next} · ${say.grid(n(grid))}`;
   });
 </script>
@@ -1393,7 +1418,8 @@
       if (gesture?.kind === 'point') stopDrag();
       gesture = null;
       piece = null;
-      press = null;
+      aim = null;
+      moving = null;
       ink = [];
     }}
     onpointerleave={() => (hover = null)}
@@ -1427,7 +1453,7 @@
     {#each drawn as e (e.id)}
       {@const corner = ex.byCorner.get(e.id)}
       {#if !axes.has(e.id)}
-      <path class="ent" class:help={isHelp(e)} class:mark={e.kind === 'circle' && e.mark && !store.s.holes} class:sel={corner === undefined ? lit.includes(e.id) : corner === store.joint || sidesAt(store.s, corner)?.every((x) => lit.includes(x.id))} class:old={store.trial?.kind === 'around' && store.trial.as === 'part' && !!ghost && store.trial.of.includes(e.id)} class:press={press === e.id} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
+      <path class="ent" class:help={isHelp(e)} class:mark={e.kind === 'circle' && e.mark && !store.s.holes} class:sel={corner === undefined ? lit.includes(e.id) : corner === store.joint || sidesAt(store.s, corner)?.every((x) => lit.includes(x.id))} class:old={store.trial?.kind === 'around' && store.trial.as === 'part' && !!ghost && store.trial.of.includes(e.id)} class:press={aim?.ids.includes(e.id)} class:free={free.has(e.id)} class:bad={outside.has(e.id)} d={entPath(e)} />
       {/if}
     {/each}
     <!-- Holes that are only marked: a cross where the drill goes in. -->
@@ -1453,8 +1479,13 @@
       </g>
     {/if}
     {#each scene.rings as r (r.key)}<circle class="ring" cx={r.cx} cy={r.cy} r={r.r} />{/each}
-    {#each scene.strokes as st (st.key)}
-      <path class={st.kind === 'dim' ? 'dim' : st.kind === 'ref' ? 'angle ref' : 'angle'} class:on={isOn(st)} d={st.d} />
+    {#each measures.drawn as d (d.key)}
+      <g class="dm {measures.meta.get(d.key)?.look ?? ''}" class:on={moving ? moving.key === d.key : seek && said.has(d.key)}>
+        {#if d.ext}<path class="ext" d={d.ext} />{/if}
+        {#if d.mid}<path class="ext mid" d={d.mid} />{/if}
+        <path class="dim" d={d.line} />
+        {#if d.heads}<path class="head" d={d.heads} />{/if}
+      </g>
     {/each}
     {#if preview}<path class="preview" d={preview} />{/if}
     {#if chosenJoint?.legs.length}
@@ -1465,15 +1496,24 @@
     {/if}
     {#each dots as p (p.id)}
       {@const on = store.corner === p.id || store.joint === p.id}
-      {#if on || !cut.has(p.id)}<circle class="pt" class:on cx={sx(p.x)} cy={sy(p.y)} r={on ? 7 : calm || corners.has(p.id) ? 3 : 4} />{/if}
+      {#if !measuring && (on || !cut.has(p.id))}<circle class="pt" class:on cx={sx(p.x)} cy={sy(p.y)} r={on ? 7 : calm || corners.has(p.id) ? 3 : 4} />{/if}
     {/each}
+    {#if measuring}
+      <!-- Corners and line ends can be measured to: larger dots. -->
+      {#each spots as id (id)}
+        {@const p = point(store.s, id)}
+        {@const on = dimming.targets.includes(id) || dimming.between.includes(id)}
+        {#if aim?.ids.includes(id)}<circle class="halo" cx={sx(p.x)} cy={sy(p.y)} r="22" />{/if}
+        <circle class="pt" class:on cx={sx(p.x)} cy={sy(p.y)} r={on ? 8 : reachOf(id) < 12 ? 3.5 : 6} />
+      {/each}
+    {/if}
     {#if store.spot && !readonly}
       <!-- Where "Ecke hier einfügen" puts one. -->
       {@const at = { x: sx(store.spot.x), y: sy(store.spot.y) }}
       <path class="spot" d="M{at.x - 8} {at.y}h16M{at.x} {at.y - 8}v16" />
     {/if}
     {#each pending as p, i (i)}<circle class="pending" cx={sx(p.x)} cy={sy(p.y)} r="6" />{/each}
-    {#if hover && store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim' && store.tool !== 'free'}
+    {#if hover && store.tool !== 'select' && store.tool !== 'dim' && store.tool !== 'trim' && store.tool !== 'free' && !measuring}
       <circle class="hover" class:onpt={hover.pt !== undefined} cx={sx(hover.x)} cy={sy(hover.y)} r={hover.pt !== undefined ? 10 : 5} />
     {/if}
     {#each scene.items as l (l.key)}
@@ -1484,12 +1524,8 @@
           <rect x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx={l.h / 2} />
           <text x={l.x} y={l.y}>{l.text}</text>
         </g>
-      {:else if l.kind === 'ask'}
-        <rect class="ask" x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="6" />
-        <text class="ask" x={l.x} y={l.y}>{l.text}</text>
       {:else if l.kind === 'size'}
-        <!-- A size is a small plate of its own, readable on any line or grid behind it. -->
-        <rect class="pill" class:on={isOn(l)} x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="5" />
+        <rect class="plate" class:sheet={onSheet(l.x, l.y)} class:on={isOn(l)} x={l.x - l.w / 2} y={l.y - l.h / 2} width={l.w} height={l.h} rx="6" />
         <text class="size" class:on={isOn(l)} x={l.x} y={l.y}>{l.text}</text>
       {:else if l.kind === 'help'}
         <text class="helptag" x={l.x} y={l.y}>{l.text}</text>
@@ -1499,8 +1535,25 @@
         <text class={l.kind} x={l.x} y={l.y}>{l.text}</text>
       {/if}
     {/each}
-    {#each taps as t, i (t.key)}
-      <rect class="hit" class:live={store.tool === 'select' && !still} data-tap={i} x={t.x} y={t.y} width={t.w} height="48" />
+    {#each measures.drawn as d (d.key)}
+      {@const look = measures.meta.get(d.key)?.look ?? ''}
+      <g class="num {look}" class:gone={moving?.key === d.key}>
+        <rect class="plate" class:sheet={onSheet(d.x, d.y)} class:on={seek ? said.has(d.key) : look === 'chosen' || look === 'ask'} x={d.x - d.w / 2} y={d.y - d.h / 2} width={d.w} height={d.h} rx="6" />
+        <text class="size" class:big={d.on} class:on={seek ? said.has(d.key) : look === 'chosen' || look === 'ask'} x={d.x} y={d.y}>{d.text}</text>
+      </g>
+    {/each}
+    {#if moving}
+      <!-- The number being moved, above the finger that would cover it. -->
+      {@const d = measures.drawn.find((x) => x.key === moving?.key)}
+      {#if d}
+        <g class="num lifted">
+          <rect class="plate on" x={moving.at.x - d.w / 2} y={moving.at.y - 66} width={d.w} height={d.h} rx="6" />
+          <text class="lift on" x={moving.at.x} y={moving.at.y - 51}>{d.text}</text>
+        </g>
+      {/if}
+    {/if}
+    {#each taps as t (t.key)}
+      <rect class="hit" class:live={(store.tool === 'select' || store.tool === 'dim') && !still} x={t.x - Math.max(24, t.w / 2 + 2)} y={t.y - 24} width={Math.max(48, t.w + 4)} height="48" />
     {/each}
   </svg>
   {#if store.tool === 'line' && pending.length}
@@ -1673,29 +1726,14 @@
     stroke-dasharray: 5 4;
     stroke-width: 2.5;
   }
+  /* The bolt circle: a middle line. */
   .ring {
     fill: none;
-    stroke: var(--accent);
+    stroke: var(--text-2);
     stroke-width: 1;
-    stroke-dasharray: 5 5;
-    opacity: 0.7;
+    stroke-dasharray: 9 3 2 3;
+    opacity: 0.6;
     pointer-events: none;
-  }
-  rect.ask {
-    fill: var(--accent-bg);
-    stroke: var(--accent);
-    stroke-dasharray: 4 3;
-    pointer-events: none;
-  }
-  text.ask {
-    fill: var(--accent);
-    font-weight: 700;
-    stroke: none;
-  }
-  text.sub {
-    fill: var(--text-muted);
-    font-family: var(--font-ui);
-    font-size: 13px;
   }
   .tag {
     pointer-events: none;
@@ -1802,27 +1840,99 @@
     fill: var(--text);
     stroke: none;
   }
-  .angle {
+  /* Dimension lines as on a workshop drawing: thin and grey, the part itself stays in front. */
+  .dm path {
     fill: none;
     stroke: var(--text-2);
-    stroke-width: 1.5;
+    stroke-width: 1.2;
+    pointer-events: none;
   }
-  .dim {
-    fill: none;
-    stroke: var(--text-2);
+  .dm path.ext {
+    stroke-width: 1;
+    opacity: 0.6;
+  }
+  .dm path.mid {
+    stroke-dasharray: 9 3 2 3;
+  }
+  .dm path.head {
+    fill: var(--text-2);
+    stroke: none;
+  }
+  .dm.chosen path,
+  .dm.ask path,
+  .dm.on path {
+    stroke: var(--accent);
+  }
+  .dm.chosen path.dim,
+  .dm.ask path.dim {
+    stroke-width: 1.8;
+  }
+  .dm.chosen path.head,
+  .dm.ask path.head,
+  .dm.on path.head {
+    fill: var(--accent);
+    stroke: none;
+  }
+  .dm.bad path {
+    stroke: var(--warn);
+  }
+  .dm.bad path.head {
+    fill: var(--warn);
+    stroke: none;
+  }
+  .plate {
+    fill: var(--canvas);
+    stroke: none;
+    pointer-events: none;
+  }
+  .plate.sheet {
+    fill: var(--sheet);
+  }
+  .plate.on {
+    fill: var(--accent-bg);
+    stroke: var(--accent);
     stroke-width: 1;
   }
-  .dim.on {
-    stroke: var(--accent);
+  .num.ask .plate {
+    stroke-dasharray: 4 3;
   }
-  .angle.on {
-    stroke: var(--accent);
+  /* A size another one follows from. */
+  .num.part .plate {
+    stroke: var(--text);
+    stroke-width: 1.5;
   }
-  text.size.on {
+  .num.bad .plate {
+    fill: color-mix(in srgb, var(--warn-fill) 16%, var(--canvas));
+    stroke: var(--warn);
+    stroke-width: 1.5;
+  }
+  .num.bad text.size {
+    fill: var(--warn);
+  }
+  .num.follows text.size {
+    fill: var(--text-2);
+  }
+  .num.gone text {
+    opacity: 0.35;
+  }
+  text.size,
+  text.lift {
+    font-size: 18px;
+  }
+  text.size.big,
+  text.lift {
+    font-size: 20px;
+  }
+  text.size.on,
+  text.lift.on {
     fill: var(--accent);
+    font-weight: 600;
+    stroke: none;
   }
-  .angle.ref {
-    stroke-dasharray: 4 4;
+  .halo {
+    fill: var(--accent);
+    opacity: 0.22;
+    pointer-events: none;
   }
   text.mark {
     fill: var(--text-2);
@@ -1833,15 +1943,6 @@
     position: absolute;
     right: var(--space-3);
     bottom: var(--space-3);
-  }
-  rect.pill {
-    fill: var(--surface-2);
-    stroke: var(--border-strong);
-    stroke-width: 1;
-    pointer-events: none;
-  }
-  rect.pill.on {
-    stroke: var(--accent);
   }
   .leader {
     fill: none;

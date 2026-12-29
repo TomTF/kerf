@@ -7,7 +7,7 @@ import type { Con, Sketch } from './model';
 /** From this many sizes on the sketch is drawn quietly. */
 export const MANY_SIZES = 24;
 
-const isSize = (c: Con) => c.kind === 'length' || c.kind === 'radius' || c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance';
+const isSize = (c: Con) => c.kind === 'length' || c.kind === 'radius' || c.kind === 'angle' || c.kind === 'between' || c.kind === 'distance' || c.kind === 'span';
 
 export const quiet = (s: Sketch): boolean => s.cons.filter(isSize).length > MANY_SIZES;
 
@@ -18,6 +18,6 @@ export const quiet = (s: Sketch): boolean => s.cons.filter(isSize).length > MANY
  */
 export function shownSizes(s: Sketch, sel: readonly number[]): Con[] {
   if (!quiet(s)) return s.cons;
-  const own = s.cons.filter((c) => sel.includes(c.kind === 'distance' ? c.f : c.e) || (c.kind === 'between' && sel.includes(c.f)));
+  const own = s.cons.filter((c) => sel.includes(c.kind === 'distance' ? c.f : c.e) || ((c.kind === 'between' || c.kind === 'span') && sel.includes(c.f)));
   return own.filter(isSize).length > MANY_SIZES ? own.filter((c) => !isSize(c)) : own;
 }

@@ -40,6 +40,8 @@
   const same = $derived(at && (at.field === 'diameter' || at.field === 'radius') ? places(sketch.s, at.ids[0]!) : 1);
 
   function key(k: Key) {
+    // After a number that did not go a digit starts a new one.
+    if (sketch.message === 'conflict' && k !== 'del') entry = { text: '', fresh: true };
     sketch.message = null;
     entry = press(entry, k, { int: false, signed: false, sep: decimalSign() });
   }
@@ -78,6 +80,8 @@
     <KeyGrid onkey={key} />
     {#if sketch.message === 'conflict'}
       <p class="why" role="status">{m().draw.sketch.conflict}</p>
+    {:else if sketch.grew}
+      <p role="status">{m().draw.sketch.dim.grew}</p>
     {:else if same > 1}
       <p>{at.field === 'diameter' ? m().photo.sameHoles(same) : m().photo.sameRounds(same)}</p>
     {/if}
@@ -100,6 +104,11 @@
     overflow-y: auto;
   }
   h2 {
+    /* Field and keys at the same place as with "Bemaßen". */
+    display: flex;
+    align-items: center;
+    flex: none;
+    min-height: 28px;
     margin: 0;
     font-size: 14px;
     font-weight: 700;

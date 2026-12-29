@@ -6,7 +6,7 @@
 import type { SketchSeg } from '../cam/types';
 import { contourTrace } from './contour';
 import { shaped } from './corners';
-import { DEG, addCon, addEnt, addPoint, between, gapValue, isHelp, pointsOf, slope, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sized, type Sketch, total } from './model';
+import { DEG, addCon, addEnt, addPoint, between, gapValue, isHelp, pointsOf, slope, spanNow, toSegments, type Con, type Ent, type New, type Pattern, type PatternKind, type Sized, type Sketch, total } from './model';
 export { total } from './model';
 import { closed, inside, solve } from './solve';
 
@@ -409,7 +409,8 @@ export function dissolve(s: Sketch, id: number) {
   }
   const own = new Set(p.of);
   const es = p.of.map((e) => s.ents.find((x) => x.id === e)).filter((e): e is Ent => !!e);
-  const held = s.cons.filter((c) => own.has(c.e) || ('f' in c && own.has(c.f)));
+  const corner = new Set(es.flatMap(pointsOf));
+  const held = s.cons.filter((c) => own.has(c.e) || ('f' in c && own.has(c.f)) || (c.kind === 'span' && (corner.has(c.e) || corner.has(c.f))));
   const points: Map<number, number>[] = [];
   const level = p.kind !== 'mirror' || Math.min(Math.abs(axisOf(s, p).u.x), Math.abs(axisOf(s, p).u.y)) < 1e-9;
   const copies = addCopies(s, s, p, es, pointMap(s), false, points);
@@ -438,11 +439,15 @@ export function dissolve(s: Sketch, id: number) {
     return true;
   };
   let before = es.map((e) => e.id);
-  for (const c of copies) {
-    const to = new Map(es.map((e, i) => [e.id, c.ents[i]!]));
+  for (const [n, c] of copies.entries()) {
+    const to = new Map([...points[n]!, ...es.map((e, i) => [e.id, c.ents[i]!] as const)]);
     const map = (e: number) => to.get(e) ?? e;
     for (const k of held) {
-      if (k.kind === 'length' || k.kind === 'radius') addCon(s, { kind: 'equal', e: k.e, f: map(k.e) });
+      if (k.kind === 'span') {
+        // A corner on the axis of a mirror is the same on both sides: nothing new to hold.
+        const [e, f] = [map(k.e), map(k.f)];
+        if (e !== f && (e !== k.e || f !== k.f)) addCon(s, spanNow(s, { ...k, e, f }));
+      } else if (k.kind === 'length' || k.kind === 'radius') addCon(s, { kind: 'equal', e: k.e, f: map(k.e) });
       else if (k.kind === 'distance' && (p.kind === 'mirror' || !(own.has(k.e) && own.has(k.f)))) addCon(s, measured(map(k.e), map(k.f)));
       else if (p.kind === 'mirror' && mirrored(k, map)) continue;
       else addCon(s, { ...k, e: map(k.e), ...('f' in k ? { f: map(k.f) } : {}) } as New<Con>);
@@ -471,6 +476,7 @@ export function shiftTemplate(s: Sketch, of: number[], d: XY) {
     q.y += d.y;
   }
   const P = pointMap(s);
+  s.cons = s.cons.map((c) => (c.kind === 'span' ? spanNow(s, c) : c));
   for (const c of s.cons) {
     if (c.kind !== 'distance' || own.has(c.e) === own.has(c.f)) continue;
     const e = s.ents.find((x) => x.id === c.e);

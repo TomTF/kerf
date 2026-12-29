@@ -4,7 +4,7 @@
  * draws the new one beside it, held at that distance; "Neues Teil" changes the outline itself.
  */
 import { setCorner, opening, sidesAt } from './corners';
-import { addCon, addEnt, addPoint, alike, between, carrier, dropUnused, entity, gapValue, length, point, radius, sweep, type Con, type Ent, type New, type Path, type Sized, type Sketch } from './model';
+import { addCon, addEnt, addPoint, alike, between, carrier, dropUnused, entity, gapValue, length, point, radius, spanNow, sweep, type Con, type Ent, type New, type Path, type Sized, type Sketch } from './model';
 import { roundings } from './contour';
 import { crossed, expand, loops, whole, type Loop, type XY } from './pattern';
 import { freedom, inside } from './solve';
@@ -193,6 +193,8 @@ export function around(s: Sketch, sel: readonly number[], d: number, as: AroundA
       s.cons = s.cons.filter((c) => !(c.kind === 'tangent' && (c.e === e.id || c.f === e.id)));
       e.r = r;
       addCon(s, { kind: 'radius', e: e.id, value: r });
+      // Its rim is elsewhere now, its middle is not.
+      s.cons = s.cons.map((c) => (c.kind === 'span' && c.rim && (c.e === e.id || c.f === e.id) ? spanNow(s, c) : c));
       return [e.id];
     }
   }
@@ -344,6 +346,7 @@ function inPlace(s: Sketch, sides: Side[], gone: Side[], to: { q: XY[]; b: numbe
   s.cons = s.cons.flatMap((c): Con[] => {
     const mine = own.has(c.e);
     const both = 'f' in c && own.has(c.f);
+    if (c.kind === 'span') return [spanNow(s, c)];
     if (!mine && !both) return [c];
     const e = entity(s, c.e)!;
     const f = 'f' in c ? entity(s, c.f) : undefined;

@@ -26,8 +26,28 @@ export type Ent =
 export type Sized = Exclude<Ent, { kind: 'path' }>;
 export type Path = Extract<Ent, { kind: 'path' }>;
 
+/**
+ * Where the operator moved a size to (Design-Konzept 22a); what is absent is placed by itself.
+ * Kept in pixels where it lies beside the part, so lines stay apart at any zoom.
+ */
+export interface Lay {
+  /** Level and upright sizes: the side of the part it stands on, 1 above or right, -1 below or left. */
+  side?: 1 | -1;
+  /** Pixels out from the part there; of a slanted size off its own line, of a diameter the length of its arrow, of an angle its radius. */
+  out?: number;
+  /** Over the part instead: mm across from the first end. */
+  mm?: number;
+  /** Where the number stands along the line, 0 … 1 between its ends. */
+  t?: number;
+  /** A diameter: which way its arrow points (degrees). */
+  turn?: number;
+}
+
+/** Which way a distance is measured: level, upright or straight. */
+export type Dir = 'x' | 'y' | 'd';
+
 /** `from`: a size taken from a photo and not checked yet; typed or confirmed it goes. */
-export type Con = { from?: 'photo' } & (
+export type Con = { from?: 'photo'; lay?: Lay } & (
   | { id: number; kind: 'horizontal' | 'vertical'; e: number }
   /** Line length, or radius of an arc or circle (mm). */
   | { id: number; kind: 'length' | 'radius'; e: number; value: number }
@@ -40,9 +60,14 @@ export type Con = { from?: 'photo' } & (
    */
   | { id: number; kind: 'angle'; e: number; value: number; side: 1 | -1 }
   /** Degrees between two lines (0 … 180), at their corner when they meet; `side`: which way round. */
-  | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1 }
+  | { id: number; kind: 'between'; e: number; f: number; value: number; side: 1 | -1; /** Shown and typed as the angle outside, 180° less this one. */ outer?: true }
   /** mm, as `gap` measures it; `side`: which side of the line the other element stays on. */
   | { id: number; kind: 'distance'; e: number; f: number; value: number; side: 1 | -1 }
+  /**
+   * mm between two ends, each an element or a corner (the id of its point), as `spanValue` measures
+   * it; `rim`: to the rim of a hole instead of its middle.
+   */
+  | { id: number; kind: 'span'; e: number; f: number; dir: Dir; value: number; side: 1 | -1; rim?: true }
 );
 
 export type ConKind = Con['kind'];
@@ -56,7 +81,7 @@ export type RowDir = 'x' | 'y' | number;
  * made from it afterwards (pattern.ts) and carry no sizes or conditions of their own. Copies are
  * numbered from 1 (0 is the template); `skip` holds those left out.
  */
-export type Pattern = { id: number; of: number[]; skip: number[]; /** Its sizes taken from a photo, not checked yet. */ from?: PatternSize[] } & (
+export type Pattern = { id: number; of: number[]; skip: number[]; /** Its sizes taken from a photo, not checked yet. */ from?: PatternSize[]; /** Sizes moved by hand; `n`: the number on its template. */ lay?: Partial<Record<PatternSize | 'n', Lay>> } & (
   | {
       kind: 'row';
       dir: RowDir;
@@ -121,6 +146,8 @@ export interface Sketch {
   pts: Pt[];
   ents: Ent[];
   cons: Con[];
+  /** Sizes that follow from the others, shown in brackets: they hold nothing, their `value` is not used. */
+  follow?: Con[];
   /** Patterns; sketches saved before they existed have none until `repair`. */
   pats: Pattern[];
   /** Corners that are not sharp; absent: all are. */
@@ -197,6 +224,19 @@ export function alike(s: Sketch, e: number): number[] {
   return out;
 }
 
+/** Whether what the condition stands on is there: its elements, and of a `span` its corners. */
+const standing = (ents: Set<number>, pts: Set<number>) => (c: Con) =>
+  c.kind === 'span' ? c.e !== c.f && [c.e, c.f].every((id) => ents.has(id) || pts.has(id)) : ents.has(c.e) && (!('f' in c) || ents.has(c.f));
+
+/** Drops the sizes in brackets that stand on nothing any more. */
+function tidyFollow(s: Sketch, ok: (c: Con) => boolean) {
+  if (!s.follow) return;
+  s.follow = s.follow.filter(ok);
+  if (!s.follow.length) delete s.follow;
+}
+
+const sane = (l: unknown): l is Lay => !!l && typeof l === 'object' && Object.values(l).every((v) => typeof v === 'number' && Number.isFinite(v));
+
 /** Drops what refers to missing points or entities (a sketch read from storage). */
 export function repair(s: Sketch): Sketch {
   const pts = new Set(s.pts.map((p) => p.id));
@@ -213,7 +253,11 @@ export function repair(s: Sketch): Sketch {
   if (s.ref !== undefined && !(typeof s.ref === 'number' && pts.has(s.ref))) delete s.ref;
   const ents = new Set(s.ents.map((e) => e.id));
   const sized = new Set(s.ents.filter((e) => e.kind !== 'path').map((e) => e.id));
-  s.cons = s.cons.filter((c) => sized.has(c.e) && (!('f' in c) || sized.has(c.f)));
+  const known = (c: Con) => standing(sized, pts)(c) && (c.kind !== 'span' || (['x', 'y', 'd'].includes(c.dir) && Number.isFinite(c.value) && (c.side === 1 || c.side === -1)));
+  s.cons = s.cons.filter(known);
+  if (!Array.isArray(s.follow)) delete s.follow;
+  tidyFollow(s, (c) => !!c && 'value' in c && known(c));
+  for (const c of [...s.cons, ...(s.follow ?? [])]) if (c.lay !== undefined && !sane(c.lay)) delete c.lay;
   for (const c of s.cons) if (c.from !== undefined && (c.from !== 'photo' || !('value' in c))) delete c.from;
   const pats = Array.isArray(s.pats) ? (s.pats as unknown[]) : [];
   s.pats = [];
@@ -276,7 +320,8 @@ function validPattern(x: unknown, pts: Set<number>, ents: Set<number>): Pattern 
   if (!of.length) return null;
   const skip = Array.isArray(p.skip) ? (p.skip as unknown[]).filter((k): k is number => Number.isInteger(k) && (k as number) > 0) : [];
   const from = Array.isArray(p.from) ? (p.from as unknown[]).filter((k): k is PatternSize => ['step', 'dx', 'dy', 'd'].includes(k as string)) : [];
-  const base = { id: p.id as number, of, skip, ...(from.length ? { from } : {}) };
+  const lay = p.lay && typeof p.lay === 'object' ? Object.fromEntries(Object.entries(p.lay).filter(([, l]) => sane(l))) : {};
+  const base = { id: p.id as number, of, skip, ...(from.length ? { from } : {}), ...(Object.keys(lay).length ? { lay } : {}) };
   if (p.kind === 'row' && count(p.n) && size(p.step) && size(p.edge) && sign(p.sign) && (p.spread === 'step' || p.spread === 'edges')) {
     const dir: RowDir = p.dir === 'x' || p.dir === 'y' ? p.dir : typeof p.dir === 'number' && ents.has(p.dir) ? p.dir : 'x';
     return { ...base, kind: 'row', dir, sign: p.sign, n: p.n, spread: p.spread, step: p.step, edge: p.edge };
@@ -319,6 +364,9 @@ export function mergePoints(s: Sketch, from: number, to: number) {
   }
   for (const p of s.pats) if (p.kind === 'circle' && typeof p.about === 'number') p.about = swap(p.about);
   if (s.ref !== undefined) s.ref = swap(s.ref);
+  for (const c of [...s.cons, ...(s.follow ?? [])]) if (c.kind === 'span') [c.e, c.f] = [swap(c.e), swap(c.f)];
+  s.cons = s.cons.filter((c) => c.kind !== 'span' || c.e !== c.f);
+  tidyFollow(s, (c) => c.kind !== 'span' || c.e !== c.f);
   // Joined to another corner: what was taken off this one goes.
   if (s.corners) s.corners = s.corners.filter((c) => c.p !== from);
   for (const e of s.ents.filter((x) => (x.kind === 'path' ? x.v.length < 3 : x.kind !== 'circle' && x.a === x.b))) removeEnt(s, e.id);
@@ -341,6 +389,7 @@ export function dropCorner(e: Path, i: number) {
 export function removeEnt(s: Sketch, id: number) {
   s.ents = s.ents.filter((e) => e.id !== id);
   s.cons = s.cons.filter((c) => c.e !== id && !('f' in c && c.f === id));
+  tidyFollow(s, (c) => c.e !== id && !('f' in c && c.f === id));
   for (const p of s.pats) if (p.kind === 'mirror' && p.of.length > 1) p.of = p.of.filter((e) => e !== id);
   s.pats = s.pats.filter((p) => !p.of.includes(id) && !(p.kind === 'mirror' && p.axis === id));
   for (const p of s.pats) if (p.kind === 'row' && p.dir === id) p.dir = 'x';
@@ -357,6 +406,9 @@ export function dropUnused(s: Sketch) {
     }
   }
   s.pts = s.pts.filter((p) => used.has(p.id));
+  const there = standing(new Set(s.ents.map((e) => e.id)), used);
+  s.cons = s.cons.filter((c) => c.kind !== 'span' || there(c));
+  tidyFollow(s, there);
   if (s.corners) s.corners = s.corners.filter((c) => used.has(c.p));
   if (s.ref !== undefined && !used.has(s.ref)) delete s.ref;
 }
@@ -437,6 +489,41 @@ export function gapValue(P: (id: number) => { x: number; y: number }, e: Sized, 
     q = { x: (p.x + r.x) / 2, y: (p.y + r.y) / 2 };
   } else q = P(other.c);
   return { kind: other.kind === 'line' ? 'lines' : 'centre-line', d: ((b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x)) / l };
+}
+
+/** One end of a `span`: a line, or a spot with the radius around it (0 for a corner). */
+export type End = { line: [XY, XY] } | { at: XY; r: number };
+type XY = { x: number; y: number };
+
+export function endOf(s: Sketch, id: number): End | null {
+  const p = s.pts.find((q) => q.id === id);
+  if (p) return { at: p, r: 0 };
+  const e = entity(s, id);
+  if (!e || e.kind === 'path') return null;
+  return e.kind === 'line' ? { line: [point(s, e.a), point(s, e.b)] } : { at: point(s, e.c), r: radius(s, e) };
+}
+
+/**
+ * Signed distance from end `e` to end `f`: along X or Y, straight, or square onto a line (positive
+ * on the left of its direction). `off`: what `rim` takes away from it.
+ */
+export function spanValue(e: End, f: End, dir: Dir): { d: number; off: number } {
+  if ('line' in e || 'line' in f) {
+    const [line, other] = 'line' in e ? [e, f] : [f as { line: [XY, XY] }, e];
+    if ('line' in other) return { d: 0, off: 0 };
+    const [a, b] = line.line;
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    return { d: ((b.x - a.x) * (other.at.y - a.y) - (b.y - a.y) * (other.at.x - a.x)) / l, off: other.r };
+  }
+  const [dx, dy] = [f.at.x - e.at.x, f.at.y - e.at.y];
+  return { d: dir === 'x' ? dx : dir === 'y' ? dy : Math.hypot(dx, dy), off: e.r + f.r };
+}
+
+/** A span with the value and side it has now. */
+export function spanNow<T extends { e: number; f: number; dir: Dir; rim?: true }>(s: Sketch, c: T): T & { value: number; side: 1 | -1 } {
+  const [e, f] = [endOf(s, c.e), endOf(s, c.f)];
+  const g = e && f ? spanValue(e, f, c.dir) : { d: 0, off: 0 };
+  return { ...c, value: Math.abs(g.d) - (c.rim ? g.off : 0), side: g.d < 0 ? -1 : 1 };
 }
 
 /**

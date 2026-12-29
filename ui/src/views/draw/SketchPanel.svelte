@@ -53,7 +53,11 @@
   import { quiet } from '../../lib/sketch/quiet';
   import { places, slotMore, unchecked, type Size } from '../../lib/sketch/sizes';
   import { walk } from '../../lib/sketch/walk.svelte';
+  import { dimming } from '../../lib/sketch/dimming.svelte';
+  import { follows, nameOf, ownGauge } from '../../lib/sketch/measure';
   import SizeWalk from './SizeWalk.svelte';
+  import DimSide from './DimSide.svelte';
+  import DimHow from './DimHow.svelte';
   import { boxAround, hardCorners, canFree, placeIn, tangled } from '../../lib/sketch/free';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
@@ -122,12 +126,17 @@
   });
 
   function pickTool(tool: Tool) {
+    // A number still being typed is taken along; one that does not go stays open.
+    if (!dimming.part()) return;
     sketch.trial = null;
     sketch.stroke = null;
     sketch.tool = tool;
     // "Kürzen" and "Freihand" say at the right how it goes: nothing chosen stands in its place.
-    if (tool === 'trim' || tool === 'free') sketch.pick([]);
+    if (tool === 'trim' || tool === 'free' || tool === 'dim') sketch.pick([]);
   }
+
+  /** A number being typed goes first, then the step before it. */
+  const undo = () => (dimming.typed ? dimming.wipe() : sketch.undo());
 
   type Made = { result: ReturnType<typeof cam.sketch> } | { error: string } | null;
   let lastMade: Made = null;
@@ -185,7 +194,7 @@
   /** Those that matter: the CAM core finds no closed shape, or only the holes in the half drawn so far. */
   const ends = $derived(why || half ? loose : null);
   /** Separate shapes in "Teil mit Umriss": asked once whether holes were meant. */
-  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && looksLikeDiscs(sketch.s, result.parts));
+  const discs = $derived(!!result && !half && sketch.tool !== 'trim' && !(sketch.tool === 'dim' && dimming.active) && looksLikeDiscs(sketch.s, result.parts));
 
   $effect(() => {
     void sketch.s;
@@ -344,7 +353,8 @@
       return e?.kind === 'circle' ? t.diameterIs(fmt(c.value * 2)) : t.radiusIs(fmt(c.value));
     }
     if (c.kind === 'angle') return entity(sketch.s, c.e)?.kind === 'arc' ? t.sweepIs(fmt(c.value)) : t.slopeIs(fmt(c.value));
-    if (c.kind === 'between') return t.betweenIs(fmt(c.value));
+    if (c.kind === 'between') return t.betweenIs(fmt(c.outer ? 180 - c.value : c.value));
+    if (c.kind === 'span') return t.distanceIs(`${t.dim.name[nameOf(sketch.s, c)]}${t.dim.along[c.dir]}`, fmt(c.value));
     if (c.kind === 'distance') {
       const side = distanceSide(sketch.s, c);
       return side ? t.distanceFrom(side, fmt(c.value)) : t.distanceIs(gapName(c), fmt(c.value));
@@ -355,7 +365,14 @@
   const has = (k: ConKind) => !!sketch.find(k);
   /** A size field not set yet looks open ("antippen und eingeben"). */
   // A helper line needs no length of its own: its field shows the drawn length, not a question.
-  const ask = (e: Ent) => (hasSize(sketch.s, e) || isHelp(e) ? null : t.askSize);
+  const ask = (e: Ent) => (hasSize(sketch.s, e) || isHelp(e) || settled ? null : t.askSize);
+  /** The size of the one chosen element follows from others already: there is nothing to ask. */
+  const settled = $derived.by(() => {
+    if (!one || sketch.dragging || sketch.s.rough || hasSize(sketch.s, one)) return false;
+    const s = $state.snapshot(sketch.s) as Sketch;
+    const g = ownGauge(s, one.id);
+    return !!g && follows(s, g) !== null;
+  });
 
   /** What the side panel shows: a tapped copy, a pattern's settings, the chosen elements, or help. */
   const copyPat = $derived(sketch.copy ? sketch.s.pats.find((p) => p.id === sketch.copy?.pat) : undefined);
@@ -376,6 +393,8 @@
   /** The note over the canvas: an open outline first, then a pattern that does not fit, then open sizes. */
   const note = $derived.by(() => {
     if (sketch.trial) return null;
+    // The line above the drawing belongs to the tool (22a, 8); what is open says the main button.
+    if (sketch.tool === 'dim' || dimming.active) return null;
     if (crossing) return { kind: 'crossing' as const };
     // In the middle of trimming ends are loose for a moment.
     if (sketch.tool === 'trim' && (why || half)) return null;
@@ -476,7 +495,7 @@
     } else if (e.ctrlKey && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       if (e.shiftKey) sketch.redo();
-      else sketch.undo();
+      else undo();
     } else if (e.ctrlKey && e.key.toLowerCase() === 'y') {
       e.preventDefault();
       sketch.redo();
@@ -574,6 +593,12 @@
           </div>
         {/if}
       </div>
+    {:else if dimming.moved}
+      {@const o = dimming.moved}
+      <div class="note half" role="status">
+        <p>{t.dim.moved}</p>
+        <button type="button" class="act go" onclick={() => (sketch.setLay(o.id, null, o.pat), (dimming.moved = null))}>{t.dim.back}</button>
+      </div>
     {:else if note?.kind === 'crossing'}
       <div class="note warn" role="status"><p>{t.contour.crossed}</p></div>
     {:else if note?.kind === 'closed'}
@@ -615,7 +640,7 @@
     </div>
       <!-- Symbols with their name as label and tooltip, at the right of the hint row. -->
       <span class="icons">
-        <Button label={m().common.undo} disabled={!sketch.canUndo || masked} onclick={() => sketch.undo()}><Icon name="undo" size={22} /></Button>
+        <Button label={m().common.undo} disabled={(!sketch.canUndo && !dimming.typed) || masked} onclick={undo}><Icon name="undo" size={22} /></Button>
         <Button label={t.redo} disabled={!sketch.canRedo || masked} onclick={() => sketch.redo()}><Icon name="redo" size={22} /></Button>
         <Button label={t.fit} disabled={phone.open} onclick={() => canvas?.fit()}><Icon name="fit" size={22} /></Button>
       </span>
@@ -671,6 +696,8 @@
       <ScrewPanel t={sketch.trial} />
     {:else if walk.at}
       <SizeWalk />
+    {:else if dimming.active}
+      <DimSide {describe} />
     {:else}
     {#if copyPat && sketch.copy}
       <CopyPanel p={copyPat} index={sketch.copy.index} />
@@ -685,6 +712,8 @@
         <p class="hint">{t.trim.touch}</p>
         <p class="hint">{t.trim.sizes}</p>
       </Card>
+    {:else if sketch.tool === 'dim'}
+      <DimHow />
     {:else if sketch.tool === 'free' && sel.length === 0}
       <Card title={t.tool.free}>
         <p class="hint">{t.free.what}</p>
@@ -1117,7 +1146,8 @@
   }
   .status {
     flex: none;
-    min-height: var(--touch);
+    /* Room for a box of two lines: the drawing below does not move when one comes. */
+    min-height: 52px;
     display: flex;
     align-items: center;
     gap: var(--space-2);

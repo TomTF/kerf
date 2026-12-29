@@ -62,7 +62,8 @@ function roundOf(s: Sketch, e: Ent): SizeName {
 /** A condition with a value as a size of the sketch. */
 export function sizeOf(s: Sketch, c: Con): Size | null {
   const e = entity(s, c.e);
-  if (!e || !('value' in c)) return null;
+  // Between corners there are no elements to light: only the tool "Bemaßen" sets these, they are never asked for.
+  if (!e || !('value' in c) || c.kind === 'span') return null;
   const own = { key: `c${c.id}`, ids: [c.e], value: c.value };
   const kind = elementKind(s, e);
   const more = c.kind === 'length' ? slotMore(s, [c.e]) : c.kind === 'distance' ? slotMore(s, [c.e, c.f]) : 0;
