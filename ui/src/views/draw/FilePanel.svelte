@@ -24,11 +24,11 @@
   import { nameOf } from '../../lib/models/from';
   import { model } from '../../lib/models/parts.svelte';
   import { onshape } from '../../lib/onshape/onshape.svelte';
-  import { folderOf, nameIn } from '../../lib/places/path';
   import { places } from '../../lib/places/places.svelte';
   import { take, type Fetched } from '../../lib/places/take';
   import { day, moment, size as amount } from '../../lib/places/words';
   import type { NextButton } from '../../lib/next-state';
+  import { lands } from '../../lib/lands';
   import { m } from '../../lib/i18n/i18n.svelte';
 
   let { onopensheet }: { onopensheet: () => void } = $props();
@@ -53,8 +53,7 @@
   /** Back to where it was chosen: the folder, or the places. */
   const back = (from: Fetched | null | undefined) => {
     if (!from) return { name: tp.title, run: () => places.start() };
-    const dir = folderOf(from.at.path);
-    return { name: nameIn(dir) || from.at.label, run: () => void places.folderOf(from.at) };
+    return { name: places.folderName(from.at), run: () => void places.folderOf(from.at) };
   };
   /** To the lists of Onshape from its parts. */
   function toLists() {
@@ -186,7 +185,7 @@
 <input bind:this={fileInput} type="file" accept=".dxf,.svg,.step,.stp" hidden onchange={open} />
 
 {#snippet origin(from: Fetched)}
-  {#if from.old}
+  {#if from.old && !places.trouble}
     <p class="old" role="status">{from.old} {tp.old(day(from.at.modified ?? from.when, true))}</p>
   {/if}
 {/snippet}
@@ -202,7 +201,7 @@
   <div class="empty" role="status">
     <p class="lead">{tp.fetching(f.name)}</p>
     <div class="bar"><span style:width="{f.total ? Math.min(100, (100 * f.got) / f.total) : 0}%"></span></div>
-    <p class="draw-size">{f.total ? tp.amount(amount(f.got), amount(f.total)) : amount(f.got)}</p>
+    <p class="draw-size">{f.total && f.got ? tp.amount(amount(f.got), amount(f.total)) : amount(f.total || f.got)}</p>
     <Button variant="text" onclick={() => places.stop()}>{m().common.cancel}</Button>
   </div>
 {:else if model.open && onshape.origin}
@@ -226,7 +225,7 @@
 {:else if model.open}
   {@const from = model.from?.kind === 'file' ? model.from.from : null}
   {@const way = back(from)}
-  <ModelPanel onback={places.available ? way.run : undefined} backTo={way.name} {onopensheet}>
+  <ModelPanel onback={places.available ? way.run : undefined} backTo={way.name} about={from ? tp.about(from.at.label, from.at.modified === null ? null : day(from.at.modified, true)) : ''} {onopensheet}>
     {#snippet ways()}
       {#if !places.available}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>
       {:else if from}<Button variant="text" onclick={() => places.openAgain(from.at, true)}>{tp.again} ›</Button>{/if}
@@ -249,7 +248,7 @@
 
     <div class="side">
       <div class="head">
-        <h2 title={drawing.file}>{drawing.file}</h2>
+        <h2 use:lands title={drawing.file}>{drawing.file}</h2>
         {#if !places.available}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>{/if}
       </div>
       {#if places.available}

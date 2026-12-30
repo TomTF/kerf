@@ -66,6 +66,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-4);
+  /* The switch beside it goes while something is searched for. */
+  min-height: 54px;
 }
 .places .find .box {
   position: relative;

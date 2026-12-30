@@ -67,7 +67,7 @@
   </section>
   {#if !onshape.refused}
     {@render failure()}
-    <div><Button variant={removing ? 'secondary' : 'primary'} size="l" onclick={parts}>{t.getParts}</Button></div>
+    <div><Button variant={removing ? 'secondary' : 'primary'} size="l" onclick={parts}>{m().places.set.open}</Button></div>
   {/if}
 {/if}
 {#if onshape.hint === null || (onshape.hint && onshape.refused)}

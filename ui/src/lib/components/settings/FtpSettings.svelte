@@ -1,8 +1,15 @@
+<script module lang="ts">
+  /** What was typed so far, by server: another row may be looked at meanwhile. Never the password. */
+  const drafts = new Map<string, { address: string; name: string; user: string; plain: boolean; cert: string | null }>();
+</script>
+
 <script lang="ts">
   /**
    * Einstellungen › Schnittstellen › an FTP server: where it is and who signs in. The password goes
    * out only once the way is encrypted, or the operator agreed that it is not.
    */
+  import { tick, untrack } from 'svelte';
+  import { lands, typesHere } from '../../lands';
   import { m } from '../../i18n/i18n.svelte';
   import type { Failure } from '../../places/backend';
   import { hostOf, places, troubleText, type Server } from '../../places/places.svelte';
@@ -10,15 +17,22 @@
   import LinkState from '../LinkState.svelte';
   import OpenFiles from './OpenFiles.svelte';
 
-  let { server, onclose }: { /** Absent: a new one. */ server?: Server; onclose: (id: string | null) => void } = $props();
+  let { server, password = false, onclose }: { /** Absent: a new one. */ server?: Server; /** Straight to its password. */ password?: boolean; onclose: (id: string | null) => void } = $props();
   const t = $derived(m().places.set);
-  let editing = $state(false);
+  const key = untrack(() => server?.id ?? 'new');
+  const draft = drafts.get(key);
+  let editing = $state(untrack(() => !!server && (password || !!draft)));
+  let naming = $state(false);
+  let named = $state('');
   let removing = $state(false);
   let busy = $state(false);
   let failure = $state.raw<Failure | null>(null);
-  let form = $state({ address: '', name: '', user: '', password: '' });
+  let form = $state(untrack(() => ({ address: '', name: '', user: '', ...server, ...draft, password: '' })));
   /** What was agreed to for the address typed. */
-  let agreed = $state<{ plain: boolean; cert: string | null }>({ plain: false, cert: null });
+  let agreed = $state<{ plain: boolean; cert: string | null }>(untrack(() => ({ plain: (draft ?? server)?.plain ?? false, cert: (draft ?? server)?.cert ?? null })));
+  $effect(() => {
+    if (editing || (!server && (form.address || form.name || form.user))) drafts.set(key, { address: form.address, name: form.name, user: form.user, ...agreed });
+  });
   const place = $derived(server ? places.all.find((p) => p.id === server.id) : undefined);
   const ready = $derived(!busy && !!form.address.trim() && !!form.user.trim());
   const asks = $derived(failure && (failure.kind === 'plain' || failure.kind === 'cert' || failure.kind === 'changed') ? failure : null);
@@ -28,7 +42,7 @@
     form = { address: server.address, name: server.name, user: server.user, password: '' };
     agreed = { plain: server.plain, cert: server.cert };
     failure = null;
-    removing = false;
+    removing = naming = false;
     editing = true;
   }
   /** Another server: nothing was agreed to for that one. */
@@ -46,14 +60,22 @@
     failure = await places.connect({ ...form, ...agreed }, id);
     busy = false;
     if (failure) return;
-    form.password = '';
-    editing = false;
+    done();
     if (!server) onclose(id);
   }
-  function cancel() {
-    form.password = '';
-    failure = null;
+  function done() {
+    form = { ...form, address: '', name: '', user: '', password: '' };
     editing = false;
+    // After the effect that keeps it.
+    void tick().then(() => drafts.delete(key));
+  }
+  function rename() {
+    if (server) places.rename(server.id, named);
+    naming = false;
+  }
+  function cancel() {
+    failure = null;
+    done();
     if (!server) onclose(null);
   }
   async function remove() {
@@ -73,8 +95,17 @@
 {/snippet}
 
 {#if server && !editing}
-  <section class="rows">
-    <div class="line"><span class="k">{t.address}</span><span class="v"><strong class="mono">{server.address}</strong></span><Button variant="text" label="{t.address}: {t.change}" onclick={edit}>{t.change} ›</Button></div>
+  <section class="rows" aria-label={server.name} use:lands>
+    {#if naming}
+      <form class="line" onsubmit={(e) => (e.preventDefault(), rename())}>
+        <span class="k">{t.name}</span>
+        <label class="field"><input bind:value={named} use:typesHere aria-label={t.name} maxlength="40" autocomplete="off" onkeydown={(e) => e.key === 'Escape' && (naming = false)} /></label>
+        <Button type="submit" disabled={!named.trim()}>{t.save}</Button>
+      </form>
+    {:else}
+      <div class="line"><span class="k">{t.name}</span><span class="v"><strong>{server.name}</strong></span><Button variant="text" label="{t.name}: {t.change}" onclick={() => ((named = server.name), (naming = true))}>{t.change} ›</Button></div>
+    {/if}
+    <div class="line wide"><span class="k">{t.address}</span><span class="v"><strong class="mono">{server.address}</strong></span></div>
     <div class="line"><span class="k">{t.login}</span><span class="v"><strong>{server.user}</strong><small>{server.plain ? t.insecure : t.secure}</small></span><Button variant="text" label="{t.login}: {t.change}" onclick={edit}>{t.change} ›</Button></div>
     <div class="line"><span class="k">{t.server}</span><span class="v"><strong>{t.inKerf}</strong><small>{t.serverStays}</small></span><Button variant="text" onclick={() => (removing = !removing)}>{t.remove} ›</Button></div>
     {#if removing}
@@ -87,9 +118,9 @@
   </section>
   {#if place}<OpenFiles {place} quiet={removing} />{/if}
 {:else if asks}
-  <div class="ask" role="alertdialog" aria-label={asks.kind === 'plain' ? t.plainTitle : asks.kind === 'cert' ? t.certTitle : t.changedTitle}>
+  <div class="ask" use:lands role="alertdialog" aria-label={asks.kind === 'plain' ? t.plainTitle : asks.kind === 'cert' ? t.certTitle : t.changedTitle}>
     <p><strong>{asks.kind === 'plain' ? t.plainTitle : asks.kind === 'cert' ? t.certTitle : t.changedTitle}</strong>{asks.kind === 'plain' ? t.plain : asks.kind === 'cert' ? t.cert : t.changed}</p>
-    {#if asks.kind !== 'plain'}<details><summary>{t.print}</summary><p class="mono print">{asks.detail}</p></details>{/if}
+    {#if asks.kind !== 'plain'}<details><summary>{t.print}</summary><p>{t.printHow}</p><p class="mono print">{#each asks.detail.split(/(?<=:)/) as pair, i (i)}{pair}<wbr />{/each}</p></details>{/if}
     <div class="pair">
       <Button onclick={() => (failure = null)}>{m().common.cancel}</Button>
       {#if asks.kind === 'plain'}<Button onclick={() => connect({ plain: true })}>{t.plainGo}</Button>
@@ -99,10 +130,10 @@
 {:else}
   <form onsubmit={(e) => (e.preventDefault(), void connect())}>
     <div class="two">
-      <label class="field"><span>{t.address}</span><input bind:value={form.address} oninput={moved} placeholder={t.addressHint} spellcheck="false" autocomplete="off" autocapitalize="off" /></label>
-      <label class="field"><span>{t.name}</span><input bind:value={form.name} placeholder={t.nameHint} maxlength="40" autocomplete="off" /></label>
+      <label class="field"><span>{t.address}</span><input bind:value={form.address} use:typesHere={!server} oninput={moved} placeholder={t.addressHint} spellcheck="false" autocomplete="off" autocapitalize="off" /></label>
+      {#if !server}<label class="field"><span>{t.name}</span><input bind:value={form.name} placeholder={t.nameHint} maxlength="40" autocomplete="off" /></label>{/if}
       <label class="field"><span>{t.user}</span><input bind:value={form.user} spellcheck="false" autocomplete="off" autocapitalize="off" /></label>
-      <label class="field"><span>{t.password}</span><input type="password" bind:value={form.password} placeholder={server ? t.again : ''} autocomplete="off" /></label>
+      <label class="field"><span>{t.password}</span><input type="password" use:typesHere={!!server} bind:value={form.password} placeholder={server ? t.again : ''} autocomplete="off" /></label>
     </div>
     <div class="pair">
       <Button onclick={cancel}>{m().common.cancel}</Button>
@@ -170,7 +201,6 @@
     margin-right: var(--space-2);
   }
   .print {
-    overflow-wrap: anywhere;
     font-size: 13px;
   }
 </style>

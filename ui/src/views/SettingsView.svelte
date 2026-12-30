@@ -188,6 +188,10 @@
     flex-direction: column;
     gap: var(--space-3);
   }
+  /* The one that is open shows with a piece of the next. */
+  nav button {
+    scroll-margin-block: 32px;
+  }
   .group {
     display: flex;
     flex-direction: column;

@@ -23,7 +23,7 @@ export const onshape: typeof German = {
     results: (find) => `Found for "${find}"`,
     all: 'Show all',
     refresh: 'Refresh',
-    more: 'Load more',
+    more: 'Show more',
     none: 'No documents in your Onshape account yet.',
     noneFound: (find) => `No document with "${find}" in its name.`,
     studios: 'Part Studios',
@@ -64,7 +64,6 @@ export const onshape: typeof German = {
     pictures: 'Pictures',
     picturesDo: 'Load and keep',
     picturesHint: 'At most one request each. Loaded again only when something changes in Onshape.',
-    getParts: 'Fetch parts',
     away: {
       title: 'Switched off in this demo on purpose',
       why: 'A web page may not read the folders of your PC, and nobody should type passwords or keys into one. So this is only in the Windows app.',

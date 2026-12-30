@@ -305,10 +305,18 @@
   .preview .pic {
     height: 200px;
   }
+  .preview svg {
+    width: 100%;
+    height: 200px;
+  }
   .preview .pic.bent {
     height: 240px;
   }
   @media (max-height: 740px) {
+    .preview .pic,
+    .preview svg {
+      height: 170px;
+    }
     .preview .pic.bent {
       height: 170px;
     }
@@ -383,10 +391,6 @@
     margin: 0;
     font-size: 13px;
     color: var(--text-muted);
-  }
-  .preview svg {
-    width: 100%;
-    height: 200px;
   }
   dl {
     margin: 0;

@@ -14,6 +14,13 @@
   const t = $derived(m().places);
   const all = $derived(shortened<Step>([{ name: t.title, run: onstart }, ...steps]));
   const last = $derived(all[all.length - 1]!);
+  let title = $state<HTMLElement>();
+  // The tile that was tapped is gone: the keyboard goes on from here, a reader says where it is.
+  $effect(() => {
+    void steps.length;
+    void last.name;
+    if (title && (document.activeElement === document.body || !document.activeElement)) title.focus({ preventScroll: true });
+  });
 </script>
 
 <div class="head">
@@ -22,7 +29,7 @@
     {#each all.slice(0, -1) as c, i (i)}
       <button type="button" aria-label={c.gap ? t.gap(c.name) : undefined} onclick={c.run}>{c.gap ? '…' : c.name}</button><span aria-hidden="true">›</span>
     {/each}
-    <h2 title={last.name}>{last.name}</h2>
+    <h2 bind:this={title} tabindex="-1" title={last.name}>{last.name}</h2>
   </nav>
   {@render right?.()}
 </div>
@@ -79,5 +86,8 @@
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  h2:focus {
+    outline: none;
   }
 </style>

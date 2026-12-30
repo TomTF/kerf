@@ -19,6 +19,8 @@ import { take, type Fetched } from './take';
 
 const KEY = 'kerf.places';
 const RECENT = 12;
+/** After the id of a server in `nav.interface`: straight to its password. */
+export const PASSWORD = '#password';
 /** Only what takes longer shows that it is waited for. */
 export const PATIENCE = 400;
 
@@ -134,6 +136,8 @@ export class Places {
   searching = $state(false);
   /** All folders show, not only the first rows. */
   wide = $state(false);
+  /** Servers that did not take the password. */
+  refused = $state.raw<string[]>([]);
   #seen = new Map<string, Listing>();
   /** Counts the questions: the answer to one called off is not shown. */
   #asked = 0;
@@ -347,6 +351,7 @@ export class Places {
     try {
       const l = await this.#core!.list({ ftp: p.ftp, path });
       if (!this.#end(mine)) return true;
+      this.#letIn(p.ftp);
       if (path === '') {
         this.#s.home[p.id] = l.path;
         this.place = { ...p, root: l.path };
@@ -367,8 +372,13 @@ export class Places {
 
   #troubleOf(e: unknown, { name, kind, ftp, path }: { name: string; kind: Place['kind']; ftp: string | null; path: string }, what: Trouble['what']): Trouble {
     const f = failureOf(e);
+    if (f.kind === 'login' && ftp && !this.refused.includes(ftp)) this.refused = [...this.refused, ftp];
     const drive = this.drives?.find((d) => below(d.path, path));
     return { ...f, place: name, of: kind, ftp, what, ...(f.kind === 'away' ? { drive: drive?.name || path.slice(0, 2) } : {}) };
+  }
+
+  #letIn(ftp: string | null) {
+    if (ftp && this.refused.includes(ftp)) this.refused = this.refused.filter((r) => r !== ftp);
   }
 
   async everywhereSearch() {
@@ -457,18 +467,20 @@ export class Places {
       const copy = this.recent.find((r) => sameFile(r, at));
       // Not there any more is something else than out of reach: the operator decides.
       if (copy && !anew && trouble.kind !== 'gone') {
-        if (await this.openCopy(copy, troubleText(trouble))) return;
+        if (await this.openCopy(copy, trouble)) return;
       }
       this.trouble = { ...trouble, ...(copy ? { file: copy } : {}) };
     }
   }
 
-  /** The state Kerf kept; `why` its place gave nothing newer. */
-  async openCopy(r: Recent, why: string): Promise<boolean> {
+  /** The state Kerf kept; `why` its place gave nothing newer stays beside it. */
+  async openCopy(r: Recent, why: Trouble): Promise<boolean> {
     if (!this.#core) return false;
     try {
       const { opened, ...at } = r;
-      await this.#take(await this.#core.kept({ ftp: at.ftp, path: at.path }), { at, when: opened, old: why });
+      await this.#take(await this.#core.kept({ ftp: at.ftp, path: at.path }), { at, when: opened, old: troubleText(why) });
+      this.trouble = { ...why, what: 'file', file: r };
+      this.#again = () => this.#fetch(at, true, true);
       return true;
     } catch {
       return false;
@@ -509,6 +521,16 @@ export class Places {
     this.#save();
   }
 
+  /** What the folder of a file is called: the place itself where it begins. */
+  folderName(at: Source): string {
+    const dir = folderOf(at.path);
+    const is = (path: string | null) => !!path && below(path, dir)?.length === 0;
+    const p = this.placeOf(at);
+    if (p && is(p.root)) return p.name;
+    const top = p?.root === null ? this.tops.find((s) => is(s.path)) : null;
+    return top ? this.topName(top) : nameIn(dir) || at.label;
+  }
+
   /** Back from an opened file to its folder. */
   async folderOf(at: Source) {
     await this.look();
@@ -544,8 +566,19 @@ export class Places {
     if (old && old.address !== now.address) this.#leaveServer(id);
     this.#s.servers = old ? this.servers.map((s) => (s.id === id ? now : s)) : [...this.servers, now];
     if (old && old.name !== now.name) this.#s.recent = this.recent.map((r) => (r.ftp === id ? { ...r, label: now.name } : r));
+    this.#letIn(id);
     this.#save();
     return null;
+  }
+
+  /** Another name here; nothing changes at the server. */
+  rename(id: string, name: string) {
+    const to = name.trim();
+    if (!to) return;
+    this.#s.servers = this.servers.map((s) => (s.id === id ? { ...s, name: to } : s));
+    this.#s.recent = this.recent.map((r) => (r.ftp === id ? { ...r, label: to } : r));
+    if (this.place?.id === id) this.place = { ...this.place, name: to };
+    this.#save();
   }
 
   #leaveServer(id: string) {

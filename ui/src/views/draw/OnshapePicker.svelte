@@ -51,7 +51,7 @@
 <section class="places" aria-label={t.app}>
   <PlaceHead steps={[{ name: t.app, run: lists }, ...(onshape.document?.name ? [{ name: onshape.document.name, run: () => {} }] : [])]} onback={back} onstart={start}>
     {#snippet right()}
-      {#if onshape.hint && !onshape.document}<Button variant="text" disabled={onshape.busy !== null} onclick={() => (onshape.found?.find ? onshape.documents(onshape.found.find) : all())}>{t.refresh} ›</Button>{/if}
+      {#if onshape.hint && !onshape.document && !onshape.failure && (onshape.found || !onshape.busy)}<Button variant="text" onclick={() => onshape.busy === null && (onshape.found?.find ? onshape.documents(onshape.found.find) : all())}>{t.refresh} ›</Button>{/if}
     {/snippet}
   </PlaceHead>
   {#if error}<p class="draw-why">{error}</p>{/if}
@@ -62,10 +62,12 @@
   {:else if onshape.hint === undefined}
     {#if onshape.failure}<OnshapeFailure />{/if}
   {:else}
+    {#if !onshape.failure || onshape.found || onshape.document}
     <form class="find" onsubmit={(e) => (e.preventDefault(), void onshape.search(text))}>
       <div class="box"><input bind:value={text} aria-label={t.search} placeholder={t.searchHint} spellcheck="false" autocomplete="off" /></div>
       <Button type="submit" disabled={!text.trim() || onshape.busy !== null}>{t.go}</Button>
     </form>
+    {/if}
     {#if waiting}<div class="wait" role="status"><LinkState text={waiting} tone="busy" /><Button variant="text" onclick={() => onshape.stop()}>{m().common.cancel}</Button></div>
     {:else if onshape.failure}<OnshapeFailure />{/if}
 
@@ -88,7 +90,7 @@
           <p class="say">{f.find ? t.noneFound(f.find) : t.none}</p>
         {/if}
         {#if f.more}<div class="more"><Button variant="text" disabled={onshape.busy !== null} onclick={() => onshape.more()}>{onshape.busy === 'more' ? t.loading : `${t.more} ›`}</Button></div>{/if}
-      {:else if !waiting}
+      {:else if !waiting && !onshape.failure}
         <div class="more"><Button variant="text" onclick={all}>{t.documents} ›</Button></div>
       {/if}
     </div>

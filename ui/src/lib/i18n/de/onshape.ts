@@ -27,7 +27,7 @@ export const onshape = {
     results: (find: string) => `Gefunden zu „${find}“`,
     all: 'Alle zeigen',
     refresh: 'Aktualisieren',
-    more: 'Mehr laden',
+    more: 'Mehr zeigen',
     none: 'Noch keine Dokumente in deinem Onshape-Konto.',
     noneFound: (find: string) => `Kein Dokument mit „${find}“ im Namen.`,
     studios: 'Part Studios',
@@ -71,7 +71,6 @@ export const onshape = {
     pictures: 'Vorschaubilder',
     picturesDo: 'Laden und merken',
     picturesHint: 'Höchstens eine Abfrage je Bild. Neu geladen wird es erst, wenn sich in Onshape etwas ändert.',
-    getParts: 'Teile holen',
     away: {
       title: 'In dieser Demo absichtlich ausgeschaltet',
       why: 'Eine Webseite darf die Ordner deines PCs nicht lesen, und Passwörter oder Schlüssel soll niemand in eine Webseite eintippen. Deshalb gibt es das nur in der Windows-App.',

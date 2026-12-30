@@ -11,7 +11,8 @@
   import { m } from '../../lib/i18n/i18n.svelte';
   import type { Item } from '../../lib/places/backend';
   import { join, nameIn } from '../../lib/places/path';
-  import { places, troubleText } from '../../lib/places/places.svelte';
+  import { lands } from '../../lib/lands';
+  import { places } from '../../lib/places/places.svelte';
   import { day, others, size } from '../../lib/places/words';
 
   let { onwindow, error }: { /** The window of Windows to choose a file. */ onwindow: () => void; error: string | null } = $props();
@@ -49,6 +50,15 @@
   const what = (i: Item & { folder?: string }) => [i.folder ? nameIn(i.folder) : i.modified === null ? '' : day(i.modified), i.cloud ? t.cloudOnly : size(i.size)].filter(Boolean).join(' · ');
   const drives = $derived(places.tops.filter((s) => s.kind === 'stick' || s.kind === 'drive'));
   const note = (s: { kind: string; path: string; name: string }) => (s.name ? `${t.tops[s.kind === 'stick' ? 'stick' : 'drive']} ${s.path.slice(0, 2)}` : '');
+  let field = $state<HTMLInputElement>();
+  function empties() {
+    if (places.searching) places.stop();
+    places.find = '';
+    places.everywhere = null;
+    field?.focus();
+  }
+  /** Hits of this folder stand above already. */
+  const further = $derived((places.everywhere?.hits ?? []).filter((h) => h.folder !== l?.path));
   function cancel() {
     places.stop();
     if (!places.listing) places.back();
@@ -71,7 +81,7 @@
   <PlaceHead steps={places.crumbs.map((c) => ({ name: c.name, run: () => void places.go(c.start ? null : c.path) }))} onback={() => places.back()} onstart={() => places.start()}>
     {#snippet right()}
       {#if places.path === null}<Button variant="text" onclick={onwindow}>{t.byWindows} ›</Button>
-      {:else if !places.trouble}<Button variant="text" disabled={places.busy} onclick={() => places.refresh()}>{t.refresh} ›</Button>{/if}
+      {:else if !places.trouble && l}<Button variant="text" onclick={() => places.busy || places.refresh()}>{t.refresh} ›</Button>{/if}
     {/snippet}
   </PlaceHead>
   {#if error}<p class="draw-why">{error}</p>{/if}
@@ -92,7 +102,7 @@
         <div class="group"><h3>{t.keptHere}</h3></div>
         <ul>
           {#each here as r (r.path)}
-            <FileTile name={nameIn(r.path)} note={t.keptState(day(r.modified ?? r.opened, true))} onclick={() => places.openCopy(r, troubleText(places.trouble!))}>
+            <FileTile name={nameIn(r.path)} note={t.keptState(day(r.modified ?? r.opened, true))} onclick={() => places.openCopy(r, places.trouble!)}>
               {#snippet picture()}<FilePicture at={{ ftp: r.ftp, path: r.path }} item={{ name: nameIn(r.path), size: r.size, modified: r.modified, cloud: false }} kept />{/snippet}
             </FileTile>
           {/each}
@@ -110,8 +120,8 @@
   {:else}
     <div class="find">
       <div class="box">
-        <input bind:value={places.find} oninput={() => (places.everywhere = null)} aria-label={t.find} placeholder={t.find} spellcheck="false" autocomplete="off" />
-        {#if places.find}<button type="button" class="clear" aria-label={t.clear} onclick={() => ((places.find = ''), (places.everywhere = null))}><Icon name="close" size={20} /></button>{/if}
+        <input bind:this={field} bind:value={places.find} onkeydown={(e) => e.key === 'Escape' && empties()} oninput={() => (places.everywhere = null)} aria-label={t.find} placeholder={t.find} spellcheck="false" autocomplete="off" />
+        {#if places.find}<button type="button" class="clear" aria-label={t.clear} onclick={empties}><Icon name="close" size={20} /></button>{/if}
       </div>
       {#if !words.length && l.files.length > 1}
         <div class="seg" role="group" aria-label={t.sort}>
@@ -127,14 +137,14 @@
       {#if files.length}
         <div class="group"><h3>{words.length ? t.hits(files.length) : t.files}</h3></div>
         {@render tiles(files)}
-      {:else if words.length}
+      {:else if words.length && !folders.length}
         <p class="say none">{t.noHits(places.find.trim())}</p>
       {/if}
       {#if words.length}
         {#if places.everywhere}
           {@const e = places.everywhere}
-          <div class="group"><h3>{e.hits.length ? t.found(e.hits.length, searches ?? '') : t.foundNone(e.words, searches ?? '')}</h3></div>
-          {@render tiles(e.hits)}
+          <div class="group"><h3 use:lands>{further.length ? t.found(further.length, searches ?? '', files.length > 0) : t.foundNone(e.words, searches ?? '', files.length > 0)}</h3></div>
+          {@render tiles(further)}
         {:else if places.searching}
           <div class="wait" role="status"><LinkState text={t.searching(searches ?? '')} tone="busy" /><Button variant="text" onclick={() => places.stop()}>{m().common.cancel}</Button></div>
         {:else if searches}

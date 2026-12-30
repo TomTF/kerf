@@ -64,8 +64,8 @@ describe('paths', () => {
   it('a long one leaves out its middle, and the gap leads to the last folder left out', () => {
     const all = trail({ name: 'NAS', path: '/' }, '/a/b/c/d');
     expect(all.map((c) => c.path)).toEqual(['/', '/a', '/a/b', '/a/b/c', '/a/b/c/d']);
-    expect(shortened(all).map((c) => (c.gap ? `(${c.name})` : c.name))).toEqual(['NAS', '(b)', 'c', 'd']);
-    expect(shortened(all.slice(0, 4))).toHaveLength(4);
+    expect(shortened([{ name: 'Orte', path: '' }, ...all]).map((c) => (c.gap ? `(${c.name})` : c.name))).toEqual(['Orte', 'NAS', '(b)', 'c', 'd']);
+    expect(shortened(all).some((c) => c.gap)).toBe(false);
   });
 });
 
@@ -168,6 +168,7 @@ describe('opening', () => {
     const r = p.recent.find((x) => x.ftp)!;
     await p.openAgain(r);
     expect(drawing.from?.old).toBe('Werkstatt-NAS antwortet nicht.');
+    expect(p.trouble).toMatchObject({ kind: 'offline', file: { path: r.path } });
     drawing.result = null;
     await p.openAgain(r, true);
     expect(drawing.result).toBeNull();
@@ -219,6 +220,24 @@ describe('servers', () => {
     expect(p.all.find((x) => x.ftp)!.root).toBe('/zeichnungen');
     await p.connect({ ...old, address: '10.0.0.9', password: 'x' }, old.id);
     expect(p.all.find((x) => x.ftp)!.root).toBe('');
+  });
+  it('a new name needs no password; a refused one is remembered until it lets Kerf in', async () => {
+    const { p, asked, place } = await ready('ready-login');
+    await p.enter(place('ftp'));
+    expect(p.refused).toEqual(['nas']);
+    asked.length = 0;
+    p.rename('nas', ' Halle ');
+    expect([p.servers[0]!.name, p.recent.find((r) => r.ftp)!.label, asked]).toEqual(['Halle', 'Halle', []]);
+    await p.connect({ ...p.servers[0]!, password: 'x' }, 'nas');
+    expect(p.refused).toEqual([]);
+  });
+  it('the way back from a file is called as in the path', async () => {
+    const { p } = await ready();
+    const at = (path: string, place = 'pc', ftp: string | null = null) => ({ place, label: 'L', ftp, path, modified: 1, size: 1 });
+    await p.enter(p.all.find((x) => x.ftp)!);
+    expect(p.folderName(at('/zeichnungen/a.dxf', 'nas', 'nas'))).toBe('Werkstatt-NAS');
+    expect(p.folderName(at('/zeichnungen/zaun/a.dxf', 'nas', 'nas'))).toBe('zaun');
+    expect(p.folderName(at('C:\\Users\\Werkstatt\\Desktop\\a.dxf'))).toBe('Schreibtisch');
   });
   it('removed, its files leave the list, others stay', async () => {
     const { p } = await ready();

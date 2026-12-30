@@ -15,7 +15,7 @@ test('from a cloud folder to the sheet and the library, and fetched again from t
   await answer(page);
   await button(page, /^OneDrive/).click();
   await answer(page);
-  await expect(page.getByRole('heading', { name: 'Zeichnungen', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Zeichnungen', exact: true })).toBeFocused();
   await expect(page.getByText(/5 andere Dateien kann Kerf nicht öffnen \(SLDPRT, PDF\)/)).toBeVisible();
   await button(page, /^Flansch DN65\.dxf/).click();
   await answer(page);
@@ -40,7 +40,7 @@ test('the path leads back, and a search reaches all folders of a place', async (
   await expect(page.getByText('1 in diesem Ordner')).toBeVisible();
   await button(page, 'Überall in OneDrive suchen ›').click();
   await answer(page);
-  await expect(page.getByText('2 überall in OneDrive')).toBeVisible();
+  await expect(page.getByText('1 weitere in OneDrive')).toBeFocused();
   await button(page, '‹ Zurück').click();
   await expect(page.getByRole('textbox')).toHaveValue('');
   await button(page, 'Werkstatt').click();
@@ -93,6 +93,11 @@ test('a server is added: nothing is sent unencrypted without a yes', async ({ pa
   await page.getByLabel('Name in Kerf').fill('Halle');
   await page.getByLabel('Benutzer').fill('werkstatt');
   await page.getByLabel('Passwort').fill('falsch');
+  // Another row may be looked at meanwhile.
+  await button(page, /^OneDrive/).click();
+  await button(page, /^Neuer FTP-Server/).click();
+  await expect(page.getByLabel('Adresse')).toHaveValue('offen.local');
+  await page.getByLabel('Passwort').fill('falsch');
   await connect.click();
   await answer(page);
   await expect(page.getByText('Dieser Server verschlüsselt nicht.')).toBeVisible();
@@ -103,9 +108,12 @@ test('a server is added: nothing is sent unencrypted without a yes', async ({ pa
   await connect.click();
   await answer(page);
   await expect(page.getByText('Passwort gespeichert, Übertragung unverschlüsselt')).toBeVisible();
+  await button(page, 'Name in Kerf: Ändern').click();
+  await page.getByLabel('Name in Kerf').fill('Halle 2');
+  await button(page, 'Speichern').click();
   await button(page, 'Dateien öffnen').click();
   await answer(page);
-  await expect(page.getByRole('heading', { name: 'Halle' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Halle 2' })).toBeVisible();
   await expect(button(page, /^grundplatte\.dxf/)).toBeVisible();
   await view(page, 'Optionen');
   await button(page, /^Schnittstellen/).click();
@@ -124,4 +132,16 @@ test('OneDrive can be left out of the places', async ({ page }) => {
   await view(page, 'Zeichnen');
   await expect(button(page, /^Google Drive/)).toBeVisible();
   await expect(button(page, /^OneDrive/)).toHaveCount(0);
+});
+
+test('a password that is not taken leads straight to the field for a new one', async ({ page }) => {
+  await open(page, 'ready-login');
+  await answer(page);
+  await button(page, /^Werkstatt-NAS/).click();
+  await answer(page);
+  await page.setViewportSize({ width: 1024, height: 700 });
+  await button(page, 'Neues Passwort eingeben ›').click();
+  await expect(page.getByLabel('Passwort')).toBeFocused();
+  await expect(page.getByText('Passwort wird nicht angenommen')).toBeVisible();
+  await expect(button(page, /^Schnittstellen/)).toBeInViewport({ ratio: 1 });
 });

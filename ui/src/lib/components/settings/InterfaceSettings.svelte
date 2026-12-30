@@ -4,11 +4,12 @@
    * built alike: closed the name and how it stands, open its lines and "Dateien öffnen".
    */
   import { untrack, type Component } from 'svelte';
+  import { lands } from '../../lands';
   import { m } from '../../i18n/i18n.svelte';
   import { nav } from '../../nav.svelte';
   import { onshape } from '../../onshape/onshape.svelte';
   import { phone } from '../../phone/phone.svelte';
-  import { places } from '../../places/places.svelte';
+  import { PASSWORD, places } from '../../places/places.svelte';
   import { inView } from '../../when-seen';
   import Button from '../Button.svelte';
   import Icon, { type IconName } from '../Icon.svelte';
@@ -37,13 +38,17 @@
   /** The row that is open. */
   let open = $state<string | null>(null);
   let adding = $state(false);
+  /** The server whose password is wanted at once. */
+  let password = $state<string | null>(null);
   $effect(() => {
     const want = nav.interface;
     if (!want) return;
     untrack(() => {
       nav.interface = null;
-      adding = want === NEW;
-      open = want;
+      const id = want.replace(PASSWORD, '');
+      adding = id === NEW;
+      password = want.endsWith(PASSWORD) ? id : null;
+      open = id;
     });
   });
 
@@ -55,7 +60,7 @@
   const rows = $derived<Row[]>([
     ...cloud('onedrive', 'OneDrive'),
     ...cloud('google', 'Google Drive'),
-    ...places.servers.map((server): Row => ({ id: server.id, icon: 'server', name: server.name, now: ts.ftpOn, body: FtpSettings, with: { server, onclose: () => (open = null) } })),
+    ...places.servers.map((server): Row => ({ id: server.id, icon: 'server', name: server.name, now: places.refused.includes(server.id) ? ts.ftpRefused : ts.ftpOn, warns: places.refused.includes(server.id), body: FtpSettings, with: { server, password: password === server.id, onclose: () => (open = null) } })),
     ...(onshape.available ? [{ id: 'onshape', icon: 'cube' as const, name: t.app, now: onshape.refused ? t.failure[onshape.refused] : onshape.hint ? t.state.on : t.state.off, warns: onshape.refused !== null, body: OnshapeSettings }] : []),
     ...(phone.available ? [{ id: 'phone', icon: 'phone' as const, name: tp.name, now: phone.paired ? `${tp.on}, ${tp.onHint}` : tp.off, body: PhoneSettings }] : []),
     ...(adding ? [{ id: NEW, icon: 'server' as const, name: ts.newFtp, now: ts.notYet, body: FtpSettings, with: { onclose: (id: string | null) => ((adding = false), (open = id)) } }] : []),
@@ -74,7 +79,7 @@
     {#each rows as a (a.id)}
       <section class="place" use:inView={open === a.id}>
         <h3>
-          <button type="button" aria-expanded={open === a.id} onclick={() => (open = open === a.id ? null : a.id)}>
+          <button type="button" aria-expanded={open === a.id} onclick={() => ((password = null), (open = open === a.id ? null : a.id))}>
             <Icon name={a.icon} />
             <span class="what"><strong>{a.name}</strong><small class:warns={a.warns}>{a.now}</small></span>
             <Icon name={open === a.id ? 'chevron-up' : 'chevron-down'} />
@@ -83,7 +88,7 @@
         {#if open === a.id}<div class="body"><a.body {...a.with} /></div>{/if}
       </section>
     {/each}
-    {#if !adding}<div class="add"><Button variant="text" onclick={add}>+ {ts.addFtp}</Button></div>{/if}
+    {#if !adding}<div class="add" use:lands><Button variant="text" onclick={add}>+ {ts.addFtp}</Button></div>{/if}
   </div>
 {/if}
 

@@ -36,7 +36,7 @@ test('from the key to the parts on the sheet and in the library', async ({ page 
   await button(page, 'Verbinden').click();
   await answer(page);
   await expect(page.getByText('•••• 1234')).toBeVisible();
-  await button(page, 'Teile holen').click();
+  await button(page, 'Dateien öffnen').click();
   await button(page, /^Plasmatisch/).click();
   await answer(page);
   await button(page, /^Halterung/).click();
@@ -95,7 +95,7 @@ test('what goes wrong is said, and a wait can be called off', async ({ page }) =
   await button(page, /^Onshape/).click();
   await answer(page);
   await expect(page.getByText('Onshape ist nicht erreichbar. Geht das Internet?')).toBeVisible();
-  await expect(button(page, 'Nochmal versuchen ›')).toBeVisible();
+  await expect(button(page, 'Nochmal versuchen')).toBeVisible();
   await open(page, '?onshape=ready-key');
   await files(page);
   await button(page, /^Onshape/).click();
@@ -103,7 +103,7 @@ test('what goes wrong is said, and a wait can be called off', async ({ page }) =
   await button(page, 'Neuen Schlüssel eingeben ›').click();
   await expect(page.getByText('Onshape nimmt den Schlüssel nicht an.')).toBeVisible();
   await expect(page.getByLabel('Geheimer Schlüssel')).toBeVisible();
-  await expect(button(page, 'Teile holen')).toHaveCount(0);
+  await expect(button(page, 'Dateien öffnen')).toHaveCount(0);
   await open(page, '?onshape=ready-wait');
   await files(page);
   await button(page, /^Onshape/).click();

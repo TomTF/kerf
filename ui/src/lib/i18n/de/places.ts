@@ -61,8 +61,8 @@ export const places = {
     noHits: (words: string) => `Keine Datei mit „${words}“ in diesem Ordner.`,
     everywhere: (place: string) => `Überall in ${place} suchen`,
     searching: (place: string) => `Kerf sucht in ${place} …`,
-    found: (n: number, place: string) => `${n} überall in ${place}`,
-    foundNone: (words: string, place: string) => `Keine Datei mit „${words}“ in ${place}.`,
+    found: (n: number, place: string, more: boolean) => `${n} ${more ? 'weitere ' : ''}in ${place}`,
+    foundNone: (words: string, place: string, more: boolean) => `Keine ${more ? 'weitere ' : ''}Datei mit „${words}“ in ${place}.`,
     cloudOnly: 'nur in der Cloud',
     nothing: 'Hier liegt nichts, was Kerf öffnen kann.',
     opens: 'Kerf öffnet DXF, SVG und STEP.',
@@ -78,6 +78,8 @@ export const places = {
     origin: (place: string) => `Aus ${place}.`,
     originPc: 'Von diesem PC.',
     times: (changed: string | null, fetched: string) => (changed ? `Geändert ${changed}, geholt ${fetched}.` : `Geholt ${fetched}.`),
+    /** Beside the name of an open model. */
+    about: (place: string, changed: string | null) => place + (changed ? ` · geändert ${changed}` : ''),
     old: (day: string) => `Das ist der Stand ${since(day)}, den Kerf noch hatte.`,
     unchanged: (name: string) => `„${name}“ hat sich nicht geändert.`,
     keptHere: 'Von hier zuletzt geöffnet',
@@ -87,7 +89,7 @@ export const places = {
     trouble: {
       of,
       cloud: (p: string) => `${p} ist nicht erreichbar. Geht das Internet?`,
-      windows: 'Windows gibt das gerade nicht her.',
+      windows: 'Windows kann das gerade nicht öffnen.',
       folderGone: 'Diesen Ordner gibt es nicht mehr.',
       fileGone: 'Diese Datei gibt es dort nicht mehr.',
       away: (drive: string) => `${drive} ist nicht da.`,
@@ -97,12 +99,12 @@ export const places = {
       stillHas: (day: string) => `Kerf hat noch den Stand ${since(day)}.`,
       openOld: (day: string) => `Stand ${since(day)} öffnen`,
       retry: 'Nochmal versuchen',
-      check: 'Server prüfen',
+      check: 'Adresse ansehen',
       newPassword: 'Neues Passwort eingeben',
     },
 
     /** Bibliothek. */
-    note: (file: string, place: string) => `Aus „${file}“ (${place}). Neu holen öffnet die Datei, wie sie jetzt ist, in „Zeichnen“.`,
+    note: (file: string, place: string) => `Aus „${file}“ (${place}).`,
 
     /** Einstellungen › Schnittstellen. */
     set: {
@@ -120,6 +122,8 @@ export const places = {
       lookAgain: 'Nochmal suchen',
       ftp: 'FTP',
       ftpOn: 'FTP · Eingerichtet',
+      ftpRefused: 'Passwort wird nicht angenommen',
+      save: 'Speichern',
       addFtp: 'FTP-Server hinzufügen',
       newFtp: 'Neuer FTP-Server',
       notYet: 'Nicht verbunden',
@@ -150,6 +154,7 @@ export const places = {
       changedTitle: 'Der Server weist sich anders aus als bisher.',
       changed: 'Das ist normal, wenn du ihn neu eingerichtet hast. Wenn nicht, brich ab: Es könnte ein fremdes Gerät sein. Dein Passwort hat Kerf noch nicht geschickt.',
       print: 'Fingerabdruck',
+      printHow: 'Zum Vergleichen mit dem, was der Server in seinen Einstellungen anzeigt.',
       certGo: 'Ja, verbinden',
     },
   },

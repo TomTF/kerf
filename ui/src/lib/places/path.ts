@@ -35,9 +35,9 @@ export function trail(top: Crumb, path: string): Crumb[] {
   return all;
 }
 
-/** Long ones without their middle: the first, a gap that leads one folder up from what is left, the last two. */
+/** Long ones without their middle: the first and the place, a gap that leads one folder up from what is left, the last two. */
 export function shortened<T extends { name: string }>(all: T[]): (T & { gap?: true })[] {
-  if (all.length <= 4) return all;
+  if (all.length <= 5) return all;
   const n = all.length;
-  return [all[0]!, { ...all[n - 3]!, gap: true }, all[n - 2]!, all[n - 1]!];
+  return [all[0]!, all[1]!, { ...all[n - 3]!, gap: true }, all[n - 2]!, all[n - 1]!];
 }

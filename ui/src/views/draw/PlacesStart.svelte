@@ -8,6 +8,7 @@
   import PlaceTile from './PlaceTile.svelte';
   import PlaceTrouble from './PlaceTrouble.svelte';
   import { drawing } from '../../lib/cam/file.svelte';
+  import { lands } from '../../lib/lands';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { model } from '../../lib/models/parts.svelte';
   import { nav } from '../../lib/nav.svelte';
@@ -56,7 +57,7 @@
   {#if error}<p class="draw-why">{error}</p>{/if}
   <PlaceTrouble />
   <div class="lists">
-    <div class="group"><h3>{t.title}</h3><Button variant="text" onclick={add}>{t.add} ›</Button></div>
+    <div class="group"><h3 use:lands>{t.title}</h3><Button variant="text" onclick={add}>{t.add} ›</Button></div>
     <ul>
       {#each places.all as p (p.id)}<PlaceTile icon={icons[p.kind]} name={p.name} note={note(p)} onclick={() => places.enter(p)} />{/each}
       {#if onshape.hint}<PlaceTile icon="cube" name={m().onshape.app} note={onshape.refused ? m().onshape.newKeyShort : (onshape.recent[0]?.title ?? m().onshape.documents)} warns={onshape.refused !== null} onclick={() => onshape.show()} />{/if}
