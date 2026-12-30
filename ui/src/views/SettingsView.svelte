@@ -25,6 +25,8 @@
   import { machine } from '../lib/machine.svelte';
   import { nav } from '../lib/nav.svelte';
   import { onshape } from '../lib/onshape/onshape.svelte';
+  import { phone } from '../lib/phone/phone.svelte';
+  import { places } from '../lib/places/places.svelte';
   import { profiles } from '../lib/profile/profile.svelte';
   import { sourceOf, sourceTitle } from '../lib/profile/sources';
   import { profileBlock } from '../lib/profile/switch';
@@ -74,11 +76,14 @@
     return p === 'local' || p === 'other' ? a.noAddress(a.names[p]) : a.noKey(a.names[p]);
   });
   void onshape.look();
-  const onshapeNow = $derived.by(() => {
+  void places.look();
+  /** The names of what is connected; what needs a hand comes first. */
+  const placesNow = $derived.by((): { now: string; warns?: boolean } => {
     const now = m().onshape.now;
-    if (!onshape.available) return now.away;
-    if (onshape.refused) return now.refused;
-    return onshape.hint ? now.on : now.off;
+    if (!places.available) return { now: now.away };
+    if (onshape.refused) return { now: now.refused, warns: true };
+    const names = [...places.all.filter((p) => p.kind !== 'pc').map((p) => p.name), ...(onshape.hint ? [m().onshape.app] : []), ...(phone.paired ? [m().photo.phone.name] : [])];
+    return { now: names.join(', ') || m().places.set.none };
   });
   void backup.look();
   /** What is wrong stands in yellow. */
@@ -104,7 +109,7 @@
       { id: 'backup', ...backupNow },
       { id: 'theme', now: theme.choice === 'system' ? `${t.theme.names.system} · ${t.theme.names[theme.current]}` : t.theme.names[theme.choice] },
       { id: 'language', now: language().name },
-      { id: 'interfaces', now: onshapeNow },
+      { id: 'interfaces', ...placesNow },
       { id: 'assist', now: assistNow },
     ],
   ]);

@@ -45,7 +45,7 @@
       <Button variant="text" onclick={() => (removing = !removing)}>{t.remove} ›</Button>
     </div>
     {#if removing}
-      <div class="ask" role="alertdialog" aria-label={t.key}>
+      <div class="asks" role="alertdialog" aria-label={t.key}>
         <p>{t.askRemove}</p>
         <div class="pair">
           <Button onclick={() => (removing = false)}>{m().common.cancel}</Button>
@@ -59,7 +59,7 @@
       <span class="k">{t.calls}</span>
       <span class="v"><strong>{t.used(onshape.used())}</strong><small>{t.usedOf(num(FREE_CALLS))}</small></span>
     </div>
-    <div class="line pictures">
+    <div class="line wide">
       <span class="k">{t.pictures}</span>
       <SwitchRow plain label={t.picturesDo} hint={t.picturesHint} on={onshape.withPictures} onchange={(on) => (onshape.withPictures = on)} />
     </div>
@@ -121,54 +121,5 @@
     margin: 0;
     font-size: 14px;
     color: var(--text-2);
-  }
-  section.rows.rows {
-    gap: 0;
-    border-bottom: 1px solid var(--border);
-  }
-  .line {
-    display: grid;
-    grid-template-columns: 116px minmax(0, 1fr) auto;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 56px;
-    border-top: 1px solid var(--border);
-  }
-  .line.pictures {
-    grid-template-columns: 116px minmax(0, 1fr);
-  }
-  /* A text button's words end where the rows end. */
-  .line > :global(.btn) {
-    margin-right: calc(-1 * var(--space-4));
-  }
-  .k {
-    font-size: 14px;
-    color: var(--text-muted);
-  }
-  .v {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0 var(--space-3);
-    min-width: 0;
-    padding: var(--space-2) 0;
-    text-wrap: balance;
-  }
-  .ask {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-3);
-    padding-bottom: var(--space-3);
-  }
-  .ask p {
-    margin: 0;
-    font-size: 15px;
-    line-height: 1.45;
-    color: var(--text-2);
-  }
-  .pair {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 180px));
-    gap: var(--space-2);
   }
 </style>

@@ -4,6 +4,8 @@
 import { validContour, type Sketch } from '../sketch/model';
 import { onshapeBackend } from '../onshape/backend';
 import { validOrigin, type Origin } from '../onshape/link';
+import { placesBackend } from '../places/backend';
+import { validFile, type Source } from '../places/source';
 import { validBent } from '../models/bent-info';
 import type { Template, TextOptions } from './types';
 import { kept } from '../store/kept';
@@ -16,8 +18,8 @@ export type TextSource = TextOptions & { font: string | null; fontName?: string 
  * Where a drawn part came from, so it can be opened again in "Zeichnen". Entries saved before
  * this existed have none and stay as they are.
  */
-/** `dxf`: from a file, DXF, SVG or STEP (the name is from when there was only the one); `thickness` (mm, null: unknown) says the last only. */
-export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string; thickness?: number | null } | OnshapeSource;
+/** `dxf`: from a file, DXF, SVG or STEP (the name is from when there was only the one); `thickness` (mm, null: unknown) says the last only; `at`: where that file lies. */
+export type PartSource = { kind: 'sketch'; sketch: Sketch } | { kind: 'text'; text: TextSource } | { kind: 'dxf'; file?: string; thickness?: number | null; at?: Source } | OnshapeSource;
 
 /** `cut`: which face or outline of the part, or which shape of the sketch (Cut in types.ts). */
 export interface OnshapeSource {
@@ -40,9 +42,9 @@ export interface LibraryItem {
   source?: PartSource;
 }
 
-/** A template, or a sketch or text whose input was saved with it, can be opened in "Zeichnen"; a part from Onshape is fetched again, unless from a version, which never changes. */
+/** A template, or a sketch or text whose input was saved with it, can be opened in "Zeichnen"; a part from Onshape is fetched again, unless from a version, which never changes, and a file from its place. */
 export function editable(i: Pick<LibraryItem, 'template' | 'source'>): boolean {
-  return i.template.kind !== 'custom' || i.source?.kind === 'sketch' || i.source?.kind === 'text' || (i.source?.kind === 'onshape' && onshapeBackend !== null && i.source.from.at.kind === 'w');
+  return i.template.kind !== 'custom' || i.source?.kind === 'sketch' || i.source?.kind === 'text' || (i.source?.kind === 'onshape' && onshapeBackend !== null && i.source.from.at.kind === 'w') || (i.source?.kind === 'dxf' && !!i.source.at && placesBackend !== null);
 }
 
 const KEY = 'kerf.library';
@@ -120,7 +122,9 @@ export function validSource(s: unknown): PartSource | undefined {
   if (p.kind === 'sketch') return validSketch(p.sketch) ? p : undefined;
   if (p.kind === 'text') return validText(p.text) ? p : undefined;
   if (p.kind === 'onshape') return validOrigin(p.from) && typeof p.part === 'string' && typeof p.cut === 'string' && (p.thickness === null || num(p.thickness)) ? p : undefined;
-  return p.kind === 'dxf' && (p.thickness == null || num(p.thickness)) ? p : undefined;
+  if (p.kind !== 'dxf' || (p.thickness != null && !num(p.thickness))) return undefined;
+  // Without its place it is still a part from a file.
+  return p.at === undefined || validFile(p.at) ? p : { ...p, at: undefined };
 }
 
 const num = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);

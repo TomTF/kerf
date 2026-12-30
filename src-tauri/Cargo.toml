@@ -27,6 +27,7 @@ kerf-cam.workspace = true
 kerf-i18n.workspace = true
 kerf-ai.workspace = true
 kerf-onshape.workspace = true
+kerf-ftp.workspace = true
 kerf-phone.workspace = true
 # Pictures from Onshape go to the UI as data URLs.
 base64 = "0.22"

@@ -110,9 +110,9 @@ pub struct Place {
 
 /// What Windows calls a drive, and whether it is a stick.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-struct Drive {
-    name: String,
-    stick: bool,
+pub struct Drive {
+    pub name: String,
+    pub stick: bool,
 }
 
 /// Minutes the clock on the wall is ahead of UTC, as the window says.
@@ -424,7 +424,7 @@ fn cloud(dir: &Path) -> Option<&'static str> {
 /// The names of the drives, asked of Windows; without an answer they go by their letter alone.
 /// Drives in the network are left out: one that is away would hold it up.
 #[cfg(windows)]
-fn drives() -> HashMap<String, Drive> {
+pub fn drives() -> HashMap<String, Drive> {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
     const ASK: &str = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; \
@@ -442,7 +442,7 @@ fn drives() -> HashMap<String, Drive> {
         .unwrap_or_default()
 }
 #[cfg(not(windows))]
-fn drives() -> HashMap<String, Drive> {
+pub fn drives() -> HashMap<String, Drive> {
     HashMap::new()
 }
 

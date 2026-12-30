@@ -7,19 +7,27 @@
   import ModelPanel from './ModelPanel.svelte';
   import OnshapeFailure from './OnshapeFailure.svelte';
   import OnshapePicker from './OnshapePicker.svelte';
+  import FolderPicker from './FolderPicker.svelte';
+  import PlacesStart from './PlacesStart.svelte';
+  import PlaceTrouble from './PlaceTrouble.svelte';
   import DrawingView from '../../lib/components/DrawingView.svelte';
   import SpotList from '../../lib/components/SpotList.svelte';
   import { fmt, past, placedNote, showPlaced } from '../../lib/cam/draw.svelte';
   import { onTable } from '../../lib/history/on-table.svelte';
-  import { confirmSize, drawing, drawingSize, openDrawing, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
+  import { confirmSize, drawing, drawingSize, rereadDrawing, resizeDrawing, setInch, sizeAsMm, sizeIn, spotAt, takeAsMm } from '../../lib/cam/file.svelte';
   import { notice } from '../../lib/notice.svelte';
   import { contourBox } from '../../lib/cam/layout';
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
+  import type { PartSource } from '../../lib/cam/library.svelte';
   import { plate } from '../../lib/cam/plate.svelte';
-  import { isStep, modelFile, refuse } from '../../lib/models/file.svelte';
+  import { modelFile } from '../../lib/models/file.svelte';
   import { nameOf } from '../../lib/models/from';
   import { model } from '../../lib/models/parts.svelte';
   import { onshape } from '../../lib/onshape/onshape.svelte';
+  import { folderOf, nameIn } from '../../lib/places/path';
+  import { places } from '../../lib/places/places.svelte';
+  import { take, type Fetched } from '../../lib/places/take';
+  import { day, moment, size as amount } from '../../lib/places/words';
   import type { NextButton } from '../../lib/next-state';
   import { m } from '../../lib/i18n/i18n.svelte';
 
@@ -29,6 +37,7 @@
   const error = $derived(modelFile.trouble);
   const t = $derived(m().draw.file);
   const to = $derived(m().onshape);
+  const tp = $derived(m().places);
   void onshape.look();
 
   async function open(e: Event) {
@@ -36,28 +45,17 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    onshape.stop();
-    modelFile.stop();
-    modelFile.trouble = null;
-    // Read: it shows. If not, the reason does, beside what was open.
-    try {
-      refuse(file.name);
-      if (await isStep(file)) {
-        if (await modelFile.open(file)) onshape.open = false;
-        return;
-      }
-      openDrawing(file.name, await file.text());
-      if (model.from?.kind === 'file') model.leave();
-      onshape.open = model.open = false;
-    } catch (err) {
-      modelFile.trouble = err instanceof Error ? err.message : String(err);
-    }
+    places.stop();
+    places.trouble = null;
+    if (await take(file)) places.view = null;
   }
   const choose = () => fileInput?.click();
-  function toOnshape() {
-    modelFile.trouble = null;
-    onshape.show();
-  }
+  /** Back to where it was chosen: the folder, or the places. */
+  const back = (from: Fetched | null | undefined) => {
+    if (!from) return { name: tp.title, run: () => places.start() };
+    const dir = folderOf(from.at.path);
+    return { name: nameIn(dir) || from.at.label, run: () => void places.folderOf(from.at) };
+  };
   /** To the lists of Onshape from its parts. */
   function toLists() {
     onshape.stop();
@@ -137,6 +135,7 @@
     askBox?.querySelector('button')?.focus();
   }
 
+  const sourceOf = (): PartSource => ({ kind: 'dxf', file: drawing.file ?? undefined, ...(drawing.from ? { at: $state.snapshot(drawing.from.at) } : {}) });
   const add = () => onTable.start(place, past.want);
   function place() {
     const r = drawing.result;
@@ -146,7 +145,7 @@
     r.parts.forEach((p, i) => {
       if (!drawing.on[i]) return;
       wanted += drawing.count;
-      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count, 0, { kind: 'dxf', file: drawing.file ?? undefined });
+      placed += drawing.count - plate.add({ kind: 'custom', shape: p.shape }, partName(i), drawing.count, 0, sourceOf());
     });
     showPlaced(placedNote(placed, wanted), placed === wanted, onopensheet);
   }
@@ -163,9 +162,8 @@
   function pieces(): Piece[] {
     const r = drawing.result;
     if (!r) return [];
-    const file = drawing.file ?? undefined;
     return r.parts.flatMap((p, i) =>
-      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: { kind: 'dxf', file } }] : [],
+      drawing.on[i] ? [{ name: partName(i), template: { kind: 'custom', shape: $state.snapshot(p.shape) }, source: sourceOf() }] : [],
     );
   }
 
@@ -187,11 +185,25 @@
 
 <input bind:this={fileInput} type="file" accept=".dxf,.svg,.step,.stp" hidden onchange={open} />
 
+{#snippet origin(from: Fetched)}
+  {#if from.old}
+    <p class="old" role="status">{from.old} {tp.old(day(from.at.modified ?? from.when, true))}</p>
+  {/if}
+{/snippet}
+
 {#if modelFile.reading !== null}
   <div class="empty" role="status">
     <LinkState text={m().models.reading(modelFile.reading)} tone="busy" />
     <p class="aside slow">{m().models.slow}</p>
     <Button variant="text" onclick={() => modelFile.stop()}>{m().common.cancel}</Button>
+  </div>
+{:else if places.fetching && places.slow}
+  {@const f = places.fetching}
+  <div class="empty" role="status">
+    <p class="lead">{tp.fetching(f.name)}</p>
+    <div class="bar"><span style:width="{f.total ? Math.min(100, (100 * f.got) / f.total) : 0}%"></span></div>
+    <p class="draw-size">{f.total ? tp.amount(amount(f.got), amount(f.total)) : amount(f.got)}</p>
+    <Button variant="text" onclick={() => places.stop()}>{m().common.cancel}</Button>
   </div>
 {:else if model.open && onshape.origin}
   {@const from = onshape.origin}
@@ -212,18 +224,24 @@
     {/snippet}
   </ModelPanel>
 {:else if model.open}
-  <ModelPanel {onopensheet}>
+  {@const from = model.from?.kind === 'file' ? model.from.from : null}
+  {@const way = back(from)}
+  <ModelPanel onback={places.available ? way.run : undefined} backTo={way.name} {onopensheet}>
     {#snippet ways()}
-      <Button variant="text" onclick={choose}>{t.openOther} ›</Button>
-      {#if onshape.hint}<Button variant="text" onclick={toOnshape}>{to.open} ›</Button>{/if}
+      {#if !places.available}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>
+      {:else if from}<Button variant="text" onclick={() => places.openAgain(from.at, true)}>{tp.again} ›</Button>{/if}
     {/snippet}
     {#snippet trouble()}
       {#if error}<p class="draw-why">{error}</p>{/if}
+      <PlaceTrouble />
+      {#if from}{@render origin(from)}{/if}
     {/snippet}
   </ModelPanel>
 {:else if onshape.open}
-  <OnshapePicker onfile={choose} {error} />
-{:else if drawing.result && facts}
+  <OnshapePicker {error} />
+{:else if places.view === 'folder' && places.place}
+  <FolderPicker onwindow={choose} {error} />
+{:else if drawing.result && facts && places.view === null}
   <div class="draw-grid side-foot two">
     <section class="draw-preview pic" aria-label={t.drawing(drawing.file ?? '')}>
       <DrawingView result={drawing.result} on={drawing.on} label={t.drawing(drawing.file ?? '')} size={sizeText} missing={sizeMissing ? missingIn(sizeMissing) : null} />
@@ -232,19 +250,22 @@
     <div class="side">
       <div class="head">
         <h2 title={drawing.file}>{drawing.file}</h2>
-        {#if !onshape.hint}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>{/if}
+        {#if !places.available}<Button variant="text" onclick={choose}>{t.openOther} ›</Button>{/if}
       </div>
-      {#if onshape.hint}
-        <!-- Both ways to other parts. -->
+      {#if places.available}
+        {@const from = drawing.from}
         <div class="ways">
           {#if onshape.origin && onshape.mending === drawing.source}
-            <Button variant="text" onclick={toOnshape}>‹ {nameOf(model.from!)}</Button>
-            <Button variant="text" onclick={choose}>{to.otherFile} ›</Button>
+            <Button variant="text" onclick={() => onshape.show()}>‹ {nameOf(model.from!)}</Button>
           {:else}
-            <Button variant="text" onclick={choose}>{to.otherFile} ›</Button>
-            <Button variant="text" onclick={toOnshape}>{to.open} ›</Button>
+            {@const way = back(from)}
+            <Button variant="text" onclick={way.run}>‹ {way.name}</Button>
+            {#if from}<Button variant="text" onclick={() => places.openAgain(from.at, true)}>{tp.again} ›</Button>{/if}
           {/if}
         </div>
+        <PlaceTrouble />
+        {#if from?.old}{@render origin(from)}
+        {:else if from}<p class="times">{from.at.place === 'pc' && from.at.label === tp.pc ? tp.originPc : tp.origin(from.at.label)}<br />{tp.times(from.at.modified === null ? null : moment(from.at.modified), moment(from.when))}</p>{/if}
       {/if}
       {#if error}<p class="draw-why">{error}</p>{/if}
 
@@ -343,17 +364,15 @@
       </div>
     </div>
   </div>
+{:else if places.available}
+  <PlacesStart {error} />
 {:else}
   <div class="empty">
     <p class="lead">{t.lead}</p>
     <p class="draw-size">{t.about}</p>
     <span class="gap" aria-hidden="true"></span>
-    <div class="start" class:both={onshape.available}>
-      <Button variant="primary" size="l" disabled={!plate.ready} onclick={choose}>{t.open}</Button>
-      {#if onshape.available}<Button size="l" disabled={!plate.ready} onclick={toOnshape}>{to.open}</Button>{/if}
-    </div>
-    {#if error}<p class="draw-why">{error}</p>{/if}
-    {#if !error}<p class="aside">{t.program}{#if !onshape.available}<br />{to.inApp}{/if}</p>{/if}
+    <Button variant="primary" size="l" disabled={!plate.ready} onclick={choose}>{t.open}</Button>
+    {#if error}<p class="draw-why">{error}</p>{:else}<p class="aside">{t.program}<br />{tp.inApp}</p>{/if}
   </div>
 {/if}
 
@@ -383,11 +402,29 @@
   .gap {
     height: var(--space-2);
   }
-  /* Two ways to begin, equally wide. */
-  .start.both {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(200px, 1fr));
-    gap: var(--space-3);
+  .bar {
+    width: 320px;
+    max-width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--track-off);
+    overflow: hidden;
+  }
+  .bar span {
+    display: block;
+    height: 100%;
+    background: var(--accent);
+    transition: width 150ms linear;
+  }
+  .old,
+  .times {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.45;
+    color: var(--text-2);
+  }
+  .old {
+    color: var(--warn);
   }
   .ways {
     display: flex;

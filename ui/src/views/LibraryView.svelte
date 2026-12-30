@@ -11,6 +11,7 @@
   import { shapeView } from '../lib/cam/layout';
   import { editable, library, type LibraryItem, type PartSource } from '../lib/cam/library.svelte';
   import { plate } from '../lib/cam/plate.svelte';
+  import { nameIn } from '../lib/places/path';
   import { sameSheet } from '../lib/models/names';
   import { cam } from '../lib/cam/wasm';
   import { editItem, fmt, placedNote, replacesWork, showPlaced } from '../lib/cam/draw.svelte';
@@ -221,12 +222,12 @@
         </ConfirmBox>
       {:else}
         <div class="pair">
-          <Button disabled={!editable(sel)} onclick={edit}>{sel.source?.kind === 'onshape' ? m().onshape.fetch : t.edit}</Button>
+          <Button disabled={!editable(sel)} onclick={edit}>{sel.source?.kind === 'onshape' || (sel.source?.kind === 'dxf' && editable(sel)) ? m().onshape.fetch : t.edit}</Button>
           <Button onclick={remove}>{t.remove}</Button>
         </div>
       {/if}
       {#if sel.source?.kind === 'dxf'}
-        <p class="muted">{t.dxfNote(sel.source.file)}</p>
+        <p class="muted">{sel.source.at && editable(sel) ? m().places.note(nameIn(sel.source.at.path), sel.source.at.label) : t.dxfNote(sel.source.file)}</p>
       {:else if sel.source?.kind === 'onshape'}
         <p class="muted">{(editable(sel) ? m().onshape.note : sel.source.from.at.kind === 'w' ? m().onshape.noteAway : m().onshape.noteVersion)(sel.source.from.title || sel.source.from.name)}</p>
       {:else if !editable(sel)}

@@ -5,6 +5,7 @@ import { draw } from './draw';
 import { assist } from './assist';
 import { models } from './models';
 import { onshape } from './onshape';
+import { places } from './places';
 import { photo } from './photo';
 import { history } from './history';
 import { backup } from './backup';
@@ -22,6 +23,7 @@ export const de = {
   ...assist,
   ...models,
   ...onshape,
+  ...places,
   ...photo,
   ...history,
   ...backup,
@@ -77,7 +79,7 @@ export const de = {
       theme: { title: 'Darstellung', text: 'Die Farben der App auf diesem Gerät. Gilt sofort, auch während ein Job läuft.' },
       language: { title: 'Sprache', text: 'Gilt sofort, auch für die Kommentare im G-Code.' },
       assist: { title: 'KI-Unterstützung', text: 'Zeichnet Vorschläge aus deiner Beschreibung. Fährt nie die Maschine.' },
-      interfaces: { title: 'Schnittstellen', text: 'Woher Kerf Teile und Fotos holt: Onshape, Handy.' },
+      interfaces: { title: 'Schnittstellen', text: 'Orte, von denen Kerf Teile und Fotos holt.' },
     },
     /** In the list, for a THC or a laser crosshair the machine has not. */
     none: 'Nicht vorhanden',

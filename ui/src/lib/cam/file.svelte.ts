@@ -4,9 +4,11 @@
  * without a unit is taken as mm, and can be switched to inches.
  */
 import { CamError, cam } from './wasm';
+import { sameFile } from '../places/source';
 import { boxOf, contourBox } from './layout';
 import type { DrawingRest, Import, Spot, SpotChoice } from './types';
 import { locale, m, type Lang } from '../i18n/i18n.svelte';
+import type { Fetched } from '../places/take';
 
 /** The size of an SVG: stated by the file, not stated (to be checked), or settled by the operator. */
 export type SizeState = 'stated' | 'ask' | 'set';
@@ -33,14 +35,21 @@ export const drawing = $state<{
   /** The spot seen close up, and the ones "Nächste Stelle" goes through. */
   at: number | null;
   tour: number[];
-}>({ file: null, source: null, lang: null, result: null, inch: null, svg: null, on: [], count: 1, choice: { repair: [], leave: [] }, at: null, tour: [] });
+  /** Its place; null of one chosen in the window of the system, or of a sketch. */
+  from: Fetched | null;
+}>({ file: null, source: null, lang: null, result: null, inch: null, svg: null, on: [], count: 1, choice: { repair: [], leave: [] }, at: null, tour: [], from: null });
 
 const isSvg = (name: string, text: string) => /\.svg$/i.test(name) || /^\s*(<\?xml|<!--|<!DOCTYPE svg|<svg)/i.test(text);
 
 /** Opens a drawing; throws with the reason if it cannot be read, and what was open stays. */
-export function openDrawing(name: string, text: string) {
+export function openDrawing(name: string, text: string, from: Fetched | null = null) {
   if (/\.(nc|gcode|gc|ngc|tap|cnc)$/i.test(name)) throw new CamError(m().draw.file.isProgram);
   const base = name.replace(/\.(dxf|svg)$/i, '');
+  // Fetched again and still the same: repairs and ticks stay.
+  if (from && drawing.from && drawing.source === text && drawing.file === base && sameFile(from.at, drawing.from.at)) {
+    drawing.from = from;
+    return;
+  }
   if (isSvg(name, text)) {
     const r = cam.svg(text, 1);
     drawing.svg = { scale: 1, size: r.sized ? 'stated' : 'ask', mmScale: r.mmScale };
@@ -54,6 +63,7 @@ export function openDrawing(name: string, text: string) {
   }
   drawing.file = base;
   drawing.source = text;
+  drawing.from = from;
   drawing.lang = locale.lang;
   drawing.on = drawing.result.parts.map(() => true);
   drawing.count = 1;

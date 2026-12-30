@@ -93,6 +93,7 @@ test('without a network there is no code; a paired phone can be uncoupled', asyn
   await expect(page.getByText('Dein Handy ist schon gekoppelt')).toBeVisible();
   await view(page, 'Optionen');
   await button(page, /^Schnittstellen/).click();
+  await button(page, /^Handy/).click();
   await button(page, 'Entkoppeln ›').click();
   await button(page, 'Entkoppeln').click();
   await expect(page.getByText('Gekoppelt', { exact: true })).toBeHidden();

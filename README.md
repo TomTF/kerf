@@ -54,6 +54,7 @@ This AI support is in the Windows app only, not in the browser demo: nobody shou
 - **Draw roughly with a finger**: strokes become lines, arcs, circles, rectangles and slots, then Kerf asks for the sizes one after the other. Corners, mirroring, screw holes, trimming and moving an outline are a tap away.
 - **3D models** as STEP files, from any CAD program: Fusion, SolidWorks, Inventor, FreeCAD and others. Flat parts come with their thickness. Of any other part you choose faces to cut, or its outline.
 - **Bent sheet laid flat:** Kerf unfolds a bent part from its 3D model, also one drawn with sharp corners, with bend lines, the distances for the press brake and notches at the edge. A test strip shows how your sheet really bends, and Kerf keeps the K factor.
+- **Files from anywhere** (Windows app): this PC, USB sticks, OneDrive, Google Drive and FTP servers, all browsed the same way with pictures of the drawings. OneDrive and Google Drive need no sign-in, Kerf reads the folder their Windows program keeps. If a server is off, the files opened last are still there. Kerf only reads.
 - **Onshape** (Windows app): with your own API key, pick a document by its picture and fetch parts and sketches without a file. Sheet metal comes as its flat pattern.
 - **Cut:** arrange parts on the sheet, with lead-ins, kerf compensation and a cut table.
 - **Machine:** preview the job, set up step by step, cut, and resume after a stop.

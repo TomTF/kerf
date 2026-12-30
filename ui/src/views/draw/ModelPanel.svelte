@@ -30,6 +30,8 @@
   interface Props {
     /** The way back to where it was chosen from. */
     onback?: () => void;
+    /** Where that is, if it has a name. */
+    backTo?: string;
     /** At the right of the name: other ways on. */
     ways: Snippet;
     /** What went wrong. */
@@ -42,7 +44,7 @@
     onrepair?: (item: Item) => void;
     onopensheet: () => void;
   }
-  let { onback, ways, trouble, onturn, waiting = null, onrepair, onopensheet }: Props = $props();
+  let { onback, backTo, ways, trouble, onturn, waiting = null, onrepair, onopensheet }: Props = $props();
 
   const t = $derived(m().models);
   const studio = model;
@@ -138,7 +140,7 @@
 {:else}
   <section class="studio" aria-label={name}>
     <div class="head">
-      {#if onback}<Button variant="text" onclick={onback}>‹ {t.back}</Button>{/if}
+      {#if onback}<Button variant="text" onclick={onback}>‹ {backTo ?? t.back}</Button>{/if}
       <h2 title={name}>{name}{#if !onturn && studio.pieces}<span class="sum beside">{t.ticked(studio.pieces)}</span>{/if}</h2>
       {@render ways()}
     </div>

@@ -40,6 +40,9 @@ export function corner(n?: V3 | null): Eye {
   return { round: Math.atan2(x, -y), up: Math.atan2(z, Math.hypot(x, y)) };
 }
 
+/** How far its corners are from its middle (mm). */
+export const reachOf = (mesh: PartMesh): number => solidOf(mesh).reach;
+
 const told = new WeakMap<PartMesh, Eye>();
 /** From that corner from which most of the part's faces show: a leg of a bent sheet may hide the rest. */
 export function telling(mesh: PartMesh): Eye {
