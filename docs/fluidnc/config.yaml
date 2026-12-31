@@ -132,8 +132,11 @@ PlasmaSpindle:
 # gpio.4, red 2-pin plug (5 V output; series resistor R16 of the THC is sized for 5 V):
 #   THC X3.1 EN+  -> gpio.4
 #   THC X3.2 EN-  -> Gnd of the same plug
+# gpio.12, screw terminal FET1 (switches to GND): cross line laser, M62 P1 = on, M63 P1 = off
+#   Laser + -> 5V of the Motor2 plug, laser - -> FET1. Boot strapping pin: see that the Corgi still starts with it
 user_outputs:
   digital0_pin: gpio.4
+  digital1_pin: gpio.12
 probe:
   # Inputs - gpio.35
   # Switch of the floating head (normally open)
