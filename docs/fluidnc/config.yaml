@@ -133,8 +133,9 @@ PlasmaSpindle:
 #   THC X3.1 EN+  -> gpio.4
 #   THC X3.2 EN-  -> Gnd of the same plug
 # gpio.12, screw terminal FET1 (switches to GND): cross line laser, M62 P1 = on, M63 P1 = off
-#   Laser + -> 5V of the Motor2 plug, laser - -> FET1. Boot strapping pin: see that the Corgi still starts with it
+#   Laser + -> Vcc of the gpio.32 plug (jumper SW_Vcc at 5 V), laser - -> FET1. Boot strapping pin: see that the Corgi still starts with it
 user_outputs:
+  # The THC first: the firmware tests go by that
   digital0_pin: gpio.4
   digital1_pin: gpio.12
 probe:
