@@ -103,6 +103,9 @@ axes:
         direction_pin: i2so.20
         disable_pin: i2so.23
       hard_limits: false
+      # Inputs - gpio.32, limit switch at the top (normally closed)
+      limit_pos_pin: gpio.32
+      pulloff_mm: 3
     homing:
       cycle: 1
       positive_direction: true
@@ -121,19 +124,22 @@ PlasmaSpindle:
   s0_with_disable: false
   disable_with_s0: false
   arc_wait_ms: 3000
-  # Inputs - gpio.32
-  arc_ok_pin: gpio.32:low
+  # Inputs - gpio.33
+  arc_ok_pin: gpio.33:low
   # 5V Outputs - gpio.13
   enable_pin: gpio.13
 # THC enable to the ESP32 THC (post processor V1.0.49): M62 P0 = THC on, M63 P0 = THC off (hold height)
-# gpio.4 = MOSFET output (Elecrow original: "mist"), switches to GND:
-#   THC X3.1 EN+  -> +5 V of the Corgi   (NOT 24 V: series resistor R16 is sized for 5 V)
-#   THC X3.2 EN-  -> MOSFET output gpio.4
+# gpio.4, red 2-pin plug (5 V output; series resistor R16 of the THC is sized for 5 V):
+#   THC X3.1 EN+  -> gpio.4
+#   THC X3.2 EN-  -> Gnd of the same plug
 user_outputs:
   digital0_pin: gpio.4
 probe:
   # Inputs - gpio.35
+  # Switch of the floating head (normally open)
   pin: gpio.35:low
+  # Ohmic contact; gpio.2 is the only input that needs :pu
+  toolsetter_pin: gpio.2:low:pu
   check_mode_start: false
   hard_stop: false
   probe_hard_limit: false
