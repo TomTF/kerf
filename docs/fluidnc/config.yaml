@@ -138,6 +138,10 @@ user_outputs:
   # The THC first: the firmware tests go by that
   digital0_pin: gpio.4
   digital1_pin: gpio.12
+control:
+  # Inputs - gpio.26, hold button (normally closed): pressed or a broken wire = hold
+  # Without the button bridge signal and Gnd of the plug, or the controller stays in hold
+  feed_hold_pin: gpio.26
 probe:
   # Inputs - gpio.35
   # Switch of the floating head (normally open)
