@@ -27,10 +27,17 @@ export function whenSeen(node: Element, then: () => void) {
 
 /** Scrolls the element into view as soon as `wanted`. */
 export function inView(node: Element, wanted: boolean) {
-  const go = (now: boolean) => {
+  let now = wanted;
+  const go = () => {
     if (now) node.scrollIntoView?.({ block: 'nearest' });
   };
-  // Once all of its neighbours are there.
-  const first = requestAnimationFrame(() => go(wanted));
-  return { update: go, destroy: () => cancelAnimationFrame(first) };
+  // Once all of its neighbours are there; by then another one may be wanted.
+  const first = requestAnimationFrame(go);
+  return {
+    update(next: boolean) {
+      now = next;
+      go();
+    },
+    destroy: () => cancelAnimationFrame(first),
+  };
 }

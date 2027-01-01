@@ -1,5 +1,5 @@
 <script lang="ts">
-  /** "Onshape" in the web demo: why it is not there, and where it is. */
+  /** The places in the web demo: why they are not there, and where they are. */
   import { m } from '../../i18n/i18n.svelte';
 
   const t = $derived(m().onshape.away);

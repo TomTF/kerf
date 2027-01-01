@@ -31,6 +31,7 @@ import { draw } from './draw';
 import { assist } from './assist';
 import { models } from './models';
 import { onshape } from './onshape';
+import { places } from './places';
 import { photo } from './photo';
 import { history } from './history';
 import { backup } from './backup';
@@ -43,6 +44,7 @@ export const en: Messages = {
   ...assist,
   ...models,
   ...onshape,
+  ...places,
   ...photo,
   ...history,
   ...backup,
@@ -89,7 +91,7 @@ export const en: Messages = {
       theme: { title: 'Appearance', text: 'The colours of the app on this device. Holds at once, also while a job runs.' },
       language: { title: 'Language', text: 'Holds at once, also for the comments in the G-code.' },
       assist: { title: 'AI support', text: 'Draws proposals from your description. Never moves the machine.' },
-      interfaces: { title: 'Interfaces', text: 'Where Kerf gets parts and photos from: Onshape, phone.' },
+      interfaces: { title: 'Interfaces', text: 'Places Kerf gets parts and photos from.' },
     },
     none: 'Not fitted',
     noOffset: 'Offset missing',

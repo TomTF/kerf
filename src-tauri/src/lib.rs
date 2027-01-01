@@ -3,7 +3,8 @@
 //! The UI talks to the machine only through these commands and the `machine://event` event.
 //! Machine events (status reports, `ok`/`error`, alarms, disconnects) are forwarded unchanged.
 //! The services behind "KI-Unterstützung" are asked in `ai.rs`, never without the operator's tap.
-//! Parts from Onshape are fetched in `onshape.rs`, each time the operator asks for some.
+//! Parts from Onshape are fetched in `onshape.rs`, each time the operator asks for some; folders of
+//! this computer, of the clouds on it and of FTP servers are read in `places.rs`.
 //! A page for the phone is served in the own network by `phone.rs`, for photos and words only.
 //! What the operator made lies in files (`store.rs`), with a second copy elsewhere (`backup.rs`).
 //! `dictate.rs` opens the voice typing of Windows for a text field.
@@ -18,6 +19,7 @@ mod kept;
 mod machine;
 mod onshape;
 mod phone;
+mod places;
 mod store;
 mod thc;
 
@@ -28,9 +30,13 @@ fn set_language(lang: kerf_i18n::Lang) {
 }
 
 pub fn run() {
+    let quiet = "suppaftp=info".parse().unwrap_or_default();
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "info".into())
+                // At its finest it writes down what is said to a server, the password too.
+                .add_directive(quiet),
         )
         .init();
 
@@ -39,6 +45,7 @@ pub fn run() {
         .manage(thc::ThcState::default())
         .manage(ai::AiState::default())
         .manage(phone::PhoneState::default())
+        .manage(places::PlacesState::default())
         .invoke_handler(tauri::generate_handler![
             machine::machine_connect,
             machine::machine_disconnect,
@@ -66,6 +73,16 @@ pub fn run() {
             onshape::onshape_studio,
             onshape::onshape_sketches,
             onshape::onshape_picture,
+            places::place_spots,
+            places::place_drives,
+            places::place_list,
+            places::place_find,
+            places::place_read,
+            places::place_stop,
+            places::place_kept,
+            places::place_picture,
+            places::ftp_connect,
+            places::ftp_forget,
             phone::phone_link,
             phone::phone_resume,
             phone::phone_hide,

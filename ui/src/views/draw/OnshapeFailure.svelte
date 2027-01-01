@@ -1,7 +1,7 @@
 <script lang="ts">
   /** Why Onshape gave nothing, and what helps: another try, the key, or a file instead. */
   import Button from '../../lib/components/Button.svelte';
-  import LinkState from '../../lib/components/LinkState.svelte';
+  import TroubleLine from './TroubleLine.svelte';
   import { m } from '../../lib/i18n/i18n.svelte';
   import { nav } from '../../lib/nav.svelte';
   import { failureText, onshape } from '../../lib/onshape/onshape.svelte';
@@ -12,40 +12,13 @@
 </script>
 
 {#if f}
-  <div class="failure" role="status">
-    <LinkState text={failureText(f)} tone="lost" />
+  <TroubleLine text={failureText(f)} hint={f.kind === 'server' ? f.detail : ''}>
     {#if f.kind === 'key' || f.kind === 'access'}
-      <Button variant="text" onclick={() => (nav.settings = 'interfaces')}>{t.newKey} ›</Button>
+      <Button variant="text" onclick={() => ((nav.interface = 'onshape'), (nav.settings = 'interfaces'))}>{t.newKey} ›</Button>
     {:else if f.kind === 'limit'}
       {#if onfile}<Button variant="text" onclick={onfile}>{m().draw.file.open} ›</Button>{/if}
     {:else if f.kind !== 'gone'}
-      <Button variant="text" onclick={() => onshape.retry()}>{t.retry} ›</Button>
+      <Button onclick={() => onshape.retry()}>{t.retry}</Button>
     {/if}
-  </div>
-  {#if f.kind === 'server' && f.detail}<p>{f.detail}</p>{/if}
+  </TroubleLine>
 {/if}
-
-<style>
-  .failure {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0 var(--space-4);
-    min-height: var(--touch);
-    line-height: 1.4;
-  }
-  .failure > :global(.state) {
-    flex: 1 1 260px;
-  }
-  .failure > :global(.btn) {
-    flex: none;
-    padding: 0;
-  }
-  p {
-    margin: 0;
-    font-size: 13px;
-    color: var(--text-muted);
-    overflow-wrap: anywhere;
-  }
-</style>

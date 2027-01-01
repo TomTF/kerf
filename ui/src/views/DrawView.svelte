@@ -1,6 +1,7 @@
 <script lang="ts">
   /** "Zeichnen": a part from a template, a free sketch, text, or a file (DXF, SVG). */
   import './draw/draw.css';
+  import './draw/places.css';
   import { draw, past, type DrawMode } from '../lib/cam/draw.svelte';
   import PastNote from './history/PastNote.svelte';
   import FilePanel from './draw/FilePanel.svelte';

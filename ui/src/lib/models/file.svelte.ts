@@ -6,6 +6,7 @@ import { plate } from '../cam/plate.svelte';
 import type { StudioPart } from '../cam/types';
 import { CamError, readStep } from '../cam/wasm';
 import { locale, m } from '../i18n/i18n.svelte';
+import type { Fetched } from '../places/take';
 import { model, type ModelParts } from './parts.svelte';
 
 const STEP = /\.(step|stp|p21)$/i;
@@ -73,7 +74,7 @@ export class ModelFile {
   }
 
   /** Opens it; false if that was called off. Throws with the reason if it cannot be read, and what was open stays. */
-  async open(file: File): Promise<boolean> {
+  async open(file: File, from: Fetched | null = null): Promise<boolean> {
     this.stop();
     const off = (this.#off = new AbortController());
     const name = file.name.replace(STEP, '');
@@ -81,7 +82,7 @@ export class ModelFile {
     try {
       const parts = await this.#read(file, name, off.signal);
       if (off.signal.aborted) return false;
-      this.#parts.present({ kind: 'file', name, file: file.name }, { parts }, plate.thickness);
+      this.#parts.present({ kind: 'file', name, file: file.name, ...(from ? { from } : {}) }, { parts }, plate.thickness);
       return true;
     } catch (e) {
       if (off.signal.aborted) return false;

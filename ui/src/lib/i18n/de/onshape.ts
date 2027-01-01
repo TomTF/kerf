@@ -17,20 +17,17 @@ export const onshape = {
   onshape: {
     failure,
     /** Zeichnen › Datei. */
-    open: 'Aus Onshape',
-    title: 'Teile aus Onshape',
-    otherFile: 'Andere Datei',
     again: 'Neu holen',
-    back: 'Zurück',
     search: 'Name oder Link',
     searchHint: 'Dokument suchen oder Link einfügen',
     go: 'Suchen',
-    recent: 'Zuletzt geholt',
     documents: 'Deine Dokumente',
+    /** On the tile of the place. */
+    newKeyShort: 'Neuer Schlüssel nötig',
     results: (find: string) => `Gefunden zu „${find}“`,
     all: 'Alle zeigen',
     refresh: 'Aktualisieren',
-    more: 'Mehr laden',
+    more: 'Mehr zeigen',
     none: 'Noch keine Dokumente in deinem Onshape-Konto.',
     noneFound: (find: string) => `Kein Dokument mit „${find}“ im Namen.`,
     studios: 'Part Studios',
@@ -43,8 +40,6 @@ export const onshape = {
     toSetUp: 'Einrichten',
     newKey: 'Neuen Schlüssel eingeben',
     retry: 'Nochmal versuchen',
-    /** Web demo, below "Datei öffnen". */
-    inApp: 'Teile aus Onshape holt die Windows-App.',
 
     /** Bibliothek. */
     fetch: 'Neu holen',
@@ -54,7 +49,7 @@ export const onshape = {
 
     /** Einstellungen › Schnittstellen. */
     app: 'Onshape',
-    now: { away: 'In der Demo absichtlich aus', off: 'Nichts verbunden', refused: 'Onshape lehnt den Schlüssel ab', on: 'Onshape verbunden' },
+    now: { away: 'In der Demo absichtlich aus', refused: 'Onshape lehnt den Schlüssel ab' },
     state: { off: 'Nicht verbunden', on: 'Verbunden' },
     how: 'So bekommst du einen Schlüssel',
     steps: [
@@ -76,11 +71,10 @@ export const onshape = {
     pictures: 'Vorschaubilder',
     picturesDo: 'Laden und merken',
     picturesHint: 'Höchstens eine Abfrage je Bild. Neu geladen wird es erst, wenn sich in Onshape etwas ändert.',
-    getParts: 'Teile holen',
     away: {
       title: 'In dieser Demo absichtlich ausgeschaltet',
-      why: 'Für Onshape braucht Kerf einen Schlüssel aus deinem Konto. So einen Schlüssel soll niemand in eine Webseite eintippen, deshalb gibt es das nur in der Windows-App.',
-      what: 'Dort wählst du ein Dokument, und Kerf holt daraus Teile und Skizzen.',
+      why: 'Eine Webseite darf die Ordner deines PCs nicht lesen, und Passwörter oder Schlüssel soll niemand in eine Webseite eintippen. Deshalb gibt es das nur in der Windows-App.',
+      what: 'Dort öffnest du Zeichnungen und Modelle direkt aus OneDrive, Google Drive, Onshape und von FTP-Servern.',
       app: 'App herunterladen',
     },
   },

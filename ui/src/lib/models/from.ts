@@ -2,8 +2,9 @@
 import type { PartSource } from '../cam/library.svelte';
 import type { Cut } from '../cam/types';
 import { called, samePlace, type Origin } from '../onshape/link';
+import type { Fetched } from '../places/take';
 
-export type From = { kind: 'onshape'; origin: Origin } | { kind: 'file'; /** Without its ending. */ name: string; file: string };
+export type From = { kind: 'onshape'; origin: Origin } | { kind: 'file'; /** Without its ending. */ name: string; file: string; /** Its place; not known of one chosen in the window of Windows. */ from?: Fetched | null };
 
 /** What the operator calls it. */
 export const nameOf = (f: From): string => (f.kind === 'file' ? f.name : called(f.origin));
@@ -14,5 +15,5 @@ export const sameModel = (a: From, b: From): boolean => a.kind === 'onshape' && 
 /** For the library: what a part cut of it came from. `part`: the id of the Item. */
 export const sourceOf = (f: From, part: string, cut: Cut): PartSource =>
   f.kind === 'file'
-    ? { kind: 'dxf', file: f.file, ...(cut.key.startsWith('view:') ? {} : { thickness: cut.thickness }) }
+    ? { kind: 'dxf', file: f.file, ...(f.from ? { at: f.from.at } : {}), ...(cut.key.startsWith('view:') ? {} : { thickness: cut.thickness }) }
     : { kind: 'onshape', from: f.origin, part, cut: cut.key, thickness: cut.thickness };

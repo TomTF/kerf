@@ -107,6 +107,16 @@ describe('library round trip', () => {
     expect(JSON.parse(stored.get('kerf.library')!)[0]).not.toHaveProperty('source');
   });
 
+  it('keeps where the file of a part lies, and drops only that when it is damaged', async () => {
+    const at = { place: 'nas', label: 'NAS', ftp: 'nas', path: '/a/lasche.dxf', modified: 5, size: 9 };
+    const part = (name: string, at: unknown) => ({ name, template: { kind: 'custom', shape }, saved: '', source: { kind: 'dxf', file: name, at } });
+    stored.set('kerf.library', JSON.stringify([part('Gut', at), part('Kaputt', { path: 3 })]));
+    const [good, bad] = (await load()).library.items;
+    expect(good!.source).toEqual({ kind: 'dxf', file: 'Gut', at });
+    expect(bad!.source).toMatchObject({ kind: 'dxf', file: 'Kaputt' });
+    expect((bad!.source as { at?: unknown }).at).toBeUndefined();
+  });
+
   it('drops a damaged source but keeps the part', async () => {
     const bad = [
       { kind: 'sketch', sketch: { pts: 3 } },

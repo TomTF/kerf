@@ -16,7 +16,7 @@ test('the web demo has no field for a key and no way there', async ({ page }) =>
   await page.goto('https://demo.test/?onshape=ready');
   await files(page);
   await expect(button(page, 'Datei öffnen')).toBeVisible();
-  await expect(button(page, /Onshape/)).toHaveCount(0);
+  await expect(button(page, /Onshape|OneDrive|Ort hinzufügen/)).toHaveCount(0);
   await view(page, 'Optionen');
   await button(page, /^Schnittstellen/).click();
   await expect(page.getByText('In dieser Demo absichtlich ausgeschaltet')).toBeVisible();
@@ -26,8 +26,8 @@ test('the web demo has no field for a key and no way there', async ({ page }) =>
 test('from the key to the parts on the sheet and in the library', async ({ page }) => {
   await open(page, '?onshape=none');
   await files(page);
-  await button(page, 'Aus Onshape').click();
-  await button(page, 'Einrichten').click();
+  await button(page, 'Ort hinzufügen ›').click();
+  await button(page, /^Onshape/).click();
   await page.getByLabel('API-Schlüssel').fill('abcdefgh1234');
   await page.getByLabel('Geheimer Schlüssel').fill('falsch');
   await button(page, 'Verbinden').click();
@@ -36,7 +36,7 @@ test('from the key to the parts on the sheet and in the library', async ({ page 
   await button(page, 'Verbinden').click();
   await answer(page);
   await expect(page.getByText('•••• 1234')).toBeVisible();
-  await button(page, 'Teile holen').click();
+  await button(page, 'Dateien öffnen').click();
   await button(page, /^Plasmatisch/).click();
   await answer(page);
   await button(page, /^Halterung/).click();
@@ -83,6 +83,7 @@ test('from the key to the parts on the sheet and in the library', async ({ page 
   // The key can go again.
   await view(page, 'Optionen');
   await button(page, /^Schnittstellen/).click();
+  await button(page, /^Onshape/).click();
   await button(page, 'Entfernen ›').click();
   await button(page, 'Entfernen').click();
   await expect(page.getByLabel('Geheimer Schlüssel')).toBeVisible();
@@ -91,21 +92,21 @@ test('from the key to the parts on the sheet and in the library', async ({ page 
 test('what goes wrong is said, and a wait can be called off', async ({ page }) => {
   await open(page, '?onshape=ready-offline');
   await files(page);
-  await button(page, 'Aus Onshape').click();
+  await button(page, /^Onshape/).click();
   await answer(page);
   await expect(page.getByText('Onshape ist nicht erreichbar. Geht das Internet?')).toBeVisible();
-  await expect(button(page, 'Nochmal versuchen ›')).toBeVisible();
+  await expect(button(page, 'Nochmal versuchen')).toBeVisible();
   await open(page, '?onshape=ready-key');
   await files(page);
-  await button(page, 'Aus Onshape').click();
+  await button(page, /^Onshape/).click();
   await answer(page);
   await button(page, 'Neuen Schlüssel eingeben ›').click();
   await expect(page.getByText('Onshape nimmt den Schlüssel nicht an.')).toBeVisible();
   await expect(page.getByLabel('Geheimer Schlüssel')).toBeVisible();
-  await expect(button(page, 'Teile holen')).toHaveCount(0);
+  await expect(button(page, 'Dateien öffnen')).toHaveCount(0);
   await open(page, '?onshape=ready-wait');
   await files(page);
-  await button(page, 'Aus Onshape').click();
+  await button(page, /^Onshape/).click();
   await expect(page.getByText('Onshape wird gefragt …')).toBeVisible();
   await page.getByRole('status').getByRole('button', { name: 'Abbrechen' }).click();
   await expect(page.getByText('Onshape wird gefragt …')).toBeHidden();

@@ -18,6 +18,7 @@
   import { keepParts, question, type Piece, type Question } from '../../lib/cam/keep';
   import { shapeView } from '../../lib/cam/layout';
   import { plate } from '../../lib/cam/plate.svelte';
+  import { lands } from '../../lib/lands';
   import { m } from '../../lib/i18n/i18n.svelte';
   import type { NextButton } from '../../lib/next-state';
   import { notice } from '../../lib/notice.svelte';
@@ -30,6 +31,10 @@
   interface Props {
     /** The way back to where it was chosen from. */
     onback?: () => void;
+    /** Where that is, if it has a name. */
+    backTo?: string;
+    /** Where the file is from, and of when. */
+    about?: string;
     /** At the right of the name: other ways on. */
     ways: Snippet;
     /** What went wrong. */
@@ -42,7 +47,7 @@
     onrepair?: (item: Item) => void;
     onopensheet: () => void;
   }
-  let { onback, ways, trouble, onturn, waiting = null, onrepair, onopensheet }: Props = $props();
+  let { onback, backTo, about = '', ways, trouble, onturn, waiting = null, onrepair, onopensheet }: Props = $props();
 
   const t = $derived(m().models);
   const studio = model;
@@ -138,8 +143,9 @@
 {:else}
   <section class="studio" aria-label={name}>
     <div class="head">
-      {#if onback}<Button variant="text" onclick={onback}>‹ {t.back}</Button>{/if}
-      <h2 title={name}>{name}{#if !onturn && studio.pieces}<span class="sum beside">{t.ticked(studio.pieces)}</span>{/if}</h2>
+      {#if onback}<Button variant="text" onclick={onback}>‹ {backTo ?? t.back}</Button>{/if}
+      <h2 use:lands title={name}>{name}{#if !onturn && studio.pieces}<span class="sum beside">{t.ticked(studio.pieces)}</span>{/if}</h2>
+      {#if about}<span class="about">{about}</span>{/if}
       {@render ways()}
     </div>
     <div class="two">
@@ -253,6 +259,15 @@
 {/if}
 
 <style>
+  .about {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 14px;
+    color: var(--text-muted);
+  }
   .studio {
     flex: 1;
     min-height: 0;

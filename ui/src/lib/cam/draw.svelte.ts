@@ -4,6 +4,7 @@
  */
 import type { Sketch } from '../sketch/model';
 import { onshape } from '../onshape/onshape.svelte';
+import { places } from '../places/places.svelte';
 import { sketch } from '../sketch/sketch.svelte';
 import type { LibraryItem, TextSource } from './library.svelte';
 import type { Import, Template, TemplateKind, TextOptions } from './types';
@@ -139,6 +140,10 @@ export function editItem(i: LibraryItem): boolean {
   else if (i.source?.kind === 'onshape') {
     draw.mode = 'file';
     void onshape.getAgain(i.source.from, { id: i.source.part, cut: i.source.cut, name: i.name });
+  } else if (i.source?.kind === 'dxf' && i.source.at) {
+    draw.mode = 'file';
+    places.start();
+    void places.openAgain(i.source.at);
   } else return false;
   return true;
 }

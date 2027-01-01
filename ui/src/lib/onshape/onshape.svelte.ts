@@ -15,10 +15,10 @@ import { kept } from '../store/kept';
 const KEY = 'kerf.onshape';
 /** Calls a year with a free account (December 2026). */
 export const FREE_CALLS = 2500;
-const RECENT = 4;
+const RECENT = 8;
 
 /** A Part Studio fetched before, and where its picture is. */
-export type Recent = Origin & { picture?: string | null };
+export type Recent = Origin & { picture?: string | null; /** When (ms); 0: before that was kept. */ opened: number };
 
 interface Saved {
   used: { year: number; n: number };
@@ -39,7 +39,7 @@ export function readSaved(text: string | null): Saved {
   const ok = Number.isInteger(used.year) && Number.isInteger(used.n) && (used.n as number) >= 0;
   return {
     used: ok ? { year: used.year as number, n: used.n as number } : { year: 0, n: 0 },
-    recent: Array.isArray(o.recent) ? o.recent.filter(validOrigin).slice(0, RECENT).map((r: Recent) => ({ ...r, picture: typeof r.picture === 'string' ? r.picture : null })) : [],
+    recent: Array.isArray(o.recent) ? o.recent.filter(validOrigin).slice(0, RECENT).map((r: Origin & Partial<Recent>) => ({ ...r, picture: typeof r.picture === 'string' ? r.picture : null, opened: typeof r.opened === 'number' ? r.opened : 0 })) : [],
     pictures: o.pictures !== false,
   };
 }
@@ -342,7 +342,7 @@ export class OnshapeParts {
     this.studio.present({ kind: 'onshape', origin: from }, fetched, plate.thickness, wanted);
     const known = this.recent.find((r) => samePlace(r, from));
     const picture = this.#tabPictures.get(`${from.document}/${from.tab}`) ?? known?.picture ?? null;
-    this.#s.recent = [{ ...from, picture }, ...this.recent.filter((r) => !samePlace(r, from))].slice(0, RECENT);
+    this.#s.recent = [{ ...from, picture, opened: Date.now() }, ...this.recent.filter((r) => !samePlace(r, from))].slice(0, RECENT);
     this.#save();
     return true;
   }

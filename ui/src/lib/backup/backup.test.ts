@@ -1,5 +1,5 @@
 // The backup file in the browser, and what of one is offered: only what is not here.
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Shape, Template } from '../cam/types';
 
 vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
@@ -8,6 +8,10 @@ vi.mock('../cam/wasm', () => ({ CamError: class extends Error {}, loadCam: async
 const { BackupError, headOf, packed, readBody, unpacked, wanted } = await import('./file');
 const { dated, nothing, offerOf } = await import('./plan');
 const { templateOf, HOME_ID } = await import('../profile/profile');
+
+// A day of another year is shown with its year.
+beforeAll(() => void vi.useFakeTimers({ now: new Date(2026, 11, 20), toFake: ['Date'] }));
+afterAll(() => void vi.useRealTimers());
 
 const at = new Date(2026, 11, 19, 18, 20).getTime();
 const saved = new Date(2026, 11, 14).toISOString();
