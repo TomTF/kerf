@@ -645,8 +645,8 @@ static std::string host_config(std::istream& in) {
             wire("arc_ok_pin:", table.arc_ok);
             wire("enable_pin:", table.torch);
         }
-        if (section == "user_outputs") {
-            wire(line.substr(text, line.find(":", text) - text + 1).c_str(), table.thc);  // the only one: the THC
+        if (section == "user_outputs" && table.thc.num < 0) {
+            wire(line.substr(text, line.find(":", text) - text + 1).c_str(), table.thc);  // the first one: the THC
         }
         out << line << "\n";
     }

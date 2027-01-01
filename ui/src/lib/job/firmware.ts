@@ -79,13 +79,8 @@ export async function onFirmware(name: string, lines: readonly string[], table: 
     'G4 P0.01',
   ];
   const dir = `${node.cwd()}/target/fluidnc-host`;
-  let yaml = readFileSync('docs/fluidnc/config.yaml', 'utf8').replace('soft_limits: false', 'soft_limits: true');
-  if (ohmic !== undefined) {
-    // The second probe input for the ohmic contact; the machine's own file does not have it.
-    const nl = yaml.includes('\r\n') ? '\r\n' : '\n';
-    yaml = yaml.replace('  pin: gpio.35:low', `  pin: gpio.35:low${nl}  toolsetter_pin: gpio.2:low:pu`);
-    if (!yaml.includes('toolsetter_pin')) throw new Error('config.yaml without a probe pin');
-  }
+  const yaml = readFileSync('docs/fluidnc/config.yaml', 'utf8').replace('soft_limits: false', 'soft_limits: true');
+  if (ohmic !== undefined && !yaml.includes('toolsetter_pin')) throw new Error('config.yaml without an input for ohmic');
   if (!yaml.includes('soft_limits: true')) throw new Error('config.yaml without soft_limits');
   writeFileSync(`${dir}/ui-${name}.yaml`, yaml);
   writeFileSync(`${dir}/ui-${name}.nc`, `${[...before, ...lines].join('\n')}\n`);
